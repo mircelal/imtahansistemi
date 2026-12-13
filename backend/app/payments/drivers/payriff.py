@@ -181,30 +181,21 @@ class PayriffPaymentDriver:
         if not order_id:
             raise HTTPException(status_code=400, detail="Payriff orderId tapılmadı")
 
-        # Trusted status from Order Information API
+        # Status yalnız Payriff Order API-dən. Gövdədəki paymentStatus etibarlı deyil —
+        # API düşəndə saxta PAID bileti təsdiqləməsin.
         try:
             status_info = await self.fetch_status(order_id)
-            status = status_info.status
-            amount_cents = status_info.amount_cents
-            raw = status_info.raw or body
-        except HTTPException:
-            status_raw = str(
-                body.get("paymentStatus")
-                or body.get("status")
-                or (body.get("payload") or {}).get("paymentStatus")
-                or ""
-            )
-            status = _map_status(status_raw)
-            amount = body.get("amount")
-            amount_cents = None
-            if amount is not None:
-                try:
-                    amount_cents = int(round(float(amount) * 100))
-                except (TypeError, ValueError):
-                    amount_cents = None
-            raw = body
-
-        return WebhookEvent(external_id=order_id, status=status, amount_cents=amount_cents, raw=raw)
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=502,
+                detail="Payriff statusu təsdiqlənmədi — ödəniş gövdəsinə güvənilmir",
+            ) from exc
+        return WebhookEvent(
+            external_id=order_id,
+            status=status_info.status,
+            amount_cents=status_info.amount_cents,
+            raw=status_info.raw or body,
+        )
 
     async def fetch_status(self, external_id: str) -> PaymentStatus:
         self._raise_if_not_configured()

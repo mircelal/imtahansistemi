@@ -2034,3 +2034,23 @@ def process_scan_session(self, session_id: int) -> dict[str, Any]:
     finally:
         if not queued_async:
             release_scan_session_lock(session_id, lock_token)
+
+
+@celery_app.task(name="scan.requeue_stuck_sessions")
+def requeue_stuck_sessions() -> dict[str, Any]:
+    """PROCESSING qalıb Redis kilidi düşmüş skan sessiyalarını yenidən növbəyə qoy."""
+    from app.worker.scan_session_lock import is_scan_session_locked
+
+    stuck_ids: list[int] = []
+    with SyncSessionLocal() as db:
+        rows = list(
+            db.scalars(
+                select(ScanSession.id).where(ScanSession.status == SessionStatus.PROCESSING)
+            ).all()
+        )
+        stuck_ids = [int(i) for i in rows if not is_scan_session_locked(int(i))]
+    requeued: list[int] = []
+    for sid in stuck_ids:
+        process_scan_session.delay(sid)
+        requeued.append(sid)
+    return {"requeued": requeued}

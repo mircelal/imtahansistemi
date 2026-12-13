@@ -324,6 +324,17 @@ async def _assert_no_duplicate_sale(
         )
 
 
+async def _student_in_course_by_number(
+    db: AsyncSession, course_id: int, student_number: str | None
+) -> Student | None:
+    raw = (student_number or "").strip()
+    if not raw:
+        return None
+    return await db.scalar(
+        select(Student).where(Student.course_id == course_id, Student.student_number == raw)
+    )
+
+
 async def ensure_student_for_fin_sale(
     db: AsyncSession,
     *,
@@ -343,6 +354,25 @@ async def ensure_student_for_fin_sale(
         if account.linked_student_id is not None:
             student = await db.get(Student, account.linked_student_id)
         if student is None:
+            existing = await _student_in_course_by_number(db, ticket.course_id, student_number)
+            if existing is not None:
+                holder = await db.scalar(
+                    select(User.id).where(
+                        User.linked_student_id == existing.id,
+                        User.id != account.id,
+                        User.deleted_at.is_(None),
+                    )
+                )
+                if holder is not None:
+                    raise HTTPException(status_code=400, detail="Bu şagird kodu başqa hesaba bağlıdır")
+                account.linked_student_id = existing.id
+                typed = (full_name or "").strip()
+                if typed:
+                    existing.full_name = typed
+                    account.full_name = typed
+                if grade_level is not None:
+                    existing.grade_level = grade_level
+                return existing, account
             name = (full_name or account.full_name or "").strip()
             if not name:
                 raise HTTPException(status_code=400, detail="Ad soyad tələb olunur")
@@ -375,6 +405,44 @@ async def ensure_student_for_fin_sale(
     name = (full_name or "").strip()
     if not name:
         raise HTTPException(status_code=400, detail="Qeydiyyatsız şagird üçün ad soyad tələb olunur")
+    existing = await _student_in_course_by_number(db, ticket.course_id, student_number)
+    if existing is not None:
+        linked = await db.scalar(
+            select(User).where(User.linked_student_id == existing.id, User.deleted_at.is_(None))
+        )
+        if linked is not None:
+            other_fin = (linked.fin_code or "").strip().upper()
+            if other_fin and other_fin != fin:
+                raise HTTPException(status_code=400, detail="Bu şagird kodu başqa FIN-ə bağlıdır")
+            if not linked.fin_code:
+                linked.fin_code = fin
+            typed = name
+            existing.full_name = typed
+            linked.full_name = typed
+            if grade_level is not None:
+                existing.grade_level = grade_level
+            if buyer_phone and not linked.phone:
+                linked.phone = buyer_phone.strip() or None
+            return existing, linked
+        email = str(buyer_email) if buyer_email else synthetic_email_for_fin(fin)
+        exists_email = await db.scalar(select(User.id).where(User.email == email))
+        if exists_email:
+            raise HTTPException(status_code=400, detail="Bu e-poçt artıq qeydiyyatdadır")
+        existing.full_name = name
+        if grade_level is not None:
+            existing.grade_level = grade_level
+        account = User(
+            email=email,
+            full_name=name,
+            password_hash=hash_password(secrets.token_urlsafe(18)),
+            role=UserRole.STUDENT,
+            fin_code=fin,
+            phone=(buyer_phone or "").strip() or None,
+            linked_student_id=existing.id,
+        )
+        db.add(account)
+        await db.flush()
+        return existing, account
     try:
         code = await allocate_course_student_number(db, ticket.course_id, student_number)
     except ValueError as exc:

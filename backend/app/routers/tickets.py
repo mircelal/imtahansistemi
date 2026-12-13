@@ -699,6 +699,10 @@ async def create_order(
     if ticket is None or not ticket.is_active:
         raise HTTPException(status_code=404, detail="Ticket not found")
     await ensure_course_access(ticket.course_id, user, db)
+    if payload.student_id is not None:
+        stu = await db.get(Student, payload.student_id)
+        if stu is None or stu.course_id != ticket.course_id:
+            raise HTTPException(status_code=400, detail="Şagird bu kursa aid deyil")
     now = datetime.utcnow()
     if ticket.starts_at and ticket.starts_at > now:
         raise HTTPException(status_code=400, detail="Ticket satışda deyil")

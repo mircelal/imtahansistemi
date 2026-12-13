@@ -38,7 +38,8 @@ services:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 20s
       timeout: 10s
-      retries: 5
+      retries: 10
+      start_period: 180s
 
   omr-service:
     build:
@@ -124,7 +125,10 @@ services:
       retries: 5
 
   minio:
-    image: minio/minio:latest
+    # Hub-dakı minio/minio imici artıq yoxdur — eyni binar deploy/minio-dan yığılır.
+    build:
+      context: ./deploy/minio
+    image: imtahan-minio:local
     command: server /data --console-address ":9001"
     ports:
       - "9000:9000"

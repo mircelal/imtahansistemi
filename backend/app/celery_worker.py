@@ -30,5 +30,9 @@ celery_app.conf.update(
             "task": "notify.upcoming_online_exams",
             "schedule": 60.0,  # hər dəqiqə — yazılmışlara başlama bildirişi
         },
+        "scan-requeue-stuck-sessions": {
+            "task": "scan.requeue_stuck_sessions",
+            "schedule": 120.0,
+        },
     },
 )
