@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
+import { useAuthStore } from "../../store/authStore";
 import { getExam } from "../../api/exams";
 import {
   getOnlineAttempt,
@@ -72,6 +73,7 @@ function proctorEventLabel(event: string) {
 }
 
 export default function OnlineExamAttemptsPage() {
+  const isAdmin = useAuthStore((s) => s.user?.role === "admin");
   const { examId: raw } = useParams();
   const examId = Number(raw);
   const qc = useQueryClient();
@@ -80,20 +82,20 @@ export default function OnlineExamAttemptsPage() {
   const examQ = useQuery({
     queryKey: ["exam", examId],
     queryFn: () => getExam(examId),
-    enabled: Number.isFinite(examId) && examId > 0,
+    enabled: isAdmin && Number.isFinite(examId) && examId > 0,
   });
 
   const listQ = useQuery({
     queryKey: ["online-attempts", examId],
     queryFn: () => listOnlineAttempts(examId),
-    enabled: Number.isFinite(examId) && examId > 0,
+    enabled: isAdmin && Number.isFinite(examId) && examId > 0,
     refetchInterval: 12000,
   });
 
   const detailQ = useQuery({
     queryKey: ["online-attempt", selectedId],
     queryFn: () => getOnlineAttempt(selectedId!),
-    enabled: selectedId != null,
+    enabled: isAdmin && selectedId != null,
   });
 
   const publishMut = useMutation({
@@ -112,6 +114,10 @@ export default function OnlineExamAttemptsPage() {
   );
   const resultsPolicy = examQ.data?.results_policy || "immediate";
   const resultsPublished = Boolean(examQ.data?.results_published_at);
+
+  if (!isAdmin) {
+    return <Navigate to="/exams" replace />;
+  }
 
   if (!Number.isFinite(examId) || examId <= 0) {
     return <p className="p-6 text-sm text-red-600">İmtahan tapılmadı.</p>;

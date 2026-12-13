@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { listOperators } from "../../api/auth";
 import {
   deleteCourseLogo,
@@ -74,8 +74,11 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
   const [form, setForm] = useState<FormState>(() => fromDashboard(dashboard));
   const [error, setError] = useState<string | null>(null);
   const [logoBusy, setLogoBusy] = useState(false);
+  const [capBusy, setCapBusy] = useState(false);
+  const holdFormUntil = useRef(0);
 
   useEffect(() => {
+    if (Date.now() < holdFormUntil.current) return;
     setForm(fromDashboard(dashboard));
   }, [dashboard]);
 
@@ -127,6 +130,30 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
 
   function patch<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
+  }
+
+  async function saveFlag(
+    key: "is_active" | "can_create_own_exams" | "can_check_answers" | "can_design_sheets",
+    next: boolean,
+  ) {
+    const prev = form[key];
+    patch(key, next);
+    setError(null);
+    setCapBusy(true);
+    holdFormUntil.current = Date.now() + 2000;
+    try {
+      await updateCourse(courseId, { [key]: next });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["course-dashboard", courseId] }),
+        qc.invalidateQueries({ queryKey: ["courses"] }),
+        qc.invalidateQueries({ queryKey: ["course", courseId] }),
+      ]);
+    } catch (e) {
+      patch(key, prev);
+      setError(errMsg(e));
+    } finally {
+      setCapBusy(false);
+    }
   }
 
   async function onLogoPick(file: File | null) {
@@ -258,7 +285,8 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
               type="checkbox"
               className="h-5 w-5 accent-[#007aff]"
               checked={form.is_active}
-              onChange={(e) => patch("is_active", e.target.checked)}
+              disabled={capBusy}
+              onChange={(e) => void saveFlag("is_active", e.target.checked)}
             />
           </label>
 
@@ -297,7 +325,8 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
                   type="checkbox"
                   className="h-5 w-5 accent-[#007aff]"
                   checked={form[key]}
-                  onChange={(e) => patch(key, e.target.checked)}
+                  disabled={capBusy}
+                  onChange={(e) => void saveFlag(key, e.target.checked)}
                 />
               </label>
             ))}

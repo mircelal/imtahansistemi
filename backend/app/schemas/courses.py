@@ -111,15 +111,25 @@ class CourseSetupOut(CourseOut):
 
 
 class StudentCreate(BaseModel):
-    student_number: str
-    full_name: str
+    student_number: str | None = None
+    full_name: str = Field(min_length=1, max_length=255)
     grade_level: int | None = Field(default=None, ge=1, le=11)
     language_section: str | None = Field(default=None, max_length=8)
 
+    @field_validator("full_name")
+    @classmethod
+    def full_name_trim(cls, v: str) -> str:
+        s = (v or "").strip()
+        if not s:
+            raise ValueError("Ad boş ola bilməz")
+        return s
+
     @field_validator("student_number")
     @classmethod
-    def student_number_six_digits(cls, v: str) -> str:
-        s = (v or "").strip()
+    def student_number_six_digits(cls, v: str | None) -> str | None:
+        if v is None or not str(v).strip():
+            return None
+        s = str(v).strip()
         if not _STUDENT_CODE_RE.match(s):
             raise ValueError("student_number must be exactly 6 digits")
         return s

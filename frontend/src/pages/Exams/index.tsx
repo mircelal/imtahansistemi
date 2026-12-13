@@ -460,7 +460,11 @@ function ExamsWizardPage() {
 
   useEffect(() => {
     if (!useSingleExamForm || examId != null) return;
-    if (createIntent === "booklet") {
+    const courseStaff = user?.role !== "admin";
+    if (courseStaff && (createIntent === "online" || createIntent === "questions")) {
+      setValue("content_mode", "answer_key_only");
+      setValue("delivery_mode", "in_person");
+    } else if (createIntent === "booklet") {
       setValue("content_mode", "answer_key_only");
       setValue("delivery_mode", "in_person");
     } else if (createIntent === "questions") {
@@ -474,7 +478,7 @@ function ExamsWizardPage() {
       setValue("content_mode", "answer_key_only");
       setValue("delivery_mode", "in_person");
     }
-  }, [useSingleExamForm, createIntent, lockedCourseId, examId, setValue]);
+  }, [useSingleExamForm, createIntent, lockedCourseId, examId, setValue, user?.role]);
 
   /** Şablon tətbiqi: boyanmadan əvvəl (layout) — Sərbəst/custom flaşını kəsir */
   const appliedTemplateKeyRef = useRef<string | null>(null);
@@ -537,6 +541,9 @@ function ExamsWizardPage() {
   ]);
 
   function chooseCreateIntent(intent: "booklet" | "questions" | "online" | "session") {
+    if (user?.role !== "admin" && (intent === "online" || intent === "questions")) {
+      intent = "booklet";
+    }
     if (intent === "session") {
       setSearchParams({ kind: "session" }, { replace: true });
       return;
@@ -628,8 +635,9 @@ function ExamsWizardPage() {
     enabled: sessionIdForBanner != null,
   });
   const isOnlineExam =
-    (examQuery.data?.delivery_mode || watch("delivery_mode") || "in_person") === "online" ||
-    (examQuery.data?.delivery_mode || watch("delivery_mode")) === "hybrid";
+    user?.role === "admin" &&
+    ((examQuery.data?.delivery_mode || watch("delivery_mode") || "in_person") === "online" ||
+      (examQuery.data?.delivery_mode || watch("delivery_mode")) === "hybrid");
 
   const formulaPresetsQuery = useQuery({
     queryKey: ["scoring-formula-presets", "exam-grading"],
@@ -891,7 +899,8 @@ function ExamsWizardPage() {
           : undefined;
       const sq = payload.seat_quota.trim();
       const seatQuotaNum = sq === "" ? NaN : Number(sq);
-      const mode = payload.delivery_mode || "in_person";
+      const mode =
+        user?.role === "admin" ? payload.delivery_mode || "in_person" : "in_person";
       const isOnline = mode === "online" || mode === "hybrid";
       const anytime = isOnline && payload.schedule_kind === "anytime";
       let startsIso: string | null = null;
@@ -960,7 +969,7 @@ function ExamsWizardPage() {
           throw new Error("Onlayn imtahan üçün müddət (dəqiqə) mütləqdir.");
         }
       }
-      const pack = bookletPack;
+      const pack = user?.role === "admin" ? bookletPack : null;
       const pdfPack = pack?.source === "pdf" ? pack : null;
       const aiPack = pack?.source === "ai" ? pack : null;
       const draft = pack?.draft ?? null;
@@ -2592,6 +2601,7 @@ function ExamsWizardPage() {
       {step === 0 && examId == null && showCreateChooser && (
         <ExamCreateChooser
           canCreateSession={canCreateUmumi}
+          allowAiOnline={user?.role === "admin"}
           onChooseTemplate={chooseAzTemplate}
           onChoose={chooseCreateIntent}
           onCancel={() => navigate("/exams")}

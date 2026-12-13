@@ -100,6 +100,8 @@ async def ensure_course_write(course_id: int, user: User, db: AsyncSession) -> C
     course = await get_course_or_404(course_id, db)
     if user.role == UserRole.ADMIN:
         return course
+    if not course.is_active:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Kurs qeyri-aktivdir")
     if user.role == UserRole.MANAGER and course.manager_id == user.id:
         return course
     if user.role == UserRole.OPERATOR and await _course_operator_link(course_id, user.id, db):

@@ -8,6 +8,7 @@ import {
   downloadExamQuestionBookletDocx,
 } from "../../../api/exams";
 import { DEFAULT_BOOKLET_VARIANTS, resolveBookletConfig } from "../../../constants/bookletLayoutSpec";
+import { useAuthStore } from "../../../store/authStore";
 
 type Props = {
   exam: Exam;
@@ -33,6 +34,7 @@ const menuHeading = "px-3.5 pb-1 pt-2.5 text-[11px] font-semibold uppercase trac
  * Əvvəl hər sətirdə 6 düymə var idi — siyahı oxunmurdu.
  */
 export default function ExamListRowActions({ exam, scanReady, canEdit = true, onSell }: Props) {
+  const isAdmin = useAuthStore((s) => s.user?.role === "admin");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -129,11 +131,11 @@ export default function ExamListRowActions({ exam, scanReady, canEdit = true, on
           ) : (
             <p className="px-3.5 py-2 text-[13px] text-[#6e6e73]">Platform imtahanı — redaktə bağlıdır. Bilet kassadan satılır.</p>
           )}
-          {online && (
+          {online && isAdmin ? (
             <Link to={`/exams/${exam.id}/online`} className={menuItem} role="menuitem">
               Onlayn cəhdlər
             </Link>
-          )}
+          ) : null}
 
           <div className="my-1 h-px bg-[#f2f2f7]" />
           <p className={menuHeading}>Endir</p>

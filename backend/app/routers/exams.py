@@ -99,6 +99,28 @@ from app.routers.exam_scoring_profiles import apply_scoring_profile_to_exam as _
 
 router = APIRouter(prefix="/api/exams", tags=["exams"])
 
+_ONLINE_MODES = frozenset({"online", "hybrid"})
+
+
+def assert_staff_exam_mode(user: User, mode: str | None) -> None:
+    """Kurs heyəti yalnız əyani imtahan yaradır. Onlayn/hibrid administratora qalır."""
+    if user.role == UserRole.ADMIN:
+        return
+    if (mode or "in_person").strip().lower() in _ONLINE_MODES:
+        raise HTTPException(
+            status_code=403,
+            detail="Onlayn imtahan yalnız administrator üçündür",
+        )
+
+
+def assert_admin_ai_exam(user: User) -> None:
+    """Süni intellektlə imtahan hazırlamaq yalnız administratora açıqdır."""
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(
+            status_code=403,
+            detail="Süni intellektlə imtahan yaratmaq yalnız administratora açıqdır",
+        )
+
 
 def _exam_out(row: Exam) -> ExamOut:
     base = ExamOut.model_validate(row)
@@ -317,6 +339,7 @@ async def analyze_booklet(
     user: User = Depends(get_current_user),
 ):
     """Seçilmiş sual kitabçasını Sonnet ilə oxuyur. İmtahan sətri yaratmır."""
+    assert_admin_ai_exam(user)
     if user.role == UserRole.OPERATOR:
         raise HTTPException(status_code=403, detail="Forbidden")
     name = (file.filename or "").lower()
@@ -343,6 +366,7 @@ async def compose_from_materials(
     user: User = Depends(get_current_user),
 ):
     """Prompt + material → sual, tip, açar və fənn aralıqları. İmtahan sətri yaratmır."""
+    assert_admin_ai_exam(user)
     if user.role == UserRole.OPERATOR:
         raise HTTPException(status_code=403, detail="Forbidden")
     file_bytes: bytes | None = None
@@ -384,6 +408,7 @@ async def create_exam(
     payload: ExamCreate, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
 ):
     mode = (payload.delivery_mode or "in_person").strip().lower()
+    assert_staff_exam_mode(user, mode)
     if payload.bundled_ticket is not None and payload.course_id is None and mode not in ("online", "hybrid"):
         raise HTTPException(status_code=400, detail="Kurs seçilmədən bilet əlavə etmək olmaz")
     if payload.course_id is None:
@@ -1181,6 +1206,7 @@ async def update_exam(
     ends = data["ends_at"] if "ends_at" in data else row.ends_at
     mode = (data.get("delivery_mode") if "delivery_mode" in data else row.delivery_mode) or "in_person"
     mode = str(mode).strip().lower()
+    assert_staff_exam_mode(user, mode)
     if data.get("content_mode") == "answer_key_only" and mode in ("online", "hybrid"):
         raise HTTPException(
             status_code=400,

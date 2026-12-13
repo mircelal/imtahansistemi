@@ -12,6 +12,8 @@ type Intent = "booklet" | "questions" | "online" | "session";
 
 type Props = {
   canCreateSession: boolean;
+  /** AI və onlayn yol yalnız administratora açıqdır */
+  allowAiOnline?: boolean;
   onChooseTemplate: (template: AzExamTemplate) => void;
   onChoose: (intent: Intent) => void;
   onCancel?: () => void;
@@ -43,6 +45,7 @@ function badgeClass(badge?: string): string {
 
 export default function ExamCreateChooser({
   canCreateSession,
+  allowAiOnline = false,
   onChooseTemplate,
   onChoose,
   onCancel,
@@ -58,10 +61,13 @@ export default function ExamCreateChooser({
       <div>
         <h2 className="text-lg font-semibold text-slate-900">Necə başlamaq istəyirsiniz?</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Əvvəl yolu seçin. AI ilə sual yaratmaq, hazır kitabça və ya onlayn — sonra addımlar açılır.
+          {allowAiOnline
+            ? "Əvvəl yolu seçin. AI ilə sual yaratmaq, hazır kitabça və ya onlayn — sonra addımlar açılır."
+            : "Hazır kitabça tipini seçin, cavab açarını və cavab kartını qurun."}
         </p>
       </div>
 
+      {allowAiOnline ? (
       <section className="grid gap-3 sm:grid-cols-2" aria-label="Başlama yolları">
         <button
           type="button"
@@ -102,12 +108,13 @@ export default function ExamCreateChooser({
           </button>
         ) : null}
       </section>
+      ) : null}
 
       <div className="border-t border-slate-100 pt-5">
         <h2 className="text-lg font-semibold text-slate-900">Hazır kitabça / DİM şablonu</h2>
         <p className="mt-1 text-sm text-slate-500">
-          Sual mətni yazmırsınız — hazır tip seçin, cavab açarını və cavab kartını qurun. Kitabçanı AI ilə də
-          analiz etmək olar.
+          Sual mətni yazmırsınız — hazır tip seçin, cavab açarını və cavab kartını qurun.
+          {allowAiOnline ? " Kitabçanı AI ilə də analiz etmək olar." : ""}
         </p>
       </div>
 

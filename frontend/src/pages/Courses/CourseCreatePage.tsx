@@ -115,12 +115,18 @@ function genPassword() {
   return Array.from({ length: 10 }, () => chars[Math.floor(Math.random() * chars.length)]).join("");
 }
 
+function asBool(v: unknown): boolean {
+  if (typeof v === "boolean") return v;
+  if (v === "true" || v === "1" || v === 1) return true;
+  return false;
+}
+
 function matchPreset(v: FormValues): CapPreset {
   for (const p of CAP_PRESETS) {
     if (
-      p.flags.can_create_own_exams === v.can_create_own_exams &&
-      p.flags.can_check_answers === v.can_check_answers &&
-      p.flags.can_design_sheets === v.can_design_sheets
+      p.flags.can_create_own_exams === asBool(v.can_create_own_exams) &&
+      p.flags.can_check_answers === asBool(v.can_check_answers) &&
+      p.flags.can_design_sheets === asBool(v.can_design_sheets)
     ) {
       return p.id;
     }
@@ -288,9 +294,10 @@ export default function CourseCreatePage() {
   const applyPreset = (id: CapPreset) => {
     const preset = CAP_PRESETS.find((p) => p.id === id);
     if (!preset) return;
-    setValue("can_create_own_exams", preset.flags.can_create_own_exams);
-    setValue("can_check_answers", preset.flags.can_check_answers);
-    setValue("can_design_sheets", preset.flags.can_design_sheets);
+    const opts = { shouldDirty: true, shouldTouch: true } as const;
+    setValue("can_create_own_exams", preset.flags.can_create_own_exams, opts);
+    setValue("can_check_answers", preset.flags.can_check_answers, opts);
+    setValue("can_design_sheets", preset.flags.can_design_sheets, opts);
   };
 
   const effectiveScanPrice = useMemo(() => {
@@ -325,10 +332,10 @@ export default function CourseCreatePage() {
       const created = await setupCourse({
         name: v.name.trim(),
         description: v.description.trim() || undefined,
-        is_active: isAdmin ? v.is_active : true,
-        can_create_own_exams: isAdmin ? v.can_create_own_exams : false,
-        can_check_answers: isAdmin ? v.can_check_answers : false,
-        can_design_sheets: isAdmin ? v.can_design_sheets : false,
+        is_active: isAdmin ? asBool(v.is_active) : true,
+        can_create_own_exams: isAdmin ? asBool(v.can_create_own_exams) : false,
+        can_check_answers: isAdmin ? asBool(v.can_check_answers) : false,
+        can_design_sheets: isAdmin ? asBool(v.can_design_sheets) : false,
         scan_price_cents: Number.isFinite(scanCents as number) ? scanCents : null,
         booklet_mode: isAdmin ? v.booklet_mode : "anonymous",
         booklet_unit_price: isAdmin
@@ -374,9 +381,9 @@ export default function CourseCreatePage() {
   }
 
   const openCaps = [
-    watched.can_create_own_exams ? "İmtahan" : null,
-    watched.can_check_answers ? "Yoxlama" : null,
-    watched.can_design_sheets ? "Dizayn" : null,
+    asBool(watched.can_create_own_exams) ? "İmtahan" : null,
+    asBool(watched.can_check_answers) ? "Yoxlama" : null,
+    asBool(watched.can_design_sheets) ? "Dizayn" : null,
   ].filter(Boolean);
 
   return (
@@ -406,10 +413,10 @@ export default function CourseCreatePage() {
               {isAdmin ? (
                 <label className="inline-flex items-center gap-2 rounded-full bg-[#f2f2f7] px-3 py-1.5 text-[13px] font-medium text-[#1d1d1f]">
                   <CapSwitch
-                    checked={watched.is_active}
-                    onChange={(n) => setValue("is_active", n)}
+                    checked={asBool(watched.is_active)}
+                    onChange={(n) => setValue("is_active", n, { shouldDirty: true, shouldTouch: true })}
                   />
-                  {watched.is_active ? "Aktiv" : "Qeyri-aktiv"}
+                  {asBool(watched.is_active) ? "Aktiv" : "Qeyri-aktiv"}
                 </label>
               ) : null}
             </div>
@@ -662,10 +669,9 @@ export default function CourseCreatePage() {
                       <p className="mt-1 text-[12px] text-[#86868b]">{t.hint}</p>
                     </div>
                     <CapSwitch
-                      checked={Boolean(watched[t.key])}
-                      onChange={(n) => setValue(t.key, n)}
+                      checked={asBool(watched[t.key])}
+                      onChange={(n) => setValue(t.key, n, { shouldDirty: true, shouldTouch: true })}
                     />
-                    <input type="hidden" {...register(t.key)} />
                   </div>
                 ))}
               </div>
@@ -805,7 +811,7 @@ export default function CourseCreatePage() {
               <div className="flex justify-between gap-3">
                 <dt className="text-[#6e6e73]">Status</dt>
                 <dd className="font-semibold text-[#1d1d1f]">
-                  {watched.is_active ? "Aktiv" : "Qeyri-aktiv"}
+                  {asBool(watched.is_active) ? "Aktiv" : "Qeyri-aktiv"}
                 </dd>
               </div>
               <div className="flex justify-between gap-3">

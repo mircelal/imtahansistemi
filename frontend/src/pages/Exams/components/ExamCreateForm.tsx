@@ -591,7 +591,7 @@ export default function ExamCreateForm({
             </label>
           ) : null}
 
-          {createIntent === "questions" ? (
+          {isAdmin && createIntent === "questions" ? (
             <div className="rounded-[14px] border border-[#c0176a]/20 bg-[#fff5fa] px-3.5 py-3">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[#c0176a]">AI ilə sual</p>
               <p className="mt-0.5 text-[14px] font-semibold text-[#1d1d1f]">Aşağıda «AI ilə yarat»ı açın</p>
@@ -624,6 +624,7 @@ export default function ExamCreateForm({
             </div>
           ) : null}
 
+          {isAdmin ? (
           <ExamCreateBookletPanel
             key={String(scoringProfileId || "none")}
             profileSubjects={(selectedProfile?.formula_config.subjects ?? [])
@@ -687,6 +688,7 @@ export default function ExamCreateForm({
               onBookletPackChange?.(pack);
             }}
           />
+          ) : null}
 
           {examCategory === "qebul" ? (
             <div className="rounded-[14px] bg-[#f2f2f7]/80 px-3.5 py-3 ring-1 ring-slate-200/70">
@@ -1046,8 +1048,12 @@ export default function ExamCreateForm({
               {(
                 [
                   { value: "in_person" as const, title: "Əyani" },
-                  { value: "online" as const, title: "Onlayn" },
-                  { value: "hybrid" as const, title: "Hibrid" },
+                  ...(isAdmin
+                    ? ([
+                        { value: "online" as const, title: "Onlayn" },
+                        { value: "hybrid" as const, title: "Hibrid" },
+                      ] as const)
+                    : []),
                 ] as const
               ).map((opt) => (
                 <button
@@ -1060,7 +1066,6 @@ export default function ExamCreateForm({
                 </button>
               ))}
             </div>
-            <input type="hidden" {...register("delivery_mode")} />
           </div>
 
           {isOnline ? (
