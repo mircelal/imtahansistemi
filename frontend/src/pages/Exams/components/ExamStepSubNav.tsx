@@ -1,5 +1,5 @@
 import type { ExamStep1SubSection } from "../examWizardSteps";
-import { examStep1SubSections } from "../examWizardSteps";
+import { examStep1SubSections, externalBookletSubHint } from "../examWizardSteps";
 
 type SubStatus = Partial<Record<ExamStep1SubSection, boolean>>;
 
@@ -7,18 +7,40 @@ type Props = {
   active: ExamStep1SubSection;
   onChange: (id: ExamStep1SubSection) => void;
   status?: SubStatus;
+  /** Onlayn imtahan: cavab kartı alt-bölməsini gizlə */
+  hideKart?: boolean;
+  /** Xarici PDF kitabça rejimi: sual redaktorunu gizlə */
+  hideSuallar?: boolean;
 };
 
-export default function ExamStepSubNav({ active, onChange, status }: Props) {
-  const activeMeta = examStep1SubSections.find((s) => s.id === active);
+export default function ExamStepSubNav({
+  active,
+  onChange,
+  status,
+  hideKart = false,
+  hideSuallar = false,
+}: Props) {
+  let sections = examStep1SubSections;
+  if (hideKart) sections = sections.filter((s) => s.id !== "kart");
+  if (hideSuallar) sections = sections.filter((s) => s.id !== "suallar");
+  const activeMeta = sections.find((s) => s.id === active) ?? sections[0];
+  const hint =
+    hideSuallar && activeMeta?.id === "kitabca" ? externalBookletSubHint : activeMeta?.hint;
+
+  // Tək bölmə qalanda nav lazım deyil — yalnız izah
+  if (sections.length <= 1) {
+    return hint ? (
+      <p className="px-0.5 text-[13px] text-[#6e6e73]">{hint}</p>
+    ) : null;
+  }
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-1.5">
       <nav
         aria-label="Suallar və fənnlər alt-bölmələri"
-        className="flex gap-1 overflow-x-auto rounded-xl bg-slate-100/90 p-1 ring-1 ring-slate-200/60"
+        className="flex gap-1 overflow-x-auto rounded-[12px] bg-[#e8e8ed] p-1"
       >
-        {examStep1SubSections.map((s) => {
+        {sections.map((s) => {
           const isActive = active === s.id;
           const done = status?.[s.id];
           return (
@@ -26,16 +48,16 @@ export default function ExamStepSubNav({ active, onChange, status }: Props) {
               key={s.id}
               type="button"
               onClick={() => onChange(s.id)}
-              className={`min-w-0 flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-center text-[12px] font-semibold transition sm:text-[13px] ${
+              className={`min-w-0 flex-1 whitespace-nowrap rounded-[10px] px-3 py-2 text-center text-[13px] font-semibold transition ${
                 isActive
-                  ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80"
+                  ? "bg-white text-[#1d1d1f] shadow-sm"
                   : done
-                    ? "text-emerald-700 hover:bg-white/60"
-                    : "text-slate-600 hover:bg-white/60"
+                    ? "text-[#34c759] hover:bg-white/60"
+                    : "text-[#6e6e73] hover:bg-white/60"
               }`}
             >
               {done && !isActive ? (
-                <span className="mr-1 inline-block text-emerald-600" aria-hidden>
+                <span className="mr-1 inline-block text-[#34c759]" aria-hidden>
                   ✓
                 </span>
               ) : null}
@@ -44,9 +66,7 @@ export default function ExamStepSubNav({ active, onChange, status }: Props) {
           );
         })}
       </nav>
-      {activeMeta ? (
-        <p className="text-[12px] leading-snug text-slate-500">{activeMeta.hint}</p>
-      ) : null}
+      {hint ? <p className="px-0.5 text-[13px] text-[#6e6e73]">{hint}</p> : null}
     </div>
   );
 }

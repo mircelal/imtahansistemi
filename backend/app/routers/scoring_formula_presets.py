@@ -29,8 +29,8 @@ def _require_staff(user: User) -> None:
 
 
 def _require_write_staff(user: User) -> None:
-    if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
-        raise HTTPException(status_code=403, detail="Formula şablonu idarə etmək üçün menecer və ya admin lazımdır")
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Formula şablonlarını yalnız administrator idarə edir")
 
 
 def _validate_slug(raw: str) -> str:

@@ -161,7 +161,9 @@ def test_tie_break_key_priority_order():
 
 
 def test_builtin_profiles_seeded_count():
-    assert len(BUILTIN_SCORING_PROFILES) >= 6
+    assert len(BUILTIN_SCORING_PROFILES) >= 8
     slugs = {p["slug"] for p in BUILTIN_SCORING_PROFILES}
     assert "qebul_i" in slugs
+    assert "qebul_i_ri" in slugs
+    assert "qebul_iii_dt_tc" in slugs
     assert "buraxilis_11" in slugs

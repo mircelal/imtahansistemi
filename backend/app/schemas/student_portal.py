@@ -112,7 +112,7 @@ class StudentProfileUpdate(BaseModel):
 
 
 class StudentDeviceRegister(BaseModel):
-    platform: str = Field(description="ios | android | web")
+    platform: str = Field(description="ios | android | web | windows")
     push_token: str = Field(min_length=8, max_length=512)
     app_version: str | None = Field(default=None, max_length=32)
 
@@ -153,9 +153,27 @@ class StudentInsightOut(BaseModel):
     tone: str = Field(description="positive | neutral | attention")
 
 
+class StudentAnswerTallyOut(BaseModel):
+    correct: int = 0
+    wrong: int = 0
+    blank: int = 0
+    pending: int = 0
+
+
+class StudentSubjectTrendPointOut(BaseModel):
+    exam_id: int
+    exam_title: str
+    subject_code: str
+    subject_name: str
+    percent: float
+    processed_at: datetime | None = None
+
+
 class StudentAnalyticsOut(BaseModel):
     progress_trend: list[StudentProgressPointOut] = Field(default_factory=list)
     subject_breakdown: list[StudentSubjectStatOut] = Field(default_factory=list)
+    subject_trends: list[StudentSubjectTrendPointOut] = Field(default_factory=list)
+    answer_tally: StudentAnswerTallyOut = Field(default_factory=StudentAnswerTallyOut)
     cohort_comparisons: list[StudentCohortCompareOut] = Field(default_factory=list)
     insights: list[StudentInsightOut] = Field(default_factory=list)
     performance_band: str | None = Field(

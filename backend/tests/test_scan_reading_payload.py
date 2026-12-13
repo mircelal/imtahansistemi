@@ -63,6 +63,13 @@ def test_parse_omr_qr_v1_and_extras():
     assert r["ticket"] == "ABC-12"
 
 
+def test_parse_omr_qr_v2_stock():
+    r = parse_omr_qr_payload("omr:v2:stock-uuid-abc")
+    assert r["format"] == "omr:v2"
+    assert r["stock_uuid"] == "stock-uuid-abc"
+    assert r["exam_id"] is None
+
+
 def test_split_detected_answers():
     raw = {
         "__sheet_uuid__": "u1",

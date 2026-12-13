@@ -14,6 +14,10 @@ def sanitize_field_block(block: dict[str, Any]) -> dict[str, Any]:
             blk["fieldType"] = f"QTYPE_MCQ{n}"
         else:
             blk["direction"] = "horizontal"
+    # Rəqəm sütunları (iş nömrəsi / grid-in): direction yoxdursa şaquli 0–9
+    ft = str(blk.get("fieldType") or "")
+    if ft in ("QTYPE_INT", "QTYPE_INT_FROM_1") and not blk.get("direction"):
+        blk["direction"] = "vertical"
     return blk
 
 

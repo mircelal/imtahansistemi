@@ -51,3 +51,27 @@ def test_scan_prerequisites_include_has_questions_logic():
     has_questions = True
     scan_prerequisites[0] = has_questions
     assert all(scan_prerequisites) is True
+
+
+def test_session_exam_student_code_does_not_require_course_students():
+    """Kart şagird kodu varsa belə, kursu olmayan sessiya imtahanında skan açılmalıdır."""
+    sheet_has_student_code = True
+    has_course = False
+    student_count = 0
+    needs_students = sheet_has_student_code and has_course
+    has_students = (not needs_students) or (student_count > 0)
+    assert needs_students is False
+    assert has_students is True
+
+
+def test_course_exam_student_code_requires_students():
+    sheet_has_student_code = True
+    has_course = True
+    student_count = 0
+    needs_students = sheet_has_student_code and has_course
+    has_students = (not needs_students) or (student_count > 0)
+    assert needs_students is True
+    assert has_students is False
+    student_count = 3
+    has_students = (not needs_students) or (student_count > 0)
+    assert has_students is True

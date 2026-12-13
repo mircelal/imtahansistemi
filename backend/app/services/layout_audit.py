@@ -16,6 +16,7 @@ from app.services.dim_sheet_layout import (
     TIMING_TRACK_MM,
     answer_sheet_two_page_required,
     content_left_mm,
+    identity_left_min_mm,
     effective_layout_config,
     freeform_mcq_grid_top_anchor_mm,
     identity_height_mm,
@@ -188,7 +189,7 @@ def audit_answer_sheet_layout(cfg: dict[str, Any]) -> dict[str, Any]:
     pw_mm, ph_mm, paper_key = paper_size_mm(cfg)
     cfg = effective_layout_config(cfg, pw_mm, ph_mm)
 
-    left_min = content_left_mm()
+    left_min = identity_left_min_mm()
     right_max = pw_mm - float(L_BASE["margin"]) - SAFE_CONTENT_INSET_MM
     top_zone = identity_zone_top_mm()
     bottom_safe = (
@@ -206,7 +207,8 @@ def audit_answer_sheet_layout(cfg: dict[str, Any]) -> dict[str, Any]:
     left_fit = float(mg0.get("left_mm", content_left_mm())) if layout_ff else content_left_mm()
     id_h = identity_height_mm(cfg)
 
-    if bool(cfg.get("single_page_layout", True)):
+    explicit_sections = cfg.get("two_page_layout") is False and bool(cfg.get("mcq_sections"))
+    if bool(cfg.get("single_page_layout", True)) and not explicit_sections:
         fit = max_questions_fit_below_identity(
             ph_mm, cols, id_h, cfg, pw_mm=pw_mm, left_mm=left_fit,
         )
@@ -314,7 +316,7 @@ def audit_answer_sheet_layout(cfg: dict[str, Any]) -> dict[str, Any]:
             f"Sütun sayını artırın (hazırda {cols}, sütun başına ~{per_col} sual).",
         )
 
-    chk = list(print_checklist(paper_key))
+    chk = list(print_checklist(paper_key, sheet_format=str(cfg.get("sheet_format") or "")))
     two_page = answer_sheet_two_page_required(cfg, pw_mm, ph_mm)
     fs = pdf_font_embed_status()
     if not fs.get("ttf_normal_found"):

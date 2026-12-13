@@ -18,6 +18,7 @@ from app.services.dim_sheet_layout import (
     L_BASE,
     answer_sheet_two_page_required,
     content_left_mm,
+    identity_left_min_mm,
     effective_layout_config,
     freeform_mcq_grid_top_anchor_max_mm,
     freeform_mcq_grid_top_anchor_mm,
@@ -422,7 +423,7 @@ def apply_freeform_identity_layout_guards(cfg: dict[str, Any]) -> dict[str, Any]
 
     pw_mm, ph_mm, _paper = paper_size_mm(out)
     eff = effective_layout_config(out, pw_mm, ph_mm)
-    left_min = float(content_left_mm())
+    left_min = float(identity_left_min_mm())
     right_max = pw_mm - float(L_BASE["margin"]) - float(SAFE_CONTENT_INSET_MM)
     top_zone = float(identity_zone_top_mm())
     bottom_safe = (
@@ -614,7 +615,39 @@ def apply_freeform_identity_layout_guards(cfg: dict[str, Any]) -> dict[str, Any]
     )
 
     out["identity_fields"] = fields
+    _clamp_mcq_section_tops(out, pw_mm, ph_mm)
     return out
+
+
+def _clamp_mcq_section_tops(cfg: dict[str, Any], pw_mm: float, ph_mm: float) -> None:
+    """
+    Şəxsiyyət ilə eyni səhifədəki pin edilmiş `mcq_sections[*].top_mm` dəyərlərini
+    şəxsiyyət zonasının altına qaldırır (sual bölməsi ad/soyad bloklarının üstünə düşməsin).
+    2-ci səhifə (şəxsiyyət yoxdur) və A3 fold paneli toxunulmaz qalır.
+    """
+    from app.services.a3_fold_imposition import is_a3_duplex_fold
+    from app.services.dim_sheet_layout import first_page_mcq_min_top_mm, is_a4_duplex
+
+    secs = cfg.get("mcq_sections")
+    if not isinstance(secs, list) or not secs:
+        return
+    if is_a3_duplex_fold(cfg) or is_a4_duplex(cfg) or cfg.get("two_page_layout") is True:
+        return
+    if answer_sheet_two_page_required(cfg, pw_mm, ph_mm):
+        return
+    min_top = first_page_mcq_min_top_mm(cfg, _identity_height_mm_for_layout(cfg))
+    new_secs: list[Any] = []
+    for s in secs:
+        if isinstance(s, dict) and s.get("top_mm") is not None:
+            try:
+                top = float(s["top_mm"])
+            except (TypeError, ValueError):
+                new_secs.append(s)
+                continue
+            if top < min_top - 0.01:
+                s = {**s, "top_mm": round(min_top, 1)}
+        new_secs.append(s)
+    cfg["mcq_sections"] = new_secs
 
 
 def apply_freeform_identity_layout_guards_light(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -636,7 +669,7 @@ def apply_freeform_identity_layout_guards_light(cfg: dict[str, Any]) -> dict[str
 
     pw_mm, ph_mm, _paper = paper_size_mm(out)
     eff = effective_layout_config(out, pw_mm, ph_mm)
-    left_min = float(content_left_mm())
+    left_min = float(identity_left_min_mm())
     right_max = pw_mm - float(L_BASE["margin"]) - float(SAFE_CONTENT_INSET_MM)
     top_zone = float(identity_zone_top_mm())
     two_page_mode = bool(out.get("single_page_layout", True)) is False
@@ -682,6 +715,7 @@ def apply_freeform_identity_layout_guards_light(cfg: dict[str, Any]) -> dict[str
             out["mcq_grid"] = mg
 
     out["identity_fields"] = fields
+    _clamp_mcq_section_tops(out, pw_mm, ph_mm)
     return out
 
 

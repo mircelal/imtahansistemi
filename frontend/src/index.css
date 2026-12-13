@@ -23,31 +23,39 @@
 
 @layer components {
   .card {
-    @apply rounded-2xl border border-slate-200 bg-white p-4 shadow-sm;
+    @apply rounded-[20px] bg-white p-4 shadow-[0_1px_2px_rgb(0_0_0/0.06)];
   }
 
   .page-container {
-    @apply mx-auto w-full max-w-content space-y-8 pb-10;
+    @apply mx-auto w-full max-w-content space-y-6 pb-10;
   }
 
   .page-container-wide {
-    @apply mx-auto w-full max-w-contentWide space-y-8 pb-10;
+    @apply mx-auto w-full max-w-contentWide space-y-6 pb-10;
   }
 
   .page-container-narrow {
-    @apply mx-auto w-full max-w-3xl space-y-8 pb-10;
+    @apply mx-auto w-full max-w-3xl space-y-6 pb-10;
   }
 
   .section-title {
-    @apply text-lg font-semibold tracking-tight text-slate-900;
+    @apply text-[17px] font-semibold tracking-tight text-[#1d1d1f];
   }
 
   .table-base {
-    @apply min-w-full text-left text-sm;
+    @apply min-w-full text-left text-[15px];
   }
 
   .table-head {
-    @apply border-b border-slate-100 bg-slate-50/80 text-[11px] font-bold uppercase tracking-wider text-slate-500;
+    @apply border-b border-[rgb(60_60_67/0.12)] text-[13px] font-medium text-[#6e6e73];
+  }
+
+  .hig-input {
+    @apply min-h-11 w-full rounded-[12px] border-0 bg-[#e8e8ed] px-3.5 text-[17px] text-[#1d1d1f] outline-none placeholder:text-[#8e8e93] focus:ring-4 focus:ring-[#007aff]/20;
+  }
+
+  .hig-label {
+    @apply mb-1.5 block text-[13px] font-medium text-[#6e6e73];
   }
 
   /* Sidebar: incə, Apple-oxşar scroll zolağı */

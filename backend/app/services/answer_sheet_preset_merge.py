@@ -79,12 +79,15 @@ async def build_merged_answer_sheet_config(
 
 
 async def ensure_preset_library_write(preset: AnswerSheetLayoutPreset, user: User, db: AsyncSession) -> None:
-    """Şablon dəyişikliyi — ümumi şablonlar yalnız admin; kurs şablonları — kurs yazma icazəsi."""
+    """Şablon dəyişikliyi — ümumi şablonlar yalnız admin; kurs şablonları — kurs yazma + dizayn icazəsi."""
     if preset.course_id is None:
         if user.role != UserRole.ADMIN:
             raise HTTPException(status_code=403, detail="Ümumi şablonları yalnız administrator dəyişə bilər")
         return
     await ensure_course_write(preset.course_id, user, db)
+    from app.services.course_caps import assert_course_can_design
+
+    await assert_course_can_design(db, preset.course_id, user)
 
 
 async def ensure_preset_library_read_list(user: User, db: AsyncSession, course_id: int | None) -> None:

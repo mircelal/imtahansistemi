@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:student_app/app/router.dart';
+import 'package:student_app/core/push_service.dart';
 import 'package:student_app/design/theme.dart';
 
 class StudentApp extends ConsumerStatefulWidget {
@@ -20,6 +21,9 @@ class _StudentAppState extends ConsumerState<StudentApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      PushService.bindContainer(ProviderScope.containerOf(context));
+    });
     final links = AppLinks();
     _linkSub = links.uriLinkStream.listen(_handleUri);
     links.getInitialLink().then((uri) {
@@ -46,12 +50,18 @@ class _StudentAppState extends ConsumerState<StudentApp> {
   @override
   Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
+    final themeMode = ref.watch(themeModeProvider);
+    ref.listen<String?>(pendingNotificationRouteProvider, (prev, next) {
+      if (next == null || next.isEmpty) return;
+      ref.read(pendingNotificationRouteProvider.notifier).state = null;
+      router.go(next);
+    });
     return MaterialApp.router(
-      title: 'İmtahan',
+      title: 'bilgi',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
-      themeMode: ThemeMode.system,
+      themeMode: themeMode,
       locale: const Locale('az'),
       supportedLocales: const [Locale('az'), Locale('en'), Locale('ru')],
       localizationsDelegates: const [

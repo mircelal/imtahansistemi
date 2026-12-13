@@ -11,6 +11,9 @@ export type ExamTicket = {
   quota: number | null;
   starts_at: string | null;
   ends_at: string | null;
+  event_starts_at?: string | null;
+  event_venue?: string | null;
+  event_city?: string | null;
   is_active: boolean;
   created_at: string;
   confirmed_count?: number;
@@ -18,6 +21,8 @@ export type ExamTicket = {
   sale_status?: string;
   exam_title?: string | null;
   exam_scope?: string | null;
+  list_price_amount?: number;
+  checkout_url?: string | null;
 };
 
 export type TicketOrder = {
@@ -29,7 +34,52 @@ export type TicketOrder = {
   quantity: number;
   status: "pending" | "confirmed" | "cancelled";
   notes: string | null;
+  student_id?: number | null;
+  payment_method?: string | null;
   created_at: string;
+  unit_price_amount?: number | null;
+  list_price_amount?: number | null;
+  platform_amount?: number | null;
+  course_amount?: number | null;
+  currency?: string | null;
+};
+
+export type StudentFinLookup = {
+  found: boolean;
+  fin_code: string;
+  user_id?: number | null;
+  student_id?: number | null;
+  full_name?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  student_number?: string | null;
+  course_id?: number | null;
+  course_name?: string | null;
+  grade_level?: number | null;
+  language_section?: string | null;
+};
+
+export type SellingCourse = {
+  course_id: number;
+  course_name: string;
+  address: string | null;
+  phone: string | null;
+  email: string | null;
+  map_url: string | null;
+  ticket_id: number;
+  ticket_title: string;
+  price_amount: number;
+  currency: string;
+  remaining_quota: number | null;
+  list_price_amount: number;
+  exam_id: number | null;
+  exam_title: string | null;
+};
+
+export type TicketBulkOrderResult = {
+  created: number;
+  order_ids: number[];
+  skipped: Array<{ student_id: number; reason: string }>;
 };
 
 export async function listCourseTickets(courseId: number, examId?: number) {
@@ -49,6 +99,9 @@ export async function createTicket(
     quota?: number | null;
     starts_at?: string | null;
     ends_at?: string | null;
+    event_starts_at?: string | null;
+    event_venue?: string | null;
+    event_city?: string | null;
     is_active?: boolean;
     exam_id?: number | null;
   }
@@ -67,6 +120,9 @@ export async function updateTicket(
     quota: number | null;
     starts_at: string | null;
     ends_at: string | null;
+    event_starts_at?: string | null;
+    event_venue?: string | null;
+    event_city?: string | null;
     is_active: boolean;
     exam_id: number | null;
   }>
@@ -92,9 +148,26 @@ export async function createTicketOrder(
     buyer_phone?: string;
     quantity: number;
     notes?: string;
+    student_id?: number;
   }
 ) {
   const { data } = await api.post<TicketOrder>(`/api/tickets/${ticketId}/orders`, payload);
+  return data;
+}
+
+export async function createBulkTicketOrders(
+  ticketId: number,
+  payload: {
+    student_ids: number[];
+    auto_confirm?: boolean;
+    notes?: string;
+    buyer_email?: string;
+  }
+) {
+  const { data } = await api.post<TicketBulkOrderResult>(
+    `/api/tickets/${ticketId}/orders/bulk`,
+    payload
+  );
   return data;
 }
 
@@ -105,5 +178,191 @@ export async function confirmOrder(orderId: number) {
 
 export async function cancelOrder(orderId: number) {
   const { data } = await api.post<TicketOrder>(`/api/ticket-orders/${orderId}/cancel`);
+  return data;
+}
+
+export async function lookupStudentByFin(fin: string) {
+  const { data } = await api.get<StudentFinLookup>("/api/students/lookup", { params: { fin } });
+  return data;
+}
+
+export async function createInPersonTicketOrder(
+  ticketId: number,
+  payload: {
+    fin_code: string;
+    full_name?: string;
+    buyer_phone?: string;
+    buyer_email?: string;
+    student_number?: string;
+    notes?: string;
+  }
+) {
+  const { data } = await api.post<TicketOrder>(`/api/tickets/${ticketId}/orders/in-person`, payload);
+  return data;
+}
+
+export type KassaExam = {
+  exam_id: number;
+  title: string;
+  scheduled_at: string | null;
+  ends_at: string | null;
+  city: string | null;
+  venue: string | null;
+  event_starts_at?: string | null;
+  event_venue?: string | null;
+  event_city?: string | null;
+  scope: "course" | "platform" | string;
+  list_price_amount: number;
+  list_price_currency: string;
+  retail_price_amount: number;
+  currency: string;
+  remaining_quota: number | null;
+  ticket_id: number | null;
+  checkout_url: string | null;
+  can_sell: boolean;
+};
+
+export type CourseSale = {
+  id: number;
+  buyer_name: string;
+  fin_code: string | null;
+  grade_level: number | null;
+  language_section?: string | null;
+  exam_id?: number | null;
+  exam_title: string | null;
+  status: string;
+  unit_price_amount: number | null;
+  platform_amount?: number | null;
+  course_amount?: number | null;
+  currency: string | null;
+  payment_method?: string | null;
+  cashier_name?: string | null;
+  created_at: string;
+};
+
+export type CourseSalesSummary = {
+  tickets_sold: number;
+  revenue_total: number;
+  platform_amount: number;
+  course_amount: number;
+  orders_count: number;
+  by_exam: Array<{
+    exam_id: number | null;
+    exam_title: string;
+    tickets: number;
+    revenue: number;
+  }>;
+};
+
+export type CourseSalesListParams = {
+  date_from?: string;
+  date_to?: string;
+  exam_id?: number;
+  grade_level?: number;
+  language_section?: "az" | "rus";
+  search?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+};
+
+export async function listCourseSales(courseId: number, params?: CourseSalesListParams) {
+  const { data } = await api.get<CourseSale[]>(`/api/courses/${courseId}/sales`, { params });
+  return data;
+}
+
+export async function getCourseSalesSummary(
+  courseId: number,
+  params?: Omit<CourseSalesListParams, "limit" | "offset" | "status">
+) {
+  const { data } = await api.get<CourseSalesSummary>(`/api/courses/${courseId}/sales/summary`, { params });
+  return data;
+}
+
+export async function downloadCourseSalesBookletCovers(
+  courseId: number,
+  orderIds: number[],
+  variant = "A"
+) {
+  const res = await api.post(
+    `/api/courses/${courseId}/sales/booklet-covers.pdf`,
+    { order_ids: orderIds, variant },
+    { responseType: "blob" }
+  );
+  const blob = new Blob([res.data], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `kurs-${courseId}-kitabca-uzluk-${orderIds.length}.pdf`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function listKassaExams(courseId: number) {
+  const { data } = await api.get<KassaExam[]>(`/api/courses/${courseId}/kassa/exams`);
+  return data;
+}
+
+export async function ensureKassaTicket(
+  courseId: number,
+  payload: { exam_id: number; price_amount?: number | null }
+) {
+  const { data } = await api.post<ExamTicket>(`/api/courses/${courseId}/kassa/ensure`, payload);
+  return data;
+}
+
+export async function sellKassaTicket(
+  courseId: number,
+  payload: {
+    exam_id: number;
+    fin_code: string;
+    full_name?: string;
+    buyer_phone?: string;
+    buyer_email?: string;
+    student_number?: string;
+    grade_level?: number | null;
+    notes?: string;
+    price_amount?: number | null;
+  }
+) {
+  const { data } = await api.post<TicketOrder>(`/api/courses/${courseId}/kassa/sell`, payload);
+  return data;
+}
+
+export async function fetchSellingCourses(ticketId: number) {
+  const { data } = await api.get<SellingCourse[]>(`/api/public/tickets/${ticketId}/selling-courses`);
+  return data;
+}
+
+export type ExamCoursePrice = {
+  course_id: number;
+  course_name: string;
+  ticket_id: number | null;
+  price_amount: number;
+  currency: string;
+  list_price_amount: number;
+  is_active: boolean;
+  has_ticket: boolean;
+  can_check?: boolean;
+  grant_id?: number | null;
+  grant_scan_price_cents?: number | null;
+};
+
+export async function listExamCoursePrices(examId: number) {
+  const { data } = await api.get<ExamCoursePrice[]>(`/api/exams/${examId}/course-prices`);
+  return data;
+}
+
+export async function setExamCoursePrice(
+  examId: number,
+  payload: {
+    course_id: number;
+    price_amount: number;
+    is_active?: boolean | null;
+    can_check?: boolean | null;
+    grant_scan_price_cents?: number | null;
+  },
+) {
+  const { data } = await api.put<ExamCoursePrice>(`/api/exams/${examId}/course-prices`, payload);
   return data;
 }

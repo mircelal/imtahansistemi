@@ -1,5 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useSearchParams } from "react-router-dom";
 import { listCourses } from "../../api/courses";
@@ -16,7 +16,6 @@ import StudentDetailDrawer from "../../components/students/StudentDetailDrawer";
 import StudentsAddPanel from "../../components/students/StudentsAddPanel";
 import StudentsFilters, { type StudentsFilterState } from "../../components/students/StudentsFilters";
 import StudentsStats from "../../components/students/StudentsStats";
-import Badge from "../../components/ui/Badge";
 import EmptyState from "../../components/ui/EmptyState";
 import PageHeader from "../../components/ui/PageHeader";
 import { useAuthStore } from "../../store/authStore";
@@ -33,6 +32,7 @@ export default function StudentsPage() {
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<StudentListRow | null>(null);
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const addSectionRef = useRef<HTMLDivElement>(null);
 
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
   const courses = coursesQ.data ?? [];
@@ -60,8 +60,13 @@ export default function StudentsPage() {
   }, [filters.search]);
 
   useEffect(() => {
-    setFilters((f) => ({ ...f, courseId: initialCourse }));
-  }, [initialCourse]);
+    setFilters((f) => {
+      if (f.courseId === initialCourse) return f;
+      // Kurs siyahısı hələ yüklənməyib — mövcud filtri silmə
+      if (!isAdmin && initialCourse === "" && f.courseId !== "") return f;
+      return { ...f, courseId: initialCourse };
+    });
+  }, [initialCourse, isAdmin]);
 
   const listParams = useMemo(
     () => ({
@@ -73,7 +78,15 @@ export default function StudentsPage() {
       offset: page * filters.pageSize,
       course_id: filters.courseId === "" ? undefined : Number(filters.courseId)
     }),
-    [debouncedSearch, filters, page]
+    [
+      debouncedSearch,
+      filters.hasLogin,
+      filters.sort,
+      filters.order,
+      filters.pageSize,
+      filters.courseId,
+      page
+    ]
   );
 
   const canList = isAdmin || (filters.courseId !== "" && Number(filters.courseId) > 0);
@@ -87,7 +100,8 @@ export default function StudentsPage() {
       const cid = Number(filters.courseId);
       return listCourseStudentsPaginated(cid, listParams);
     },
-    enabled: canList
+    enabled: canList,
+    placeholderData: keepPreviousData
   });
 
   const summaryQ = useQuery({
@@ -98,7 +112,8 @@ export default function StudentsPage() {
       }
       return getCourseStudentsSummary(Number(filters.courseId));
     },
-    enabled: canList
+    enabled: canList,
+    placeholderData: keepPreviousData
   });
 
   useEffect(() => {
@@ -107,11 +122,14 @@ export default function StudentsPage() {
 
   useEffect(() => {
     const sid = Number(searchParams.get("student"));
-    if (!sid || !listQ.data?.items.length) return;
-    const cid = Number(searchParams.get("course"));
-    const row = listQ.data.items.find((r) => r.id === sid && (!cid || r.course_id === cid));
+    if (!sid || !listQ.data?.items.length || selected?.id === sid) return;
+    const cidRaw = searchParams.get("course");
+    const cid = cidRaw ? Number(cidRaw) : NaN;
+    const row = listQ.data.items.find(
+      (r) => r.id === sid && (!Number.isFinite(cid) || cid <= 0 || r.course_id === cid)
+    );
     if (row) setSelected(row);
-  }, [searchParams, listQ.data]);
+  }, [searchParams, listQ.data, selected?.id]);
 
   const deepLinkStudentId = Number(searchParams.get("student"));
   const deepLinkQ = useQuery({
@@ -134,17 +152,19 @@ export default function StudentsPage() {
       created_at: p.account.member_since,
       login_user_id: p.account.user_id,
       login_email: p.account.email !== "—" ? p.account.email : null,
-      has_login: p.account.email !== "—",
+      fin_code: p.account.fin_code,
+      has_login: Boolean(p.account.user_id),
       exam_count: p.stats.distinct_exams,
       last_percent: p.stats.best_percent,
       last_graded_at: p.stats.last_graded_at
     });
-    if (!searchParams.get("course")) {
+    // Admin «Bütün kurslar» filtrini pozma; yalnız kurs məcburi olan rollar üçün URL-ə kurs yaz
+    if (!isAdmin && p.student.course_id && !searchParams.get("course")) {
       const next = new URLSearchParams(searchParams);
-      next.set("course", String(p.student.course_id ?? ""));
+      next.set("course", String(p.student.course_id));
       setSearchParams(next, { replace: true });
     }
-  }, [deepLinkQ.data, selected, listQ.data, searchParams, setSearchParams]);
+  }, [deepLinkQ.data, selected, listQ.data, searchParams, setSearchParams, isAdmin]);
 
   const qc = useQueryClient();
   const adminForm = useForm<{
@@ -222,158 +242,195 @@ export default function StudentsPage() {
   const total = listQ.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / filters.pageSize));
   const addCourseId = filters.courseId === "" ? courses[0]?.id : Number(filters.courseId);
+  const inputCls =
+    "min-h-11 rounded-[12px] border-0 bg-[#e8e8ed] px-3.5 text-[15px] text-[#1d1d1f] outline-none placeholder:text-[#8e8e93] focus:bg-white focus:ring-4 focus:ring-[#007aff]/20";
 
   return (
     <div className="page-container-wide space-y-6">
       <PageHeader
         title="Şagirdlər"
-        subtitle="İmtahan qeydiyyatı (OMR kodu), kabinet hesabları, nəticələr və statistika — bir paneldə."
+        subtitle="Axtarın, əlavə edin, nəticəyə baxın."
         action={
-          <button
-            type="button"
-            onClick={exportCsv}
-            disabled={!listQ.data?.items.length}
-            className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 disabled:opacity-50"
-          >
-            CSV export
-          </button>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => addSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
+            >
+              Əlavə et
+            </button>
+            <button
+              type="button"
+              onClick={exportCsv}
+              disabled={!listQ.data?.items.length}
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde] disabled:opacity-40"
+            >
+              CSV
+            </button>
+          </div>
         }
       />
 
-      <StudentsStats summary={summaryQ.data} loading={summaryQ.isLoading} />
-
       <StudentsFilters courses={courses} isAdmin={isAdmin} filters={filters} onChange={onFilterChange} />
 
-      {addCourseId && filters.courseId !== "" ? (
-        <StudentsAddPanel courseId={addCourseId} onSuccess={() => listQ.refetch()} />
-      ) : isAdmin && filters.courseId === "" ? (
-        <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-          <h2 className="text-sm font-semibold text-slate-900">Kurssuz şagird yarat</h2>
-          <p className="mt-1 text-xs text-slate-500">
-            Kurs məcburi deyil. FIN və ya e-poçt + şifrə versəniz kabinet açılır.
-          </p>
-          <form
-            className="mt-3 flex flex-wrap items-end gap-2"
-            onSubmit={adminForm.handleSubmit((v) => adminCreateMut.mutate(v))}
-          >
-            <input
-              className="min-w-[160px] flex-1 rounded-lg border border-slate-200 px-2 py-2 text-sm"
-              placeholder="Ad Soyad"
-              {...adminForm.register("full_name", { required: true })}
-            />
-            <input
-              className="w-28 rounded-lg border border-slate-200 px-2 py-2 font-mono text-sm uppercase"
-              placeholder="FIN"
-              maxLength={7}
-              {...adminForm.register("fin_code")}
-            />
-            <input
-              className="w-28 rounded-lg border border-slate-200 px-2 py-2 font-mono text-sm"
-              placeholder="OMR kod"
-              maxLength={6}
-              {...adminForm.register("student_number")}
-            />
-            <input
-              type="email"
-              className="min-w-[140px] flex-1 rounded-lg border border-slate-200 px-2 py-2 text-sm"
-              placeholder="E-poçt (opsional)"
-              {...adminForm.register("email")}
-            />
-            <input
-              type="password"
-              className="w-36 rounded-lg border border-slate-200 px-2 py-2 text-sm"
-              placeholder="Şifrə"
-              {...adminForm.register("password")}
-            />
-            <button
-              type="submit"
-              disabled={adminCreateMut.isPending}
-              className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+      <StudentsStats summary={summaryQ.data} loading={summaryQ.isLoading} />
+
+      <div ref={addSectionRef}>
+        {addCourseId && filters.courseId !== "" ? (
+          <StudentsAddPanel courseId={addCourseId} onSuccess={() => listQ.refetch()} />
+        ) : isAdmin && filters.courseId === "" ? (
+          <section className="rounded-[20px] bg-white p-5 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+            <h2 className="text-[17px] font-semibold text-[#1d1d1f]">Kurssuz şagird yarat</h2>
+            <p className="mt-0.5 text-[13px] text-[#6e6e73]">
+              Kurs məcburi deyil. FIN və ya e-poçt + şifrə versəniz kabinet açılır.
+            </p>
+            <form
+              className="mt-4 space-y-3"
+              onSubmit={adminForm.handleSubmit((v) => adminCreateMut.mutate(v))}
             >
-              Yarat
-            </button>
-          </form>
-          {adminCreateMut.isError ? (
-            <p className="mt-2 text-sm text-red-600">Yaradılmadı — kod və ya e-poçt təkrarlanır.</p>
-          ) : null}
-        </section>
-      ) : (
-        <p className="text-sm text-amber-800">Yeni şagird əlavə etmək üçün kurs seçin.</p>
-      )}
+              <div className="flex flex-wrap items-end gap-2">
+                <input
+                  className={`min-w-[160px] flex-1 ${inputCls}`}
+                  placeholder="Ad Soyad"
+                  {...adminForm.register("full_name", { required: true })}
+                />
+                <button
+                  type="submit"
+                  disabled={adminCreateMut.isPending}
+                  className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6] disabled:opacity-40"
+                >
+                  Yarat
+                </button>
+              </div>
+              <details className="group">
+                <summary className="flex cursor-pointer list-none items-center justify-between text-[13px] font-medium text-[#6e6e73] [&::-webkit-details-marker]:hidden">
+                  Əlavə sahələr
+                  <span className="text-[#8e8e93] transition group-open:rotate-90">›</span>
+                </summary>
+                <div className="mt-3 flex flex-wrap items-end gap-2">
+                  <input
+                    className={`w-28 font-mono uppercase ${inputCls}`}
+                    placeholder="FIN"
+                    maxLength={7}
+                    {...adminForm.register("fin_code")}
+                  />
+                  <input
+                    className={`w-28 font-mono ${inputCls}`}
+                    placeholder="OMR kod"
+                    maxLength={6}
+                    {...adminForm.register("student_number")}
+                  />
+                  <input
+                    type="email"
+                    className={`min-w-[140px] flex-1 ${inputCls}`}
+                    placeholder="E-poçt (opsional)"
+                    {...adminForm.register("email")}
+                  />
+                  <input
+                    type="password"
+                    className={`w-36 ${inputCls}`}
+                    placeholder="Şifrə"
+                    {...adminForm.register("password")}
+                  />
+                </div>
+              </details>
+            </form>
+            {adminCreateMut.isError ? (
+              <p className="mt-2 text-[13px] text-[#d70015]">Yaradılmadı — kod və ya e-poçt təkrarlanır.</p>
+            ) : null}
+          </section>
+        ) : (
+          <p className="rounded-[20px] bg-white px-5 py-4 text-[15px] text-[#6e6e73] shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+            Yeni şagird əlavə etmək üçün kurs seçin.
+          </p>
+        )}
+      </div>
 
       {!canList && !coursesQ.isLoading ? (
         <EmptyState
           title="Kurs yoxdur"
           description="Əvvəlcə kurs yaradın və ya giriş hüququnuzu yoxlayın."
           action={
-            <Link to="/courses" className="text-indigo-600 hover:underline">
+            <Link to="/courses" className="text-[15px] font-medium text-[#007aff]">
               Kurslar
             </Link>
           }
         />
       ) : null}
 
-      {listQ.isLoading ? (
-        <p className="text-slate-600">Siyahı yüklənir…</p>
+      {listQ.isLoading && !listQ.data ? (
+        <p className="text-[15px] text-[#6e6e73]">Siyahı yüklənir…</p>
       ) : listQ.isError ? (
-        <p className="text-red-600">Siyahı yüklənmədi.</p>
-      ) : (
-        <section className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <p className="text-[15px] text-[#d70015]">Siyahı yüklənmədi.</p>
+      ) : !canList ? null : (
+        <section className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
           <div className="overflow-x-auto">
-            <table className="table-base">
-              <thead className="table-head">
-                <tr>
-                  <th className="px-4 py-3">Kod</th>
-                  <th className="px-4 py-3">Ad</th>
-                  <th className="px-4 py-3">FIN</th>
-                  {isAdmin && filters.courseId === "" ? <th className="px-4 py-3">Kurs</th> : null}
-                  <th className="px-4 py-3">Kabinet</th>
-                  <th className="px-4 py-3">İmtahan</th>
-                  <th className="px-4 py-3">Son faiz</th>
-                  <th className="px-4 py-3">Son tarix</th>
-                  <th className="px-4 py-3" />
+            <table className="min-w-full text-left text-[15px]">
+              <thead className="text-[13px] font-medium text-[#6e6e73]">
+                <tr className="border-y border-[#f2f2f7]">
+                  <th className="px-5 py-2.5 font-medium">Kod</th>
+                  <th className="px-5 py-2.5 font-medium">Ad</th>
+                  <th className="px-5 py-2.5 font-medium">FIN</th>
+                  {isAdmin && filters.courseId === "" ? <th className="px-5 py-2.5 font-medium">Kurs</th> : null}
+                  <th className="px-5 py-2.5 font-medium">Kabinet</th>
+                  <th className="px-5 py-2.5 font-medium">İmtahan</th>
+                  <th className="px-5 py-2.5 font-medium">Son faiz</th>
+                  <th className="px-5 py-2.5 font-medium">Son tarix</th>
+                  <th className="px-5 py-2.5 font-medium" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {(listQ.data?.items ?? []).length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-12 text-center text-sm text-slate-500">
+                    <td
+                      colSpan={isAdmin && filters.courseId === "" ? 9 : 8}
+                      className="px-5 py-12 text-center text-[15px] text-[#6e6e73]"
+                    >
                       Filtrə uyğun şagird tapılmadı.
                     </td>
                   </tr>
                 ) : (
                   listQ.data!.items.map((r) => (
-                    <tr key={r.id} className="hover:bg-slate-50/80">
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-sm font-semibold">{r.student_number}</td>
-                      <td className="px-4 py-3 font-medium text-slate-900">{r.full_name}</td>
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-sm text-slate-700">
+                    <tr
+                      key={r.id}
+                      className={`border-b border-[#f2f2f7] last:border-0 hover:bg-[#f2f2f7]/70 ${
+                        selected?.id === r.id ? "bg-[#007aff]/5" : ""
+                      }`}
+                    >
+                      <td className="whitespace-nowrap px-5 py-3 font-mono text-[13px] font-semibold text-[#1d1d1f]">
+                        {r.student_number}
+                      </td>
+                      <td className="px-5 py-3 font-medium text-[#1d1d1f]">{r.full_name}</td>
+                      <td className="whitespace-nowrap px-5 py-3 font-mono text-[13px] text-[#6e6e73]">
                         {r.fin_code || "—"}
                       </td>
                       {isAdmin && filters.courseId === "" ? (
-                        <td className="px-4 py-3 text-sm text-slate-600">
+                        <td className="px-5 py-3 text-[13px] text-[#6e6e73]">
                           {r.course_name || "Kurs təyin olunmayıb"}
                         </td>
                       ) : null}
-                      <td className="px-4 py-3">
+                      <td className="px-5 py-3">
                         {r.has_login ? (
-                          <Badge variant="success" className="font-normal">
+                          <span className="inline-flex rounded-full bg-[#e8f8ee] px-2 py-0.5 text-[12px] font-medium text-[#248a3d]">
                             {r.login_email}
-                          </Badge>
+                          </span>
                         ) : (
-                          <Badge variant="warning">Yoxdur</Badge>
+                          <span className="inline-flex rounded-full bg-[#e8e8ed] px-2 py-0.5 text-[12px] font-medium text-[#6e6e73]">
+                            Yoxdur
+                          </span>
                         )}
                       </td>
-                      <td className="px-4 py-3 tabular-nums">{r.exam_count}</td>
-                      <td className="px-4 py-3 tabular-nums">
+                      <td className="px-5 py-3 tabular-nums text-[#1d1d1f]">{r.exam_count}</td>
+                      <td className="px-5 py-3 tabular-nums text-[#1d1d1f]">
                         {r.last_percent != null ? `${r.last_percent}%` : "—"}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-sm text-slate-500">
+                      <td className="whitespace-nowrap px-5 py-3 text-[13px] text-[#86868b]">
                         {formatDt(r.last_graded_at)}
                       </td>
-                      <td className="px-4 py-3 text-right">
+                      <td className="px-5 py-3 text-right">
                         <button
                           type="button"
-                          className="text-sm font-medium text-violet-700 hover:underline"
+                          className="text-[15px] font-medium text-[#007aff]"
                           onClick={() => setSelected(r)}
                         >
                           Bax
@@ -386,26 +443,26 @@ export default function StudentsPage() {
             </table>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-4 py-3 text-sm text-slate-600">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#f2f2f7] px-5 py-3 text-[13px] text-[#6e6e73]">
             <span>
-              Cəmi: <strong>{total}</strong> · Səhifə {page + 1} / {totalPages}
+              Cəmi: <strong className="font-semibold text-[#1d1d1f]">{total}</strong> · Səhifə {page + 1} / {totalPages}
             </span>
             <div className="flex gap-2">
               <button
                 type="button"
                 disabled={page <= 0}
-                className="rounded-md border px-3 py-1 disabled:opacity-40"
+                className="inline-flex min-h-11 items-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] disabled:opacity-40"
                 onClick={() => setPage((p) => Math.max(0, p - 1))}
               >
-                ← Əvvəl
+                Əvvəl
               </button>
               <button
                 type="button"
                 disabled={page + 1 >= totalPages}
-                className="rounded-md border px-3 py-1 disabled:opacity-40"
+                className="inline-flex min-h-11 items-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] disabled:opacity-40"
                 onClick={() => setPage((p) => p + 1)}
               >
-                Sonra →
+                Sonra
               </button>
             </div>
           </div>
@@ -421,8 +478,8 @@ export default function StudentsPage() {
             setSearchParams(searchParams, { replace: true });
           }}
           onUpdated={() => {
-            listQ.refetch();
-            summaryQ.refetch();
+            void listQ.refetch();
+            void summaryQ.refetch();
           }}
         />
       ) : null}

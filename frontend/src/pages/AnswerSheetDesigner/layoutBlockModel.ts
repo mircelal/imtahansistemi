@@ -2,6 +2,7 @@ import {
   IDENTITY_STACK_GAP_MM,
   identityZoneTopMmRef,
   MCQ_IDENTITY_SEP_MM,
+  IDENTITY_LEFT_MIN_MM,
   LAYOUT_CONTENT_LEFT_MM,
   layoutContentRightMaxMm,
   layoutPaperWidthMm,
@@ -253,6 +254,48 @@ export function clampFieldPositionAvoidingOverlap(
   return { x_mm: x, y_mm: y };
 }
 
+
+/**
+ * Balon ölçüsü dəyişəndə (variant sayı, avto-sığdır, sual sayı) şəxsiyyət sahələrinin real
+ * hündürlüyü dəyişir, amma saxlanmış `y_mm` qalır → sahələr bir-birinin «içinə» düşür.
+ * Üst-üstə düşən sahələri yuxarıdan aşağı sıra ilə altdakının altına itələyir.
+ * Üst-üstə düşmə yoxdursa eyni massivi qaytarır (idempotent).
+ */
+export function resolveFieldOverlapsMm(
+  fields: LayoutField[],
+  cfg: SheetConfig = DEFAULT_SHEET_CONFIG,
+  mcqMatch?: McqMatchInfo,
+  maxBottomMm?: number,
+): LayoutField[] {
+  if (fields.length < 2) return fields;
+  const order = [...fields].sort(
+    (a, b) => Number(a.y_mm ?? 0) - Number(b.y_mm ?? 0) || Number(a.x_mm ?? 0) - Number(b.x_mm ?? 0),
+  );
+  const placed: Array<{ x: number; y: number; w: number; h: number }> = [];
+  const moved = new Map<string, number>();
+  for (const f of order) {
+    const x = Number(f.x_mm ?? 0);
+    let y = Number(f.y_mm ?? 0);
+    const w = estimateBlockWidthMm(f, cfg, mcqMatch);
+    const h = fieldAuditHeightMm(f, cfg, mcqMatch);
+    for (let pass = 0; pass < 40; pass++) {
+      let bumped = false;
+      for (const p of placed) {
+        if (inflatedBoxesOverlapMm(x, y, w, h, p.x, p.y, p.w, p.h, -0.15)) {
+          y = p.y + p.h + FIELD_OVERLAP_PAD_MM;
+          bumped = true;
+        }
+      }
+      if (!bumped) break;
+    }
+    if (Math.abs(y - Number(f.y_mm ?? 0)) > 0.01) moved.set(f.blockId, y);
+    // Səhifəyə sığmırsa itələmək kömək etmir (footer-ə çıxar) → olduğu kimi saxla
+    if (maxBottomMm != null && y + h > maxBottomMm) return fields;
+    placed.push({ x, y, w, h });
+  }
+  if (!moved.size) return fields;
+  return fields.map((f) => (moved.has(f.blockId) ? { ...f, y_mm: moved.get(f.blockId)! } : f));
+}
 
 function headerMinWidthForLabelMm(label: string): number {
   const t = String(label || "").trim();
@@ -591,7 +634,7 @@ export function fieldsFromApiPayload(
   if (!Array.isArray(raw)) return [];
   const cfg = sheetConfig;
   const pw = layoutPaperWidthMm(cfg.paper_size);
-  const xl = LAYOUT_CONTENT_LEFT_MM;
+  const xl = IDENTITY_LEFT_MIN_MM;
   const xr = layoutContentRightMaxMm(pw);
   const expanded: LayoutField[] = [];
   for (const row of raw) {
@@ -618,6 +661,22 @@ export function fieldsFromApiPayload(
 export function sheetConfigFromPayload(raw: Record<string, unknown>): SheetConfig {
   const base: SheetConfig = { ...DEFAULT_SHEET_CONFIG };
   (Object.keys(DEFAULT_SHEET_CONFIG) as (keyof SheetConfig)[]).forEach((k) => {
+    if (raw[k] !== undefined && raw[k] !== null) {
+      (base as Record<string, unknown>)[k] = raw[k];
+    }
+  });
+  // Defolt siyahıda olmayan, lakin PDF/OMR-ə təsir edən açarlar (iki səhifəli kartlar,
+  // info_boxes, dar zolaqlar, DİM sıxlığı…) itməsin — dizayner bütün formatları saxlasın.
+  const SKIP = new Set([
+    "identity_fields",
+    "mcq_grid",
+    "omr_template",
+    "sheet_answer_key",
+    "layout_mode",
+    "identity_section",
+  ]);
+  Object.keys(raw).forEach((k) => {
+    if (SKIP.has(k) || k in DEFAULT_SHEET_CONFIG) return;
     if (raw[k] !== undefined && raw[k] !== null) {
       (base as Record<string, unknown>)[k] = raw[k];
     }

@@ -1,0 +1,6 @@
+# Nümunə — real fayl yaratmaq üçün: bilgi-Play-Keystore.bat
+# HEÇ VAXT real şifrələri git-ə commit etməyin.
+storePassword=CHANGE_ME_store
+keyPassword=CHANGE_ME_key
+keyAlias=bilik-play
+storeFile=app/bilik-play-upload.jks

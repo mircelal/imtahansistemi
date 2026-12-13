@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:student_app/core/api_errors.dart';
 import 'package:student_app/core/location_service.dart';
 import 'package:student_app/core/models.dart';
+import 'package:student_app/core/push_service.dart';
 import 'package:student_app/core/repositories.dart';
 
 final authStateProvider = AsyncNotifierProvider<AuthController, UserMe?>(AuthController.new);
@@ -13,7 +14,12 @@ class AuthController extends AsyncNotifier<UserMe?> {
     final auth = ref.read(authRepositoryProvider);
     if (!await auth.hasSession()) return null;
     try {
-      return await auth.me();
+      final user = await auth.me();
+      if (user.role == 'student') {
+        // ignore: unawaited_futures
+        PushService.syncAfterLogin();
+      }
+      return user;
     } catch (e) {
       debugPrint('Session restore failed: $e');
       await auth.logout();
@@ -31,11 +37,15 @@ class AuthController extends AsyncNotifier<UserMe?> {
             password: password,
           );
       final user = await ref.read(authRepositoryProvider).me();
-      if (user.role != 'student') {
+      const allowed = {'student', 'operator', 'admin', 'manager'};
+      if (!allowed.contains(user.role)) {
         await ref.read(authRepositoryProvider).logout();
-        throw Exception('Bu tətbiq yalnız şagird hesabları üçündür');
+        throw Exception('Bu hesab mobil tətbiqə uyğun deyil');
       }
       state = AsyncData(user);
+      if (user.role == 'student') {
+        await PushService.syncAfterLogin();
+      }
       return user;
     } catch (e, st) {
       state = AsyncError(e, st);
@@ -63,6 +73,9 @@ class AuthController extends AsyncNotifier<UserMe?> {
           );
       final user = await ref.read(authRepositoryProvider).me();
       state = AsyncData(user);
+      if (user.role == 'student') {
+        await PushService.syncAfterLogin();
+      }
       return user;
     } catch (e, st) {
       state = AsyncError(e, st);
@@ -71,6 +84,7 @@ class AuthController extends AsyncNotifier<UserMe?> {
   }
 
   Future<void> logout() async {
+    await PushService.unregisterOnLogout();
     await ref.read(authRepositoryProvider).logout();
     state = const AsyncData(null);
   }
@@ -78,6 +92,22 @@ class AuthController extends AsyncNotifier<UserMe?> {
   Future<void> deleteAccount() async {
     await ref.read(authRepositoryProvider).deleteAccount();
     state = const AsyncData(null);
+  }
+
+  /// Optimistic update after avatar upload — avoids invalidate/loading flash.
+  void markAvatarUploaded() {
+    final user = state.asData?.value;
+    if (user == null) return;
+    state = AsyncData(user.copyWith(hasAvatar: true));
+  }
+
+  /// Refresh `/me` without clearing current user (no loading spinner).
+  Future<void> refreshUserQuietly() async {
+    if (!await ref.read(authRepositoryProvider).hasSession()) return;
+    try {
+      final user = await ref.read(authRepositoryProvider).me();
+      state = AsyncData(user);
+    } catch (_) {}
   }
 }
 

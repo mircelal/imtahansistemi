@@ -1,16 +1,18 @@
-import type { ReactNode } from "react";
-import { Link } from "react-router-dom";
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { PlatformDashboard } from "../../../api/dashboard";
-import { IconCourse, IconExam, IconPulse, IconScan, IconStudent, IconChart } from "../../../components/icons";
-import {
-  alertToneClass,
-  formatDt,
-  formatShortDate,
-  roleLabel,
-  sessionStatusClass,
-  sessionStatusLabel,
-} from "../dashboardFormat";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { listCourses } from "../../../api/courses";
+import { listKassaExams } from "../../../api/tickets";
+import { KassaSaleDialog } from "../../CoursePanel/tabs/CourseKassaPanel";
+import { useAuthStore } from "../../../store/authStore";
+import { Area, AreaChart, ResponsiveContainer, Tooltip } from "recharts";
+import type { DashboardQuickAction, PlatformDashboard } from "../../../api/dashboard";
+import { hig } from "../../../design/tokens";
+import PageHeader from "../../../components/ui/PageHeader";
+import { formatDt, formatShortDate, roleLabel, sessionStatusLabel } from "../dashboardFormat";
+import DashboardKpiRadial from "./DashboardKpiRadial";
+
+type DashTab = "baxis" | "satish";
 
 type Props = {
   data: PlatformDashboard;
@@ -19,340 +21,564 @@ type Props = {
   userRole: string;
 };
 
-function KpiCard({
-  title,
-  value,
-  subtitle,
-  icon,
-  gradient,
-  href,
-}: {
-  title: string;
-  value: string | number;
-  subtitle?: string;
-  icon: ReactNode;
-  gradient: string;
-  href?: string;
-}) {
-  const inner = (
-    <div
-      className={`relative overflow-hidden rounded-2xl border border-white/70 bg-white/95 p-4 shadow-sm ring-1 ring-slate-200/60 transition hover:shadow-md ${gradient}`}
-    >
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{title}</p>
-          <p className="mt-1.5 text-2xl font-bold tabular-nums text-slate-900">{value}</p>
-          {subtitle ? <p className="mt-0.5 text-xs text-slate-600">{subtitle}</p> : null}
-        </div>
-        <div className="rounded-xl bg-white/90 p-2 text-slate-600 ring-1 ring-slate-200/80">{icon}</div>
-      </div>
-    </div>
-  );
-  return href ? (
-    <Link to={href} className="block">
-      {inner}
-    </Link>
-  ) : (
-    inner
-  );
+function actionByKey(actions: DashboardQuickAction[], key: string) {
+  return actions.find((a) => a.key === key);
+}
+
+function alertDot(tone: string) {
+  if (tone === "negative") return "bg-[#ff3b30]";
+  if (tone === "warning") return "bg-[#ff9500]";
+  if (tone === "positive") return "bg-[#34c759]";
+  return "bg-[#007aff]";
+}
+
+function sessionPill(status: string) {
+  const k = status.toLowerCase();
+  if (k === "done") return "bg-[#e8f8ee] text-[#248a3d]";
+  if (k === "error") return "bg-[#ffecec] text-[#d70015]";
+  if (k === "processing") return "bg-[#e8f1ff] text-[#007aff]";
+  return "bg-[#e8e8ed] text-[#6e6e73]";
+}
+
+function formatMoney(n: number) {
+  return `${n.toLocaleString("az-AZ", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} ₼`;
+}
+
+function formatCompact(n: number) {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 10_000) return `${(n / 1_000).toFixed(1)}K`;
+  return n.toLocaleString("az-AZ");
 }
 
 export default function StaffDashboard({ data, systemName, userName, userRole }: Props) {
-  const { totals, alerts, recent_sessions, exam_activity, exams_needing_attention, scan_activity, quick_actions } = data;
+  const role = useAuthStore((s) => s.user?.role);
+  const canSell = role === "admin" || role === "manager" || role === "operator";
+  const [params, setParams] = useSearchParams();
+  const tab: DashTab = params.get("tab") === "satish" && canSell ? "satish" : "baxis";
+  const setTab = (next: DashTab) => {
+    setParams(
+      (prev) => {
+        const q = new URLSearchParams(prev);
+        if (next === "baxis") q.delete("tab");
+        else q.set("tab", next);
+        return q;
+      },
+      { replace: true }
+    );
+  };
+  const [sellExamId, setSellExamId] = useState<number | null>(null);
+  const [pickedCourseId, setPickedCourseId] = useState<number | null>(null);
+  const [sellQ, setSellQ] = useState("");
+  const coursesQ = useQuery({
+    queryKey: ["courses"],
+    queryFn: listCourses,
+    enabled: canSell,
+  });
+  const courses = coursesQ.data ?? [];
+  const sellCourseId = pickedCourseId ?? courses[0]?.id ?? null;
+  const kassaQ = useQuery({
+    queryKey: ["kassa-exams", sellCourseId],
+    queryFn: () => listKassaExams(sellCourseId as number),
+    enabled: canSell && sellCourseId != null && tab === "satish",
+  });
+  const sellableExams = useMemo(() => {
+    const needle = sellQ.trim().toLowerCase();
+    return (kassaQ.data ?? [])
+      .filter((e) => e.can_sell)
+      .filter((e) => {
+        if (!needle) return true;
+        return (
+          e.title.toLowerCase().includes(needle) ||
+          (e.city ?? "").toLowerCase().includes(needle) ||
+          String(e.exam_id).includes(needle)
+        );
+      });
+  }, [kassaQ.data, sellQ]);
+  const { totals, alerts, recent_sessions, exam_activity, exams_needing_attention, scan_activity, quick_actions } =
+    data;
 
   const chartData = scan_activity.map((d) => ({
     label: formatShortDate(d.date),
     count: d.count,
     fullDate: d.date,
   }));
+  const weekScans = chartData.reduce((s, d) => s + d.count, 0);
+  const hasChart = chartData.some((d) => d.count > 0);
 
-  const pipelinePct =
+  const resultsPct =
     totals.exams_total > 0 ? Math.round((totals.exams_with_results / totals.exams_total) * 100) : 0;
   const readyPct =
     totals.exams_total > 0 ? Math.round((totals.exams_ready_for_scan / totals.exams_total) * 100) : 0;
+  const scanPct =
+    totals.scan_sessions_total > 0
+      ? Math.round((totals.scan_sessions_done / totals.scan_sessions_total) * 100)
+      : 0;
+
+  const kpiRadial = [
+    {
+      name: "Nəticəli",
+      value: resultsPct,
+      fill: "#30d158",
+      detail: `${totals.exams_with_results}/${totals.exams_total} imtahan`,
+    },
+    {
+      name: "Skana hazır",
+      value: readyPct,
+      fill: "#0a84ff",
+      detail: `${totals.exams_ready_for_scan} hazır`,
+    },
+    {
+      name: "Bitmiş skan",
+      value: scanPct,
+      fill: "#ff9f0a",
+      detail: `${totals.scan_sessions_done}/${totals.scan_sessions_total} partiya`,
+    },
+  ];
+
+  const scanAction = actionByKey(quick_actions, "scan");
+  const studentsAction = actionByKey(quick_actions, "students");
+  const headerKeys = new Set(["scan", "students"]);
+  const moreActions = quick_actions.filter((a) => !headerKeys.has(a.key));
+
+  const hasAttention = alerts.length > 0 || exams_needing_attention.length > 0;
+  const attentionCount = alerts.length + exams_needing_attention.length;
+
+  const primaryStats = [
+    { label: "İmtahanlar", value: formatCompact(totals.exams_total), hint: `${totals.exams_active} aktiv`, href: "/exams" },
+    { label: "Şagirdlər", value: formatCompact(totals.students_total), hint: `${formatCompact(totals.students_with_cabinet)} kabinet`, href: "/students" },
+    { label: "Skan", value: formatCompact(totals.scan_sessions_total), hint: `${totals.scans_today} bu gün`, href: "/scan" },
+    {
+      label: "Yoxlama",
+      value: formatCompact(totals.manual_review_pending),
+      hint: "gözləyən",
+      href: "/scan?step=3",
+      warn: totals.manual_review_pending > 0,
+    },
+  ];
 
   return (
     <div className="page-container space-y-6 pb-8">
-      <section className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950 px-6 py-8 text-white shadow-xl sm:px-10">
-        <div className="pointer-events-none absolute -right-16 -top-16 h-56 w-56 rounded-full bg-violet-500/25 blur-3xl" aria-hidden />
-        <div className="relative flex flex-wrap items-end justify-between gap-4">
-          <div className="max-w-2xl">
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-slate-400">İdarə paneli</p>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">{systemName}</h1>
-            <p className="mt-3 text-sm leading-relaxed text-slate-300 sm:text-base">
-              Xoş gəldiniz, <span className="font-semibold text-white">{userName}</span>. Platformanın cari vəziyyəti,
-              skan axını və gözləyən işlər bir baxışda.
-            </p>
-          </div>
-          <div className="rounded-xl border border-white/15 bg-white/10 px-4 py-3 text-sm backdrop-blur">
-            <p className="text-slate-400">Rol</p>
-            <p className="font-semibold text-white">{roleLabel(userRole)}</p>
-            <p className="mt-1 text-xs text-slate-400">{formatDt(new Date().toISOString())}</p>
-          </div>
-        </div>
-        <div className="relative mt-6 grid gap-3 sm:grid-cols-3">
-          <PipelineChip label="Nəticəli imtahan" value={`${pipelinePct}%`} sub={`${totals.exams_with_results}/${totals.exams_total}`} />
-          <PipelineChip label="Skana hazır" value={`${readyPct}%`} sub={`${totals.exams_ready_for_scan} imtahan`} />
-          <PipelineChip label="Bugünkü skan" value={String(totals.scans_today)} sub="emal olunmuş sətir" />
-        </div>
-      </section>
-
-      <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8" aria-label="Əsas göstəricilər">
-        <KpiCard title="Kurslar" value={totals.courses_total} subtitle={`${totals.courses_active} aktiv`} icon={<IconCourse className="h-5 w-5" />} gradient="bg-gradient-to-br from-sky-50/80 to-white" href="/courses" />
-        <KpiCard title="İmtahanlar" value={totals.exams_total} subtitle={`${totals.exams_active} aktiv`} icon={<IconExam className="h-5 w-5" />} gradient="bg-gradient-to-br from-violet-50/80 to-white" href="/exams" />
-        <KpiCard title="Şagirdlər" value={totals.students_total} subtitle={`${totals.students_with_cabinet} kabinet`} icon={<IconStudent className="h-5 w-5" />} gradient="bg-gradient-to-br from-emerald-50/80 to-white" href="/students" />
-        <KpiCard title="Skan partiyası" value={totals.scan_sessions_total} subtitle={`${totals.scan_sessions_open} açıq`} icon={<IconScan className="h-5 w-5" />} gradient="bg-gradient-to-br from-teal-50/80 to-white" href="/scan" />
-        <KpiCard title="İştirakçı" value={totals.participants_total} subtitle="unikal şagird" icon={<IconPulse className="h-5 w-5" />} gradient="bg-gradient-to-br from-rose-50/80 to-white" href="/reports" />
-        <KpiCard title="Skan sətiri" value={totals.scan_rows_total} subtitle={`${totals.scan_sessions_done} bitmiş partiya`} icon={<IconScan className="h-5 w-5" />} gradient="bg-gradient-to-br from-indigo-50/80 to-white" href="/reports" />
-        <KpiCard title="Manual yoxlama" value={totals.manual_review_pending} subtitle="gözləyən sətir" icon={<IconPulse className="h-5 w-5" />} gradient="bg-gradient-to-br from-amber-50/80 to-white" href="/scan?step=3" />
-        <KpiCard title="Hazır deyil" value={totals.exams_not_ready} subtitle="skan üçün" icon={<IconExam className="h-5 w-5" />} gradient="bg-gradient-to-br from-orange-50/80 to-white" href="/exams" />
-      </section>
-
-      <section className="space-y-3" aria-label="Maliyyə göstəriciləri">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-500">Bilet gəlirləri</h2>
-          {userRole === "admin" ? (
-            <Link to="/admin/finance" className="text-sm font-medium text-brand hover:underline">
-              Maliyyə paneli →
-            </Link>
-          ) : null}
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <KpiCard
-            title="Ümumi gəlir"
-            value={`${(totals.total_revenue ?? 0).toFixed(2)} AZN`}
-            subtitle="təsdiqlənmiş satış"
-            icon={<IconChart className="h-5 w-5" />}
-            gradient="bg-gradient-to-br from-emerald-50/80 to-white"
-            href={userRole === "admin" ? "/admin/finance" : undefined}
-          />
-          <KpiCard
-            title="Bu gün"
-            value={`${(totals.revenue_today ?? 0).toFixed(2)} AZN`}
-            subtitle="bugünkü satış"
-            icon={<IconChart className="h-5 w-5" />}
-            gradient="bg-gradient-to-br from-lime-50/80 to-white"
-          />
-          <KpiCard
-            title="Kurs balansları"
-            value={`${(totals.total_wallet_balance ?? 0).toFixed(2)} AZN`}
-            subtitle="ümumi balans"
-            icon={<IconCourse className="h-5 w-5" />}
-            gradient="bg-gradient-to-br from-cyan-50/80 to-white"
-            href="/courses"
-          />
-          <KpiCard
-            title="Gözləyən sifariş"
-            value={totals.pending_ticket_orders ?? 0}
-            subtitle="təsdiq gözləyir"
-            icon={<IconPulse className="h-5 w-5" />}
-            gradient="bg-gradient-to-br from-amber-50/80 to-white"
-            href={userRole === "admin" ? "/admin/ticket-sales" : undefined}
-          />
-        </div>
-      </section>
-
-      {alerts.length > 0 && (
-        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {alerts.map((a) => (
-            <article
-              key={a.key}
-              className={`rounded-xl border p-4 text-sm ring-1 ring-black/5 ${alertToneClass(a.tone)}`}
+      <PageHeader
+        title="İdarə paneli"
+        subtitle={
+          <>
+            Salam, {userName}. {systemName} — {roleLabel(userRole)}.
+          </>
+        }
+        action={
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to="/exams/yarat"
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
             >
-              <h2 className="font-semibold">{a.title}</h2>
-              <p className="mt-1 leading-relaxed opacity-90">{a.message}</p>
-              {a.href ? (
-                <Link to={a.href} className="mt-2 inline-block text-xs font-semibold underline hover:opacity-80">
-                  Bax →
+              Yeni imtahan
+            </Link>
+            {scanAction ? (
+              <Link
+                to={scanAction.href}
+                className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde]"
+              >
+                {scanAction.title}
+              </Link>
+            ) : null}
+            {studentsAction ? (
+              <Link
+                to={studentsAction.href}
+                className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde]"
+              >
+                {studentsAction.title}
+              </Link>
+            ) : null}
+          </div>
+        }
+      />
+
+      {canSell ? (
+        <nav aria-label="İdarə paneli bölmələri" className="flex h-11 max-w-sm gap-1 rounded-[12px] bg-[#e8e8ed] p-1">
+          {(
+            [
+              { id: "baxis" as const, label: "Baxış" },
+              { id: "satish" as const, label: "Bilet sat" },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`min-h-9 flex-1 rounded-[10px] px-3 text-[15px] font-semibold transition ${
+                tab === t.id ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73] hover:bg-white/60"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      ) : null}
+
+      {tab === "satish" && canSell ? (
+        <section className={hig.card} aria-label="Bilet sat">
+          <div className="flex flex-wrap items-end justify-between gap-3 px-5 py-4">
+            <div>
+              <h2 className="text-[17px] font-semibold text-[#1d1d1f]">Bilet sat</h2>
+              <p className="text-[13px] text-[#6e6e73]">İmtahan seçin — kassa açılır</p>
+            </div>
+            <div className="flex flex-wrap items-end gap-2">
+              {courses.length > 1 ? (
+                <label className="text-[13px] text-[#6e6e73]">
+                  Kurs
+                  <select
+                    className="ml-2 min-h-11 rounded-[10px] bg-[#e8e8ed] px-3 text-[15px] text-[#1d1d1f]"
+                    value={sellCourseId ?? ""}
+                    onChange={(ev) => setPickedCourseId(Number(ev.target.value))}
+                  >
+                    {courses.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <input
+                type="search"
+                className="min-h-11 min-w-[12rem] rounded-[10px] border-0 bg-[#e8e8ed] px-3 text-[15px] outline-none focus:ring-2 focus:ring-[#007aff]/30"
+                placeholder="İmtahan axtar…"
+                value={sellQ}
+                onChange={(e) => setSellQ(e.target.value)}
+              />
+            </div>
+          </div>
+          {kassaQ.isLoading ? (
+            <p className="border-t border-[#f2f2f7] px-5 py-4 text-[15px] text-[#6e6e73]">Yüklənir…</p>
+          ) : sellableExams.length === 0 ? (
+            <p className="border-t border-[#f2f2f7] px-5 py-5 text-[15px] text-[#6e6e73]">
+              Satışa açıq aktiv imtahan yoxdur.
+            </p>
+          ) : (
+            <ul className="max-h-[min(70vh,560px)] divide-y divide-[#f2f2f7] overflow-y-auto border-t border-[#f2f2f7]">
+              {sellableExams.map((e) => (
+                <li key={e.exam_id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+                  <button type="button" className="min-w-0 text-left" onClick={() => setSellExamId(e.exam_id)}>
+                    <span className="block truncate text-[15px] font-medium text-[#1d1d1f]">{e.title}</span>
+                    <span className="text-[13px] text-[#6e6e73]">
+                      {e.retail_price_amount > 0 ? `${e.retail_price_amount} ${e.currency}` : "Qiymət kassada"}
+                      {e.city ? ` · ${e.city}` : ""}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="inline-flex min-h-11 items-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white"
+                    onClick={() => setSellExamId(e.exam_id)}
+                  >
+                    Sat
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
+
+      {tab === "baxis" ? (
+        <>
+      {/* One calm overview card */}
+      <section className={hig.card} aria-label="Ümumi baxış">
+        <div className="grid gap-0 lg:grid-cols-2">
+          <div className="border-b border-[rgb(60_60_67/0.08)] px-5 py-5 sm:px-6 lg:border-b-0 lg:border-r">
+            <p className="text-[13px] font-medium text-[#86868b]">İrəliləyiş</p>
+            <div className="mt-2">
+              <DashboardKpiRadial items={kpiRadial} centerCaption="orta" />
+            </div>
+          </div>
+
+          <div className="flex flex-col px-6 py-6">
+            <p className="text-[13px] font-medium text-[#86868b]">Əsas rəqəmlər</p>
+            <div className="mt-4 grid flex-1 grid-cols-2 gap-x-6 gap-y-5">
+              {primaryStats.map((s) => (
+                <Link key={s.label} to={s.href} className="group min-w-0">
+                  <p className="text-[13px] text-[#86868b] group-hover:text-[#6e6e73]">{s.label}</p>
+                  <p
+                    className={`mt-1 text-[28px] font-semibold tabular-nums tracking-tight leading-none ${
+                      s.warn ? "text-[#ff9f0a]" : "text-[#1d1d1f]"
+                    }`}
+                  >
+                    {s.value}
+                  </p>
+                  <p className="mt-1 text-[12px] text-[#aeaeb2]">{s.hint}</p>
+                </Link>
+              ))}
+            </div>
+
+            <div className="mt-6 border-t border-[rgb(60_60_67/0.08)] pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                <span className="text-[#86868b]">
+                  Gəlir{" "}
+                  <span className="font-semibold tabular-nums text-[#1d1d1f]">
+                    {formatMoney(totals.total_revenue ?? 0)}
+                  </span>
+                  <span className="text-[#aeaeb2]"> · bu gün {formatMoney(totals.revenue_today ?? 0)}</span>
+                </span>
+                {userRole === "admin" ? (
+                  <Link to="/admin/finance" className="font-medium text-[#007aff]">
+                    Maliyyə
+                  </Link>
+                ) : null}
+              </div>
+              {(totals.pending_ticket_orders ?? 0) > 0 ? (
+                <Link
+                  to={userRole === "admin" ? "/admin/ticket-sales" : "/courses"}
+                  className="mt-2 inline-block text-[13px] text-[#ff9f0a]"
+                >
+                  {totals.pending_ticket_orders} sifariş gözləyir
                 </Link>
               ) : null}
-            </article>
-          ))}
-        </section>
-      )}
-
-      <section className="grid gap-6 lg:grid-cols-3">
-        <div className="space-y-6 lg:col-span-2">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ring-1 ring-slate-100 sm:p-5">
-            <div className="mb-3 flex items-end justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold text-slate-900">Skan aktivliyi</h2>
-                <p className="text-sm text-slate-500">Son 7 gün — emal olunmuş skan sətirləri</p>
-              </div>
-              <Link to="/scan" className="text-sm font-medium text-indigo-600 hover:underline">
-                Skana keç →
-              </Link>
             </div>
-            <div className="h-52">
-              {chartData.some((d) => d.count > 0) ? (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-                    <XAxis dataKey="label" tick={{ fontSize: 11 }} />
-                    <YAxis allowDecimals={false} width={28} tick={{ fontSize: 11 }} />
-                    <Tooltip labelFormatter={(_, p) => formatShortDate(p?.[0]?.payload?.fullDate ?? "")} />
-                    <Bar dataKey="count" fill="#6366f1" radius={[4, 4, 0, 0]} />
-                  </BarChart>
-                </ResponsiveContainer>
-              ) : (
-                <p className="flex h-full items-center justify-center text-sm text-slate-500">
-                  Son həftədə skan aktivliyi yoxdur — ilk skanı başladın.
+
+            <div className="mt-4">
+              <div className="mb-1 flex items-center justify-between">
+                <p className="text-[12px] text-[#86868b]">
+                  7 gün · <span className="tabular-nums text-[#1d1d1f]">{weekScans}</span> skan
                 </p>
-              )}
+              </div>
+              <div className="h-14">
+                {hasChart ? (
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart data={chartData} margin={{ top: 2, right: 0, left: 0, bottom: 0 }}>
+                      <defs>
+                        <linearGradient id="scanFillQuiet" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#0a84ff" stopOpacity={0.18} />
+                          <stop offset="100%" stopColor="#0a84ff" stopOpacity={0} />
+                        </linearGradient>
+                      </defs>
+                      <Tooltip
+                        cursor={false}
+                        labelFormatter={(_, p) => formatShortDate(p?.[0]?.payload?.fullDate ?? "")}
+                        contentStyle={{
+                          borderRadius: 10,
+                          border: "none",
+                          boxShadow: "0 4px 16px rgb(0 0 0 / 0.08)",
+                          fontSize: 12,
+                        }}
+                      />
+                      <Area
+                        type="monotone"
+                        dataKey="count"
+                        stroke="#0a84ff"
+                        strokeWidth={1.5}
+                        fill="url(#scanFillQuiet)"
+                        dot={false}
+                        activeDot={{ r: 3, fill: "#0a84ff", strokeWidth: 0 }}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                ) : (
+                  <p className="flex h-full items-center text-[12px] text-[#aeaeb2]">Skan aktivliyi yoxdur</p>
+                )}
+              </div>
             </div>
           </div>
-
-          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm ring-1 ring-slate-100">
-            <div className="border-b border-slate-100 px-5 py-4">
-              <h2 className="text-lg font-semibold text-slate-900">Son skan partiyaları</h2>
-              <p className="text-sm text-slate-500">Ən son yaradılan partiyalar və emal vəziyyəti</p>
-            </div>
-            {recent_sessions.length === 0 ? (
-              <div className="p-8 text-center">
-                <p className="text-slate-600">Hələ skan partiyası yoxdur.</p>
-                <Link
-                  to="/scan"
-                  className="mt-3 inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-                >
-                  Skana başla
-                </Link>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-sm">
-                  <thead className="bg-slate-50 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    <tr>
-                      <th className="px-5 py-3">Partiya</th>
-                      <th className="px-5 py-3">İmtahan</th>
-                      <th className="px-5 py-3">Status</th>
-                      <th className="px-5 py-3">Emal</th>
-                      <th className="px-5 py-3">Operator</th>
-                      <th className="px-5 py-3">Tarix</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {recent_sessions.map((s) => (
-                      <tr key={s.id} className="hover:bg-slate-50/80">
-                        <td className="px-5 py-3 font-mono text-xs">
-                          <Link to={`/scan?exam=${s.exam_id}&session=${s.id}`} className="text-indigo-700 hover:underline">
-                            #{s.id}
-                          </Link>
-                        </td>
-                        <td className="max-w-[200px] truncate px-5 py-3 font-medium text-slate-800">
-                          <Link to={`/reports?exam=${s.exam_id}`} className="hover:text-indigo-800 hover:underline">
-                            {s.exam_title ?? `İmtahan #${s.exam_id}`}
-                          </Link>
-                        </td>
-                        <td className="px-5 py-3">
-                          <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-semibold ring-1 ${sessionStatusClass(s.status)}`}>
-                            {sessionStatusLabel(s.status)}
-                          </span>
-                        </td>
-                        <td className="px-5 py-3 tabular-nums text-slate-600">
-                          {s.processed_images}/{s.total_images}
-                        </td>
-                        <td className="px-5 py-3 text-slate-600">{s.operator_full_name ?? "—"}</td>
-                        <td className="whitespace-nowrap px-5 py-3 text-slate-500">{formatDt(s.created_at)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {exam_activity.length > 0 && (
-            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm ring-1 ring-slate-100">
-              <div className="border-b border-slate-100 px-5 py-4">
-                <h2 className="text-lg font-semibold text-slate-900">İmtahan performansı</h2>
-                <p className="text-sm text-slate-500">Son aktivliyə görə — iştirak və orta bal</p>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-sm">
-                  <thead className="bg-slate-50 text-left text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    <tr>
-                      <th className="px-5 py-3">İmtahan</th>
-                      <th className="px-5 py-3">Kurs</th>
-                      <th className="px-5 py-3">İştirakçı</th>
-                      <th className="px-5 py-3">Orta bal</th>
-                      <th className="px-5 py-3">Son skan</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {exam_activity.slice(0, 8).map((e) => (
-                      <tr key={e.exam_id} className="hover:bg-slate-50/80">
-                        <td className="px-5 py-3 font-medium">
-                          <Link to={`/reports?exam=${e.exam_id}`} className="text-slate-900 hover:text-indigo-700 hover:underline">
-                            {e.title}
-                          </Link>
-                        </td>
-                        <td className="px-5 py-3 text-slate-600">{e.course_name ?? "—"}</td>
-                        <td className="px-5 py-3 tabular-nums">{e.unique_students}</td>
-                        <td className="px-5 py-3 tabular-nums">{e.average_score != null ? e.average_score.toFixed(1) : "—"}</td>
-                        <td className="px-5 py-3 text-slate-500">{formatDt(e.last_processed_at)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
         </div>
+      </section>
 
-        <div className="space-y-6">
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ring-1 ring-slate-100">
-            <h2 className="text-lg font-semibold text-slate-900">Tez keçidlər</h2>
-            <p className="mb-3 text-sm text-slate-500">Əsas iş axınları</p>
-            <ul className="space-y-2">
-              {quick_actions.map((a) => (
+      <div className="grid gap-5 lg:grid-cols-5">
+        <section className={`lg:col-span-2 ${hig.card}`} aria-label="Diqqət tələb edir">
+          <div className="flex items-center justify-between gap-2 px-5 py-4">
+            <div>
+              <h2 className="text-[17px] font-semibold text-[#1d1d1f]">Diqqət</h2>
+              <p className="mt-0.5 text-[13px] text-[#6e6e73]">
+                {hasAttention ? `${attentionCount} məsələ` : "Hər şey qaydasındadır"}
+              </p>
+            </div>
+            {hasAttention ? (
+              <span className="inline-flex h-7 min-w-7 items-center justify-center rounded-full bg-[#ff3b30] px-2 text-[13px] font-semibold text-white">
+                {attentionCount}
+              </span>
+            ) : null}
+          </div>
+          {!hasAttention ? (
+            <p className="border-t border-[#f2f2f7] px-5 py-5 text-[15px] text-[#6e6e73]">
+              Bütün imtahanlar hazır və ya skanlanıb.
+            </p>
+          ) : (
+            <ul className="max-h-[300px] divide-y divide-[#f2f2f7] overflow-y-auto">
+              {alerts.map((a) => (
                 <li key={a.key}>
+                  {a.href ? (
+                    <Link to={a.href} className="flex items-start gap-3 px-5 py-3.5 hover:bg-[#f2f2f7]/70">
+                      <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${alertDot(a.tone)}`} aria-hidden />
+                      <span className="min-w-0">
+                        <span className="block text-[15px] font-medium text-[#1d1d1f]">{a.title}</span>
+                        <span className="mt-0.5 block text-[13px] leading-snug text-[#6e6e73]">{a.message}</span>
+                      </span>
+                    </Link>
+                  ) : (
+                    <div className="flex items-start gap-3 px-5 py-3.5">
+                      <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${alertDot(a.tone)}`} aria-hidden />
+                      <span className="min-w-0">
+                        <span className="block text-[15px] font-medium text-[#1d1d1f]">{a.title}</span>
+                        <span className="mt-0.5 block text-[13px] leading-snug text-[#6e6e73]">{a.message}</span>
+                      </span>
+                    </div>
+                  )}
+                </li>
+              ))}
+              {exams_needing_attention.map((e) => (
+                <li key={`exam-${e.exam_id}`}>
                   <Link
-                    to={a.href}
-                    className="block rounded-xl border border-slate-200 bg-gradient-to-br from-slate-50 to-white p-3 transition hover:border-indigo-200 hover:shadow-sm"
+                    to={e.ready_for_scan ? `/scan?exam=${e.exam_id}` : `/exams/yarat?exam=${e.exam_id}`}
+                    className="flex items-center justify-between gap-3 px-5 py-3.5 hover:bg-[#f2f2f7]/70"
                   >
-                    <span className="text-sm font-semibold text-slate-900">{a.title}</span>
-                    <span className="mt-0.5 block text-xs text-slate-600">{a.description}</span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-[15px] font-medium text-[#1d1d1f]">{e.title}</span>
+                      <span className="text-[13px] text-[#6e6e73]">{e.course_name ?? "İmtahan"}</span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-3">
+                      {canSell && sellCourseId ? (
+                        <button
+                          type="button"
+                          className="text-[15px] font-semibold text-[#007aff]"
+                          onClick={(ev) => {
+                            ev.preventDefault();
+                            ev.stopPropagation();
+                            setSellExamId(e.exam_id);
+                          }}
+                        >
+                          Sat
+                        </button>
+                      ) : null}
+                      <span className="text-[13px] text-[#86868b]">
+                        {e.ready_for_scan ? "skan yox" : "hazır deyil"}
+                      </span>
+                    </span>
                   </Link>
                 </li>
               ))}
             </ul>
-          </div>
+          )}
+        </section>
 
-          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ring-1 ring-slate-100">
-            <h2 className="text-lg font-semibold text-slate-900">Diqqət tələb edir</h2>
-            <p className="mb-3 text-sm text-slate-500">Hazır olmayan və ya skansız imtahanlar</p>
-            {exams_needing_attention.length === 0 ? (
-              <p className="text-sm text-emerald-700">Bütün imtahanlar hazır və ya skanlanıb.</p>
-            ) : (
-              <ul className="space-y-2">
-                {exams_needing_attention.map((e) => (
-                  <li key={e.exam_id}>
-                    <Link
-                      to={e.ready_for_scan ? `/scan?exam=${e.exam_id}` : `/exams/yarat?exam=${e.exam_id}`}
-                      className="flex items-start justify-between gap-2 rounded-lg border border-amber-100 bg-amber-50/50 px-3 py-2 text-sm hover:bg-amber-50"
-                    >
-                      <span className="font-medium text-slate-900">{e.title}</span>
-                      <span className="shrink-0 text-[10px] font-semibold uppercase text-amber-800">
-                        {e.ready_for_scan ? "skan yox" : "hazır deyil"}
+        <section className={`lg:col-span-3 ${hig.card}`}>
+          <div className="px-5 py-4">
+            <h2 className="text-[17px] font-semibold text-[#1d1d1f]">Son skanlar</h2>
+            <p className="text-[13px] text-[#6e6e73]">Ən son partiyalar</p>
+          </div>
+          {recent_sessions.length === 0 ? (
+            <div className="border-t border-[#f2f2f7] px-5 py-8 text-center">
+              <p className="text-[15px] text-[#6e6e73]">Hələ skan partiyası yoxdur.</p>
+              <Link
+                to="/scan"
+                className="mt-4 inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
+              >
+                Skana başla
+              </Link>
+            </div>
+          ) : (
+            <ul className="divide-y divide-[#f2f2f7]">
+              {recent_sessions.slice(0, 5).map((s) => (
+                <li key={s.id}>
+                  <Link
+                    to={`/scan?exam=${s.exam_id}&session=${s.id}`}
+                    className="flex items-center justify-between gap-3 px-5 py-3.5 hover:bg-[#f2f2f7]/70"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-[15px] font-medium text-[#1d1d1f]">
+                        {s.exam_title ?? `İmtahan #${s.exam_id}`}
                       </span>
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      </section>
-    </div>
-  );
-}
+                      <span className="text-[13px] text-[#86868b]">
+                        #{s.id} · {s.processed_images}/{s.total_images} · {formatDt(s.created_at)}
+                      </span>
+                    </span>
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[12px] font-medium ${sessionPill(s.status)}`}>
+                      {sessionStatusLabel(s.status)}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
 
-function PipelineChip({ label, value, sub }: { label: string; value: string; sub: string }) {
-  return (
-    <div className="rounded-xl border border-white/10 bg-white/5 px-4 py-3 backdrop-blur">
-      <p className="text-xs text-slate-400">{label}</p>
-      <p className="text-xl font-bold tabular-nums text-white">{value}</p>
-      <p className="text-xs text-slate-400">{sub}</p>
+      {exam_activity.length > 0 ? (
+        <details className={hig.card}>
+          <summary className="cursor-pointer list-none px-5 py-4 [&::-webkit-details-marker]:hidden">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h2 className="text-[17px] font-semibold text-[#1d1d1f]">İmtahan performansı</h2>
+                <p className="text-[13px] text-[#6e6e73]">İştirak və orta bal — açmaq üçün toxun</p>
+              </div>
+              <span className="text-[13px] font-medium text-[#007aff]">Aç</span>
+            </div>
+          </summary>
+          <div className="overflow-x-auto border-t border-[#f2f2f7]">
+            <table className="min-w-full text-[15px]">
+              <thead className="text-left text-[13px] text-[#6e6e73]">
+                <tr className="border-b border-[#f2f2f7]">
+                  <th className="px-5 py-2.5 font-medium">İmtahan</th>
+                  <th className="px-5 py-2.5 font-medium">Kurs</th>
+                  <th className="px-5 py-2.5 font-medium">İştirakçı</th>
+                  <th className="px-5 py-2.5 font-medium">Orta bal</th>
+                  <th className="px-5 py-2.5 font-medium">Son skan</th>
+                </tr>
+              </thead>
+              <tbody>
+                {exam_activity.slice(0, 8).map((e) => (
+                  <tr key={e.exam_id} className="border-b border-[#f2f2f7] last:border-0">
+                    <td className="px-5 py-3 font-medium">
+                      {canSell && sellCourseId ? (
+                        <button
+                          type="button"
+                          className="text-left text-[#1d1d1f] hover:text-[#007aff]"
+                          onClick={() => setSellExamId(e.exam_id)}
+                        >
+                          {e.title}
+                        </button>
+                      ) : (
+                        <Link to={`/reports?exam=${e.exam_id}`} className="text-[#1d1d1f]">
+                          {e.title}
+                        </Link>
+                      )}
+                    </td>
+                    <td className="px-5 py-3 text-[#6e6e73]">{e.course_name ?? "—"}</td>
+                    <td className="px-5 py-3 tabular-nums">{e.unique_students}</td>
+                    <td className="px-5 py-3 tabular-nums">
+                      {e.average_score != null ? e.average_score.toFixed(1) : "—"}
+                    </td>
+                    <td className="px-5 py-3 text-[#86868b]">{formatDt(e.last_processed_at)}</td>
+                    {canSell && sellCourseId ? (
+                      <td className="px-5 py-3">
+                        <button
+                          type="button"
+                          className="text-[15px] font-semibold text-[#007aff]"
+                          onClick={() => setSellExamId(e.exam_id)}
+                        >
+                          Sat
+                        </button>
+                      </td>
+                    ) : null}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </details>
+      ) : null}
+
+      {moreActions.length > 0 ? (
+        <nav className="flex flex-wrap gap-x-4 gap-y-2 px-1" aria-label="Digər keçidlər">
+          {moreActions.map((a) => (
+            <Link key={a.key} to={a.href} className="text-[15px] text-[#007aff]">
+              {a.title}
+            </Link>
+          ))}
+        </nav>
+      ) : null}
+        </>
+      ) : null}
+
+      {sellExamId != null && sellCourseId != null ? (
+        <KassaSaleDialog courseId={sellCourseId} examId={sellExamId} onClose={() => setSellExamId(null)} />
+      ) : null}
     </div>
   );
 }

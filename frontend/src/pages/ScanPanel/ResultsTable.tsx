@@ -22,6 +22,23 @@ const statusClass: Record<string, string> = {
   error: "text-red-700"
 };
 
+const reviewCodeLabel: Record<string, string> = {
+  markers_not_found: "Marker",
+  alignment_failed: "Hizalama",
+  multi_marked: "Çoxlu",
+  low_confidence: "Əminlik",
+  blank_sheet: "Boş",
+  open_answers_pending: "Açıq",
+  variant_ambiguous: "Variant",
+};
+
+function reviewCodesOf(breakdown: Record<string, unknown> | null | undefined): string[] {
+  if (!breakdown || typeof breakdown !== "object") return [];
+  const raw = breakdown.review_codes;
+  if (!Array.isArray(raw)) return [];
+  return raw.map((c) => String(c)).filter(Boolean);
+}
+
 /** Q1=A Q2=B … qısa önizləmə */
 function answersPreview(detected: Record<string, unknown> | null | undefined, limit = 12): string {
   if (!detected) return "—";
@@ -211,7 +228,25 @@ export default function ResultsTable({ sessionId, sessionStatus, selectedResultI
                       )}
                     </td>
                     <td className={`py-2 pr-4 font-medium ${statusClass[row.status] ?? "text-slate-700"}`}>
-                      {statusLabel[row.status] ?? row.status}
+                      <div>{statusLabel[row.status] ?? row.status}</div>
+                      {reviewCodesOf(
+                        row.score_breakdown && typeof row.score_breakdown === "object"
+                          ? (row.score_breakdown as Record<string, unknown>)
+                          : null,
+                      ).length > 0 ? (
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {reviewCodesOf(
+                            row.score_breakdown as Record<string, unknown>,
+                          ).map((c) => (
+                            <span
+                              key={c}
+                              className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-900 ring-1 ring-amber-200/80"
+                            >
+                              {reviewCodeLabel[c] ?? c}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
                     </td>
                     <td className="max-w-[200px] truncate py-2 text-xs text-red-700" title={row.error_message ?? ""}>
                       {row.error_message ?? "—"}

@@ -46,15 +46,21 @@ def crop_essay_regions_from_image(
     im = Image.open(BytesIO(image_bytes)).convert("RGB")
     w_px, h_px = im.size
     sx = w_px / float(page_width_mm)
-    sy = h_px / float(page_height_mm)
+    # İki səhifə şaquli birləşdirilibsə (şəkil ~2× hündür) — hər səhifə öz yarısında
+    stitched = page_filter is None and h_px > 1.6 * (w_px * float(page_height_mm) / float(page_width_mm))
+    if stitched:
+        sy = h_px / (2.0 * float(page_height_mm))
+    else:
+        sy = h_px / float(page_height_mm)
 
     out: dict[str, bytes] = {}
     for r in rects:
         qn = str(r["question_number"])
+        y_off = (int(r.get("page") or 1) - 1) * float(page_height_mm) if stitched else 0.0
         x0 = int(max(0, r["x_mm"] * sx))
-        y0 = int(max(0, r["y_mm"] * sy))
+        y0 = int(max(0, (r["y_mm"] + y_off) * sy))
         x1 = int(min(w_px, (r["x_mm"] + r["w_mm"]) * sx))
-        y1 = int(min(h_px, (r["y_mm"] + r["h_mm"]) * sy))
+        y1 = int(min(h_px, (r["y_mm"] + y_off + r["h_mm"]) * sy))
         if x1 <= x0 or y1 <= y0:
             continue
         crop = im.crop((x0, y0, x1, y1))

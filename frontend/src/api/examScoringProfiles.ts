@@ -21,6 +21,8 @@ export type ScoringProfileSubject = {
   formula_params?: SubjectFormulaParams;
   from_q?: number;
   to_q?: number;
+  /** DİM altqrup əlavə fənni (məs. DT+TC → Coğrafiya) */
+  is_extra?: boolean;
 };
 
 export type ScoringProfileFormulaConfig = {
@@ -30,6 +32,9 @@ export type ScoringProfileFormulaConfig = {
   options_per_question?: number;
   negative_marking?: boolean;
   max_total?: number;
+  ixtisas_qrup?: string | null;
+  altqrup?: string | null;
+  extra_subject_codes?: string[];
   subjects?: ScoringProfileSubject[];
   [key: string]: unknown;
 };

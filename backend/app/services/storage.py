@@ -1,10 +1,20 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
 from io import BytesIO
 
 from minio import Minio
+from minio.deleteobjects import DeleteObject
 
 from app.config import get_settings
 
 settings = get_settings()
+
+
+@dataclass
+class StoredObject:
+    name: str
+    size: int
 
 
 class StorageService:
@@ -40,7 +50,26 @@ class StorageService:
             response.release_conn()
 
     def list_object_names(self, bucket: str, prefix: str) -> list[str]:
-        return [
-            obj.object_name
-            for obj in self.client.list_objects(bucket_name=bucket, prefix=prefix, recursive=True)
-        ]
+        return [o.name for o in self.list_objects(bucket, prefix)]
+
+    def list_objects(self, bucket: str, prefix: str) -> list[StoredObject]:
+        out: list[StoredObject] = []
+        for obj in self.client.list_objects(bucket_name=bucket, prefix=prefix, recursive=True):
+            if not obj.object_name or obj.is_dir:
+                continue
+            out.append(StoredObject(name=obj.object_name, size=int(obj.size or 0)))
+        return out
+
+    def delete_object(self, bucket: str, object_name: str) -> None:
+        self.client.remove_object(bucket, object_name)
+
+    def delete_prefix(self, bucket: str, prefix: str) -> int:
+        """Delete all objects under prefix. Returns number of deleted objects."""
+        names = self.list_object_names(bucket, prefix)
+        if not names:
+            return 0
+        errors = self.client.remove_objects(bucket, [DeleteObject(n) for n in names])
+        err_count = 0
+        for _err in errors:
+            err_count += 1
+        return max(0, len(names) - err_count)

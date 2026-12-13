@@ -20,4 +20,6 @@ class AdminFinanceOverviewOut(BaseModel):
     revenue_today: float
     tickets_sold_total: int
     pending_orders: int
+    platform_revenue: float = 0
+    course_revenue: float = 0
     courses: list[AdminFinanceCourseRow]

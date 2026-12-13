@@ -233,3 +233,72 @@ export function isAnswerCardIdentityPartial(
 ): raw is Partial<AnswerCardIdentitySelection> & Record<string, unknown> {
   return raw != null && typeof raw === "object" && !Array.isArray(raw);
 }
+
+/** Ümumi (course-suz) imtahanda şagird kodu sahəsi gizlidir — PDF/preview eyni qayda. */
+export function identityForExamCourse(
+  identity: AnswerCardIdentitySelection,
+  courseId: number | null | undefined,
+): AnswerCardIdentitySelection {
+  if (courseId == null) return { ...identity, student_code: false };
+  return identity;
+}
+
+export type AnswerSheetRuntimeParams = {
+  identity: AnswerCardIdentitySelection;
+  paperSize: "A4" | "A3" | "A4L" | "A3L";
+  courseId?: number | null;
+  participantLabel?: string;
+  participantCode?: string;
+  omrTwoPageStitched?: boolean;
+  questionCount: number;
+  optionsPerQuestion: number;
+  columnsCount: number;
+  layoutPresetId?: number | null;
+  /** Magenta üst zolaq — boşdursa «CAVAB KARTI» */
+  answerCardTitle?: string;
+  answerCardSubtitle?: string;
+};
+
+/**
+ * Generate / draft / preview üçün eyni payload.
+ * Identity sahələri varsa iki səhifəli skanda OMR üçün stitch avtomatik açılır.
+ */
+export function buildAnswerSheetRequestPayload(p: AnswerSheetRuntimeParams): {
+  layout_preset_id?: number;
+  template_config: Record<string, unknown>;
+} {
+  const identity = identityForExamCourse(p.identity, p.courseId);
+  const identityOv = buildAnswerSheetIdentityOverlay(identity, p.paperSize);
+  const fields = identityOv.identity_fields;
+  const hasIdentity = Array.isArray(fields) && fields.length > 0;
+  const stitch = Boolean(p.omrTwoPageStitched || hasIdentity);
+
+  const title = (p.answerCardTitle || "").trim() || "CAVAB KARTI";
+  const header_subtitle = (p.answerCardSubtitle || "").trim();
+  const runtimeOverlay: Record<string, unknown> = {
+    ...identityOv,
+    title: title.slice(0, 72),
+    header_subtitle: header_subtitle.slice(0, 120),
+    participant_label: p.participantLabel?.trim() || undefined,
+    participant_code: p.participantCode?.trim() || undefined,
+    sheet_code: p.participantCode?.trim() || undefined,
+    ...(stitch ? { omr_two_page_stitched: true } : {}),
+  };
+
+  if (p.layoutPresetId != null) {
+    return {
+      layout_preset_id: p.layoutPresetId,
+      template_config: runtimeOverlay,
+    };
+  }
+
+  return {
+    template_config: {
+      question_count: p.questionCount,
+      options_per_question: p.optionsPerQuestion,
+      columns_count: p.columnsCount,
+      paper_size: p.paperSize,
+      ...runtimeOverlay,
+    },
+  };
+}

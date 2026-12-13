@@ -60,13 +60,19 @@ from app.services.open_question_layout import (
     GRID_IN_HANDWRITE_H_MM,
     GRID_IN_LABEL_H_MM,
     GRID_IN_PAD_MM,
+    CHOICE_GROUP_BUBBLE_D_MM,
+    CHOICE_GROUP_CELL_MM,
+    CHOICE_GROUP_LABEL_CELLS,
     GRID_IN_VGAP_MM,
     build_open_omr_field_blocks,
+    choice_group_bubble_center_mm,
+    choice_group_block_size_mm,
     essay_block_size_mm,
     grid_in_block_size_mm,
     resolve_open_blocks,
 )
 from app.services.dim_sheet_layout import (
+    PX_PER_MM,
     AZ_LATIN,
     ID_DIGIT_COL_GAP,
     ID_DIGIT_D,
@@ -77,6 +83,7 @@ from app.services.dim_sheet_layout import (
     compute_mcquestion_tower_rows,
     config_with_identity_matched_to_mcq,
     content_left_mm,
+    identity_left_min_mm,
     digit_col_height_mm_from_metrics,
     fiducial_corner_center_from_edge_mm,
     fiducial_outer_bottom_from_page_top_mm,
@@ -92,11 +99,13 @@ from app.services.dim_sheet_layout import (
     identity_height_mm,
     identity_zone_top_mm,
     freeform_mcq_grid_top_anchor_mm,
+    first_page_mcq_min_top_mm,
     letter_row_bubble_center_mm,
     letter_row_first_bubble_x_mm,
     mm_to_px,
     resolve_mcq_spacing,
     answer_sheet_two_page_required,
+    is_a4_duplex,
     tower_num_label_box_width_mm,
     vertical_letters_block_height_mm,
     vertical_letters_handwrite_square_side_mm,
@@ -191,6 +200,11 @@ def _draw_header_dim(
     h = L_BASE["header_h"] * mm
     top_mm = header_magenta_top_from_page_top_mm()
     x_in = header_magenta_horizontal_inset_mm() * mm
+    # A3 landscape (420×297): lent bütün eni tutur. Yazı sağ A4 panelinin
+    # ortasındadır — ortadan qatlananda üstdə qalan tərəfdə görünür.
+    pw_mm = float(pw) / float(mm)
+    fold_mm = 210.0
+    a3_fold = pw_mm >= 400.0
     w_mag = pw - 2.0 * x_in
     y_bl = ph - (top_mm + float(L_BASE["header_h"])) * mm
     region_left = float(x_in)
@@ -207,7 +221,10 @@ def _draw_header_dim(
             region_left = float(lx + lw + 2.5 * mm)
         except Exception:
             region_left = float(x_in)
-    cx_txt = region_left + (float(x_in + w_mag) - region_left) / 2.0
+    if a3_fold:
+        cx_txt = ((fold_mm + pw_mm) / 2.0) * mm
+    else:
+        cx_txt = region_left + (float(x_in + w_mag) - region_left) / 2.0
     sub = (header_subtitle or "").strip()
     part = (participant_label or "").strip()
     t = (title or "CAVAB KARTI")[:72]
@@ -393,7 +410,8 @@ def _draw_identity_section(
         if custom:
             hint = custom[:220]
         else:
-            hint = None if has_letter_grid else "DİQQƏT: hər sahədə yalnız bir düzgün işarə seçin."
+            # Standart «DİQQƏT» izahatı çəkilmir — kart oxuyanı yormasın (yalnız istifadəçi mətni)
+            hint = None
     if hint and fields_resolved:
         c.saveState()
         c.setFillColor(C_MAG_ST)
@@ -438,7 +456,7 @@ def _draw_identity_section(
                     xc += group_w_mm + group_tail
                 row_right_mm = xc - group_tail if row_groups else field_left_mm + 2.0
                 if layout_ff:
-                    lm_band_mm = max(content_left_mm(), field_left_mm - 1.5)
+                    lm_band_mm = max(identity_left_min_mm(), field_left_mm - 1.5)
                     rm_band_mm = min(rm_page_mm, row_right_mm + 4.0)
                 else:
                     lm_band_mm = content_left_mm()
@@ -516,7 +534,7 @@ def _draw_identity_section(
                 row_y = _rl(ph, y + 6.0)
                 row_right_mm = field_left_mm + 2.0
             if layout_ff and grp_list and layouts:
-                lm_meta_mm = max(content_left_mm(), field_left_mm - 1.5)
+                lm_meta_mm = max(identity_left_min_mm(), field_left_mm - 1.5)
                 rm_meta_mm = min(rm_page_mm, row_right_mm + 3.0)
                 bh_mm = 9.5
                 c.saveState()
@@ -875,8 +893,11 @@ def _draw_grid_tower(
             c.rect(sq_l, y_sq_bot, num_w_mm * mm, h_sq, fill=1, stroke=1)
             c.setFillColorRGB(0.12, 0.12, 0.12)
             fs = max(5.0, min(nc * 1.35, num_w_mm * 0.88))
+            num_txt = str(int(q_num))
+            if len(num_txt) >= 3:
+                fs = min(fs, 4.4)  # 100+ — 3 rəqəm zolağa sığsın
             c.setFont(_FB, fs)
-            c.drawCentredString(cx_pt, y_sq_bot + h_sq / 2.0 - 2.0, f"{int(q_num):03d}")
+            c.drawCentredString(cx_pt, y_sq_bot + h_sq / 2.0 - 2.0, num_txt)
             c.restoreState()
 
             for i, lbl in enumerate(opt_labels):
@@ -1033,7 +1054,7 @@ def _draw_grid(
             c.saveState()
             c.setFillColorRGB(0.12, 0.12, 0.12)
             c.setFont(_FB, 6.0)
-            c.drawString(qx, by - 2.1, f"{q_num:03d}.")
+            c.drawString(qx, by - 2.1, f"{q_num}.")
             c.restoreState()
 
             for j, lbl in enumerate(opt_labels):
@@ -1088,16 +1109,98 @@ def _draw_footer(c: canvas.Canvas, pw: float, ph: float, sheet_uuid: str, *, qr_
     c.setFont(_FN, fs_row)
     c.drawString(x1 + r_demo + 1.6 * mm, y_txt, "Səhv qaralama")
 
-    notice = "DİQQƏT: Tələb olunan bütün xanaları qeyd edin!"
-    c.setFont(_FB, 5.35)
-    c.setFillColorRGB(0, 0, 0)
-    notice_x = lm + span * 0.52
-    c.drawString(notice_x, y_txt, notice[:48])
+    # Alt «DİQQƏT» xəbərdarlığı çəkilmir: qaralama nümunəsi kifayətdir
+
 
     c.setFont(_FN, 5.0)
     c.setFillColorRGB(0.45, 0.45, 0.45)
     c.drawRightString(min(rm - 1.5 * mm, id_right), y_txt, f"Kart: {sheet_uuid[:8].upper()}…")
     c.restoreState()
+
+
+def _draw_info_boxes(c: canvas.Canvas, ph: float, config: dict[str, Any], *, page: int = 1) -> None:
+    """Əlyazma məlumat qutusu (Ad, Soyad, ...) + qaralama nümunələri (Düzgün / Səhv).
+
+    Yalnız çap üçündür — OMR sahəsi deyil. `info_boxes`: [{page, x_mm, y_mm, w_mm}] (hündürlük avtomatik).
+    """
+    for box in config.get("info_boxes") or []:
+        if int(box.get("page") or 1) != page:
+            continue
+        x = float(box["x_mm"])
+        y = float(box["y_mm"])
+        w = float(box.get("w_mm", 80.0))
+        row = float(box.get("row_mm", 6.0))
+        rows = ["Ad:", "Soyad:", "İş nömrəsi:", "Məktəb:", "Sinif:", "Tel:"]
+        h_form = row * len(rows) + 3.0
+        h_leg = 15.0
+        c.saveState()
+        c.setStrokeColor(C_MAG_ST)
+        c.setLineWidth(0.5)
+        c.setFillColorRGB(1, 1, 1)
+        c.rect(x * mm, _rl(ph, y + h_form), w * mm, h_form * mm, fill=1, stroke=1)
+        c.setFillColorRGB(0.12, 0.12, 0.12)
+        for i, lab in enumerate(rows):
+            base = y + 2.0 + row * (i + 1) - 1.2
+            c.setFont(_FN, 8.5)
+            c.drawString((x + 2.5) * mm, _rl(ph, base), lab)
+            lw = c.stringWidth(lab, _FN, 8.5) / mm
+            ux0 = x + 2.5 + lw + 1.5
+            c.setStrokeColorRGB(0.25, 0.25, 0.25)
+            c.setLineWidth(0.35)
+            if lab == "Sinif:":
+                half = (w - 5.0 - lw - 1.5) * 0.42
+                c.line(ux0 * mm, _rl(ph, base + 0.4), (ux0 + half) * mm, _rl(ph, base + 0.4))
+                bl = "Bölmə:"
+                bx = ux0 + half + 3.0
+                c.drawString(bx * mm, _rl(ph, base), bl)
+                bw = c.stringWidth(bl, _FN, 8.5) / mm
+                c.line((bx + bw + 1.5) * mm, _rl(ph, base + 0.4), (x + w - 2.5) * mm, _rl(ph, base + 0.4))
+            else:
+                c.line(ux0 * mm, _rl(ph, base + 0.4), (x + w - 2.5) * mm, _rl(ph, base + 0.4))
+        # Qaralama nümunələri
+        yl = y + h_form + 2.0
+        c.setStrokeColor(C_MAG_ST)
+        c.setLineWidth(0.5)
+        c.setFillColorRGB(1, 1, 1)
+        c.rect(x * mm, _rl(ph, yl + h_leg), w * mm, h_leg * mm, fill=1, stroke=1)
+        r = 1.9 * mm
+        yr1 = yl + 4.6
+        yr2 = yl + 10.6
+        c.setFillColorRGB(0.12, 0.12, 0.12)
+        c.setFont(_FN, 7.5)
+        c.drawString((x + 2.5) * mm, _rl(ph, yr1 + 0.9), "Düzgün qaralama")
+        c.drawString((x + 2.5) * mm, _rl(ph, yr2 + 0.9), "Səhv qaralama")
+        cx0 = x + 2.5 + 31.0
+        cy1 = _rl(ph, yr1)
+        c.setFillColorRGB(0, 0, 0)
+        c.circle(cx0 * mm, cy1, r, fill=1, stroke=0)
+        # səhv nümunələr
+        step = 5.4
+        cy2 = _rl(ph, yr2)
+        c.setLineWidth(0.5)
+        c.setStrokeColorRGB(0, 0, 0)
+        for k in range(6):
+            cx = (cx0 + step * k) * mm
+            c.setFillColorRGB(1, 1, 1)
+            c.circle(cx, cy2, r, fill=1, stroke=1)
+            c.setFillColorRGB(0, 0, 0)
+            if k == 0:  # X
+                d = r * 0.7
+                c.line(cx - d, cy2 - d, cx + d, cy2 + d)
+                c.line(cx - d, cy2 + d, cx + d, cy2 - d)
+            elif k == 1:  # nöqtə
+                c.circle(cx, cy2, r * 0.3, fill=1, stroke=0)
+            elif k == 2:  # xətt
+                c.line(cx - r, cy2, cx + r, cy2)
+            elif k == 3:  # yarım
+                c.setFillColorRGB(0.55, 0.55, 0.55)
+                c.circle(cx, cy2, r * 0.8, fill=1, stroke=0)
+            elif k == 4:  # şaquli
+                c.line(cx, cy2 - r, cx, cy2 + r)
+            else:  # tik
+                c.line(cx - r * 0.6, cy2, cx - r * 0.1, cy2 - r * 0.6)
+                c.line(cx - r * 0.1, cy2 - r * 0.6, cx + r * 0.7, cy2 + r * 0.7)
+        c.restoreState()
 
 
 def _draw_open_blocks(
@@ -1153,6 +1256,52 @@ def _draw_open_blocks(
                     _draw_bubble(c, cx * mm, _rl(ph, cy_mm), r, str(val), fs_scale=0.9)
             c.restoreState()
 
+        elif block["kind"] == "choice_group":
+            # DİM nümunəsi (vektor ölçməsi): hüceyrə kvadratları, balon hüceyrə mərkəzində.
+            w, h = choice_group_block_size_mm(block)
+            letters = list(block.get("bubble_values") or ["A", "B"])
+            parts = int(block["answer_length"])
+            u = float(block.get("cell_mm") or CHOICE_GROUP_CELL_MM)
+            dd = float(block.get("bubble_d_mm") or CHOICE_GROUP_BUBBLE_D_MM)
+            r = dd / 2.0 * mm
+            lab_w = CHOICE_GROUP_LABEL_CELLS * u
+            c.saveState()
+            c.setStrokeColor(C_MAG_ST)
+            c.setLineWidth(0.33)
+            c.setFillColorRGB(1, 1, 1)
+            # sual nömrəsi xanası (tam hündürlük)
+            c.rect(x * mm, _rl(ph, y + h), lab_w * mm, h * mm, fill=1, stroke=1)
+            # başlıq + balon hüceyrələri
+            for j in range(parts):
+                col_x = x + lab_w + j * u
+                c.rect(col_x * mm, _rl(ph, y + u), u * mm, u * mm, fill=1, stroke=1)
+                for k in range(len(letters)):
+                    c.rect(col_x * mm, _rl(ph, y + (2 + k) * u), u * mm, u * mm, fill=1, stroke=1)
+            c.setFillColor(C_MAG_ST)
+            fs_lab = max(5.5, u * 1.65)
+            c.setFont(_FN, fs_lab)
+            c.drawCentredString((x + lab_w / 2.0) * mm, _rl(ph, y + h / 2.0) - fs_lab * 0.36, str(qn))
+            fs_hdr = max(5.0, u * 1.4)
+            c.setFont(_FN, fs_hdr)
+            for j in range(parts):
+                c.drawCentredString(
+                    (x + lab_w + (j + 0.5) * u) * mm,
+                    _rl(ph, y + u / 2.0) - fs_hdr * 0.36,
+                    str(j + 1),
+                )
+            # Balonlar: nümunədəki kimi nazik kontur (0.33) və adi qalınlıqda hərf
+            fs_b = max(4.0, r * 1.45)
+            for j in range(parts):
+                for k, val in enumerate(letters):
+                    bcx, bcy = choice_group_bubble_center_mm(block, j, k)
+                    c.setLineWidth(0.33)
+                    c.setStrokeColor(C_MAG_ST)
+                    c.setFillColorRGB(1, 1, 1)
+                    c.circle(bcx * mm, _rl(ph, bcy), r, fill=1, stroke=1)
+                    c.setFillColor(C_MAG_ST)
+                    c.setFont(_FN, fs_b)
+                    c.drawCentredString(bcx * mm, _rl(ph, bcy) - fs_b * 0.36, str(val))
+            c.restoreState()
         elif block["kind"] == "essay":
             w, h = essay_block_size_mm(block)
             c.saveState()
@@ -1172,6 +1321,13 @@ def _draw_open_blocks(
             for i in range(1, n_lines):
                 ly = y + 6.0 + i * line_gap
                 c.line((x + 2) * mm, _rl(ph, ly), (x + w - 2) * mm, _rl(ph, ly))
+            max_words = int(block.get("max_words") or 0)
+            hint_parts = [f"{n_lines} sətir"]
+            if max_words > 0:
+                hint_parts.append(f"≤{max_words} söz")
+            c.setFillColor(colors.Color(0.45, 0.35, 0.4))
+            c.setFont(_FB, 5.5)
+            c.drawString((x + 2.2) * mm, _rl(ph, y + h - 3.2), " · ".join(hint_parts))
             c.restoreState()
 
 
@@ -1179,25 +1335,33 @@ def generate_answer_sheet_pdf(
     config: dict[str, Any],
     exam_id: int,
     sheet_uuid: str | None = None,
+    *,
+    stock_mode: bool = False,
 ) -> tuple[bytes, str]:
     if not sheet_uuid:
         sheet_uuid = str(uuid.uuid4())
+
+    stock_mode = stock_mode or bool(config.get("stock_mode"))
 
     if is_a3_duplex_fold(config):
         panel_pdfs: dict[int, bytes] = {}
         for panel in (1, 2, 3, 4):
             pcfg = panel_config(config, panel)
-            raw, _ = _generate_answer_sheet_pdf_inner(pcfg, exam_id, f"{sheet_uuid}-p{panel}")
+            raw, _ = _generate_answer_sheet_pdf_inner(
+                pcfg, exam_id, f"{sheet_uuid}-p{panel}", stock_mode=stock_mode
+            )
             panel_pdfs[panel] = raw
         return compose_a3_fold_pdf_from_panel_pdfs(panel_pdfs), sheet_uuid
 
-    return _generate_answer_sheet_pdf_inner(config, exam_id, sheet_uuid)
+    return _generate_answer_sheet_pdf_inner(config, exam_id, sheet_uuid, stock_mode=stock_mode)
 
 
 def _generate_answer_sheet_pdf_inner(
     config: dict[str, Any],
     exam_id: int,
     sheet_uuid: str,
+    *,
+    stock_mode: bool = False,
 ) -> tuple[bytes, str]:
     _ensure_pdf_fonts()
 
@@ -1235,21 +1399,32 @@ def _generate_answer_sheet_pdf_inner(
     id_h = identity_height_mm(cfg_h)
     layout_ff = config.get("layout_mode") == "freeform"
 
-    two_page = answer_sheet_two_page_required(config, pw_mm, ph_mm) if q_count > 0 else False
+    duplex_a4 = is_a4_duplex(config)
+    two_page = duplex_a4 or (answer_sheet_two_page_required(config, pw_mm, ph_mm) if q_count > 0 else False)
 
+    stock_mode = stock_mode or bool(config.get("stock_mode"))
     buf = BytesIO()
     c   = canvas.Canvas(buf, pagesize=(pw, ph))
 
-    qr_data = f"omr:v1:{sheet_uuid}:{exam_id}"
+    if stock_mode:
+        qr_data = f"omr:v2:{sheet_uuid}"
+    else:
+        qr_data = f"omr:v1:{sheet_uuid}:{exam_id}"
     if sheet_code:
         qr_data += f":{sheet_code[:40]}"
     if panel_int:
         qr_data += f":panel:{panel_int}"
+    if duplex_a4:
+        qr_data += ":face:1"
 
-    def _prepare_grid(gt_anchor: float, left_anchor: float) -> tuple[list[dict], float, float, float, float, float, float]:
+    def _prepare_grid(
+        gt_anchor: float, left_anchor: float, min_top_mm: float | None = None,
+    ) -> tuple[list[dict], float, float, float, float, float, float]:
         if q_count < 1:
             return [], gt_anchor, gt_anchor, float(L_BASE["bubble_d"]), float(L_BASE["vgap"]), float(L_BASE["hgap"]), 0.0
-        return prepare_mcq_grid_blocks(pw_mm, ph_mm, config, gt_anchor, left_anchor)
+        return prepare_mcq_grid_blocks(
+            pw_mm, ph_mm, config, gt_anchor, left_anchor, min_top_mm=min_top_mm,
+        )
 
     if two_page:
         gt_p2_pre = identity_zone_top_mm() + L_BASE["sep_v"]
@@ -1263,19 +1438,29 @@ def _generate_answer_sheet_pdf_inner(
         _draw_identity_section(c, pw, ph, pw_mm, cfg=cfg_identity, sheet_code=sheet_code)
         qx_p1 = _draw_qr(c, pw, ph, qr_data)
         _draw_open_blocks(c, ph, config, page=1, panel=panel_int)
+        _draw_info_boxes(c, ph, config, page=1)
         c.saveState()
         c.setFillColor(C_MAG_ST)
         c.setFont(_FB, 9)
-        c.drawCentredString(
-            pw / 2,
-            _rl(ph, identity_zone_top_mm() + id_h + 12.0),
-            "Sual cavablarını 2-ci səhifədə qeyd edin.",
+        face_hint = (
+            "Üz 1 (ön) — şəxsiyyət. Cavabları arxa üzdə (Üz 2) qeyd edin."
+            if duplex_a4
+            else "Sual cavablarını 2-ci səhifədə qeyd edin."
         )
+        # «Cavabları 2-ci səhifədə qeyd edin» yalnız açıq şəkildə istənəndə (two_page_hide_hint=False)
+        if config.get("two_page_hide_hint") is False:
+            c.drawCentredString(
+                pw / 2,
+                _rl(ph, identity_zone_top_mm() + id_h + 12.0),
+                face_hint,
+            )
         c.restoreState()
         _draw_footer(c, pw, ph, sheet_uuid, qr_left_x=qx_p1)
         _draw_corners(c, pw, ph)
 
         c.showPage()
+        if duplex_a4:
+            qr_data = qr_data.replace(":face:1", ":face:2") if ":face:1" in qr_data else (qr_data + ":face:2")
 
         gt_p2 = identity_zone_top_mm() + L_BASE["sep_v"]
         blocks, gt_mm, gb_mm, bd_f, vg_f, hg_f, _nc2 = _prepare_grid(gt_p2, content_left_mm())
@@ -1287,6 +1472,7 @@ def _generate_answer_sheet_pdf_inner(
         if q_count > 0:
             _draw_grid(c, pw, ph, blocks, options, gt_mm, gb_mm, bubble_d_mm=bd_f, vgap_mm=vg_f, hgap_mm=hg_f)
         _draw_open_blocks(c, ph, config, page=2, panel=panel_int)
+        _draw_info_boxes(c, ph, config, page=2)
         _draw_footer(c, pw, ph, sheet_uuid, qr_left_x=qx_p2)
         _draw_corners(c, pw, ph)
     else:
@@ -1297,7 +1483,9 @@ def _generate_answer_sheet_pdf_inner(
         else:
             gt_anchor = identity_zone_top_mm() + id_h + L_BASE["sep_v"]
             left_anchor = content_left_mm()
-        blocks, gt_mm, gb_mm, bd_f, vg_f, hg_f, nc_f = _prepare_grid(gt_anchor, left_anchor)
+        blocks, gt_mm, gb_mm, bd_f, vg_f, hg_f, nc_f = _prepare_grid(
+            gt_anchor, left_anchor, first_page_mcq_min_top_mm(config, id_h),
+        )
         cfg_identity = config_with_identity_matched_to_mcq(dict(config), bd_f if q_count else float(L_BASE["bubble_d"]), nc_f > 0.0)
         _draw_timing_strip(c, ph)
         _draw_header_dim(c, pw, ph, title, sub_hdr, part_lab, logo_reader)
@@ -1309,6 +1497,7 @@ def _generate_answer_sheet_pdf_inner(
         if q_count > 0:
             _draw_grid(c, pw, ph, blocks, options, gt_mm, gb_mm, bubble_d_mm=bd_f, vgap_mm=vg_f, hgap_mm=hg_f)
         _draw_open_blocks(c, ph, config, page=1, panel=panel_int)
+        _draw_info_boxes(c, ph, config, page=1)
         _draw_footer(c, pw, ph, sheet_uuid, qr_left_x=qx_p1b)
         _draw_corners(c, pw, ph)
 
@@ -1338,7 +1527,7 @@ def _get_omr_template_inner(config: dict[str, Any]) -> dict[str, Any]:
     pw_mm  = pw / mm
     ph_mm  = ph / mm
 
-    q_count = max(1, int(config.get("question_count", 50)))
+    q_count = max(1, int(config.get("question_count", 50) or 0))
     options = max(2, min(5, int(config.get("options_per_question", 5))))
     cols    = max(1, min(6, int(config.get("columns_count", 2))))
 
@@ -1350,13 +1539,21 @@ def _get_omr_template_inner(config: dict[str, Any]) -> dict[str, Any]:
     id_h = identity_height_mm(cfg_h)
     layout_ff = config.get("layout_mode") == "freeform"
 
-    two_page = answer_sheet_two_page_required(config, pw_mm, ph_mm)
+    # PDF _generate_answer_sheet_pdf_inner ilə eyni two_page düsturu
+    duplex_a4 = is_a4_duplex(config)
+    two_page = duplex_a4 or answer_sheet_two_page_required(config, pw_mm, ph_mm)
 
     field_blocks: dict[str, Any] = {}
     out_cols: list[str] = []
     id_cfg_omr: dict[str, Any] = cfg_h
     id_cfg_for_bubble_max: dict[str, Any] | None = None
-    stitched_two_pages = bool(two_page and config.get("omr_two_page_stitched"))
+    id_fields = config.get("identity_fields")
+    has_identity = bool(id_fields) or bool(config.get("identity_section"))
+    # Explicit False saxlanılır; yoxdursa identity + iki səhifə → stitch (page-1 OMR)
+    stitch_flag = config.get("omr_two_page_stitched")
+    if stitch_flag is None and two_page and has_identity:
+        stitch_flag = True
+    stitched_two_pages = bool(two_page and stitch_flag)
     mcq_y_shift_mm = ph_mm if stitched_two_pages else 0.0
 
     if two_page:
@@ -1386,6 +1583,7 @@ def _get_omr_template_inner(config: dict[str, Any]) -> dict[str, Any]:
             la = content_left_mm()
         blocks, _, _, bd_f, vg_f, hg_f, nc_f = prepare_mcq_grid_blocks(
             pw_mm, ph_mm, config, gt_a, la,
+            min_top_mm=first_page_mcq_min_top_mm(config, id_h),
         )
         id_cfg_omr = config_with_identity_matched_to_mcq(dict(cfg_h), bd_f, nc_f > 0.0)
         id_fb, id_cols = build_identity_omr_field_blocks(id_cfg_omr)
@@ -1438,6 +1636,16 @@ def _get_omr_template_inner(config: dict[str, Any]) -> dict[str, Any]:
                 "labelsGap":   mm_to_px(vg_blk),
             }
 
+    bubble_d_px = bd_main
+    if identity_enabled(cfg_h) and id_cfg_for_bubble_max is not None:
+        im = identity_draw_metrics(id_cfg_for_bubble_max)
+        bubble_d_px = max(bd_main, mm_to_px(im["digit_d"]), mm_to_px(im["letter_d"]))
+    bubble_d_px = max(bubble_d_px, mm_to_px(GRID_IN_BUBBLE_D_MM))
+    for _ob in resolve_open_blocks(config):
+        if _ob["kind"] == "choice_group":
+            bubble_d_px = max(bubble_d_px, mm_to_px(float(_ob.get("bubble_d_mm") or GRID_IN_BUBBLE_D_MM)))
+    # OMR mərkəz = origin + bubbleDimensions/2 → bəndli sual origin-i ümumi ölçüyə görə hesablanır
+    bubble_box_mm = bubble_d_px / PX_PER_MM
     open_panel = int(config["fold_panel"]) if config.get("fold_panel") is not None else None
     if stitched_two_pages:
         open_fb1, open_cols1 = build_open_omr_field_blocks(
@@ -1445,12 +1653,14 @@ def _get_omr_template_inner(config: dict[str, Any]) -> dict[str, Any]:
             page_filter=1,
             y_shift_mm=0.0,
             panel_filter=open_panel,
+            bubble_box_mm=bubble_box_mm,
         )
         open_fb2, open_cols2 = build_open_omr_field_blocks(
             config,
             page_filter=2,
             y_shift_mm=ph_mm,
             panel_filter=open_panel,
+            bubble_box_mm=bubble_box_mm,
         )
         open_fb = {**open_fb1, **open_fb2}
         open_cols = list(open_cols1) + list(open_cols2)
@@ -1458,15 +1668,11 @@ def _get_omr_template_inner(config: dict[str, Any]) -> dict[str, Any]:
         open_fb, open_cols = build_open_omr_field_blocks(
             config,
             panel_filter=open_panel,
+            bubble_box_mm=bubble_box_mm,
         )
     field_blocks.update(open_fb)
     out_cols.extend(open_cols)
 
-    bubble_d_px = bd_main
-    if identity_enabled(cfg_h) and id_cfg_for_bubble_max is not None:
-        im = identity_draw_metrics(id_cfg_for_bubble_max)
-        bubble_d_px = max(bd_main, mm_to_px(im["digit_d"]), mm_to_px(im["letter_d"]))
-    bubble_d_px = max(bubble_d_px, mm_to_px(GRID_IN_BUBBLE_D_MM))
 
     ph_draw_mm = ph_mm * (2.0 if stitched_two_pages else 1.0)
     tpl: dict[str, Any] = {
@@ -1481,6 +1687,7 @@ def _get_omr_template_inner(config: dict[str, Any]) -> dict[str, Any]:
         "bubbleValues": list("ABCDE"[:options]),
         "two_page_pdf": two_page,
         "omr_two_page_stitched": stitched_two_pages,
+        "a4_duplex": is_a4_duplex(config),
         "open_blocks": resolve_open_blocks(config),
     }
     return tpl

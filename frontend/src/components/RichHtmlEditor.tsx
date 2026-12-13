@@ -1,3 +1,4 @@
+import Image from "@tiptap/extension-image";
 import Gapcursor from "@tiptap/extension-gapcursor";
 import Link from "@tiptap/extension-link";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -8,7 +9,10 @@ import TextAlign from "@tiptap/extension-text-align";
 import Underline from "@tiptap/extension-underline";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { uploadQuestionMedia } from "../api/questionMedia";
+import { MathFormula } from "./tiptapMath";
+import "katex/dist/katex.min.css";
 
 export type RichHtmlEditorProps = {
   value: string;
@@ -17,23 +21,28 @@ export type RichHtmlEditorProps = {
   className?: string;
   disabled?: boolean;
   minHeightClass?: string;
+  /** Enable image upload toolbar button (requires auth). */
+  enableImageUpload?: boolean;
 };
 
 function ToolbarButton({
   onClick,
   active,
   disabled,
-  children
+  children,
+  title
 }: {
   onClick: () => void;
   active?: boolean;
   disabled?: boolean;
   children: ReactNode;
+  title?: string;
 }) {
   return (
     <button
       type="button"
       disabled={disabled}
+      title={title}
       onClick={onClick}
       className={[
         "rounded px-2 py-1 text-xs font-medium transition",
@@ -52,8 +61,10 @@ export function RichHtmlEditor({
   placeholder,
   className,
   disabled,
-  minHeightClass = "min-h-[140px]"
+  minHeightClass = "min-h-[140px]",
+  enableImageUpload = true
 }: RichHtmlEditorProps) {
+  const fileRef = useRef<HTMLInputElement>(null);
   const editor = useEditor({
     extensions: [
       StarterKit.configure({
@@ -73,8 +84,14 @@ export function RichHtmlEditor({
       TableRow,
       TableHeader,
       TableCell,
+      Image.configure({
+        inline: false,
+        allowBase64: false,
+        HTMLAttributes: { class: "max-w-full h-auto rounded-md my-2" }
+      }),
+      MathFormula,
       Placeholder.configure({
-        placeholder: placeholder ?? "Mətn və ya Word-dən yapışdırın…"
+        placeholder: placeholder ?? "Mətn, düstur və ya Word-dən yapışdırın…"
       }),
       Gapcursor
     ],
@@ -119,6 +136,25 @@ export function RichHtmlEditor({
       return;
     }
     editor.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run();
+  };
+
+  const insertMath = (display: boolean) => {
+    const tex = window.prompt(
+      display ? "Blok LaTeX düsturu (məs. \\int_0^1 x\\,dx)" : "Sətirdaxili LaTeX (məs. E=mc^2)",
+      display ? "\\int_0^1 x\\,dx" : "E=mc^2"
+    );
+    if (tex == null || !tex.trim()) return;
+    editor.chain().focus().insertMath({ tex: tex.trim(), display }).run();
+  };
+
+  const onPickImage = async (file: File | null) => {
+    if (!file || !editor) return;
+    try {
+      const res = await uploadQuestionMedia(file);
+      editor.chain().focus().setImage({ src: res.url, alt: file.name }).run();
+    } catch (e) {
+      window.alert(e instanceof Error ? e.message : "Şəkil yüklənmədi");
+    }
   };
 
   return (
@@ -182,6 +218,17 @@ export function RichHtmlEditor({
         <ToolbarButton disabled={disabled} active={editor.isActive("link")} onClick={setLink}>
           Keçid
         </ToolbarButton>
+        <ToolbarButton disabled={disabled} title="Sətirdaxili düstur" onClick={() => insertMath(false)}>
+          ∑
+        </ToolbarButton>
+        <ToolbarButton disabled={disabled} title="Blok düstur" onClick={() => insertMath(true)}>
+          ∫
+        </ToolbarButton>
+        {enableImageUpload ? (
+          <ToolbarButton disabled={disabled} title="Şəkil yüklə" onClick={() => fileRef.current?.click()}>
+            Şəkil
+          </ToolbarButton>
+        ) : null}
         <ToolbarButton
           disabled={disabled}
           active={editor.isActive({ textAlign: "left" })}
@@ -212,6 +259,17 @@ export function RichHtmlEditor({
           Cədvəl 2×3
         </ToolbarButton>
       </div>
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0] ?? null;
+          e.target.value = "";
+          void onPickImage(f);
+        }}
+      />
       <EditorContent editor={editor} />
     </div>
   );

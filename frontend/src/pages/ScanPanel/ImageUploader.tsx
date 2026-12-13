@@ -1,5 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
+import { Link } from "react-router-dom";
 import { useDropzone } from "react-dropzone";
 import { quickUploadScanFiles, type ScanQuickUpload, uploadScanFiles } from "../../api/scans";
 
@@ -19,6 +20,8 @@ type Props = {
   /** QR ilə avtomatik imtahan tanıma — sessionId olmadan yükləmə */
   autoDetect?: boolean;
   onQuickUpload?: (result: ScanQuickUpload) => void;
+  /** Kurs imtahanı — 402-də finance keçidi */
+  courseId?: number | null;
 };
 
 export default function ImageUploader({
@@ -27,11 +30,13 @@ export default function ImageUploader({
   sessionClosed = false,
   autoDetect = false,
   onQuickUpload,
+  courseId = null,
 }: Props) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [financeCourseId, setFinanceCourseId] = useState<number | null>(null);
 
   const canUpload = (sessionId != null || autoDetect) && !uploadDisabled;
 
@@ -40,6 +45,7 @@ export default function ImageUploader({
       if (!canUpload || !files.length) return;
       setErr(null);
       setMsg(null);
+      setFinanceCourseId(null);
       setBusy(true);
       try {
         if (sessionId == null && autoDetect) {
@@ -48,7 +54,7 @@ export default function ImageUploader({
           setMsg(
             title
               ? `${title} tanındı · ${res.uploaded} fayl yükləndi${res.queued ? " · emal başladı" : ""}`
-              : `${res.uploaded} fayl yükləndi`,
+              : `${res.uploaded} fayl yükləndi${res.queued ? " · emal başladı" : ""}`,
           );
           onQuickUpload?.(res);
           await queryClient.invalidateQueries({ queryKey: ["scan-session", res.session.id] });
@@ -62,14 +68,33 @@ export default function ImageUploader({
           await queryClient.invalidateQueries({ queryKey: ["scan-sessions"] });
         }
       } catch (e: unknown) {
-        const ax = e as { response?: { data?: { detail?: string } } };
+        const ax = e as {
+          response?: {
+            status?: number;
+            data?: { detail?: string | { code?: string; message?: string; course_id?: number } };
+          };
+        };
         const d = ax.response?.data?.detail;
-        setErr(typeof d === "string" ? d : "Yükləmə alınmadı.");
+        if (typeof d === "object" && d && d.code === "INSUFFICIENT_WALLET_BALANCE") {
+          const cid = typeof d.course_id === "number" ? d.course_id : courseId;
+          setFinanceCourseId(cid ?? null);
+          setErr(d.message || "Balans kifayət etmir.");
+          if (cid != null) {
+            await queryClient.invalidateQueries({ queryKey: ["course-wallet", cid] });
+          }
+        } else if (typeof d === "string") {
+          setErr(d);
+        } else if (ax.response?.status === 402) {
+          setFinanceCourseId(courseId ?? null);
+          setErr("Balans kifayət etmir — kurs balansını artırın.");
+        } else {
+          setErr("Yükləmə alınmadı.");
+        }
       } finally {
         setBusy(false);
       }
     },
-    [sessionId, autoDetect, canUpload, queryClient, onQuickUpload],
+    [sessionId, autoDetect, canUpload, queryClient, onQuickUpload, courseId],
   );
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
@@ -110,7 +135,20 @@ export default function ImageUploader({
       </p>
       {busy && <p className="mt-3 text-center text-sm text-indigo-600">QR oxunur və yüklənir…</p>}
       {msg && <p className="mt-3 text-center text-sm text-emerald-700">{msg}</p>}
-      {err && <p className="mt-3 text-center text-sm text-red-600">{err}</p>}
+      {err && (
+        <div className="mt-3 space-y-2 text-center">
+          <p className="text-sm text-red-600">{err}</p>
+          {financeCourseId != null ? (
+            <Link
+              to={`/courses/${financeCourseId}?tab=finance`}
+              className="inline-flex min-h-9 items-center rounded-lg bg-amber-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-amber-700"
+              onClick={(e) => e.stopPropagation()}
+            >
+              Balansı artır (Maliyyə)
+            </Link>
+          ) : null}
+        </div>
+      )}
     </div>
   );
 }

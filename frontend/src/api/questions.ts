@@ -15,6 +15,9 @@ export type Question = {
   stem: string;
   options: unknown;
   points: number;
+  explanation_text: string | null;
+  explanation_audio_url: string | null;
+  explanation_video_url: string | null;
   metadata_json: Record<string, unknown>;
   created_at: string;
 };
@@ -37,6 +40,26 @@ export async function createQuestion(
   }
 ) {
   const { data } = await api.post<Question>(`/api/exams/${examId}/questions`, payload);
+  return data;
+}
+
+export async function updateQuestion(
+  examId: number,
+  questionId: number,
+  payload: Partial<{
+    order_index: number;
+    qtype: QuestionType;
+    stem: string;
+    points: number;
+    options: unknown;
+    subject_id: number | null;
+    difficulty: "easy" | "medium" | "hard" | null;
+    explanation_text: string | null;
+    explanation_audio_url: string | null;
+    explanation_video_url: string | null;
+  }>
+) {
+  const { data } = await api.put<Question>(`/api/exams/${examId}/questions/${questionId}`, payload);
   return data;
 }
 

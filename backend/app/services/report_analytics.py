@@ -318,7 +318,13 @@ async def build_exam_report_detail(db: AsyncSession, exam: Exam) -> dict:
     }
 
     keys = list(
-        (await db.scalars(select(AnswerKey).where(AnswerKey.exam_id == exam.id).order_by(AnswerKey.question_number))).all()
+        (
+            await db.scalars(
+                select(AnswerKey)
+                .where(AnswerKey.exam_id == exam.id, AnswerKey.variant == "A")
+                .order_by(AnswerKey.question_number)
+            )
+        ).all()
     )
     items = []
     for k in keys:

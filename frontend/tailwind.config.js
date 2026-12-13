@@ -8,8 +8,8 @@ export default {
       },
       colors: {
         brand: {
-          DEFAULT: "#0a84ff",
-          dark: "#0071e3"
+          DEFAULT: "#007aff",
+          dark: "#0066d6"
         },
         sidebar: {
           bg: "#1d1d1f",
@@ -19,7 +19,7 @@ export default {
           active: "#f5f5f7"
         },
         surface: {
-          DEFAULT: "#f5f5f7",
+          DEFAULT: "#f2f2f7",
           card: "#ffffff"
         }
       },

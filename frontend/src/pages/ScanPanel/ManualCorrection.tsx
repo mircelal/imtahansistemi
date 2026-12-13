@@ -170,14 +170,30 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
     };
   }, [imgUrl]);
 
+  const essayQNums = useMemo(() => {
+    const crops = resultQ.data?.essay_crops;
+    if (!crops || typeof crops !== "object") return new Set<number>();
+    return new Set(
+      Object.keys(crops)
+        .map((k) => Number(k))
+        .filter(Number.isFinite)
+    );
+  }, [resultQ.data?.essay_crops]);
+
   const questionNumbers = useMemo(() => {
-    const fromKey = (keyQ.data ?? []).map((k) => k.question_number);
+    const isOpenPlaceholder = (ans: unknown) => {
+      const s = String(ans ?? "").trim();
+      return !s || s === "-" || s === "—" || s.toUpperCase() === "ESSAY";
+    };
+    const fromKey = (keyQ.data ?? [])
+      .filter((k) => !essayQNums.has(k.question_number) && !isOpenPlaceholder(k.correct_answer))
+      .map((k) => k.question_number);
     if (fromKey.length) return [...new Set(fromKey)].sort((a, b) => a - b);
     const fromDet = Object.keys(draft)
       .map(Number)
-      .filter(Number.isFinite);
+      .filter((n) => Number.isFinite(n) && !essayQNums.has(n));
     return [...new Set(fromDet)].sort((a, b) => a - b);
-  }, [keyQ.data, draft]);
+  }, [keyQ.data, draft, essayQNums]);
 
   const keyByQ = useMemo(() => {
     const eff = readingQ.data?.effective_answer_key;
@@ -191,6 +207,12 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
     }
     return new Map((keyQ.data ?? []).map((k) => [k.question_number, k.correct_answer] as [number, string]));
   }, [readingQ.data?.effective_answer_key, keyQ.data]);
+
+  /** OMR-in əmin olmadığı suallar (zəif iz / ikiqat işarə) — operator əvvəlcə bunlara baxsın. */
+  const doubtfulSet = useMemo(() => {
+    const raw = (resultQ.data?.score_breakdown as Record<string, unknown> | null | undefined)?.doubtful_questions;
+    return new Set<number>(Array.isArray(raw) ? raw.map((x) => Number(x)).filter(Number.isFinite) : []);
+  }, [resultQ.data?.score_breakdown]);
 
   const optCount = Math.min(5, Math.max(2, examQ.data?.options_per_question ?? 5));
   const optionLetters = useMemo(() => Array.from({ length: optCount }, (_, i) => String.fromCharCode(65 + i)), [optCount]);
@@ -439,9 +461,13 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
           {courseId != null && resultId != null && (
             <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50/80 p-3">
               <p className="text-xs font-semibold text-amber-950">
-                {r?.student_id == null ? "Şagird kodunu təyin et" : "Şagird kodunu dəyişdir"}
+                {r?.student_id == null ? "İş nömrəsini təyin et" : "İş nömrəsini dəyişdir"}
               </p>
-              <p className="mt-1 text-[11px] text-amber-900/90">6 rəqəmli kurs kodunu daxil edin.</p>
+              <p className="mt-1 text-[11px] text-amber-900/90">
+                {r?.card_student_number && r.student_id == null
+                  ? `Kartdan iş nömrəsi ${r.card_student_number} oxunub. Kurs siyahısındakı 6 rəqəmli iş nömrəsini yazın.`
+                  : "6 rəqəmli iş nömrəsini daxil edin."}
+              </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <input
                   className="w-32 rounded border border-amber-300 px-2 py-1.5 font-mono text-sm"
@@ -605,16 +631,46 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
                         else verdict = "wrong";
                       }
                       const changed = omrV !== fin;
+                      const isMulti = omrV.toUpperCase() === "MULTI";
+                      const isDoubtful = doubtfulSet.has(n) || isMulti;
+                      // Cavab oxunubsa «şübhəli» yumşaq etiketlənir; yalnız MULTI qırmızı qalır
+                      const softDoubt = isDoubtful && !isMulti && Boolean(omrV);
                       const isGridLike = (fin && fin.length > 1) || (keyStr && keyStr.length > 1) || (omrV && omrV.length > 1);
                       return (
                         <tr
                           key={n}
-                          className={`border-b border-slate-200 ${changed ? "bg-amber-50/50" : n % 2 === 1 ? "bg-slate-50/60" : ""}`}
+                          className={`border-b border-slate-200 ${
+                            isMulti && !changed
+                              ? "bg-rose-50 ring-1 ring-inset ring-rose-200"
+                              : softDoubt && !changed
+                                ? "bg-amber-50/40"
+                                : changed
+                                  ? "bg-amber-50/50"
+                                  : n % 2 === 1
+                                    ? "bg-slate-50/60"
+                                    : ""
+                          }`}
                         >
                           <td className="border-r border-slate-200 px-2 py-1.5 font-mono text-xs font-semibold text-slate-900">
                             {n}
                           </td>
-                          <td className="border-r border-slate-200 px-2 py-1.5 font-mono text-slate-700">{omrV || "—"}</td>
+                          <td className="border-r border-slate-200 px-2 py-1.5 font-mono text-slate-700">
+                            {omrV || "—"}
+                            {isDoubtful ? (
+                              <span
+                                className={`ml-1 rounded px-1 text-[10px] font-semibold ${
+                                  isMulti ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-900"
+                                }`}
+                                title={
+                                  isMulti
+                                    ? "Bir sualda bir neçə variant işarələnib"
+                                    : "OMR əminliyi aşağıdır — cavab oxunub, lazım olsa yoxlayın"
+                                }
+                              >
+                                {isMulti ? "çoxlu" : softDoubt ? "aşağı əminlik" : "şübhəli"}
+                              </span>
+                            ) : null}
+                          </td>
                           <td className="border-r border-slate-200 px-1 py-1">
                             {isGridLike ? (
                               <input
@@ -763,14 +819,50 @@ function EssayGradeRow({
       if (revoked) URL.revokeObjectURL(revoked);
     };
   }, [resultId, questionNumber]);
+  const g = (gradesQ.data ?? []).find((x) => x.question_number === questionNumber);
+  const aiStatus = (g?.ai_status || "").toLowerCase();
+  const aiLabel: Record<string, string> = {
+    confirmed: "AI təsdiq",
+    doubtful: "AI şübhəli",
+    mismatch: "AI uyğunsuz",
+    pending: "AI gözləyir",
+    error: "AI xəta",
+    skipped: "AI atlandı",
+  };
+
   return (
     <div className="rounded border border-indigo-100 bg-white p-2">
-      <p className="text-xs font-medium text-slate-800">Sual {questionNumber}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <p className="text-xs font-medium text-slate-800">Sual {questionNumber}</p>
+        {aiStatus ? (
+          <span
+            className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+              aiStatus === "confirmed"
+                ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                : aiStatus === "mismatch" || aiStatus === "error"
+                  ? "bg-red-50 text-red-800 ring-1 ring-red-200"
+                  : "bg-amber-50 text-amber-900 ring-1 ring-amber-200"
+            }`}
+            title={g?.ai_reason || undefined}
+          >
+            {aiLabel[aiStatus] ?? aiStatus}
+            {g?.ai_confidence != null ? ` · ${Math.round(Number(g.ai_confidence) * 100)}%` : ""}
+          </span>
+        ) : null}
+      </div>
       {cropUrl ? (
         <img src={cropUrl} alt={`Essay ${questionNumber}`} className="mt-1 max-h-40 w-full rounded border object-contain" />
       ) : (
         <p className="mt-1 text-[11px] text-slate-500">Crop yüklənir…</p>
       )}
+      {g?.ai_ocr_text ? (
+        <p className="mt-1 max-h-16 overflow-y-auto rounded bg-slate-50 px-1.5 py-1 text-[10px] text-slate-600" title="AI OCR">
+          {g.ai_ocr_text}
+        </p>
+      ) : null}
+      {g?.ai_reason ? (
+        <p className="mt-0.5 text-[10px] text-slate-500">{g.ai_reason}</p>
+      ) : null}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <input
           type="number"
@@ -782,6 +874,15 @@ function EssayGradeRow({
           onChange={(e) => setPts(Number(e.target.value))}
         />
         <span className="text-xs text-slate-500">/ {maxHint || "?"}</span>
+        {g?.ai_suggested_points != null && (
+          <button
+            type="button"
+            className="text-[10px] text-indigo-700 underline"
+            onClick={() => setPts(Number(g.ai_suggested_points))}
+          >
+            AI təklif: {g.ai_suggested_points}
+          </button>
+        )}
         <input
           className="min-w-[8rem] flex-1 rounded border px-2 py-1 text-xs"
           placeholder="Qeyd"
@@ -801,6 +902,7 @@ function EssayGradeRow({
               setMsg("Saxlanıldı");
               await qc.invalidateQueries({ queryKey: ["essay-grades", resultId] });
               await qc.invalidateQueries({ queryKey: ["scan-result", resultId] });
+              await qc.invalidateQueries({ queryKey: ["scan-results"] });
             } catch {
               setMsg("Xəta");
             }

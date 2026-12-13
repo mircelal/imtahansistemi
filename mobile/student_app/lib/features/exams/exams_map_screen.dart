@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:student_app/core/az_geo.dart';
+import 'package:student_app/core/date_format.dart';
 import 'package:student_app/core/models.dart';
 import 'package:student_app/design/theme.dart';
 import 'package:student_app/features/auth/auth_controller.dart';
@@ -53,10 +53,9 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
     final exams = ref.watch(examsProvider);
     final myLoc = ref.watch(userLocationProvider);
-    final fmt = DateFormat('dd MMM, HH:mm', 'az');
-
     return Scaffold(
       appBar: studentAppBar(context, 'Xəritə'),
       body: exams.when(
@@ -76,12 +75,12 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 220),
                     decoration: BoxDecoration(
-                      color: selected ? AppColors.brand : AppColors.mapPin,
+                      color: selected ? c.brand : c.mapPin,
                       shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2.5),
+                      border: Border.all(color: c.card, width: 2.5),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.2),
+                          color: c.ink.withValues(alpha: 0.2),
                           blurRadius: 8,
                           offset: const Offset(0, 3),
                         ),
@@ -89,7 +88,7 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
                     ),
                     child: Icon(
                       Icons.school_rounded,
-                      color: Colors.white,
+                      color: c.onBrand,
                       size: selected ? 24 : 18,
                     ),
                   ),
@@ -103,11 +102,11 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
                 height: 40,
                 child: Container(
                   decoration: BoxDecoration(
-                    color: AppColors.info,
+                    color: c.info,
                     shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 3),
+                    border: Border.all(color: c.card, width: 3),
                   ),
-                  child: const Icon(Icons.my_location, color: Colors.white, size: 18),
+                  child: Icon(Icons.my_location, color: c.onBrand, size: 18),
                 ),
               ),
           ];
@@ -136,21 +135,21 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
                 left: 12,
                 right: 12,
                 child: Material(
-                  color: Colors.white.withValues(alpha: 0.95),
+                  color: c.card.withValues(alpha: 0.95),
                   elevation: 2,
                   borderRadius: BorderRadius.circular(16),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                     child: Row(
                       children: [
-                        const Icon(Icons.map_outlined, color: AppColors.brand),
+                        Icon(Icons.map_outlined, color: c.brand),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
                             list.isEmpty
                                 ? 'Açıq imtahan mərkəzi yoxdur'
                                 : '${list.length} imtahan mərkəzi · pinə toxunun',
-                            style: const TextStyle(fontWeight: FontWeight.w600),
+                            style: TextStyle(fontWeight: FontWeight.w600, color: c.ink),
                           ),
                         ),
                       ],
@@ -165,8 +164,8 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
                   children: [
                     FloatingActionButton.small(
                       heroTag: 'gps',
-                      backgroundColor: Colors.white,
-                      foregroundColor: AppColors.brand,
+                      backgroundColor: c.card,
+                      foregroundColor: c.brand,
                       onPressed: _locating ? null : _goToMe,
                       child: _locating
                           ? const SizedBox(
@@ -179,8 +178,8 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
                     const SizedBox(height: 8),
                     FloatingActionButton.small(
                       heroTag: 'list',
-                      backgroundColor: AppColors.brand,
-                      foregroundColor: Colors.white,
+                      backgroundColor: c.brand,
+                      foregroundColor: c.onBrand,
                       onPressed: () => context.go('/exams'),
                       child: const Icon(Icons.view_list_rounded),
                     ),
@@ -195,7 +194,7 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
                   child: _ExamMapCard(
                     exam: _selected!,
                     dateLabel: _selected!.scheduledAt != null
-                        ? fmt.format(_selected!.scheduledAt!.toLocal())
+                        ? formatDateTimeShort(_selected!.scheduledAt)
                         : 'Tarix açıqlanacaq',
                     onOpen: () => context.push('/exams/${_selected!.id}'),
                     onClose: () => setState(() => _selected = null),
@@ -224,6 +223,7 @@ class _ExamMapCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = AppPalette.of(context);
     final place = [exam.venueName ?? exam.city, exam.areaName, exam.regionName]
         .whereType<String>()
         .where((e) => e.isNotEmpty)
@@ -231,9 +231,9 @@ class _ExamMapCard extends StatelessWidget {
     final price = exam.minTicketPrice ?? exam.listPriceAmount;
 
     return Material(
-      color: Colors.white,
+      color: c.card,
       elevation: 8,
-      shadowColor: Colors.black26,
+      shadowColor: c.ink.withValues(alpha: 0.15),
       borderRadius: BorderRadius.circular(22),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
@@ -246,20 +246,20 @@ class _ExamMapCard extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
-                    color: AppColors.brandSoft,
+                    color: c.brandSoft,
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
                     exam.lifecycleStatus == 'live' ? 'Canlı qeydiyyat' : 'Planlaşdırılıb',
-                    style: const TextStyle(
-                      color: AppColors.brand,
+                    style: TextStyle(
+                      color: exam.lifecycleStatus == 'live' ? c.onSoft : c.warning,
                       fontWeight: FontWeight.w700,
                       fontSize: 12,
                     ),
                   ),
                 ),
                 const Spacer(),
-                IconButton(onPressed: onClose, icon: const Icon(Icons.close, size: 20)),
+                IconButton(onPressed: onClose, icon: Icon(Icons.close, size: 20, color: c.ink)),
               ],
             ),
             Text(
@@ -267,16 +267,16 @@ class _ExamMapCard extends StatelessWidget {
               style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 4),
-            Text(dateLabel, style: const TextStyle(color: AppColors.muted)),
+            Text(dateLabel, style: TextStyle(color: c.muted)),
             if (place.isNotEmpty) ...[
               const SizedBox(height: 2),
-              Text(place, style: const TextStyle(color: AppColors.muted, fontSize: 13)),
+              Text(place, style: TextStyle(color: c.muted, fontSize: 13)),
             ],
             if (exam.distanceKm != null) ...[
               const SizedBox(height: 4),
               Text(
                 'Sizdən ~${exam.distanceKm!.toStringAsFixed(1)} km',
-                style: const TextStyle(color: AppColors.info, fontWeight: FontWeight.w600, fontSize: 13),
+                style: TextStyle(color: c.info, fontWeight: FontWeight.w600, fontSize: 13),
               ),
             ],
             const SizedBox(height: 12),
@@ -285,7 +285,7 @@ class _ExamMapCard extends StatelessWidget {
                 if (price != null)
                   Text(
                     '${price.toStringAsFixed(0)} ${exam.listPriceCurrency}',
-                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: c.ink),
                   ),
                 const Spacer(),
                 FilledButton(

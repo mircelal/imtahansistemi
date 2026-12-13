@@ -23,3 +23,22 @@ api.interceptors.request.use((config) => {
   }
   return config;
 });
+
+api.interceptors.response.use(
+  (res) => res,
+  (error) => {
+    const status = error?.response?.status;
+    const url = String(error?.config?.url ?? "");
+    const isAuthCall = url.includes("/api/auth/login") || url.includes("/api/auth/me");
+    if (status === 401 && !isAuthCall && typeof window !== "undefined") {
+      localStorage.removeItem("auth_token");
+      localStorage.removeItem("auth_user");
+      const path = window.location.pathname || "";
+      if (path !== "/login" && !path.startsWith("/biletle") && !path.startsWith("/public")) {
+        const next = encodeURIComponent(path + window.location.search);
+        window.location.assign(`/login?next=${next}`);
+      }
+    }
+    return Promise.reject(error);
+  }
+);

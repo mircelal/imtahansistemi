@@ -12,10 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.entities import Exam, ResultStatus, ScanResult, ScanSession
 from app.schemas.student_portal import (
     StudentAnalyticsOut,
+    StudentAnswerTallyOut,
     StudentCohortCompareOut,
     StudentInsightOut,
     StudentProgressPointOut,
     StudentSubjectStatOut,
+    StudentSubjectTrendPointOut,
 )
 from app.services.student_helpers import percent_for_result
 
@@ -156,6 +158,52 @@ def _build_subject_breakdown(
             )
         )
     return stats
+
+
+def _build_answer_tally(rows: list[tuple[ScanResult, Exam]]) -> StudentAnswerTallyOut:
+    correct = wrong = blank = pending = 0
+    for r, _ex in rows:
+        if r.status == ResultStatus.ERROR:
+            continue
+        bd = r.score_breakdown if isinstance(r.score_breakdown, dict) else {}
+        by_q = bd.get("by_question") if isinstance(bd.get("by_question"), dict) else {}
+        for row in by_q.values():
+            if not isinstance(row, dict):
+                continue
+            status = str(row.get("status") or row.get("verdict") or "").lower()
+            if status in ("ok", "correct"):
+                correct += 1
+            elif status in ("wrong", "incorrect"):
+                wrong += 1
+            elif status in ("blank", "empty"):
+                blank += 1
+            elif status in ("pending", "pending_manual", "graded"):
+                pending += 1
+    return StudentAnswerTallyOut(correct=correct, wrong=wrong, blank=blank, pending=pending)
+
+
+def _build_subject_trends(
+    rows: list[tuple[ScanResult, Exam]],
+) -> list[StudentSubjectTrendPointOut]:
+    points: list[StudentSubjectTrendPointOut] = []
+    for r, ex in sorted(rows, key=lambda x: x[0].processed_at or datetime.min):
+        if r.status == ResultStatus.ERROR:
+            continue
+        names = _subject_name_map(dict(ex.grading_config or {}))
+        for code, name, earned, mx in _extract_subject_rows(r.score_breakdown, names):
+            if mx <= 0:
+                continue
+            points.append(
+                StudentSubjectTrendPointOut(
+                    exam_id=ex.id,
+                    exam_title=ex.title,
+                    subject_code=code,
+                    subject_name=name,
+                    percent=round(100.0 * earned / mx, 2),
+                    processed_at=r.processed_at,
+                )
+            )
+    return points
 
 
 def _build_cohort_comparisons(
@@ -322,8 +370,11 @@ async def build_student_analytics(
     cohort = await _cohort_percents_by_exam(db, exam_ids)
 
     trend_rows = [(r, ex.id, ex.title) for r, _s, ex in result_rows]
+    scan_exam_rows = [(r, ex) for r, _s, ex in result_rows]
     progress = _build_progress_trend(trend_rows)
-    subjects = _build_subject_breakdown([(r, ex) for r, _s, ex in result_rows])
+    subjects = _build_subject_breakdown(scan_exam_rows)
+    subject_trends = _build_subject_trends(scan_exam_rows)
+    answer_tally = _build_answer_tally(scan_exam_rows)
     comparisons = _build_cohort_comparisons(student_id, exam_meta, cohort)
     insights = _build_insights(
         stats_average=stats_average,
@@ -336,6 +387,8 @@ async def build_student_analytics(
     return StudentAnalyticsOut(
         progress_trend=progress,
         subject_breakdown=subjects,
+        subject_trends=subject_trends,
+        answer_tally=answer_tally,
         cohort_comparisons=comparisons,
         insights=insights,
         performance_band=_performance_band(stats_average),

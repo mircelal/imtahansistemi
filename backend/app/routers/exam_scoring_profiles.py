@@ -18,6 +18,7 @@ from app.schemas.exam_scoring_profiles import (
 from app.services.exam_lifecycle import assert_exam_content_editable
 from app.services.exam_scoring_profiles import (
     apply_scoring_profile_to_grading_config,
+    canonical_formula_config,
     exam_fields_from_formula_config,
     merge_profile_into_grading_policy,
 )
@@ -34,8 +35,9 @@ def _require_staff(user: User) -> None:
 
 
 def _require_write_staff(user: User) -> None:
-    if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
-        raise HTTPException(status_code=403, detail="Profil yaratmaq/redaktə üçün menecer və ya admin lazımdır")
+    """Hesablama profillərinin CRUD-u yalnız admin — kurs heyəti səhifəni görmür."""
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Hesablama profillərini yalnız administrator idarə edir")
 
 
 @router.get("/", response_model=list[ExamScoringProfileOut])
@@ -46,6 +48,11 @@ async def list_scoring_profiles(
     user: User = Depends(get_current_user),
 ):
     _require_staff(user)
+    from app.services.exam_scoring_profiles import ensure_builtin_scoring_profiles
+
+    n = await ensure_builtin_scoring_profiles(db)
+    if n:
+        await db.commit()
     stmt = select(ExamScoringProfile).order_by(ExamScoringProfile.is_builtin.desc(), ExamScoringProfile.name.asc())
     if active_only:
         stmt = stmt.where(ExamScoringProfile.is_active.is_(True))
@@ -53,7 +60,12 @@ async def list_scoring_profiles(
         cat = await normalize_exam_category(db, category)
         stmt = stmt.where(ExamScoringProfile.category == cat)
     rows = list((await db.scalars(stmt)).all())
-    return [ExamScoringProfileOut.model_validate(r) for r in rows]
+    items: list[ExamScoringProfileOut] = []
+    for row in rows:
+        item = ExamScoringProfileOut.model_validate(row)
+        item = item.model_copy(update={"formula_config": canonical_formula_config(dict(item.formula_config or {}))})
+        items.append(item)
+    return items
 
 
 @router.get("/{profile_id}", response_model=ExamScoringProfileOut)
@@ -172,7 +184,7 @@ async def apply_scoring_profile_to_exam(
     if profile is None or not profile.is_active:
         raise HTTPException(status_code=404, detail="Profil tapılmadı")
 
-    fc = dict(profile.formula_config or {})
+    fc = canonical_formula_config(dict(profile.formula_config or {}))
     gc = apply_scoring_profile_to_grading_config(
         fc,
         dict(exam.grading_config or {}),

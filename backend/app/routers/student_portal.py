@@ -4,24 +4,47 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_db
 from app.deps import get_current_user
-from app.models.entities import Student, StudentDevice, User, UserRole
+from app.models.entities import (
+    Exam,
+    Question,
+    QuestionAIMessage,
+    ScanResult,
+    ScanSession,
+    Student,
+    StudentDevice,
+    StudentNotification,
+    StudentNotificationPrefs,
+    User,
+    UserRole,
+)
 from app.schemas.common import MessageResponse
+from app.schemas.notifications import (
+    DeviceUnregister,
+    NotificationPrefsOut,
+    NotificationPrefsUpdate,
+    StudentNotificationOut,
+    UnreadCountOut,
+)
+from app.schemas.question_ai import QuestionAIChatRequest, QuestionAIChatResponse, QuestionAIMessageOut
 from app.schemas.student_portal import (
     StudentDeviceRegister,
     StudentExamDetailOut,
     StudentProfileOut,
     StudentProfileUpdate,
 )
+from app.services.answer_review import build_scan_attempt_review
+from app.services.question_ai import chat_about_question
 from app.services.storage import StorageService
 from app.services.student_profile import build_student_exam_detail, build_student_profile
+from app.services.essay_grading import essay_results_released_db
 
 router = APIRouter(prefix="/api/me/student", tags=["student-portal"])
 _settings = get_settings()
@@ -113,7 +136,11 @@ async def get_avatar(user: User = Depends(get_current_user), db: AsyncSession = 
         ct = "image/png"
     elif key.endswith(".webp"):
         ct = "image/webp"
-    return Response(content=data, media_type=ct)
+    return Response(
+        content=data,
+        media_type=ct,
+        headers={"Cache-Control": "private, no-cache, no-store, must-revalidate"},
+    )
 
 
 @router.post("/devices", response_model=MessageResponse)
@@ -124,8 +151,8 @@ async def register_device(
 ):
     await _require_linked_student(user, db)
     platform = payload.platform.strip().lower()
-    if platform not in {"ios", "android", "web"}:
-        raise HTTPException(status_code=400, detail="platform: ios | android | web")
+    if platform not in {"ios", "android", "web", "windows"}:
+        raise HTTPException(status_code=400, detail="platform: ios | android | web | windows")
     existing = await db.scalar(
         select(StudentDevice).where(
             StudentDevice.user_id == user.id,
@@ -154,6 +181,136 @@ async def register_device(
     return MessageResponse(message="Cihaz qeydə alındı")
 
 
+@router.delete("/devices", response_model=MessageResponse)
+async def unregister_device(
+    payload: DeviceUnregister,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await _require_linked_student(user, db)
+    row = await db.scalar(
+        select(StudentDevice).where(
+            StudentDevice.user_id == user.id,
+            StudentDevice.push_token == payload.push_token,
+        )
+    )
+    if row is not None:
+        row.is_active = False
+        row.updated_at = datetime.utcnow()
+        await db.commit()
+    return MessageResponse(message="Cihaz deaktiv edildi")
+
+
+def _prefs_out(row: StudentNotificationPrefs | None) -> NotificationPrefsOut:
+    if row is None:
+        return NotificationPrefsOut()
+    return NotificationPrefsOut(
+        results=bool(row.results),
+        news=bool(row.news),
+        promos=bool(row.promos),
+        broadcast=bool(row.broadcast),
+        tickets=bool(row.tickets),
+    )
+
+
+@router.get("/notification-prefs", response_model=NotificationPrefsOut)
+async def get_notification_prefs(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await _require_linked_student(user, db)
+    row = await db.get(StudentNotificationPrefs, user.id)
+    return _prefs_out(row)
+
+
+@router.put("/notification-prefs", response_model=NotificationPrefsOut)
+async def update_notification_prefs(
+    payload: NotificationPrefsUpdate,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await _require_linked_student(user, db)
+    row = await db.get(StudentNotificationPrefs, user.id)
+    if row is None:
+        row = StudentNotificationPrefs(user_id=user.id)
+        db.add(row)
+    data = payload.model_dump(exclude_unset=True)
+    for key, val in data.items():
+        setattr(row, key, bool(val))
+    row.updated_at = datetime.utcnow()
+    await db.commit()
+    await db.refresh(row)
+    return _prefs_out(row)
+
+
+@router.get("/notifications", response_model=list[StudentNotificationOut])
+async def list_notifications(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    limit: int = Query(default=50, ge=1, le=100),
+    unread_only: bool = False,
+):
+    await _require_linked_student(user, db)
+    q = (
+        select(StudentNotification)
+        .where(StudentNotification.user_id == user.id)
+        .order_by(StudentNotification.created_at.desc())
+        .limit(limit)
+    )
+    if unread_only:
+        q = q.where(StudentNotification.is_read.is_(False))
+    rows = list((await db.scalars(q)).all())
+    return [StudentNotificationOut.model_validate(r) for r in rows]
+
+
+@router.get("/notifications/unread-count", response_model=UnreadCountOut)
+async def unread_notification_count(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await _require_linked_student(user, db)
+    n = await db.scalar(
+        select(func.count()).select_from(StudentNotification).where(
+            StudentNotification.user_id == user.id,
+            StudentNotification.is_read.is_(False),
+        )
+    )
+    return UnreadCountOut(unread_count=int(n or 0))
+
+
+@router.post("/notifications/read-all", response_model=MessageResponse)
+async def mark_all_notifications_read(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await _require_linked_student(user, db)
+    await db.execute(
+        update(StudentNotification)
+        .where(
+            StudentNotification.user_id == user.id,
+            StudentNotification.is_read.is_(False),
+        )
+        .values(is_read=True)
+    )
+    await db.commit()
+    return MessageResponse(message="Hamısı oxundu")
+
+
+@router.post("/notifications/{notification_id}/read", response_model=MessageResponse)
+async def mark_notification_read(
+    notification_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    await _require_linked_student(user, db)
+    row = await db.get(StudentNotification, notification_id)
+    if row is None or row.user_id != user.id:
+        raise HTTPException(status_code=404, detail="Bildiriş tapılmadı")
+    row.is_read = True
+    await db.commit()
+    return MessageResponse(message="Oxundu")
+
+
 @router.get("/exams/{exam_id}", response_model=StudentExamDetailOut)
 async def my_student_exam_detail(
     exam_id: int,
@@ -165,3 +322,102 @@ async def my_student_exam_detail(
     if detail is None:
         raise HTTPException(status_code=404, detail="Bu imtahan üzrə nəticə tapılmadı")
     return detail
+
+
+@router.get("/exams/{exam_id}/attempts/{scan_result_id}/review")
+async def my_scan_attempt_review(
+    exam_id: int,
+    scan_result_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Kağız/OMR cəhdi — sual-sual doğru cavab, variantlar və izah."""
+    student = await _require_linked_student(user, db)
+    result = await db.execute(
+        select(ScanResult, ScanSession, Exam)
+        .join(ScanSession, ScanResult.session_id == ScanSession.id)
+        .join(Exam, ScanSession.exam_id == Exam.id)
+        .where(
+            ScanResult.id == scan_result_id,
+            ScanResult.student_id == student.id,
+            Exam.id == exam_id,
+        )
+    )
+    packed = result.first()
+    if packed is None:
+        raise HTTPException(status_code=404, detail="Cəhd tapılmadı")
+    scan_result, _sess, exam = packed
+    if not await essay_results_released_db(db, exam):
+        raise HTTPException(status_code=403, detail="Nəticələr hələ açıqlanmayıb")
+    return await build_scan_attempt_review(db, exam=exam, scan_result=scan_result)
+
+
+@router.get("/questions/{question_id}/ai-chat", response_model=list[QuestionAIMessageOut])
+async def list_question_ai_chat(
+    question_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    student = await _require_linked_student(user, db)
+    q = await db.get(Question, question_id)
+    if q is None:
+        raise HTTPException(status_code=404, detail="Sual tapılmadı")
+    rows = (
+        await db.scalars(
+            select(QuestionAIMessage)
+            .where(
+                QuestionAIMessage.student_id == student.id,
+                QuestionAIMessage.question_id == question_id,
+            )
+            .order_by(QuestionAIMessage.created_at.asc())
+        )
+    ).all()
+    return [
+        QuestionAIMessageOut(id=r.id, role=r.role, content=r.content, created_at=r.created_at) for r in rows
+    ]
+
+
+@router.post("/questions/{question_id}/ai-chat", response_model=QuestionAIChatResponse)
+async def post_question_ai_chat(
+    question_id: int,
+    payload: QuestionAIChatRequest,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    student = await _require_linked_student(user, db)
+    q = await db.get(Question, question_id)
+    if q is None:
+        raise HTTPException(status_code=404, detail="Sual tapılmadı")
+    reply, messages = await chat_about_question(
+        db, student_id=student.id, question=q, user_message=payload.message
+    )
+    return QuestionAIChatResponse(
+        reply=reply,
+        messages=[
+            QuestionAIMessageOut(id=m.id, role=m.role, content=m.content, created_at=m.created_at)
+            for m in messages
+        ],
+    )
+
+
+@router.get("/orders/{order_id}/admit-pdf")
+async def download_admit_pdf(
+    order_id: int,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Çap üçün A5 giriş bileti (QR + məlumat) — telefonsuz imtahan üçün."""
+    await _require_linked_student(user, db)
+    from app.services.admit_ticket_pdf import build_admit_pdf_bytes
+
+    try:
+        pdf = await build_admit_pdf_bytes(db, user=user, order_id=order_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="bilet-{order_id}.pdf"'},
+    )

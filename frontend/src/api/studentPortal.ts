@@ -6,6 +6,12 @@ export type StudentAccount = {
   full_name: string;
   fin_code?: string | null;
   phone?: string | null;
+  preferred_region_id?: number | null;
+  preferred_area_id?: number | null;
+  has_avatar?: boolean;
+  bio?: string | null;
+  school_name?: string | null;
+  grade_label?: string | null;
   member_since: string;
 };
 
@@ -80,6 +86,10 @@ export type StudentRegistration = {
   quantity: number;
   ordered_at: string;
   has_result: boolean;
+  scheduled_at?: string | null;
+  venue_label?: string | null;
+  city?: string | null;
+  admit_qr_payload?: string | null;
 };
 
 export type StudentProgressPoint = {
@@ -118,12 +128,56 @@ export type StudentInsight = {
   tone: "positive" | "neutral" | "attention" | string;
 };
 
+export type StudentAnswerTally = {
+  correct: number;
+  wrong: number;
+  blank: number;
+  pending: number;
+};
+
+export type StudentSubjectTrendPoint = {
+  exam_id: number;
+  exam_title: string;
+  subject_code: string;
+  subject_name: string;
+  percent: number;
+  processed_at: string | null;
+};
+
 export type StudentAnalytics = {
   progress_trend: StudentProgressPoint[];
   subject_breakdown: StudentSubjectStat[];
+  subject_trends?: StudentSubjectTrendPoint[];
+  answer_tally?: StudentAnswerTally;
   cohort_comparisons: StudentCohortCompare[];
   insights: StudentInsight[];
   performance_band: string | null;
+};
+
+export type ScanReviewQuestion = {
+  question_id: number;
+  display_no: number;
+  order_index: number;
+  qtype: string;
+  stem: string;
+  options: unknown;
+  points: number;
+  verdict: string | null;
+  student_answer: string | number | boolean | null;
+  correct_answer: string | null;
+  awarded: number | null;
+  max: number | null;
+  explanation: { text?: string | null; audio_url?: string | null; video_url?: string | null };
+};
+
+export type ScanAttemptReview = {
+  exam_id: number;
+  exam_title: string;
+  scan_result_id: number;
+  score: number | null;
+  max_score: number | null;
+  summary: { correct: number; wrong: number; blank: number };
+  questions: ScanReviewQuestion[];
 };
 
 export type StudentProfile = {
@@ -170,5 +224,32 @@ export async function fetchStudentProfile() {
 
 export async function fetchStudentExamDetail(examId: number) {
   const { data } = await api.get<StudentExamDetail>(`/api/me/student/exams/${examId}`);
+  return data;
+}
+
+export async function fetchScanAttemptReview(examId: number, scanResultId: number) {
+  const { data } = await api.get<ScanAttemptReview>(
+    `/api/me/student/exams/${examId}/attempts/${scanResultId}/review`
+  );
+  return data;
+}
+
+export type QuestionAIMessage = {
+  id: number;
+  role: string;
+  content: string;
+  created_at: string;
+};
+
+export async function fetchQuestionAIChat(questionId: number) {
+  const { data } = await api.get<QuestionAIMessage[]>(`/api/me/student/questions/${questionId}/ai-chat`);
+  return data;
+}
+
+export async function postQuestionAIChat(questionId: number, message: string) {
+  const { data } = await api.post<{ reply: string; messages: QuestionAIMessage[] }>(
+    `/api/me/student/questions/${questionId}/ai-chat`,
+    { message }
+  );
   return data;
 }

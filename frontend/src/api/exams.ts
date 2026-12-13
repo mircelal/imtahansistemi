@@ -3,8 +3,13 @@ import { api } from "./client";
 export type Exam = {
   id: number;
   course_id: number | null;
+  session_id?: number | null;
+  grade_level?: number | null;
+  language_section?: string | null;
   answer_sheet_preset_id?: number | null;
   answer_sheet_preset?: { id: number; name: string } | null;
+  stock_sheet_id?: number | null;
+  stock_sheet?: { id: number; name: string; stock_uuid: string; max_question_count: number } | null;
   title: string;
   description: string | null;
   question_count: number;
@@ -34,11 +39,30 @@ export type Exam = {
   confirmed_sheet_templates?: number;
   list_price_amount?: number;
   list_price_currency?: string;
+  duration_minutes?: number | null;
+  max_leave_count?: number | null;
+  timing_mode?: string;
+  max_attempts?: number;
+  shuffle_questions?: boolean;
+  shuffle_options?: boolean;
+  navigation_mode?: string;
+  results_policy?: string;
+  results_published_at?: string | null;
+  question_pool_size?: number | null;
+  content_mode?: "questions" | "answer_key_only" | string;
+  capacity_matrix?: Record<string, { az?: number; rus?: number }>;
+  external_booklet_object_key?: string | null;
+  essay_grading_status?: string;
+  essay_results_submitted_at?: string | null;
 };
 
-export async function listExams(courseId?: number) {
+export async function listExams(courseId?: number, opts?: { sessionId?: number; gradeLevel?: number }) {
   const { data } = await api.get<Exam[]>("/api/exams/", {
-    params: courseId ? { course_id: courseId } : undefined
+    params: {
+      ...(courseId ? { course_id: courseId } : {}),
+      ...(opts?.sessionId != null ? { session_id: opts.sessionId } : {}),
+      ...(opts?.gradeLevel != null ? { grade_level: opts.gradeLevel } : {}),
+    },
   });
   return data;
 }
@@ -87,8 +111,8 @@ export async function createExam(payload: {
   negative_marking: boolean;
   negative_ratio: number;
   is_active: boolean;
-    scheduled_at: string;
-    ends_at: string;
+    scheduled_at?: string | null;
+    ends_at?: string | null;
     seat_quota?: number | null;
     resale_enabled?: boolean;
     delivery_mode?: string;
@@ -98,11 +122,129 @@ export async function createExam(payload: {
     answer_sheet_preset_id?: number | null;
     list_price_amount?: number;
     list_price_currency?: string;
+    duration_minutes?: number | null;
+    max_leave_count?: number | null;
+    timing_mode?: string;
+    max_attempts?: number;
+    shuffle_questions?: boolean;
+    shuffle_options?: boolean;
+    navigation_mode?: string;
+    results_policy?: string;
+    question_pool_size?: number | null;
     use_dim_preset?: boolean;
     exam_category?: string;
+    grade_level?: number | null;
+    score_rule_slug?: string | null;
     scoring_profile_id?: number | null;
+    content_mode?: "questions" | "answer_key_only";
+    capacity_matrix?: Record<string, { az?: number; rus?: number }>;
+    subject_order?: string[];
+    subjects?: {
+      code: string;
+      title: string;
+      from_q?: number;
+      to_q?: number;
+      weight?: number;
+      is_extra?: boolean;
+    }[];
+    kind_runs?: {
+      from_q: number;
+      to_q: number;
+      qtype: string;
+      parts?: number;
+      choices?: number;
+      lines?: number;
+    }[];
+    booklet_variants?: string[];
+    initial_answer_keys?: BookletAnswerSeed[];
+    initial_questions?: InitialQuestionSeed[];
+    generate_booklet_pdf?: boolean;
 }) {
   const { data } = await api.post<Exam>("/api/exams/", payload);
+  return data;
+}
+
+export type InitialQuestionSeed = {
+  order_index: number;
+  qtype: string;
+  stem: string;
+  options?: Record<string, unknown> | null;
+  points?: number;
+  explanation_text?: string | null;
+  difficulty?: string | null;
+};
+
+export type BookletSubjectDraft = {
+  code: string;
+  title: string;
+  from_q: number;
+  to_q: number;
+};
+
+export type BookletKindRun = {
+  from_q: number;
+  to_q: number;
+  qtype: string;
+  parts?: number;
+  choices?: number;
+  lines?: number;
+};
+
+export type BookletAnswerSeed = {
+  variant: string;
+  question_number: number;
+  correct_answer: string;
+  accepted_answers?: string[] | null;
+};
+
+export type BookletAnalysis = {
+  question_count: number;
+  options_per_question: number;
+  variants: string[];
+  subjects: BookletSubjectDraft[];
+  kind_runs: BookletKindRun[];
+  answers: BookletAnswerSeed[];
+  answers_complete: boolean;
+  warnings: string[];
+};
+
+export type ComposeExamDraft = BookletAnalysis & {
+  questions: InitialQuestionSeed[];
+  content_mode?: "questions" | "answer_key_only";
+};
+
+export async function analyzeBooklet(file: File, profileSubjects: { code: string; title: string }[]) {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("profile_subjects", JSON.stringify(profileSubjects));
+  const { data } = await api.post<BookletAnalysis>("/api/exams/analyze-booklet", fd, {
+    timeout: 300_000,
+  });
+  return data;
+}
+
+export async function composeExamFromMaterials(params: {
+  prompt?: string;
+  text?: string;
+  count?: number;
+  qtype?: "mcq" | "tf" | "grid_in" | "essay";
+  difficulty?: string;
+  source_type?: "prompt" | "text" | "pdf" | "image";
+  profileSubjects: { code: string; title: string }[];
+  file?: File | null;
+}) {
+  const fd = new FormData();
+  if (params.prompt) fd.append("prompt", params.prompt);
+  if (params.text) fd.append("text", params.text);
+  fd.append("count", String(params.count ?? 10));
+  fd.append("qtype", params.qtype ?? "mcq");
+  fd.append("difficulty", params.difficulty ?? "medium");
+  fd.append("source_type", params.source_type ?? "prompt");
+  fd.append("profile_subjects", JSON.stringify(params.profileSubjects));
+  if (params.file) fd.append("file", params.file);
+  const { data } = await api.post<ComposeExamDraft>("/api/exams/compose-from-materials", fd, {
+    timeout: 420_000,
+  });
   return data;
 }
 
@@ -144,7 +286,10 @@ export type ExamReadinessStep = {
 
 export type ExamReadiness = {
   exam_id: number;
+  delivery_mode?: string;
+  content_mode?: string;
   ready_for_scan: boolean;
+  ready_for_online?: boolean;
   ready_for_results: boolean;
   steps: ExamReadinessStep[];
   missing: string[];
@@ -183,23 +328,104 @@ export async function updateExam(
     venue: string | null;
     city: string | null;
     answer_sheet_preset_id: number | null;
+    stock_sheet_id: number | null;
     list_price_amount: number;
     list_price_currency: string;
+    duration_minutes: number | null;
+    max_leave_count: number | null;
+    timing_mode: string;
+    max_attempts: number;
+    shuffle_questions: boolean;
+    shuffle_options: boolean;
+    navigation_mode: string;
+    results_policy: string;
+    question_pool_size: number | null;
   }>
 ) {
   const { data } = await api.put<Exam>(`/api/exams/${examId}`, payload);
   return data;
 }
 
-export type AnswerKeyRow = { question_number: number; correct_answer: string; points: number };
+export type AnswerKeyRow = {
+  question_number: number;
+  correct_answer: string;
+  points: number;
+  accepted_answers?: string[] | null;
+  tolerance?: number | null;
+  variant?: string;
+};
 
-export async function getAnswerKey(examId: number) {
-  const { data } = await api.get<AnswerKeyRow[]>(`/api/exams/${examId}/answer-key`);
+export async function getAnswerKey(examId: number, variant = "A") {
+  const { data } = await api.get<AnswerKeyRow[]>(`/api/exams/${examId}/answer-key`, {
+    params: { variant },
+  });
   return data;
 }
 
-export async function saveAnswerKey(examId: number, rows: AnswerKeyRow[]) {
-  await api.post(`/api/exams/${examId}/answer-key`, rows);
+export async function saveAnswerKey(examId: number, rows: AnswerKeyRow[], variant = "A") {
+  await api.post(`/api/exams/${examId}/answer-key`, rows, {
+    params: { variant },
+  });
+}
+
+function csvCell(value: string | number) {
+  const text = String(value ?? "");
+  if (/[;"\n\r]/.test(text)) return `"${text.replace(/"/g, '""')}"`;
+  return text;
+}
+
+/** Saxlanmış cavab açarını (bütün variantlar) Excel-in açdığı cədvəl kimi endirir. */
+export async function downloadFilledAnswerKeys(examId: number, variants: string[]) {
+  const lines = ["Sual;Variant;Cavab;Xal"];
+  const list = variants.length > 0 ? variants : ["A"];
+  for (const variant of list) {
+    const rows = await getAnswerKey(examId, variant);
+    for (const row of [...rows].sort((a, b) => a.question_number - b.question_number)) {
+      lines.push(
+        [row.question_number, variant, csvCell(row.correct_answer || ""), row.points].join(";"),
+      );
+    }
+  }
+  const blob = new Blob(["\uFEFF" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `cavab-acari-${examId}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function downloadAnswerKeyTemplate(examId: number) {
+  const { data } = await api.get<Blob>(`/api/exams/${examId}/answer-key/template.xlsx`, {
+    responseType: "blob",
+  });
+  const url = URL.createObjectURL(data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `cavab-acari-${examId}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function importAnswerKeyExcel(examId: number, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  const { data } = await api.post<{
+    message: string;
+    saved: number;
+    errors: string[];
+    points_updated?: number;
+    answer_key_complete?: boolean;
+    answer_key_detail?: string | null;
+    answer_key_rows?: number;
+  }>(`/api/exams/${examId}/answer-key/import`, form, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+  return data;
 }
 
 function downloadBlob(data: Blob, filename: string) {
@@ -223,6 +449,7 @@ export async function downloadExamBookletCover(
     exam_code?: string;
     variant?: string;
     duration_minutes?: number;
+    course_id?: number;
   },
 ) {
   const res = await api.get(`/api/exams/${examId}/documents/booklet-cover`, {
@@ -233,24 +460,82 @@ export async function downloadExamBookletCover(
   downloadBlob(res.data, `imtahan-${examId}-v${v}-kitabc-qapaq.pdf`);
 }
 
-export async function downloadExamQuestionBooklet(
+export async function uploadExternalBooklet(
   examId: number,
-  params?: {
-    cover_subtitle?: string;
-    cover_line1?: string;
-    cover_line2?: string;
-    cover_institution?: string;
-    exam_code?: string;
-    variant?: string;
-    duration_minutes?: number;
-  },
+  file: File,
+  onProgress?: (percent: number) => void,
 ) {
+  const fd = new FormData();
+  fd.append("file", file);
+  const { data } = await api.post<{ ok: boolean; object_key: string; bytes: number }>(
+    `/api/exams/${examId}/documents/external-booklet`,
+    fd,
+    {
+      onUploadProgress: (ev) => {
+        if (!onProgress) return;
+        const total = ev.total ?? file.size;
+        if (!total) return;
+        onProgress(Math.min(100, Math.round((ev.loaded / total) * 100)));
+      },
+    },
+  );
+  return data;
+}
+
+export async function fetchExternalBookletBlob(examId: number): Promise<Blob> {
+  const res = await api.get<Blob>(`/api/exams/${examId}/documents/external-booklet`, {
+    responseType: "blob",
+  });
+  const raw = res.data;
+  if (raw.type === "application/pdf") return raw;
+  return new Blob([raw], { type: "application/pdf" });
+}
+
+export async function downloadExternalBooklet(examId: number) {
+  const res = await api.get(`/api/exams/${examId}/documents/external-booklet`, {
+    responseType: "blob",
+  });
+  downloadBlob(res.data, `imtahan-${examId}-kitabca-external.pdf`);
+}
+
+export async function deleteExternalBooklet(examId: number) {
+  await api.delete(`/api/exams/${examId}/documents/external-booklet`);
+}
+
+export type BookletDocParams = {
+  cover_subtitle?: string;
+  cover_line1?: string;
+  cover_line2?: string;
+  cover_institution?: string;
+  exam_code?: string;
+  variant?: string;
+  duration_minutes?: number;
+  columns?: number;
+  shuffle_questions?: boolean;
+  shuffle_choices?: boolean;
+  engine?: "auto" | "chromium" | "reportlab";
+};
+
+export async function downloadExamQuestionBooklet(examId: number, params?: BookletDocParams) {
   const res = await api.get(`/api/exams/${examId}/documents/question-booklet`, {
     params: params ?? {},
     responseType: "blob",
   });
   const v = params?.variant?.toUpperCase() ?? "A";
   downloadBlob(res.data, `imtahan-${examId}-v${v}-sual-kitabcasi.pdf`);
+}
+
+/** Live HTML preview URL (auth cookie / bearer via fetch in component). */
+export function questionBookletPreviewPath(examId: number, params?: BookletDocParams) {
+  const qs = new URLSearchParams();
+  if (params) {
+    for (const [k, v] of Object.entries(params)) {
+      if (v === undefined || v === null || v === "") continue;
+      qs.set(k, String(v));
+    }
+  }
+  const q = qs.toString();
+  return `/api/exams/${examId}/documents/question-booklet.html${q ? `?${q}` : ""}`;
 }
 
 export async function downloadExamQuestionBookletDocx(
@@ -338,6 +623,11 @@ export type ExamDashboard = {
     status: string;
   }>;
   insights: Array<{ key: string; title: string; message: string; tone: string }>;
+  essay_grading?: {
+    status: string;
+    submitted_at: string | null;
+    submitted_by: number | null;
+  };
 };
 
 export async function getExamDashboard(examId: number) {

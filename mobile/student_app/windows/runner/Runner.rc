@@ -90,12 +90,12 @@ BEGIN
         BLOCK "040904e4"
         BEGIN
             VALUE "CompanyName", "az.imtahansistemi" "\0"
-            VALUE "FileDescription", "student_app" "\0"
+            VALUE "FileDescription", "bilgi" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "student_app" "\0"
             VALUE "LegalCopyright", "Copyright (C) 2026 az.imtahansistemi. All rights reserved." "\0"
             VALUE "OriginalFilename", "student_app.exe" "\0"
-            VALUE "ProductName", "student_app" "\0"
+            VALUE "ProductName", "bilgi" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

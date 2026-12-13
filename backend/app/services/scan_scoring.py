@@ -73,6 +73,30 @@ def classify_question_bucket(qtype: Any) -> str:
     return "closed"
 
 
+def question_types_from_grading_config(grading_config: dict[str, Any] | None) -> dict[int, str]:
+    """Kitabça bölmələri — cavab kartı növləri (AKO-da Question sətri olmaya bilər)."""
+    out: dict[int, str] = {}
+    if not isinstance(grading_config, dict):
+        return out
+    sections = grading_config.get("booklet_sections")
+    if not isinstance(sections, list):
+        return out
+    for sec in sections:
+        if not isinstance(sec, dict):
+            continue
+        kind = str(sec.get("qtype") or "mcq").strip().lower()
+        try:
+            lo = int(sec["from_q"])
+            hi = int(sec["to_q"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if hi < lo or lo < 1:
+            continue
+        for n in range(lo, hi + 1):
+            out[n] = kind
+    return out
+
+
 def question_types_from_questions(questions: list[Any] | None) -> dict[int, str]:
     out: dict[int, str] = {}
     if not questions:
@@ -271,6 +295,13 @@ def score_exam(
     """
     Qaytarır: (score, max_score, score_breakdown).
     """
+    gc = exam.grading_config if isinstance(exam.grading_config, dict) else {}
+    gp = exam.grading_policy if isinstance(exam.grading_policy, dict) else {}
+    # Kart/qayda növləri əsasdır; sual sətri və ya çağıran onları üstələyir.
+    merged_types = question_types_from_grading_config(gc)
+    merged_types.update(question_types or {})
+    essay_from_rule = {n for n, kind in merged_types.items() if kind == "essay"}
+    essay_question_numbers = set(essay_question_numbers or set()) | essay_from_rule
     per_q = _compute_per_question(
         detected,
         keys,
@@ -279,10 +310,8 @@ def score_exam(
         essay_grades=essay_grades,
         essay_question_numbers=essay_question_numbers,
         essay_max_points=essay_max_points,
-        question_types=question_types,
+        question_types=merged_types,
     )
-    gc = exam.grading_config if isinstance(exam.grading_config, dict) else {}
-    gp = exam.grading_policy if isinstance(exam.grading_policy, dict) else {}
     subjects_meta = _subjects_meta(gc)
 
     # grading_policy.subject_weights — köhnə yol; subjects[].weight üstünlük təşkil edir
@@ -444,6 +473,18 @@ def essay_question_numbers_from_questions(questions: list[Any] | None) -> set[in
         name = str(getattr(qt, "name", "") or "").strip().upper()
         if raw == "essay" or name == "ESSAY":
             out.add(int(q.order_index))
+    return out
+
+
+def essay_question_numbers_for_scan(
+    questions: list[Any] | None,
+    template_config: dict[str, Any] | None = None,
+) -> set[int]:
+    """Sual siyahısı + kart open_blocks/profil — AKO və çoxformatlı CK üçün."""
+    from app.services.sheet_format_profiles import essay_open_question_numbers
+
+    out = essay_question_numbers_from_questions(questions)
+    out |= essay_open_question_numbers(template_config)
     return out
 
 

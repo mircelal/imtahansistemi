@@ -1,11 +1,13 @@
 import type { SheetConfig } from "./hooks/useSheetConfig";
 import type { McqGridPos } from "./layoutBlockModel";
+import SelectionHeader from "./components/SelectionHeader";
 
 type Props = {
   sheetConfig: SheetConfig;
   mcqGrid: McqGridPos;
   onConfigChange: (next: SheetConfig) => void;
   onMcqChange: (next: McqGridPos) => void;
+  onClose?: () => void;
 };
 
 const inp =
@@ -16,15 +18,19 @@ export default function McqGridPropertiesPanel({
   mcqGrid,
   onConfigChange,
   onMcqChange,
+  onClose,
 }: Props) {
   return (
-    <div className="space-y-4 p-4">
-      <div>
-        <h3 className="text-[13px] font-semibold text-slate-900">Cavab şəbəkəsi</h3>
-        <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-          Şagird cavablarının başladığı zona. Maqenta başlıqdan tutub sürükləyin — digər sahələr kimi.
-        </p>
-      </div>
+    <div>
+      <SelectionHeader
+        kind="Cavab şəbəkəsi"
+        title={sheetConfig.mcq_grid_label ?? "CAVABLAR"}
+        onClose={onClose}
+      />
+      <div className="space-y-4 p-4">
+      <p className="text-[11px] leading-relaxed text-slate-500">
+        Şagird cavablarının başladığı zona. Maqenta başlıqdan tutub sürükləyin — digər sahələr kimi.
+      </p>
 
       <div className="space-y-1">
         <label className="block text-[11px] font-medium text-slate-700">Başlıq (kanvas)</label>
@@ -72,6 +78,7 @@ export default function McqGridPropertiesPanel({
             onChange={(e) => onMcqChange({ ...mcqGrid, left_mm: Number(e.target.value) || 0 })}
           />
         </div>
+      </div>
       </div>
     </div>
   );

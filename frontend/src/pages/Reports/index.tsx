@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { downloadReportExport, fetchExamReportDetail, fetchReportsOverview } from "../../api/reports";
 import PageHeader from "../../components/ui/PageHeader";
 import ReportsExamDetailPanel from "./components/ReportsExamDetailPanel";
-import ReportsExamList from "./components/ReportsExamList";
+import ReportsExamPicker from "./components/ReportsExamList";
 import ReportsOverviewKpis from "./components/ReportsOverviewKpis";
 
 export default function ReportsPage() {
@@ -60,16 +60,13 @@ export default function ReportsPage() {
   const exams = overview?.exams ?? [];
 
   return (
-    <div className="page-container-wide space-y-5">
-      <PageHeader
-        title="Nəticələr və analitika"
-        subtitle="İmtahan performansı, sual analizi, reyting və export — sektor standartı hesabat paneli."
-      />
+    <div className="page-container-wide space-y-6 pb-8">
+      <PageHeader title="Nəticələr və analitika" subtitle="İmtahan balı, reyting və export." />
 
       {overviewQ.isLoading ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="h-24 animate-pulse rounded-2xl bg-slate-100" />
+            <div key={i} className="h-28 animate-pulse rounded-[20px] bg-white shadow-[0_1px_2px_rgb(0_0_0/0.06)]" />
           ))}
         </div>
       ) : overview ? (
@@ -77,29 +74,35 @@ export default function ReportsPage() {
       ) : null}
 
       {overviewQ.isError && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900">
+        <div className="rounded-[20px] bg-white px-5 py-4 text-[15px] text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
           Hesabat xülasəsi yüklənmədi. Səhifəni yeniləyin.
         </div>
       )}
 
       {exams.length === 0 && !overviewQ.isLoading ? (
-        <div className="rounded-2xl border border-dashed border-slate-300 bg-gradient-to-br from-slate-50 to-indigo-50/30 p-10 text-center">
-          <h2 className="text-lg font-semibold text-slate-900">Hələ imtahan yoxdur</h2>
-          <p className="mt-2 text-sm text-slate-600">İlk imtahanı yaradın, cavab kartlarını skan edin — hesabatlar avtomatik dolacaq.</p>
-          <div className="mt-5 flex flex-wrap justify-center gap-3">
-            <Link to="/exams" className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+        <div className="rounded-[20px] bg-white px-6 py-12 text-center shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+          <h2 className="text-[20px] font-semibold text-[#1d1d1f]">Hələ imtahan yoxdur</h2>
+          <p className="mt-2 text-[15px] leading-snug text-[#6e6e73]">
+            İlk imtahanı yaradın, cavab kartlarını skan edin — hesabatlar avtomatik dolacaq.
+          </p>
+          <div className="mt-5 flex flex-wrap justify-center gap-2">
+            <Link
+              to="/exams"
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
+            >
               İmtahan yarat
             </Link>
-            <Link to="/scan" className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50">
+            <Link
+              to="/scan"
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde]"
+            >
               Skana keç
             </Link>
           </div>
         </div>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[minmax(240px,280px)_1fr] lg:items-start">
-          <div className="lg:sticky lg:top-4 lg:max-h-[calc(100vh-8rem)]">
-            <ReportsExamList exams={exams} selectedId={examId} onSelect={selectExam} />
-          </div>
+        <div className="space-y-5">
+          <ReportsExamPicker exams={exams} selectedId={examId} onSelect={selectExam} />
           <ReportsExamDetailPanel
             detail={detailQ.data}
             loading={detailQ.isLoading && examId != null}

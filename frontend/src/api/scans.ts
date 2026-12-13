@@ -183,8 +183,13 @@ export type EssayGrade = {
   awarded_points: number;
   max_points: number;
   notes: string | null;
-  graded_by: number;
-  graded_at: string;
+  graded_by: number | null;
+  graded_at: string | null;
+  ai_status?: string | null;
+  ai_confidence?: number | null;
+  ai_reason?: string | null;
+  ai_suggested_points?: number | null;
+  ai_ocr_text?: string | null;
 };
 
 export async function saveEssayGrade(

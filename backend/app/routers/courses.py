@@ -4,7 +4,7 @@ from io import StringIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,16 +17,43 @@ from app.deps import (
     get_current_user,
     require_admin,
 )
-from app.models.entities import Course, CourseOperator, Student, User, UserRole, WalletTransaction
+from app.models.entities import (
+    AnswerSheetLayoutPreset,
+    AnswerSheetStock,
+    Course,
+    CourseExamGrant,
+    CourseOperator,
+    CourseSheetAssignment,
+    Exam,
+    ExamType,
+    ScanResult,
+    ScanSession,
+    Student,
+    User,
+    UserRole,
+    WalletTransaction,
+)
 from app.schemas.auth import UserOut
 from app.schemas.courses import (
+    CourseBookletEntryCreate,
+    CourseBookletEntryOut,
+    CourseBookletSummaryOut,
     CourseCreate,
     CourseDashboardOut,
     CourseDashboardPlatformExam,
+    CourseExamGrantOut,
     CourseOperatorAttachRequest,
     CourseOperatorInviteRequest,
     CourseOperatorMemberOut,
     CourseOut,
+    CourseStaffMemberOut,
+    CourseStaffPasswordReset,
+    CourseStaffUpdate,
+    CourseSetupOut,
+    CourseSetupRequest,
+    CourseSheetAssignmentCreate,
+    CourseSheetAssignmentOut,
+    CourseStudentResultOut,
     CourseUpdate,
     CourseWalletAdjustRequest,
     CourseWalletOut,
@@ -41,6 +68,15 @@ from app.schemas.courses import (
 )
 from app.schemas.student_portal import StudentProfileOut
 from app.security import hash_password
+from app.services.course_booklet import (
+    booklet_entries_query,
+    booklet_summary,
+    entry_out,
+    generate_student_booklet_covers_pdf,
+    list_booklet_entries,
+    sort_booklet_entries,
+    validate_and_build_entry,
+)
 from app.services.course_dashboard import build_course_dashboard, list_platform_exams_for_course
 from app.services.course_wallet import (
     adjust_wallet_balance,
@@ -48,6 +84,8 @@ from app.services.course_wallet import (
     cents_to_amount,
     course_revenue_stats,
     ensure_course_wallet,
+    estimated_sheets_remaining,
+    resolve_scan_price_cents_for_course,
 )
 from app.services.storage import StorageService
 from app.services.student_profile import build_student_profile
@@ -59,6 +97,18 @@ _MAX_LOGO = 2 * 1024 * 1024
 _ALLOWED_LOGO = frozenset({"image/png", "image/jpeg", "image/webp"})
 
 
+_ADMIN_ONLY_COURSE_CAPS = frozenset(
+    {
+        "can_create_own_exams",
+        "can_check_answers",
+        "can_design_sheets",
+        "scan_price_cents",
+        "booklet_mode",
+        "booklet_unit_price",
+    }
+)
+
+
 def _course_out(row: Course) -> CourseOut:
     return CourseOut(
         id=row.id,
@@ -68,6 +118,16 @@ def _course_out(row: Course) -> CourseOut:
         has_logo=bool(row.logo_object_key),
         created_at=row.created_at,
         is_active=row.is_active,
+        can_create_own_exams=bool(getattr(row, "can_create_own_exams", True)),
+        can_check_answers=bool(getattr(row, "can_check_answers", True)),
+        can_design_sheets=bool(getattr(row, "can_design_sheets", True)),
+        scan_price_cents=getattr(row, "scan_price_cents", None),
+        booklet_mode=getattr(row, "booklet_mode", None) or "anonymous",
+        booklet_unit_price=float(getattr(row, "booklet_unit_price", 0) or 0),
+        address=getattr(row, "address", None),
+        phone=getattr(row, "phone", None),
+        email=getattr(row, "email", None),
+        map_url=getattr(row, "map_url", None),
     )
 
 
@@ -87,15 +147,10 @@ async def list_courses(db: AsyncSession = Depends(get_db), user: User = Depends(
 
 @router.post("/", response_model=CourseOut)
 async def create_course(
-    payload: CourseCreate, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
+    payload: CourseCreate, db: AsyncSession = Depends(get_db), user: User = Depends(require_admin)
 ):
+    """Yalnız administrator yeni kurs yaradır — menecer/kurs özü kurs aça bilməz."""
     data = payload.model_dump()
-    if user.role == UserRole.MANAGER:
-        data["manager_id"] = user.id
-    elif user.role == UserRole.ADMIN:
-        pass
-    else:
-        raise HTTPException(status_code=403, detail="Forbidden")
     entity = Course(**data)
     db.add(entity)
     await db.commit()
@@ -105,6 +160,95 @@ async def create_course(
     await ensure_course_wallet(db, entity.id)
     await db.commit()
     return _course_out(entity)
+
+
+@router.post("/setup", response_model=CourseSetupOut)
+async def setup_course(
+    payload: CourseSetupRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Kurs + menecer hesabı bir addımda. Yalnız administrator. Logo ayrıca yüklənir."""
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Kurs yaratmaq yalnız administratora icazəlidir")
+
+    manager_created = False
+    mgr: User
+
+    if payload.manager_mode == "self":
+        mgr = user
+    elif payload.manager_mode == "existing":
+        found = await db.get(User, payload.manager_user_id)
+        if found is None or found.deleted_at is not None:
+            raise HTTPException(status_code=404, detail="Menecer tapılmadı")
+        if found.role not in (UserRole.MANAGER, UserRole.ADMIN):
+            raise HTTPException(status_code=400, detail="Yalnız menecer və ya administrator təyin oluna bilər")
+        mgr = found
+    else:
+        assert payload.manager is not None
+        email = str(payload.manager.email).strip().lower()
+        dup = await db.scalar(select(User).where(func.lower(User.email) == email))
+        if dup is not None:
+            raise HTTPException(status_code=400, detail="Bu e-poçt artıq qeydiyyatdadır")
+        phone = (payload.manager.phone or "").strip() or None
+        mgr = User(
+            email=email,
+            full_name=payload.manager.full_name.strip(),
+            password_hash=hash_password(payload.manager.password),
+            role=UserRole.MANAGER,
+            phone=phone,
+        )
+        db.add(mgr)
+        await db.flush()
+        manager_created = True
+
+    can_own = payload.can_create_own_exams
+    can_check = payload.can_check_answers
+    can_design = payload.can_design_sheets
+    scan_price = payload.scan_price_cents
+    is_active = bool(payload.is_active)
+    initial_wallet = payload.initial_wallet_amount
+    booklet_mode = payload.booklet_mode if payload.booklet_mode in ("named", "anonymous") else "anonymous"
+    booklet_unit_price = float(payload.booklet_unit_price or 0)
+    entity = Course(
+        name=payload.name.strip(),
+        description=(payload.description or "").strip() or None,
+        manager_id=mgr.id,
+        is_active=is_active,
+        can_create_own_exams=can_own,
+        can_check_answers=can_check,
+        can_design_sheets=can_design,
+        scan_price_cents=scan_price,
+        booklet_mode=booklet_mode,
+        booklet_unit_price=booklet_unit_price,
+        address=(payload.address or "").strip() or None,
+        phone=(payload.phone or "").strip() or None,
+        email=(payload.email or "").strip() or None,
+        map_url=(payload.map_url or "").strip() or None,
+    )
+    db.add(entity)
+    await db.flush()
+    await ensure_course_wallet(db, entity.id)
+    if initial_wallet is not None and float(initial_wallet) > 0:
+        cents = amount_to_cents(float(initial_wallet))
+        if cents > 0:
+            await adjust_wallet_balance(
+                db,
+                course_id=entity.id,
+                amount_cents=cents,
+                created_by=user.id,
+                note="Kurs yaradılanda ilkin balans",
+            )
+    manager_email = mgr.email
+    manager_name = mgr.full_name
+    await db.commit()
+    await db.refresh(entity)
+    return CourseSetupOut(
+        **_course_out(entity).model_dump(),
+        manager_email=manager_email,
+        manager_name=manager_name,
+        manager_created=manager_created,
+    )
 
 
 @router.post("/{course_id}/logo")
@@ -227,6 +371,123 @@ async def invite_course_operator(
     return CourseOperatorMemberOut(user_id=op_user.id, email=op_user.email, full_name=op_user.full_name)
 
 
+async def _resolve_course_staff_user(
+    db: AsyncSession, course_id: int, staff_user_id: int
+) -> tuple[User, str]:
+    course = await db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Kurs tapılmadı")
+    target = await db.get(User, staff_user_id)
+    if target is None or target.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="İstifadəçi tapılmadı")
+    if course.manager_id == staff_user_id:
+        return target, "manager"
+    linked = await db.scalar(
+        select(CourseOperator.course_id).where(
+            CourseOperator.course_id == course_id,
+            CourseOperator.operator_user_id == staff_user_id,
+        )
+    )
+    if linked is not None:
+        return target, "operator"
+    raise HTTPException(status_code=404, detail="Bu istifadəçi bu kursa aid deyil")
+
+
+@router.get("/{course_id}/staff", response_model=list[CourseStaffMemberOut])
+async def list_course_staff(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Kurs meneceri + operatorlar (admin/menecer)."""
+    course = await ensure_course_manager_or_admin(course_id, user, db)
+    out: list[CourseStaffMemberOut] = []
+    mgr = await db.get(User, course.manager_id)
+    if mgr is not None and mgr.deleted_at is None:
+        out.append(
+            CourseStaffMemberOut(
+                user_id=mgr.id,
+                email=mgr.email,
+                full_name=mgr.full_name,
+                phone=mgr.phone,
+                role=str(mgr.role.value if hasattr(mgr.role, "value") else mgr.role),
+                kind="manager",
+            )
+        )
+    ops = (
+        await db.scalars(
+            select(User)
+            .join(CourseOperator, CourseOperator.operator_user_id == User.id)
+            .where(CourseOperator.course_id == course_id, User.deleted_at.is_(None))
+            .order_by(User.full_name, User.id)
+        )
+    ).all()
+    for u in ops:
+        out.append(
+            CourseStaffMemberOut(
+                user_id=u.id,
+                email=u.email,
+                full_name=u.full_name,
+                phone=u.phone,
+                role=str(u.role.value if hasattr(u.role, "value") else u.role),
+                kind="operator",
+            )
+        )
+    return out
+
+
+@router.put("/{course_id}/staff/{staff_user_id}", response_model=CourseStaffMemberOut)
+async def update_course_staff(
+    course_id: int,
+    staff_user_id: int,
+    payload: CourseStaffUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await ensure_course_manager_or_admin(course_id, user, db)
+    target, kind = await _resolve_course_staff_user(db, course_id, staff_user_id)
+    data = payload.model_dump(exclude_unset=True)
+    if "email" in data and data["email"] is not None:
+        new_email = str(data["email"]).strip().lower()
+        if new_email != target.email.lower():
+            dup = await db.scalar(select(User).where(User.email == new_email, User.id != target.id))
+            if dup is not None:
+                raise HTTPException(status_code=400, detail="Bu e-poçt artıq istifadə olunur")
+            data["email"] = new_email
+    if "full_name" in data and data["full_name"] is not None:
+        data["full_name"] = str(data["full_name"]).strip()
+    if "phone" in data and data["phone"] is not None:
+        phone = str(data["phone"]).strip()
+        data["phone"] = phone or None
+    for key, value in data.items():
+        setattr(target, key, value)
+    await db.commit()
+    await db.refresh(target)
+    return CourseStaffMemberOut(
+        user_id=target.id,
+        email=target.email,
+        full_name=target.full_name,
+        phone=target.phone,
+        role=str(target.role.value if hasattr(target.role, "value") else target.role),
+        kind=kind,  # type: ignore[arg-type]
+    )
+
+
+@router.post("/{course_id}/staff/{staff_user_id}/reset-password")
+async def reset_course_staff_password(
+    course_id: int,
+    staff_user_id: int,
+    payload: CourseStaffPasswordReset,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await ensure_course_manager_or_admin(course_id, user, db)
+    target, _kind = await _resolve_course_staff_user(db, course_id, staff_user_id)
+    target.password_hash = hash_password(payload.password)
+    await db.commit()
+    return {"ok": True}
+
+
 @router.delete("/{course_id}/operators/{operator_user_id}")
 async def detach_course_operator(
     course_id: int,
@@ -250,6 +511,74 @@ async def detach_course_operator(
     return {"ok": True}
 
 
+@router.get("/{course_id}/booklet-entries", response_model=list[CourseBookletEntryOut])
+async def get_booklet_entries(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    grade: int | None = Query(default=None, ge=1, le=11),
+    section: str | None = Query(default=None, pattern="^(az|rus)$"),
+):
+    await ensure_course_access(course_id, user, db)
+    return await list_booklet_entries(db, course_id, grade=grade, section=section)
+
+
+@router.post("/{course_id}/booklet-entries", response_model=CourseBookletEntryOut, status_code=201)
+async def create_booklet_entry(
+    course_id: int,
+    payload: CourseBookletEntryCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    course = await ensure_course_write(course_id, user, db)
+    entity = await validate_and_build_entry(db, course, payload, created_by_id=user.id)
+    db.add(entity)
+    await db.commit()
+    await db.refresh(entity)
+    return entry_out(entity)
+
+
+@router.get("/{course_id}/booklet-entries/summary", response_model=CourseBookletSummaryOut)
+async def get_booklet_summary(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    course = await ensure_course_access(course_id, user, db)
+    return await booklet_summary(db, course)
+
+
+@router.get("/{course_id}/booklet-covers.pdf")
+async def download_booklet_covers_pdf(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    grade: int | None = Query(default=None, ge=1, le=11),
+    section: str | None = Query(default=None, pattern="^(az|rus)$"),
+):
+    course = await ensure_course_access(course_id, user, db)
+    rows = (await db.scalars(booklet_entries_query(course_id, grade=grade, section=section))).all()
+    ordered = sort_booklet_entries(rows)
+    type_rows = (await db.scalars(select(ExamType))).all()
+    labels = {t.slug: t.label for t in type_rows}
+    pdf = generate_student_booklet_covers_pdf(
+        course_name=course.name,
+        entries=ordered,
+        exam_type_labels=labels,
+    )
+    filename = f"kitabca-uzluk-kurs-{course_id}"
+    if grade is not None:
+        filename += f"-sinif-{grade}"
+    if section:
+        filename += f"-{section}"
+    filename += ".pdf"
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
 @router.get("/{course_id}/dashboard", response_model=CourseDashboardOut)
 async def get_course_dashboard(
     course_id: int,
@@ -266,17 +595,22 @@ async def get_course_wallet(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await ensure_course_access(course_id, user, db)
+    course = await ensure_course_access(course_id, user, db)
     stats = await course_revenue_stats(db, course_id)
     wallet = await ensure_course_wallet(db, course_id)
+    price_cents = await resolve_scan_price_cents_for_course(db, course)
     return CourseWalletOut(
         course_id=course_id,
         balance=stats["wallet_balance"],
         currency=stats["wallet_currency"],
         revenue_total=stats["revenue_total"],
         revenue_today=stats["revenue_today"],
+        platform_owed_total=stats.get("platform_owed_total", 0),
+        platform_owed_today=stats.get("platform_owed_today", 0),
         tickets_sold_total=stats["tickets_sold_total"],
         updated_at=wallet.updated_at,
+        scan_price_per_sheet=cents_to_amount(price_cents),
+        estimated_sheets_remaining=estimated_sheets_remaining(int(wallet.balance_cents or 0), price_cents),
     )
 
 
@@ -324,7 +658,7 @@ async def adjust_course_wallet(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin),
 ):
-    await ensure_course_access(course_id, user, db)
+    course = await ensure_course_access(course_id, user, db)
     cents = amount_to_cents(payload.amount)
     if cents == 0:
         raise HTTPException(status_code=400, detail="Məbləğ sıfır ola bilməz")
@@ -332,14 +666,19 @@ async def adjust_course_wallet(
     await db.commit()
     stats = await course_revenue_stats(db, course_id)
     wallet = await ensure_course_wallet(db, course_id)
+    price_cents = await resolve_scan_price_cents_for_course(db, course)
     return CourseWalletOut(
         course_id=course_id,
         balance=stats["wallet_balance"],
         currency=stats["wallet_currency"],
         revenue_total=stats["revenue_total"],
         revenue_today=stats["revenue_today"],
+        platform_owed_total=stats.get("platform_owed_total", 0),
+        platform_owed_today=stats.get("platform_owed_today", 0),
         tickets_sold_total=stats["tickets_sold_total"],
         updated_at=wallet.updated_at,
+        scan_price_per_sheet=cents_to_amount(price_cents),
+        estimated_sheets_remaining=estimated_sheets_remaining(int(wallet.balance_cents or 0), price_cents),
     )
 
 
@@ -351,6 +690,184 @@ async def get_course_platform_exams(
 ):
     await ensure_course_access(course_id, user, db)
     return await list_platform_exams_for_course(db, course_id)
+
+
+@router.get("/{course_id}/exam-grants", response_model=list[CourseExamGrantOut])
+async def list_course_exam_grants(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await ensure_course_access(course_id, user, db)
+    rows = (
+        await db.scalars(
+            select(CourseExamGrant)
+            .where(CourseExamGrant.course_id == course_id)
+            .order_by(CourseExamGrant.id.desc())
+        )
+    ).all()
+    exam_ids = {r.exam_id for r in rows}
+    titles: dict[int, str] = {}
+    if exam_ids:
+        for e in (await db.scalars(select(Exam).where(Exam.id.in_(exam_ids)))).all():
+            titles[e.id] = e.title
+    course = await db.get(Course, course_id)
+    return [
+        CourseExamGrantOut(
+            id=r.id,
+            course_id=r.course_id,
+            course_name=course.name if course else None,
+            exam_id=r.exam_id,
+            exam_title=titles.get(r.exam_id),
+            can_check=bool(r.can_check),
+            scan_price_cents=r.scan_price_cents,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+@router.get("/{course_id}/sheet-assignments", response_model=list[CourseSheetAssignmentOut])
+async def list_course_sheet_assignments(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await ensure_course_access(course_id, user, db)
+    rows = (
+        await db.scalars(
+            select(CourseSheetAssignment)
+            .where(CourseSheetAssignment.course_id == course_id)
+            .order_by(CourseSheetAssignment.id.desc())
+        )
+    ).all()
+    return await _sheet_assignment_outs(db, rows)
+
+
+@router.post("/{course_id}/sheet-assignments", response_model=CourseSheetAssignmentOut)
+async def create_course_sheet_assignment(
+    course_id: int,
+    payload: CourseSheetAssignmentCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    await ensure_course_access(course_id, user, db)
+    if payload.preset_id is not None:
+        preset = await db.get(AnswerSheetLayoutPreset, payload.preset_id)
+        if preset is None:
+            raise HTTPException(status_code=404, detail="Preset tapılmadı")
+    if payload.stock_id is not None:
+        stock = await db.get(AnswerSheetStock, payload.stock_id)
+        if stock is None:
+            raise HTTPException(status_code=404, detail="Stock tapılmadı")
+    if payload.exam_id is not None:
+        exam = await db.get(Exam, payload.exam_id)
+        if exam is None:
+            raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+    row = CourseSheetAssignment(
+        course_id=course_id,
+        preset_id=payload.preset_id,
+        stock_id=payload.stock_id,
+        exam_id=payload.exam_id,
+        note=(payload.note or "").strip() or None,
+        created_by_id=user.id,
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    outs = await _sheet_assignment_outs(db, [row])
+    return outs[0]
+
+
+@router.delete("/{course_id}/sheet-assignments/{assignment_id}")
+async def delete_course_sheet_assignment(
+    course_id: int,
+    assignment_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    await ensure_course_access(course_id, user, db)
+    row = await db.get(CourseSheetAssignment, assignment_id)
+    if row is None or row.course_id != course_id:
+        raise HTTPException(status_code=404, detail="Təyinat tapılmadı")
+    await db.delete(row)
+    await db.commit()
+    return {"message": "Deleted"}
+
+
+@router.get("/{course_id}/student-results", response_model=list[CourseStudentResultOut])
+async def list_course_student_results(
+    course_id: int,
+    exam_id: int | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Kursun öz şagirdlərinin skan nəticələri — imtahan platform olsa da."""
+    await ensure_course_access(course_id, user, db)
+    q = (
+        select(ScanResult, ScanSession, Exam, Student)
+        .join(ScanSession, ScanResult.session_id == ScanSession.id)
+        .join(Exam, ScanSession.exam_id == Exam.id)
+        .join(Student, ScanResult.student_id == Student.id)
+        .where(Student.course_id == course_id)
+        .order_by(ScanResult.id.desc())
+        .limit(limit)
+    )
+    if exam_id is not None:
+        q = q.where(Exam.id == exam_id)
+    rows = (await db.execute(q)).all()
+    return [
+        CourseStudentResultOut(
+            result_id=result.id,
+            session_id=session.id,
+            exam_id=exam.id,
+            exam_title=exam.title,
+            exam_is_platform=exam.course_id is None,
+            student_id=student.id,
+            student_number=student.student_number,
+            student_name=student.full_name,
+            score=result.score,
+            status=str(result.status.value if hasattr(result.status, "value") else result.status),
+            created_at=result.processed_at,
+        )
+        for result, session, exam, student in rows
+    ]
+
+
+async def _sheet_assignment_outs(
+    db: AsyncSession, rows: list[CourseSheetAssignment]
+) -> list[CourseSheetAssignmentOut]:
+    preset_ids = {r.preset_id for r in rows if r.preset_id}
+    stock_ids = {r.stock_id for r in rows if r.stock_id}
+    exam_ids = {r.exam_id for r in rows if r.exam_id}
+    presets: dict[int, str] = {}
+    stocks: dict[int, str] = {}
+    exams: dict[int, str] = {}
+    if preset_ids:
+        for p in (await db.scalars(select(AnswerSheetLayoutPreset).where(AnswerSheetLayoutPreset.id.in_(preset_ids)))).all():
+            presets[p.id] = p.name
+    if stock_ids:
+        for s in (await db.scalars(select(AnswerSheetStock).where(AnswerSheetStock.id.in_(stock_ids)))).all():
+            stocks[s.id] = s.name
+    if exam_ids:
+        for e in (await db.scalars(select(Exam).where(Exam.id.in_(exam_ids)))).all():
+            exams[e.id] = e.title
+    return [
+        CourseSheetAssignmentOut(
+            id=r.id,
+            course_id=r.course_id,
+            preset_id=r.preset_id,
+            preset_name=presets.get(r.preset_id) if r.preset_id else None,
+            stock_id=r.stock_id,
+            stock_name=stocks.get(r.stock_id) if r.stock_id else None,
+            exam_id=r.exam_id,
+            exam_title=exams.get(r.exam_id) if r.exam_id else None,
+            note=r.note,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
 
 
 @router.get("/{course_id}", response_model=CourseOut)
@@ -374,6 +891,12 @@ async def update_course(
         raise HTTPException(status_code=403, detail="Menecer dəyişdirilə bilməz")
     if user.role == UserRole.MANAGER and payload.manager_id is not None and payload.manager_id != user.id:
         raise HTTPException(status_code=403, detail="Cannot reassign course manager")
+    capped = _ADMIN_ONLY_COURSE_CAPS.intersection(data)
+    if capped and user.role != UserRole.ADMIN:
+        raise HTTPException(
+            status_code=403,
+            detail="Kurs icazələrini və yoxlama tarifini yalnız administrator dəyişə bilər",
+        )
     for key, value in data.items():
         setattr(row, key, value)
     await db.commit()
@@ -553,6 +1076,10 @@ async def add_student(
         orphan.course_id = course_id
         if payload.full_name.strip():
             orphan.full_name = payload.full_name.strip()
+        if payload.grade_level is not None:
+            orphan.grade_level = payload.grade_level
+        if payload.language_section is not None:
+            orphan.language_section = payload.language_section
         try:
             await db.commit()
         except IntegrityError as exc:
@@ -564,7 +1091,13 @@ async def add_student(
         await db.refresh(orphan)
         return StudentOut.model_validate(orphan)
 
-    entity = Student(course_id=course_id, **payload.model_dump())
+    entity = Student(
+        course_id=course_id,
+        student_number=payload.student_number,
+        full_name=payload.full_name,
+        grade_level=payload.grade_level,
+        language_section=payload.language_section,
+    )
     db.add(entity)
     try:
         await db.commit()
@@ -627,8 +1160,31 @@ async def add_students_bulk(
     reader = csv.DictReader(StringIO(content))
     count = 0
     for row in reader:
-        payload = StudentCreate(student_number=row["student_number"], full_name=row["full_name"])
-        db.add(Student(course_id=course_id, student_number=payload.student_number, full_name=payload.full_name))
+        grade_raw = (row.get("grade_level") or row.get("sinif") or "").strip()
+        lang_raw = (row.get("language_section") or row.get("bolme") or row.get("section") or "").strip()
+        grade_level = int(grade_raw) if grade_raw.isdigit() else None
+        language_section = None
+        if lang_raw:
+            s = lang_raw.lower()
+            if s in ("az", "azərbaycan", "azerbaycan", "a"):
+                language_section = "az"
+            elif s in ("rus", "ru", "r"):
+                language_section = "rus"
+        payload = StudentCreate(
+            student_number=row["student_number"],
+            full_name=row["full_name"],
+            grade_level=grade_level,
+            language_section=language_section,
+        )
+        db.add(
+            Student(
+                course_id=course_id,
+                student_number=payload.student_number,
+                full_name=payload.full_name,
+                grade_level=payload.grade_level,
+                language_section=payload.language_section,
+            )
+        )
         count += 1
     try:
         await db.commit()

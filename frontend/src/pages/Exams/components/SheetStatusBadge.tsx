@@ -20,7 +20,7 @@ export function sheetStatusLabel(status: SheetLinkStatus): string {
     case "draft":
       return "Qaralama";
     default:
-      return "Dizayn şablonu bağlı deyil";
+      return "Kart PDF yoxdur";
   }
 }
 

@@ -16,6 +16,9 @@ class QuestionCreate(BaseModel):
     metadata: dict[str, Any] | None = None
     subject_id: int | None = None
     difficulty: QuestionDifficulty | None = None
+    explanation_text: str | None = Field(default=None, max_length=100_000)
+    explanation_audio_url: str | None = Field(default=None, max_length=512)
+    explanation_video_url: str | None = Field(default=None, max_length=512)
 
 
 class QuestionUpdate(BaseModel):
@@ -27,6 +30,9 @@ class QuestionUpdate(BaseModel):
     metadata: dict[str, Any] | None = None
     subject_id: int | None = None
     difficulty: QuestionDifficulty | None = None
+    explanation_text: str | None = Field(default=None, max_length=100_000)
+    explanation_audio_url: str | None = Field(default=None, max_length=512)
+    explanation_video_url: str | None = Field(default=None, max_length=512)
 
 
 class QuestionOut(ORMModel):
@@ -42,6 +48,9 @@ class QuestionOut(ORMModel):
     stem: str
     options: dict[str, Any] | list[Any] | None
     points: float
+    explanation_text: str | None = None
+    explanation_audio_url: str | None = None
+    explanation_video_url: str | None = None
     metadata_json: dict[str, Any]
     created_at: datetime
 

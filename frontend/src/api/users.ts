@@ -18,7 +18,7 @@ export async function createAdminUser(payload: {
   email: string;
   full_name: string;
   password: string;
-  role: "admin" | "operator" | "student";
+  role: "admin" | "operator" | "teacher" | "student";
   linked_student_id?: number;
 }) {
   const { data } = await api.post<AdminUser>("/api/users/", payload);
@@ -27,4 +27,10 @@ export async function createAdminUser(payload: {
 
 export async function deleteUser(userId: number) {
   await api.delete(`/api/users/${userId}`);
+}
+
+export async function uploadUserAvatar(userId: number, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  await api.post(`/api/users/${userId}/avatar`, form);
 }

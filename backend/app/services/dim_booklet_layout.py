@@ -12,7 +12,9 @@ from reportlab.pdfgen import canvas
 
 from app.services.booklet_layout_spec import (
     BOOKLET_CONTENT_LEFT_MM,
+    BOOKLET_COVER_SIDE_MM,
     BOOKLET_COVER_VARIANT_BOX_MM,
+    BOOKLET_COVER_VARIANT_FONT_PT,
     BOOKLET_FOOTER_ZONE_MM,
     BOOKLET_HEADER_BAR_MM,
     BOOKLET_MARGIN_SIDE_MM,
@@ -85,20 +87,31 @@ def draw_dim_magenta_header(
     cx_txt = x_in + w_mag / 2.0
     y_mid = y_bl + h / 2.0
     t = (title or "SUALLAR KİTABÇASI")[:80]
-    sub = (subtitle or "").strip()[:120]
+    sub = (subtitle or "").strip()
+    rl = right_label.strip()[:24]
 
+    # Sağ etiket varsa mərkəz mətni ona toxunmasın — altyazını enə görə kəs.
+    right_reserve = 0.0
+    if rl:
+        c.setFont(fb, 8.5)
+        right_reserve = c.stringWidth(rl, fb, 8.5) + 6 * mm
+        c.setFont(fb, 8.5)
+        c.drawRightString(x_in + w_mag - 2.5 * mm, y_mid - 0.3 * mm, rl)
+
+    max_sub_w = max(20 * mm, w_mag - 2 * 4 * mm - right_reserve)
     if sub:
+        c.setFont(fn, 7.0)
+        while sub and c.stringWidth(sub, fn, 7.0) > max_sub_w:
+            sub = sub[:-1]
+        if len((subtitle or "").strip()) > len(sub):
+            sub = (sub[:-1] + "…") if len(sub) > 1 else sub
         c.setFont(fb, 10)
-        c.drawCentredString(cx_txt, y_mid + 0.8 * mm, t)
-        c.setFont(fn, 7.2)
-        c.drawCentredString(cx_txt, y_mid - 1.4 * mm, sub)
+        c.drawCentredString(cx_txt - right_reserve / 2.0, y_mid + 0.85 * mm, t)
+        c.setFont(fn, 7.0)
+        c.drawCentredString(cx_txt - right_reserve / 2.0, y_mid - 1.55 * mm, sub)
     else:
         c.setFont(fb, 10.5)
-        c.drawCentredString(cx_txt, y_mid - 0.3 * mm, t)
-
-    if right_label.strip():
-        c.setFont(fb, 9)
-        c.drawRightString(x_in + w_mag - 2.5 * mm, y_mid - 0.3 * mm, right_label.strip()[:24])
+        c.drawCentredString(cx_txt - right_reserve / 2.0, y_mid - 0.3 * mm, t)
 
     c.restoreState()
     return top_mm + BOOKLET_HEADER_BAR_MM
@@ -112,24 +125,81 @@ def draw_variant_badge(
     *,
     x_mm: float | None = None,
     y_mm: float | None = None,
-) -> None:
-    """DİM tipli variant qutusu — qapaq və səhifə başlığında."""
+    box_mm: float | None = None,
+) -> tuple[float, float, float]:
+    """DİM tipli variant qutusu. Qaytarır: (x_pt, y_pt, box_pt)."""
     fn, fb = _fonts()
-    box = BOOKLET_COVER_VARIANT_BOX_MM * mm
-    x = (x_mm if x_mm is not None else pw / mm - BOOKLET_MARGIN_SIDE_MM - BOOKLET_COVER_VARIANT_BOX_MM - 2) * mm
+    box_sz = float(box_mm if box_mm is not None else BOOKLET_COVER_VARIANT_BOX_MM)
+    box = box_sz * mm
+    side = BOOKLET_COVER_SIDE_MM
+    x = (x_mm if x_mm is not None else pw / mm - side - box_sz) * mm
+    # y_mm — qutunun yuxarı kənarı (səhifə yuxarısından)
     y = _rl(ph, y_mm if y_mm is not None else 52.0) - box
 
     c.saveState()
     c.setStrokeColor(colors.Color(*C_DIM_MAGENTA))
-    c.setLineWidth(1.2)
-    c.setFillColor(colors.Color(0.98, 0.88, 0.94))
-    c.roundRect(x, y, box, box, 2 * mm, fill=1, stroke=1)
+    c.setLineWidth(1.35)
+    c.setFillColor(colors.Color(0.99, 0.95, 0.97))
+    c.roundRect(x, y, box, box, 1.8 * mm, fill=1, stroke=1)
     c.setFillColor(colors.Color(*C_DIM_MAGENTA))
-    c.setFont(fn, 7)
-    c.drawCentredString(x + box / 2, y + box - 5 * mm, "VARIANT")
-    c.setFont(fb, 22)
-    c.drawCentredString(x + box / 2, y + box / 2 - 4 * mm, (variant or "A").upper()[:1])
+    c.setFont(fn, 7.5)
+    c.drawCentredString(x + box / 2, y + box - 6.2 * mm, "VARIANT")
+    # İnce ayırıcı xətt
+    c.setStrokeColor(colors.Color(*C_DIM_MAGENTA))
+    c.setLineWidth(0.4)
+    c.line(x + 4 * mm, y + box - 8.2 * mm, x + box - 4 * mm, y + box - 8.2 * mm)
+    letter = (variant or "A").upper()[:1]
+    c.setFont(fb, BOOKLET_COVER_VARIANT_FONT_PT)
+    c.drawCentredString(x + box / 2, y + (box - 8.2 * mm) / 2 - 3.2 * mm, letter)
     c.restoreState()
+    return x, y, box
+
+
+def wrap_text_to_width(
+    text: str,
+    font_name: str,
+    font_size: float,
+    max_width: float,
+    *,
+    max_lines: int | None = None,
+) -> list[str]:
+    """ReportLab stringWidth ilə sətirlərə böl (xarakter sayına görə yox)."""
+    from reportlab.pdfbase.pdfmetrics import stringWidth
+
+    words = (text or "").split()
+    if not words:
+        return []
+    lines: list[str] = []
+    cur = ""
+    for w in words:
+        cand = f"{cur} {w}".strip()
+        if stringWidth(cand, font_name, font_size) <= max_width:
+            cur = cand
+            continue
+        if cur:
+            lines.append(cur)
+            if max_lines is not None and len(lines) >= max_lines:
+                return lines
+        # Tək uzun söz — hərflə kəs
+        if stringWidth(w, font_name, font_size) > max_width:
+            chunk = ""
+            for ch in w:
+                if stringWidth(chunk + ch, font_name, font_size) <= max_width:
+                    chunk += ch
+                else:
+                    if chunk:
+                        lines.append(chunk)
+                        if max_lines is not None and len(lines) >= max_lines:
+                            return lines
+                    chunk = ch
+            cur = chunk
+        else:
+            cur = w
+    if cur:
+        if max_lines is not None and len(lines) >= max_lines:
+            return lines
+        lines.append(cur)
+    return lines
 
 
 def draw_dim_footer(

@@ -1,20 +1,28 @@
 import { Link } from "react-router-dom";
 import type { CourseDashboard } from "../../api/courses";
-import Badge from "../../components/ui/Badge";
+import { hig } from "../../design/tokens";
 
 type Props = {
   courseId: number;
   dashboard: CourseDashboard | undefined;
   isLoading: boolean;
+  canEdit?: boolean;
+  onEdit?: () => void;
 };
 
-export default function CoursePanelHeader({ courseId, dashboard, isLoading }: Props) {
+export default function CoursePanelHeader({
+  courseId,
+  dashboard,
+  isLoading,
+  canEdit = false,
+  onEdit,
+}: Props) {
   const stats = dashboard?.stats;
 
   return (
     <header className="space-y-4">
-      <Link to="/courses" className="inline-flex text-sm font-medium text-brand hover:underline">
-        ← Kurslara qayıt
+      <Link to="/courses" className="inline-flex items-center text-[15px] font-medium text-[#007aff]">
+        ‹ Kurslar
       </Link>
 
       <div className="flex flex-wrap items-start justify-between gap-4">
@@ -23,47 +31,63 @@ export default function CoursePanelHeader({ courseId, dashboard, isLoading }: Pr
             <img
               src={`/api/courses/${courseId}/logo?t=${courseId}`}
               alt=""
-              className="h-14 w-14 rounded-xl border border-slate-200 object-cover"
+              className="h-14 w-14 rounded-[16px] object-cover"
             />
           ) : (
-            <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-brand/10 text-lg font-bold text-brand">
+            <div className="flex h-14 w-14 items-center justify-center rounded-[16px] bg-[#e8e8ed] text-[20px] font-semibold text-[#1d1d1f]">
               {(dashboard?.course_name ?? "K").charAt(0).toUpperCase()}
             </div>
           )}
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900">
+          <div className="min-w-0">
+            <h1 className="text-[28px] font-semibold tracking-tight text-[#1d1d1f] sm:text-[32px]">
               {isLoading ? "Yüklənir…" : dashboard?.course_name ?? `Kurs №${courseId}`}
             </h1>
-            {dashboard?.course_description ? (
-              <p className="mt-1 max-w-2xl text-sm text-slate-600">{dashboard.course_description}</p>
-            ) : null}
             {dashboard?.manager_name ? (
-              <p className="mt-1 text-xs text-slate-500">Menecer: {dashboard.manager_name}</p>
+              <p className="mt-1 text-[13px] text-[#6e6e73]">Menecer: {dashboard.manager_name}</p>
             ) : null}
           </div>
         </div>
-        {dashboard && !dashboard.is_active ? <Badge variant="warning">Qeyri-aktiv</Badge> : null}
+        <div className="flex flex-wrap items-center gap-2">
+          {dashboard && !dashboard.is_active ? (
+            <span className="rounded-full bg-[#e8e8ed] px-2.5 py-1 text-[12px] font-medium text-[#6e6e73]">
+              Qeyri-aktiv
+            </span>
+          ) : null}
+          {canEdit && dashboard ? (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white"
+            >
+              Redaktə
+            </button>
+          ) : null}
+        </div>
       </div>
 
       {stats ? (
-        <div className="flex flex-wrap gap-2">
-          <StatPill label="Şagird" value={stats.students_count} />
-          <StatPill label="Operator" value={stats.operators_count} />
-          <StatPill label="İmtahan" value={stats.exams_own_count} />
-          <StatPill label="Aktiv bilet" value={stats.tickets_active_count} />
-          <StatPill label="Gözləyən sifariş" value={stats.orders_pending_count} />
-          <StatPill label="Bu gün satılıb" value={stats.orders_confirmed_today} />
+        <div className={`${hig.grouped} grid grid-cols-2 sm:grid-cols-4`}>
+          <StatChip label="Şagird" value={stats.students_count} />
+          <StatChip label="Aktiv bilet" value={stats.tickets_active_count} />
+          <StatChip label="Bu gün satış" value={stats.orders_confirmed_today} />
+          <StatChip
+            label="Balans"
+            value={`${Number(stats.wallet_balance ?? 0).toFixed(2)} ${stats.wallet_currency || "AZN"}`}
+            last
+          />
         </div>
       ) : null}
     </header>
   );
 }
 
-function StatPill({ label, value }: { label: string; value: number }) {
+function StatChip({ label, value, last }: { label: string; value: number | string; last?: boolean }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 shadow-sm">
-      <span className="text-slate-500">{label}</span>
-      <span className="tabular-nums text-slate-900">{value}</span>
-    </span>
+    <div
+      className={`px-4 py-3 ${last ? "" : "border-r border-[rgb(60_60_67/0.12)]"}`}
+    >
+      <p className="text-[12px] text-[#6e6e73]">{label}</p>
+      <p className="mt-0.5 text-[17px] font-semibold tabular-nums text-[#1d1d1f]">{value}</p>
+    </div>
   );
 }

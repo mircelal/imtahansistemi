@@ -1,0 +1,647 @@
+"""İmtahan sessiyası — Payız kimi ana konteyner + sinif/bölmə uşaq-imtahanları."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import StreamingResponse
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.deps import ensure_course_access, ensure_course_write, get_current_user
+from app.models.entities import (
+    AnswerKey,
+    AnswerSheetTemplate,
+    Course,
+    CourseOperator,
+    Exam,
+    ExamSession,
+    Question,
+    User,
+    UserRole,
+)
+from app.schemas.exam_sessions import (
+    ExamSessionChildrenAdd,
+    ExamSessionCreate,
+    ExamSessionCreateOut,
+    ExamSessionDetailOut,
+    ExamSessionOut,
+    ExamSessionUpdate,
+    SessionGradeSpec,
+)
+from app.schemas.exams import ExamListRowOut, ExamOut
+from app.services.answer_key_excel import (
+    apply_rows_to_exam,
+    build_bulk_template,
+    parse_bulk_workbook,
+)
+from app.services.answer_sheet_preset_merge import validate_exam_preset_assignment
+from app.services.datetime_utils import as_utc_naive
+from app.services.dim_exam_preset import apply_dim_exam_fields
+from app.services.exam_score_rules import SESSION_SCORING_MODES, manual_grading_policy, resolve_score_rule
+from app.services.exam_scoring_profiles import exam_updates_from_rule, scoring_profile_id_by_slug
+from app.services.exam_lifecycle import lifecycle_payload
+from app.services.exam_readiness import compute_exam_readiness
+from app.services.exam_types import normalize_exam_category
+from app.services.grading_config import validate_grading_config
+
+router = APIRouter(prefix="/api/exam-sessions", tags=["exam-sessions"])
+
+
+def _lang_label(section: str) -> str:
+    return "Azərbaycan" if section == "az" else "Rus"
+
+
+def _child_title(session_title: str, grade: int, section: str) -> str:
+    return f"{session_title} — {grade}-ci sinif ({_lang_label(section)})"
+
+
+def _session_out(row: ExamSession, *, children_count: int = 0, children_ready: int = 0) -> ExamSessionOut:
+    return ExamSessionOut(
+        id=row.id,
+        title=row.title,
+        description=row.description,
+        course_id=row.course_id,
+        scheduled_at=row.scheduled_at,
+        ends_at=row.ends_at,
+        venue=row.venue,
+        city=row.city,
+        region_id=row.region_id,
+        area_id=row.area_id,
+        venue_id=row.venue_id,
+        exam_category=row.exam_category,
+        delivery_mode=row.delivery_mode,
+        list_price_amount=float(row.list_price_amount or 0),
+        list_price_currency=row.list_price_currency or "AZN",
+        resale_enabled=bool(row.resale_enabled),
+        capacity_matrix=dict(row.capacity_matrix or {}),
+        created_by_id=row.created_by_id,
+        is_active=bool(row.is_active),
+        created_at=row.created_at,
+        children_count=children_count,
+        children_ready=children_ready,
+    )
+
+
+def _exam_out(row: Exam) -> ExamOut:
+    base = ExamOut.model_validate(row)
+    return base.model_copy(update=lifecycle_payload(row))
+
+
+async def _exam_list_rows(db: AsyncSession, rows: list[Exam]) -> list[ExamListRowOut]:
+    if not rows:
+        return []
+    ids = [r.id for r in rows]
+    q_rows = (
+        await db.execute(
+            select(Question.exam_id, func.count(Question.id))
+            .where(Question.exam_id.in_(ids))
+            .group_by(Question.exam_id)
+        )
+    ).all()
+    qmap = {int(a): int(b) for a, b in q_rows}
+    ak_rows = (
+        await db.execute(
+            select(AnswerKey.exam_id, func.count(AnswerKey.id))
+            .where(AnswerKey.exam_id.in_(ids))
+            .group_by(AnswerKey.exam_id)
+        )
+    ).all()
+    akmap = {int(a): int(b) for a, b in ak_rows}
+    tpl_rows = (
+        await db.execute(
+            select(AnswerSheetTemplate.exam_id, func.count(AnswerSheetTemplate.id))
+            .where(
+                AnswerSheetTemplate.exam_id.in_(ids),
+                AnswerSheetTemplate.is_draft.is_(False),
+                AnswerSheetTemplate.pdf_path.is_not(None),
+            )
+            .group_by(AnswerSheetTemplate.exam_id)
+        )
+    ).all()
+    tplmap = {int(a): int(b) for a, b in tpl_rows}
+    out: list[ExamListRowOut] = []
+    for row in rows:
+        eid = row.id
+        base = _exam_out(row)
+        out.append(
+            ExamListRowOut(
+                **base.model_dump(),
+                questions_registered=qmap.get(eid, 0),
+                answer_key_rows=akmap.get(eid, 0),
+                confirmed_sheet_templates=tplmap.get(eid, 0),
+            )
+        )
+    return out
+
+
+async def _ensure_session_access(session: ExamSession, user: User, db: AsyncSession) -> None:
+    if user.role == UserRole.ADMIN:
+        return
+    if session.course_id is not None:
+        await ensure_course_access(session.course_id, user, db)
+        return
+    if user.role == UserRole.MANAGER and session.created_by_id == user.id:
+        return
+    if user.role == UserRole.MANAGER:
+        return
+    raise HTTPException(status_code=403, detail="Forbidden")
+
+
+async def _ensure_session_write(session: ExamSession, user: User, db: AsyncSession) -> None:
+    if session.course_id is None:
+        if user.role != UserRole.ADMIN:
+            raise HTTPException(
+                status_code=403,
+                detail="Platform sessiyasını yalnız administrator redaktə edə bilər",
+            )
+        return
+    if user.role == UserRole.ADMIN:
+        return
+    await ensure_course_write(session.course_id, user, db)
+
+
+def _session_scope_query(user: User):
+    query = select(ExamSession)
+    if user.role == UserRole.MANAGER:
+        managed = select(Course.id).where(Course.manager_id == user.id)
+        query = query.where(
+            or_(
+                ExamSession.course_id.in_(managed),
+                (ExamSession.course_id.is_(None)) & (ExamSession.created_by_id == user.id),
+            )
+        )
+    elif user.role == UserRole.OPERATOR:
+        assigned = select(CourseOperator.course_id).where(CourseOperator.operator_user_id == user.id)
+        query = query.where(ExamSession.course_id.in_(assigned))
+    elif user.role == UserRole.STUDENT:
+        return None
+    return query
+
+
+def _inherited_scoring_mode(first: Exam | None, explicit: str | None) -> str:
+    raw = str(explicit or "").strip().lower()
+    if raw:
+        return raw
+    if first is not None and isinstance(first.grading_policy, dict):
+        inherited = str(first.grading_policy.get("session_scoring_mode") or "").strip().lower()
+        if inherited:
+            return inherited
+    return "manual"
+
+
+async def _build_child_exam(
+    *,
+    db: AsyncSession,
+    session: ExamSession,
+    grade: SessionGradeSpec,
+    user: User,
+    question_count: int,
+    options_per_question: int,
+    columns_count: int,
+    content_mode: str,
+    use_dim_preset: bool,
+    answer_sheet_preset_id: int | None,
+    exam_category: str,
+    scoring_mode: str = "manual",
+) -> Exam:
+    exists = await db.scalar(
+        select(Exam.id).where(
+            Exam.session_id == session.id,
+            Exam.grade_level == grade.grade_level,
+            Exam.language_section == grade.language_section,
+        )
+    )
+    if exists is not None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{grade.grade_level}-ci sinif ({_lang_label(grade.language_section)}) artıq var",
+        )
+
+    mode = (session.delivery_mode or "in_person").strip().lower()
+    preset_id = None if mode == "online" else answer_sheet_preset_id
+    await validate_exam_preset_assignment(db, course_id=session.course_id, preset_id=preset_id)
+    validate_grading_config({}, question_count)
+
+    grading_policy: dict = {}
+    grading_config: dict = {}
+    opts = options_per_question
+    neg = False
+    neg_r = 0.0
+    qc = question_count
+    mode_key = str(scoring_mode or "manual").strip().lower()
+    if mode_key not in SESSION_SCORING_MODES:
+        raise HTTPException(
+            status_code=400,
+            detail="scoring_mode: manual | buraxilis | monitorinq_iv | monitorinq_vi | monitorinq_4 | monitorinq_6",
+        )
+    rule = None if mode in ("online", "hybrid") else resolve_score_rule(
+        exam_category=exam_category,
+        grade_level=grade.grade_level,
+        scoring_mode=mode_key,
+    )
+    profile_id = None
+    child_category = exam_category
+    if rule is not None:
+        updates = exam_updates_from_rule(rule, grading_policy={}, grading_config={})
+        qc = int(updates.get("question_count") or qc)
+        opts = int(updates.get("options_per_question") or opts)
+        neg = bool(updates.get("negative_marking", False))
+        neg_r = float(updates.get("negative_ratio") or 0)
+        grading_config = dict(updates.get("grading_config") or {})
+        grading_policy = dict(updates.get("grading_policy") or {})
+        grading_policy["session_scoring_mode"] = mode_key
+        child_category = str(updates.get("exam_category") or exam_category)
+        profile_id = await scoring_profile_id_by_slug(db, rule.slug)
+        validate_grading_config(grading_config, qc)
+    elif use_dim_preset and mode_key == "manual" and mode not in ("online", "hybrid"):
+        dim = apply_dim_exam_fields(
+            grading_policy=grading_policy,
+            question_count=qc,
+            force_question_count=False,
+        )
+        opts = int(dim["options_per_question"])
+        neg = bool(dim["negative_marking"])
+        neg_r = float(dim["negative_ratio"])
+        grading_policy = dict(dim["grading_policy"])
+        grading_policy["session_scoring_mode"] = mode_key
+        grading_policy["scoring_locked"] = False
+    else:
+        grading_policy = manual_grading_policy({}, session_scoring_mode=mode_key)
+
+    cm = (content_mode or "questions").strip().lower()
+    if cm not in ("questions", "answer_key_only"):
+        cm = "questions"
+    if cm == "answer_key_only" and mode in ("online", "hybrid"):
+        cm = "questions"
+
+    cat = await normalize_exam_category(db, child_category)
+    child = Exam(
+        course_id=session.course_id,
+        session_id=session.id,
+        grade_level=grade.grade_level,
+        language_section=grade.language_section,
+        title=_child_title(session.title, grade.grade_level, grade.language_section),
+        description=session.description,
+        question_count=qc,
+        options_per_question=opts,
+        columns_count=columns_count,
+        negative_marking=neg,
+        negative_ratio=neg_r,
+        grading_config=grading_config,
+        grading_policy=grading_policy,
+        exam_category=cat,
+        scoring_profile_id=profile_id,
+        scheduled_at=session.scheduled_at,
+        ends_at=session.ends_at,
+        resale_enabled=bool(session.resale_enabled) if session.course_id is None else False,
+        delivery_mode=mode,
+        venue=session.venue,
+        city=session.city,
+        region_id=session.region_id,
+        area_id=session.area_id,
+        venue_id=session.venue_id,
+        list_price_amount=float(session.list_price_amount or 0),
+        list_price_currency=session.list_price_currency or "AZN",
+        content_mode=cm,
+        capacity_matrix={},
+        answer_sheet_preset_id=preset_id,
+        created_by_id=user.id,
+        is_active=True,
+    )
+    db.add(child)
+    return child
+
+
+@router.get("/", response_model=list[ExamSessionOut])
+async def list_sessions(
+    course_id: int | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    query = _session_scope_query(user)
+    if query is None:
+        return []
+    if course_id is not None:
+        await ensure_course_access(course_id, user, db)
+        query = query.where(ExamSession.course_id == course_id)
+    rows = (await db.scalars(query.order_by(ExamSession.id.desc()))).all()
+    if not rows:
+        return []
+
+    sids = [r.id for r in rows]
+    counts = (
+        await db.execute(
+            select(Exam.session_id, func.count(Exam.id))
+            .where(Exam.session_id.in_(sids))
+            .group_by(Exam.session_id)
+        )
+    ).all()
+    cmap = {int(a): int(b) for a, b in counts if a is not None}
+
+    out: list[ExamSessionOut] = []
+    for row in rows:
+        children = (
+            await db.scalars(select(Exam).where(Exam.session_id == row.id).order_by(Exam.grade_level, Exam.language_section))
+        ).all()
+        ready = 0
+        for ch in children:
+            rd = await compute_exam_readiness(db, ch)
+            if rd.get("ready_for_scan") or rd.get("ready_for_online"):
+                ready += 1
+        out.append(
+            _session_out(
+                row,
+                children_count=cmap.get(row.id, len(children)),
+                children_ready=ready,
+            )
+        )
+    return out
+
+
+@router.post("/", response_model=ExamSessionCreateOut)
+async def create_session(
+    payload: ExamSessionCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    if payload.course_id is None:
+        if user.role != UserRole.ADMIN:
+            raise HTTPException(
+                status_code=403,
+                detail="Platform sessiyasını yalnız administrator yaradır. Kurs öz imtahanını yaradır və ya bilet satır.",
+            )
+    else:
+        course = await ensure_course_write(payload.course_id, user, db)
+        if user.role != UserRole.ADMIN and not bool(getattr(course, "can_create_own_exams", True)):
+            raise HTTPException(
+                status_code=403,
+                detail="Bu kursun öz imtahan yaratmaq icazəsi yoxdur",
+            )
+
+    # Deduplicate grades
+    seen: set[tuple[int, str]] = set()
+    grades: list[SessionGradeSpec] = []
+    for g in payload.grades:
+        key = (g.grade_level, g.language_section)
+        if key in seen:
+            continue
+        seen.add(key)
+        grades.append(g)
+    if not grades:
+        raise HTTPException(status_code=400, detail="Ən azı bir sinif/bölmə seçin")
+
+    cat = await normalize_exam_category(db, payload.exam_category)
+    session = ExamSession(
+        title=payload.title.strip(),
+        description=payload.description,
+        course_id=payload.course_id,
+        scheduled_at=as_utc_naive(payload.scheduled_at),
+        ends_at=as_utc_naive(payload.ends_at),
+        venue=payload.venue,
+        city=payload.city,
+        region_id=payload.region_id,
+        area_id=payload.area_id,
+        venue_id=payload.venue_id,
+        exam_category=cat,
+        delivery_mode=(payload.delivery_mode or "in_person").strip().lower(),
+        list_price_amount=float(payload.list_price_amount or 0),
+        list_price_currency=payload.list_price_currency or "AZN",
+        resale_enabled=bool(payload.resale_enabled) if payload.course_id is None else False,
+        capacity_matrix=dict(payload.capacity_matrix or {}),
+        created_by_id=user.id,
+        is_active=True,
+    )
+    db.add(session)
+    await db.flush()
+
+    children: list[Exam] = []
+    for g in grades:
+        child_qc = int(g.question_count) if g.question_count is not None else int(payload.question_count)
+        child = await _build_child_exam(
+            db=db,
+            session=session,
+            grade=g,
+            user=user,
+            question_count=child_qc,
+            options_per_question=payload.options_per_question,
+            columns_count=payload.columns_count,
+            content_mode=payload.content_mode,
+            use_dim_preset=payload.use_dim_preset,
+            answer_sheet_preset_id=payload.answer_sheet_preset_id,
+            exam_category=cat,
+            scoring_mode=payload.scoring_mode,
+        )
+        children.append(child)
+
+    await db.commit()
+    await db.refresh(session)
+    for ch in children:
+        await db.refresh(ch)
+
+    return ExamSessionCreateOut(
+        session=_session_out(session, children_count=len(children), children_ready=0),
+        children=[_exam_out(c) for c in children],
+    )
+
+
+@router.get("/{session_id}", response_model=ExamSessionDetailOut)
+async def get_session(
+    session_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    session = await db.get(ExamSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Sessiya tapılmadı")
+    await _ensure_session_access(session, user, db)
+    children = (
+        await db.scalars(
+            select(Exam)
+            .where(Exam.session_id == session_id)
+            .order_by(Exam.grade_level.asc(), Exam.language_section.asc())
+        )
+    ).all()
+    child_rows = await _exam_list_rows(db, list(children))
+    ready = 0
+    for ch in children:
+        rd = await compute_exam_readiness(db, ch)
+        if rd.get("ready_for_scan") or rd.get("ready_for_online"):
+            ready += 1
+    base = _session_out(session, children_count=len(children), children_ready=ready)
+    return ExamSessionDetailOut(**base.model_dump(), children=child_rows)
+
+
+@router.post("/{session_id}/children", response_model=list[ExamOut])
+async def add_children(
+    session_id: int,
+    payload: ExamSessionChildrenAdd,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    session = await db.get(ExamSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Sessiya tapılmadı")
+    await _ensure_session_write(session, user, db)
+
+    seen: set[tuple[int, str]] = set()
+    grades: list[SessionGradeSpec] = []
+    for g in payload.grades:
+        key = (g.grade_level, g.language_section)
+        if key in seen:
+            continue
+        seen.add(key)
+        grades.append(g)
+
+    # Defaults from first existing child or payload
+    first = await db.scalar(select(Exam).where(Exam.session_id == session_id).limit(1))
+    qc = payload.question_count or (first.question_count if first else 100)
+    opts = payload.options_per_question or (first.options_per_question if first else 5)
+    cols = payload.columns_count or (first.columns_count if first else 4)
+    cm = payload.content_mode or (first.content_mode if first else "questions")
+    preset = payload.answer_sheet_preset_id
+    if preset is None and first is not None:
+        preset = first.answer_sheet_preset_id
+
+    created: list[Exam] = []
+    for g in grades:
+        child_qc = int(g.question_count) if g.question_count is not None else int(qc)
+        child = await _build_child_exam(
+            db=db,
+            session=session,
+            grade=g,
+            user=user,
+            question_count=child_qc,
+            options_per_question=int(opts),
+            columns_count=int(cols),
+            content_mode=str(cm),
+            use_dim_preset=payload.use_dim_preset,
+            answer_sheet_preset_id=preset,
+            exam_category=session.exam_category,
+            scoring_mode=_inherited_scoring_mode(first, payload.scoring_mode),
+        )
+        created.append(child)
+    await db.commit()
+    for ch in created:
+        await db.refresh(ch)
+    return [_exam_out(c) for c in created]
+
+
+@router.put("/{session_id}", response_model=ExamSessionOut)
+async def update_session(
+    session_id: int,
+    payload: ExamSessionUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    session = await db.get(ExamSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Sessiya tapılmadı")
+    await _ensure_session_write(session, user, db)
+
+    data = payload.model_dump(exclude_unset=True)
+    propagate = bool(data.pop("propagate_schedule", False))
+    if "scheduled_at" in data:
+        data["scheduled_at"] = as_utc_naive(data["scheduled_at"])
+    if "ends_at" in data:
+        data["ends_at"] = as_utc_naive(data["ends_at"])
+    if "exam_category" in data and data["exam_category"] is not None:
+        data["exam_category"] = await normalize_exam_category(db, data["exam_category"])
+    if "title" in data and data["title"]:
+        data["title"] = str(data["title"]).strip()
+
+    for k, v in data.items():
+        setattr(session, k, v)
+
+    if propagate:
+        children = (await db.scalars(select(Exam).where(Exam.session_id == session_id))).all()
+        for ch in children:
+            ch.scheduled_at = session.scheduled_at
+            ch.ends_at = session.ends_at
+            ch.venue = session.venue
+            ch.city = session.city
+            ch.region_id = session.region_id
+            ch.area_id = session.area_id
+            ch.venue_id = session.venue_id
+            if "title" in data:
+                if ch.grade_level and ch.language_section:
+                    ch.title = _child_title(session.title, ch.grade_level, ch.language_section)
+
+    await db.commit()
+    await db.refresh(session)
+    n = int(
+        await db.scalar(select(func.count()).select_from(Exam).where(Exam.session_id == session_id)) or 0
+    )
+    return _session_out(session, children_count=n)
+
+
+@router.get("/{session_id}/answer-key/template.xlsx")
+async def download_session_answer_key_template(
+    session_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    session = await db.get(ExamSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Sessiya tapılmadı")
+    await _ensure_session_write(session, user, db)
+    children = list(
+        (
+            await db.scalars(
+                select(Exam)
+                .where(Exam.session_id == session_id)
+                .order_by(Exam.grade_level.asc(), Exam.language_section.asc())
+            )
+        ).all()
+    )
+    grades = [
+        (int(ch.grade_level or 0), str(ch.language_section or "az"), int(ch.question_count or 100))
+        for ch in children
+        if ch.grade_level and ch.language_section
+    ]
+    if not grades:
+        raise HTTPException(status_code=400, detail="Sessiyada uşaq imtahan yoxdur")
+    data = build_bulk_template(grades)
+    return StreamingResponse(
+        iter([data]),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="cavab-acari-sessiya-{session_id}.xlsx"'},
+    )
+
+
+@router.post("/{session_id}/answer-key/import")
+async def import_session_answer_key_excel(
+    session_id: int,
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    session = await db.get(ExamSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Sessiya tapılmadı")
+    await _ensure_session_write(session, user, db)
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Fayl boşdur")
+    grouped = parse_bulk_workbook(raw)
+    children = list(
+        (
+            await db.scalars(select(Exam).where(Exam.session_id == session_id))
+        ).all()
+    )
+    by_key = {
+        (int(ch.grade_level or 0), str(ch.language_section or "").lower()): ch
+        for ch in children
+        if ch.grade_level and ch.language_section
+    }
+    results: list[dict] = []
+    missing: list[str] = []
+    for (grade, lang), rows in grouped.items():
+        exam = by_key.get((grade, lang))
+        if exam is None:
+            missing.append(f"{grade}-{lang}")
+            continue
+        r = await apply_rows_to_exam(db, exam, rows)
+        results.append({"grade": grade, "language": lang, "exam_id": exam.id, **r})
+    await db.commit()
+    return {"message": "Imported", "results": results, "missing_children": missing}

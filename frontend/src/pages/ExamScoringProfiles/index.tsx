@@ -574,14 +574,14 @@ export default function ExamScoringProfilesPage() {
   const profileFormOpen = creating || editingProfile != null;
 
   return (
-    <div className="space-y-4">
-      <PageHeader title="Hesablama" className="mb-4 pb-4" />
+    <div className="page-container space-y-5">
+      <PageHeader title="Hesablama" subtitle="İmtahan növü, bal profili və formulalar." />
 
       {msg ? (
-        <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{msg}</p>
+        <p className="rounded-[12px] bg-[#34c759]/12 px-3.5 py-2.5 text-[15px] text-[#248a3d]">{msg}</p>
       ) : null}
 
-      <div className="flex gap-1 border-b border-slate-200">
+      <div className="flex gap-1 rounded-[12px] bg-[#e8e8ed] p-1">
         {(
           [
             ["types", "Növlər"],
@@ -593,10 +593,8 @@ export default function ExamScoringProfilesPage() {
           <button
             key={id}
             type="button"
-            className={`px-3 py-2 text-sm font-medium transition ${
-              tab === id
-                ? "border-b-2 border-slate-900 text-slate-900"
-                : "text-slate-500 hover:text-slate-800"
+            className={`min-h-9 flex-1 rounded-[10px] px-3 text-[13px] font-semibold transition ${
+              tab === id ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
             }`}
             onClick={() => setTab(id)}
           >
@@ -610,7 +608,7 @@ export default function ExamScoringProfilesPage() {
           <div className="flex justify-end">
             <button
               type="button"
-              className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+              className="min-h-11 rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
               onClick={() => {
                 resetTypeForm();
                 setTypeCreating(true);
@@ -797,7 +795,7 @@ export default function ExamScoringProfilesPage() {
             </label>
             <button
               type="button"
-              className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+              className="min-h-11 rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
               onClick={() => {
                 resetProfileForm();
                 setCreating(true);
@@ -957,7 +955,7 @@ export default function ExamScoringProfilesPage() {
           <div className="flex justify-end">
             <button
               type="button"
-              className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-slate-800"
+              className="min-h-11 rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
               onClick={() => {
                 resetFormulaForm();
                 setFormulaCreating(true);

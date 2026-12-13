@@ -56,7 +56,13 @@ async def decode_qr_only(file: UploadFile = File(...)):
     content = await file.read()
     raw = _read_qr(content)
     sheet_uuid, exam_id = _parse_qr(raw)
-    return {"qr_raw": raw, "sheet_uuid": sheet_uuid, "exam_id_from_qr": exam_id}
+    out: dict = {"qr_raw": raw, "sheet_uuid": sheet_uuid, "exam_id_from_qr": exam_id}
+    if raw and raw.startswith("omr:v2:"):
+        out["format"] = "omr:v2"
+        out["stock_uuid"] = sheet_uuid
+    elif raw and raw.startswith("omr:v1:"):
+        out["format"] = "omr:v1"
+    return out
 
 
 @app.post("/process")

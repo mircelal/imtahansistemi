@@ -18,12 +18,15 @@ READING_VERSION = "1"
 
 def parse_omr_qr_payload(qr_raw: str | None) -> dict[str, Any]:
     """
-    QR mətni: `omr:v1:{sheet_uuid}:{exam_id}` və ya boş.
+    QR mətni:
+    - `omr:v1:{sheet_uuid}:{exam_id}` — imtahana bağlı kart
+    - `omr:v2:{stock_uuid}` — universal stok kart
     """
     out: dict[str, Any] = {
         "qr_raw": (qr_raw or "").strip() or None,
         "format": None,
         "sheet_uuid": None,
+        "stock_uuid": None,
         "exam_id": None,
         "extras": None,
     }
@@ -31,6 +34,13 @@ def parse_omr_qr_payload(qr_raw: str | None) -> dict[str, Any]:
     if not raw:
         return out
     parts = raw.split(":")
+    if len(parts) >= 3 and parts[0] == "omr" and parts[1] == "v2":
+        out["format"] = "omr:v2"
+        out["stock_uuid"] = parts[2] or None
+        out["sheet_uuid"] = parts[2] or None
+        if len(parts) > 3:
+            out["extras"] = parts[3:]
+        return out
     if len(parts) >= 4 and parts[0] == "omr" and parts[1] == "v1":
         out["format"] = "omr:v1"
         out["sheet_uuid"] = parts[2] or None
@@ -256,3 +266,109 @@ def build_scan_reading_dict(
         "effective_answer_key": effective_answer_key,
     }
     return out
+
+
+def normalize_booklet_variant(raw: str | None) -> str | None:
+    """Kart / OMR-dən gələn variant dəyərini A–E hərfinə normallaşdır."""
+    s = (raw or "").strip().upper()
+    if not s:
+        return None
+    if len(s) == 1 and "A" <= s <= "E":
+        return s
+    # Yalnız təmiz hərf (məs. "B"); "VAR-A" kimi qarışıq dəyərlərdə son A–E
+    letters = re.findall(r"[A-E]", s)
+    if len(letters) == 1:
+        return letters[0]
+    if s in ("A", "B", "C", "D", "E"):
+        return s
+    return None
+
+def resolve_scoring_variant(
+    detected: dict[str, Any] | None,
+    *,
+    configured_variants: list[str],
+    available_key_variants: set[str] | None = None,
+) -> tuple[str | None, str | None]:
+    """
+    Kartın variant balonuna görə qiymətləndirmə variantını seç.
+
+    Returns:
+        (variant, error_az) — error_az doludursa MANUAL_REVIEW lazımdır.
+    """
+    variants = [str(v).strip().upper()[:8] for v in (configured_variants or []) if str(v).strip()]
+    if not variants:
+        variants = ["A"]
+    identity = compose_card_identity(detected or {})
+    bubbled = normalize_booklet_variant(identity.get("variant"))
+    multi = len(variants) > 1
+
+    if bubbled:
+        if bubbled not in variants:
+            return None, f"Kartın variantı ({bubbled}) imtahan konfiqurasiyasında yoxdur ({', '.join(variants)})"
+        if available_key_variants is not None and bubbled not in available_key_variants:
+            return None, f"Variant {bubbled} üçün cavab açarı yoxdur — əl ilə yoxlayın"
+        return bubbled, None
+
+    if multi:
+        return None, "Kartın variant balonu oxunmadı və ya qeyri-müəyyəndir — əl ilə yoxlayın"
+
+    primary = variants[0]
+    if available_key_variants is not None and primary not in available_key_variants and available_key_variants:
+        # Tək variant konfiqi, amma açar başqa hərflə saxlanıbsa
+        only = sorted(available_key_variants)[0]
+        return only, None
+    return primary, None
+
+
+def group_answer_keys_by_variant(keys: list[AnswerKey]) -> dict[str, list[AnswerKey]]:
+    out: dict[str, list[AnswerKey]] = {}
+    for k in keys:
+        v = str(getattr(k, "variant", None) or "A").strip().upper()[:8] or "A"
+        out.setdefault(v, []).append(k)
+    for v in out:
+        out[v] = sorted(out[v], key=lambda x: int(x.question_number))
+    return out
+
+
+def select_answer_keys_for_scan(
+    exam: Exam,
+    all_keys: list[AnswerKey],
+    detected: dict[str, Any] | None,
+    *,
+    configured_variants: list[str] | None = None,
+) -> tuple[list[AnswerKey], str | None, str | None]:
+    """
+    Kart variantına görə açar seç.
+
+    Returns:
+        (keys, variant, review_error_az)
+    """
+    by_v = group_answer_keys_by_variant(all_keys)
+    if configured_variants is None:
+        from app.services.exam_readiness import exam_booklet_variants
+
+        configured_variants = exam_booklet_variants(exam)
+        gc = dict(getattr(exam, "grading_config", None) or {})
+        raw_bc = gc.get("booklet_config")
+        explicit = (
+            isinstance(raw_bc, dict)
+            and isinstance(raw_bc.get("variants"), list)
+            and bool(raw_bc.get("variants"))
+        )
+        # Variant siyahısı yazılmayıbsa və açar tək hərfdədirsə kart balonu tələb olunmur.
+        if not explicit and by_v and len(by_v) == 1:
+            configured_variants = list(by_v.keys())
+    available = set(by_v.keys()) if by_v else None
+    variant, err = resolve_scoring_variant(
+        detected,
+        configured_variants=configured_variants or ["A"],
+        available_key_variants=available,
+    )
+    if err:
+        fallback = by_v.get("A") or (by_v[sorted(by_v.keys())[0]] if by_v else [])
+        return list(fallback), None, err
+    v = variant or "A"
+    keys = by_v.get(v) or []
+    if not keys and by_v:
+        return [], v, f"Variant {v} üçün cavab açarı yoxdur — əl ilə yoxlayın"
+    return list(keys), v, None

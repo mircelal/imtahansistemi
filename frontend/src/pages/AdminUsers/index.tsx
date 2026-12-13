@@ -14,7 +14,7 @@ type FormValues = {
   email: string;
   full_name: string;
   password: string;
-  role: "admin" | "operator";
+  role: "admin" | "operator" | "teacher";
 };
 
 function errMsg(e: unknown): string {
@@ -26,7 +26,7 @@ function errMsg(e: unknown): string {
 }
 
 function toUserRole(role: string): UserRole {
-  return (["admin", "manager", "operator", "student"].includes(role) ? role : "operator") as UserRole;
+  return (["admin", "manager", "operator", "teacher", "student"].includes(role) ? role : "operator") as UserRole;
 }
 
 export default function AdminUsersPage() {
@@ -59,13 +59,15 @@ export default function AdminUsersPage() {
     <div className="page-container">
       <PageHeader
         title="İstifadəçilər"
-        subtitle="Administrator və operator hesabları. Şagird kabinetləri «Şagirdlər» bölməsində — imtahan qeydiyyatına bağlanır. Menecerlər kurs yaradılarkən təyin olunur."
+        subtitle="İşçi hesabları. Şagird kabinetləri «Şagirdlər»də yaradılır."
       />
 
-      <Card>
-        <h2 className="text-lg font-semibold text-slate-900">Yeni işçi hesabı</h2>
+      <details className="group overflow-hidden rounded-[20px] bg-white shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+        <summary className="cursor-pointer list-none px-5 py-4 text-[17px] font-semibold text-[#1d1d1f] marker:content-none [&::-webkit-details-marker]:hidden">
+          Yeni işçi hesabı
+        </summary>
         <form
-          className="mt-4 grid gap-4 sm:grid-cols-2"
+          className="grid gap-4 border-t border-[rgb(60_60_67/0.12)] px-5 pb-5 pt-4 sm:grid-cols-2"
           onSubmit={handleSubmit((v) => {
             createMut.mutate({
               email: v.email,
@@ -76,37 +78,27 @@ export default function AdminUsersPage() {
           })}
         >
           <div className="sm:col-span-2">
-            <label className="mb-1 block text-sm font-medium text-slate-700">Tam ad</label>
-            <input
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none ring-violet-500 focus:ring-2"
-              {...register("full_name", { required: true })}
-            />
+            <label className="hig-label">Tam ad</label>
+            <input className="hig-input" {...register("full_name", { required: true })} />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700">E-poçt</label>
-            <input
-              type="email"
-              autoComplete="off"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none ring-violet-500 focus:ring-2"
-              {...register("email", { required: true })}
-            />
+            <label className="hig-label">E-poçt</label>
+            <input type="email" autoComplete="off" className="hig-input" {...register("email", { required: true })} />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700">Şifrə</label>
+            <label className="hig-label">Şifrə</label>
             <input
               type="password"
               autoComplete="new-password"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none ring-violet-500 focus:ring-2"
+              className="hig-input"
               {...register("password", { required: true, minLength: 6 })}
             />
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700">Rol</label>
-            <select
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none ring-violet-500 focus:ring-2"
-              {...register("role", { required: true })}
-            >
+            <label className="hig-label">Rol</label>
+            <select className="hig-input" {...register("role", { required: true })}>
               <option value="operator">Operator</option>
+              <option value="teacher">Müəllim</option>
               <option value="admin">Administrator</option>
             </select>
           </div>
@@ -116,17 +108,17 @@ export default function AdminUsersPage() {
             </Button>
           </div>
         </form>
-        {createMut.isError ? <p className="mt-3 text-sm text-red-600">{errMsg(createMut.error)}</p> : null}
-      </Card>
+        {createMut.isError ? <p className="px-5 pb-4 text-[15px] text-[#ff3b30]">{errMsg(createMut.error)}</p> : null}
+      </details>
 
-      <Card padding="none" className="mt-6">
-        <div className="border-b border-slate-100 px-6 py-4">
-          <h2 className="text-lg font-semibold text-slate-900">İşçi hesabları</h2>
+      <Card padding="none">
+        <div className="px-5 py-4">
+          <h2 className="text-[17px] font-semibold text-[#1d1d1f]">İşçi hesabları</h2>
         </div>
         {usersQuery.isLoading ? (
           <div className="space-y-2 p-6">
             {[1, 2, 3].map((i) => (
-              <div key={i} className="h-12 animate-pulse rounded-lg bg-slate-100" />
+              <div key={i} className="h-12 animate-pulse rounded-[12px] bg-[#e8e8ed]" />
             ))}
           </div>
         ) : (
@@ -134,32 +126,32 @@ export default function AdminUsersPage() {
             <table className="table-base">
               <thead className="table-head">
                 <tr>
-                  <th className="px-6 py-3">ID</th>
-                  <th className="px-6 py-3">Ad</th>
-                  <th className="px-6 py-3">E-poçt</th>
-                  <th className="px-6 py-3">Rol</th>
-                  <th className="px-6 py-3">Yaradılıb</th>
-                  <th className="px-6 py-3" />
+                  <th className="px-5 py-2.5">ID</th>
+                  <th className="px-5 py-2.5">Ad</th>
+                  <th className="px-5 py-2.5">E-poçt</th>
+                  <th className="px-5 py-2.5">Rol</th>
+                  <th className="px-5 py-2.5">Yaradılıb</th>
+                  <th className="px-5 py-2.5" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {staffUsers.map((u) => (
-                  <tr key={u.id} className="hover:bg-slate-50/80">
-                    <td className="px-6 py-3 font-mono text-slate-600">{u.id}</td>
-                    <td className="px-6 py-3 font-medium text-slate-900">{u.full_name}</td>
-                    <td className="px-6 py-3 text-slate-700">{u.email}</td>
-                    <td className="px-6 py-3">
+                  <tr key={u.id} className="border-t border-[rgb(60_60_67/0.12)]">
+                    <td className="px-5 py-3 font-mono text-[13px] text-[#6e6e73]">{u.id}</td>
+                    <td className="px-5 py-3 font-medium text-[#1d1d1f]">{u.full_name}</td>
+                    <td className="px-5 py-3 text-[#1d1d1f]">{u.email}</td>
+                    <td className="px-5 py-3">
                       <Badge role={toUserRole(u.role)}>{getRoleLabel(u.role)}</Badge>
                     </td>
-                    <td className="whitespace-nowrap px-6 py-3 text-slate-500">
+                    <td className="whitespace-nowrap px-5 py-3 text-[#6e6e73]">
                       {formatDate(u.created_at)}
                     </td>
-                    <td className="px-6 py-3 text-right">
+                    <td className="px-5 py-3 text-right">
                       <Button
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="text-red-600 hover:bg-red-50 hover:text-red-800"
+                        className="text-[#ff3b30] hover:bg-[#ff3b30]/10 hover:text-[#d70015]"
                         disabled={deleteMut.isPending}
                         onClick={() => {
                           if (window.confirm(`${u.full_name} silinsin?`)) deleteMut.mutate(u.id);
@@ -177,12 +169,12 @@ export default function AdminUsersPage() {
       </Card>
 
       {studentUsers.length > 0 && (
-        <Card padding="none" className="mt-6">
-          <div className="border-b border-slate-100 px-6 py-4">
-            <h2 className="text-lg font-semibold text-slate-900">Şagird kabinetləri</h2>
-            <p className="mt-1 text-sm text-slate-500">
+        <Card padding="none">
+          <div className="px-5 py-4">
+            <h2 className="text-[17px] font-semibold text-[#1d1d1f]">Şagird kabinetləri</h2>
+            <p className="mt-1 text-[13px] text-[#6e6e73]">
               Yeni kabinetlər{" "}
-              <Link to="/students" className="font-medium text-violet-700 hover:underline">
+              <Link to="/students" className="font-medium text-[#007aff]">
                 Şagirdlər
               </Link>{" "}
               səhifəsində yaradılır; burada yalnız siyahı və silmə.
@@ -192,25 +184,25 @@ export default function AdminUsersPage() {
             <table className="table-base">
               <thead className="table-head">
                 <tr>
-                  <th className="px-6 py-3">E-poçt</th>
-                  <th className="px-6 py-3">Ad</th>
-                  <th className="px-6 py-3">Qeydiyyat ID</th>
-                  <th className="px-6 py-3" />
+                  <th className="px-5 py-2.5">E-poçt</th>
+                  <th className="px-5 py-2.5">Ad</th>
+                  <th className="px-5 py-2.5">Qeydiyyat ID</th>
+                  <th className="px-5 py-2.5" />
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody>
                 {studentUsers.map((u) => (
-                  <tr key={u.id} className="hover:bg-slate-50/80">
-                    <td className="px-6 py-3 text-slate-700">{u.email}</td>
-                    <td className="px-6 py-3 font-medium text-slate-900">{u.full_name}</td>
-                    <td className="px-6 py-3 font-mono text-xs text-slate-600">
+                  <tr key={u.id} className="border-t border-[rgb(60_60_67/0.12)]">
+                    <td className="px-5 py-3 text-[#1d1d1f]">{u.email}</td>
+                    <td className="px-5 py-3 font-medium text-[#1d1d1f]">{u.full_name}</td>
+                    <td className="px-5 py-3 font-mono text-[13px] text-[#6e6e73]">
                       {u.linked_student_id != null ? `#${u.linked_student_id}` : "—"}
                     </td>
-                    <td className="px-6 py-3 text-right">
+                    <td className="px-5 py-3 text-right">
                       {u.linked_student_id != null ? (
                         <Link
                           to={`/students?student=${u.linked_student_id}`}
-                          className="mr-3 text-sm font-medium text-violet-700 hover:underline"
+                          className="mr-3 text-[15px] font-medium text-[#007aff]"
                         >
                           Detallı bax
                         </Link>
@@ -219,7 +211,7 @@ export default function AdminUsersPage() {
                         type="button"
                         variant="ghost"
                         size="sm"
-                        className="text-red-600 hover:bg-red-50 hover:text-red-800"
+                        className="text-[#ff3b30] hover:bg-[#ff3b30]/10 hover:text-[#d70015]"
                         disabled={deleteMut.isPending}
                         onClick={() => {
                           if (window.confirm(`${u.email} kabineti silinsin?`)) deleteMut.mutate(u.id);
@@ -237,7 +229,7 @@ export default function AdminUsersPage() {
       )}
 
       {deleteMut.isError ? (
-        <p className="mt-3 text-sm text-red-600">{errMsg(deleteMut.error)}</p>
+        <p className="text-[15px] text-[#ff3b30]">{errMsg(deleteMut.error)}</p>
       ) : null}
     </div>
   );

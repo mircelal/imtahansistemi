@@ -10,18 +10,30 @@ from app.config import get_settings
 from app.limiter import limiter
 from app.middleware.request_logger import RequestLoggerMiddleware
 from app.routers import (
+    admin_notifications,
+    admin_storage,
     admin_ticket_orders,
     answer_sheet_presets,
+    answer_sheet_stocks,
     answer_sheets,
     auth,
+    bonuses,
+    content,
     courses,
     dashboard,
     exam_scoring_profiles,
+    exam_sessions,
     exam_types,
     exams,
+    essay_grading,
     finance,
+    online_exams,
+    operator_tickets,
     payments,
+    public_info,
+    public_results,
     question_bank,
+    question_media,
     questions,
     regions,
     reports,
@@ -54,26 +66,43 @@ app.include_router(auth.router)
 app.include_router(student_portal.router)
 app.include_router(student_marketplace.router)
 app.include_router(regions.router)
+app.include_router(operator_tickets.router)
 app.include_router(settings_router.router)
+app.include_router(settings_router.admin_settings_router)
 app.include_router(users.router)
 app.include_router(courses.router)
 app.include_router(dashboard.router)
 app.include_router(questions.router)
+app.include_router(question_media.router)
 app.include_router(question_bank.router)
 app.include_router(exams.router)
+app.include_router(essay_grading.admin_router)
+app.include_router(essay_grading.teacher_router)
+app.include_router(exam_sessions.router)
+app.include_router(online_exams.router)
+app.include_router(online_exams.admin_router)
 app.include_router(exam_scoring_profiles.router)
 app.include_router(exam_types.router)
 app.include_router(scoring_formula_presets.router)
 app.include_router(answer_sheet_presets.router)
+app.include_router(answer_sheet_stocks.router)
 app.include_router(answer_sheets.router)
 app.include_router(scans.router)
 app.include_router(reports.router)
 app.include_router(tickets.router)
 app.include_router(tickets.public_router)
+app.include_router(public_results.router)
+app.include_router(public_info.router)
 app.include_router(admin_ticket_orders.router)
+app.include_router(admin_ticket_orders.catalog_router)
+app.include_router(admin_storage.router)
 app.include_router(finance.router)
 app.include_router(payments.router)
 app.include_router(students_admin.router)
+app.include_router(content.router)
+app.include_router(admin_notifications.router)
+app.include_router(bonuses.admin_router)
+app.include_router(bonuses.student_router)
 
 
 @app.get("/health")

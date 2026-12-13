@@ -14,6 +14,7 @@ from app.config import get_settings
 from app.database_sync import SyncSessionLocal
 from app.models.entities import (
     AnswerKey,
+    AnswerSheetStock,
     AnswerSheetTemplate,
     EssayGrade,
     Exam,
@@ -25,11 +26,25 @@ from app.models.entities import (
     SessionStatus,
 )
 from app.services.a3_fold_imposition import is_a3_duplex_fold, split_scan_face_to_panels
-from app.services.essay_crop import crop_essay_regions_for_scan
+from app.services.course_wallet import (
+    cents_to_amount,
+    debit_scan_sheet_sync,
+    get_scan_price_cents_sync,
+    resolve_scan_price_cents_sync,
+    has_sufficient_balance_sync,
+)
+from app.services.dim_sheet_layout import is_a4_duplex
+from app.services.essay_crop import crop_essay_regions_for_scan, crop_essay_regions_from_image
 from app.services.open_question_layout import compose_grid_in_from_detected
 from app.services.pdf_generator import get_omr_template
-from app.services.scan_reading_payload import compose_card_identity
+from app.services.scan_reading_payload import (
+    compose_card_identity,
+    group_answer_keys_by_variant,
+    select_answer_keys_for_scan,
+)
+from app.services.scan_qr import qr_meta_from_service_response
 from app.services.scan_scoring import (
+    essay_question_numbers_for_scan,
     essay_question_numbers_from_questions,
     merge_corrected_mcqs,
     question_types_from_questions,
@@ -477,14 +492,15 @@ def _append_err(err: str | None, hint: str) -> str:
 def _student_missing_hint(answers: dict[str, Any], st_reason: str | None) -> str:
     if st_reason == "student_code_incomplete":
         return "Şagird kodu kartda tam doldurulmayıb"
+    if st_reason == "student_ambiguous_courses":
+        return "İş nömrəsi bir neçə kursda tapıldı — şagirdi əl ilə təyin edin"
     card = compose_card_identity(answers)
     code = card.get("student_code") or ""
     if code:
         return (
-            f"Kart kodu {code} kursda qeydiyyatda deyil — nəticə kartdakı məlumatlarla saxlanılıb. "
-            "Lazım olsa şagird təyin edin."
+            f"İş nömrəsi {code} bu kursda qeydiyyatda deyil — nəticə kartdakı məlumatlarla saxlanılıb."
         )
-    return "Bu kursda həmin 6 rəqəmli kodlu şagird yoxdur"
+    return "İş nömrəsi kartda oxunmayıb"
 
 
 def _template_for_sheet_row(row: AnswerSheetTemplate | None, db: Any, exam: Exam) -> dict[str, Any]:
@@ -533,6 +549,25 @@ def _latest_template_config_for_exam(db: Any, exam_id: int) -> dict[str, Any]:
     )
     if latest and latest.template_config:
         return dict(latest.template_config)
+    # Universal (stok) kart: imtahan karta bağlıdırsa onun konfiqi (iki üzlü/stitched aşkarı üçün)
+    exam = db.get(Exam, exam_id)
+    stock_id = getattr(exam, "stock_sheet_id", None) if exam is not None else None
+    if stock_id:
+        stock = db.get(AnswerSheetStock, int(stock_id))
+        if stock is not None and stock.template_config:
+            return dict(stock.template_config)
+    return {}
+
+
+def _stock_template_config_for_uuid(db: Any, stock_uuid: str) -> dict[str, Any]:
+    stock = db.scalar(
+        select(AnswerSheetStock).where(
+            AnswerSheetStock.stock_uuid == str(stock_uuid),
+            AnswerSheetStock.is_active.is_(True),
+        )
+    )
+    if stock is not None and stock.template_config:
+        return dict(stock.template_config)
     return {}
 
 
@@ -546,6 +581,39 @@ def _latest_confirmed_sheet_row(db: Any, exam_id: int) -> AnswerSheetTemplate | 
         )
         .order_by(AnswerSheetTemplate.id.desc())
     )
+
+
+def _try_autolink_stock(db: Any, exam: Exam, stock: AnswerSheetStock) -> bool:
+    """Universal kart: bağlantısız imtahanı uyğun stok karta avtomatik bağla.
+
+    Yalnız imtahanda stok bağlantısı və təsdiqlənmiş xüsusi kart olmadıqda, kart kursa/tutuma/variantlara
+    uyğun gəldikdə işləyir. Əks halda False (əvvəlki «bağlı deyil» xətası qalır).
+    """
+    from app.models.entities import QuestionType
+    from app.services.answer_sheet_stock import stock_incompat_reason
+
+    if getattr(exam, "stock_sheet_id", None) is not None:
+        return False
+    if stock.course_id is not None and stock.course_id != exam.course_id:
+        return False
+    if _latest_confirmed_sheet_row(db, exam.id) is not None:
+        return False
+    needs_open = (
+        db.scalar(
+            select(Question.id)
+            .where(Question.exam_id == exam.id, Question.qtype.in_((QuestionType.ESSAY, QuestionType.GRID_IN)))
+            .limit(1)
+        )
+        is not None
+    )
+    from app.services.answer_sheet_stock import exam_question_slots_sync
+
+    slots = exam_question_slots_sync(db, exam.id)
+    if stock_incompat_reason(exam, stock, needs_open_zones=needs_open, slots=slots) is not None:
+        return False
+    exam.stock_sheet_id = stock.id
+    db.commit()
+    return True
 
 
 def _template_config_for_sheet_uuid(db: Any, exam_id: int, sheet_uuid: str) -> dict[str, Any]:
@@ -578,6 +646,10 @@ def _resolve_image_template_config(
     cfg = _template_config_for_sheet_uuid(db, exam_id, str(su))
     if cfg:
         return cfg, None
+    if qr_meta.get("format") == "omr:v2":
+        cfg = _stock_template_config_for_uuid(db, str(qr_meta.get("stock_uuid") or su))
+        if cfg:
+            return cfg, None
     return fallback, f"Naməlum vərəq (sheet_uuid={su}) — şablon tapılmadı"
 
 
@@ -654,9 +726,22 @@ def _essay_context_for_exam(db: Any, exam_id: int) -> tuple[set[int], dict[int, 
     return essay_qnums, essay_max, question_types_from_questions(q_rows)
 
 
+def _keys_for_detected(
+    exam: Exam,
+    all_keys: list[AnswerKey],
+    detected: dict[str, Any] | None,
+) -> tuple[list[AnswerKey], str | None, str | None]:
+    """Kart variantına görə açar seç. Returns (keys, variant, review_error_az)."""
+    return select_answer_keys_for_scan(exam, all_keys, detected)
+
 def _essay_grades_map_for_result(db: Any, result_id: int) -> dict[int, float]:
     grades = list(db.scalars(select(EssayGrade).where(EssayGrade.scan_result_id == result_id)).all())
-    return {int(g.question_number): float(g.awarded_points) for g in grades}
+    out: dict[int, float] = {}
+    for g in grades:
+        # İnsan və ya AI confirmed
+        if g.graded_by is not None or (g.ai_status or "").strip().lower() == "confirmed":
+            out[int(g.question_number)] = float(g.awarded_points)
+    return out
 
 
 def _reapply_session_essay_grades(session_id: int, snapshot: dict[str, list[dict[str, Any]]]) -> None:
@@ -719,7 +804,7 @@ def _reapply_session_essay_grades(session_id: int, snapshot: dict[str, list[dict
                         sheet_key = sk if isinstance(sk, dict) else None
                 score_v, max_v, breakdown = score_exam(
                     dict(row.detected_answers or {}),
-                    keys,
+                    _keys_for_detected(exam, keys, row.detected_answers)[0],
                     exam,
                     sheet_answer_key=sheet_key,
                     essay_grades=eg_map,
@@ -782,9 +867,12 @@ def _reapply_session_corrections(session_id: int, snapshot: dict[str, list[dict[
                     sheet_key = sk if isinstance(sk, dict) else None
 
             eg_map = _essay_grades_map_for_result(db, row.id)
+            keys_for_score, scored_variant, variant_err = _keys_for_detected(exam, keys, merged)
+            if scored_variant:
+                merged["__booklet_variant__"] = scored_variant
             score_v, max_v, breakdown = score_exam(
                 merged,
-                keys,
+                keys_for_score,
                 exam,
                 sheet_answer_key=sheet_key,
                 essay_grades=eg_map,
@@ -795,7 +883,11 @@ def _reapply_session_corrections(session_id: int, snapshot: dict[str, list[dict[
             if max_v <= 0 and row.max_score is not None:
                 max_v = float(row.max_score)
 
-            new_sid, st_reason = resolve_student_id_from_scan(db, exam, merged, tpl_cfg)
+            sess_bill = db.get(ScanSession, row.session_id)
+            bill_cid = _billing_course_for_session(db, exam, sess_bill)
+            new_sid, st_reason = resolve_student_id_from_scan(
+                db, exam, merged, tpl_cfg, billing_course_id=bill_cid
+            )
             row.detected_answers = merged
             row.score = score_v
             row.max_score = max_v
@@ -812,6 +904,11 @@ def _reapply_session_corrections(session_id: int, snapshot: dict[str, list[dict[
             else:
                 row.status = ResultStatus.OK
                 row.error_message = None
+
+            if variant_err:
+                row.status = ResultStatus.MANUAL_REVIEW
+                prev = row.error_message or ""
+                row.error_message = f"{prev}; {variant_err}" if prev and variant_err not in prev else (prev or variant_err)
 
             for entry in entries:
                 db.add(
@@ -852,9 +949,20 @@ def _max_score_for_exam(db: Any, exam_id: int) -> float:
         return 0.0
     keys = list(
         db.scalars(
-            select(AnswerKey).where(AnswerKey.exam_id == exam.id).order_by(AnswerKey.question_number)
+            select(AnswerKey)
+            .where(AnswerKey.exam_id == exam.id, AnswerKey.variant == "A")
+            .order_by(AnswerKey.question_number)
         ).all()
     )
+    if not keys:
+        # Köhnə/tək-variant məlumat
+        keys = list(
+            db.scalars(
+                select(AnswerKey).where(AnswerKey.exam_id == exam.id).order_by(AnswerKey.question_number)
+            ).all()
+        )
+        by_v = group_answer_keys_by_variant(keys)
+        keys = by_v.get("A") or (by_v[sorted(by_v.keys())[0]] if by_v else [])
     return sum(float(k.points) for k in keys) if keys else 0.0
 
 
@@ -934,6 +1042,65 @@ def _iter_zip_images(data: bytes) -> list[tuple[str, bytes]]:
     return out
 
 
+def _billing_course_for_session(db, exam: Exam, session: ScanSession | None) -> int | None:
+    from app.services.course_caps import resolve_billing_course_sync
+
+    op_id = session.operator_id if session is not None else None
+    return resolve_billing_course_sync(db, exam, op_id)
+
+
+def _wallet_blocks_scan(db, exam: Exam, session: ScanSession | None = None) -> str | None:
+    """Balans kifayət etmirsə xəta mesajı, əks halda None."""
+    course_id = _billing_course_for_session(db, exam, session)
+    if course_id is None:
+        return None
+    price, _src = resolve_scan_price_cents_sync(db, billing_course_id=course_id, exam_id=exam.id)
+    if price <= 0:
+        return None
+    if has_sufficient_balance_sync(db, course_id, price):
+        return None
+    return (
+        f"Balans kifayət etmir — hər kart {cents_to_amount(price):.2f} AZN. "
+        "Administrator kurs balansını artırana qədər skan dayandırılıb."
+    )
+
+
+def _debit_after_scan_result(db, exam: Exam, result: ScanResult, session: ScanSession | None = None) -> bool:
+    """Uğurlu (ERROR olmayan) nəticə üçün debit. False = balans bitdi."""
+    from app.models.entities import WalletTransaction, WalletTransactionType
+
+    if result.status == ResultStatus.ERROR:
+        return True
+    if session is None:
+        session = db.get(ScanSession, result.session_id)
+    course_id = _billing_course_for_session(db, exam, session)
+    if course_id is None:
+        return True
+    price, src = resolve_scan_price_cents_sync(db, billing_course_id=course_id, exam_id=exam.id)
+    if price <= 0:
+        return True
+    already = db.scalar(
+        select(func.count())
+        .select_from(WalletTransaction)
+        .where(
+            WalletTransaction.course_id == course_id,
+            WalletTransaction.ref_type == "scan_result",
+            WalletTransaction.ref_id == result.id,
+            WalletTransaction.tx_type == WalletTransactionType.SCAN_DEBIT.value,
+        )
+    )
+    if int(already or 0) > 0:
+        return True
+    tx = debit_scan_sheet_sync(
+        db,
+        course_id=course_id,
+        scan_result_id=result.id,
+        amount_cents=price,
+        note=f"Cavab kartı yoxlaması — imtahan #{exam.id} ({src})",
+    )
+    return tx is not None
+
+
 def _persist_result(
     session_id: int,
     exam_id: int,
@@ -946,6 +1113,22 @@ def _persist_result(
         exam = db.get(Exam, exam_id)
         if exam is None:
             return
+        sess_for_bill = db.get(ScanSession, session_id)
+        block_msg = _wallet_blocks_scan(db, exam, sess_for_bill)
+        if block_msg:
+            _persist_notice_result(
+                session_id,
+                exam_id,
+                logical_path,
+                block_msg,
+                status=ResultStatus.ERROR,
+            )
+            sess = db.get(ScanSession, session_id)
+            if sess and sess.status == SessionStatus.PROCESSING:
+                sess.status = SessionStatus.ERROR
+                sess.finished_at = datetime.utcnow()
+                db.commit()
+            return
         keys = list(
             db.scalars(
                 select(AnswerKey).where(AnswerKey.exam_id == exam.id).order_by(AnswerKey.question_number)
@@ -954,9 +1137,55 @@ def _persist_result(
         max_pts = sum(float(k.points) for k in keys) if keys else 0.0
 
         image_bytes = _normalize_image_bytes_for_omr(image_bytes)
-        qr_meta = _read_qr_from_omr_service(image_bytes)
-        qr_exam_id = qr_meta.get("exam_id_from_qr")
-        if qr_exam_id is not None:
+        qr_meta = qr_meta_from_service_response(_read_qr_from_omr_service(image_bytes))
+        qr_format = qr_meta.get("format")
+        qr_exam_id = qr_meta.get("exam_id")
+        stock_row: AnswerSheetStock | None = None
+        sheet_row: AnswerSheetTemplate | None = None
+        su_pre: str | None = None
+        qr_fallback = False
+
+        if qr_format == "omr:v2":
+            stock_uuid = qr_meta.get("stock_uuid") or qr_meta.get("sheet_uuid")
+            if not stock_uuid:
+                _persist_notice_result(
+                    session_id,
+                    exam_id,
+                    logical_path,
+                    "Stok kart QR formatı etibarsızdır",
+                    status=ResultStatus.MANUAL_REVIEW,
+                )
+                return
+            stock_row = db.scalar(
+                select(AnswerSheetStock).where(
+                    AnswerSheetStock.stock_uuid == str(stock_uuid),
+                    AnswerSheetStock.is_active.is_(True),
+                )
+            )
+            if stock_row is None:
+                _persist_notice_result(
+                    session_id,
+                    exam_id,
+                    logical_path,
+                    f"Naməlum stok kart (stock_uuid={stock_uuid})",
+                )
+                return
+            linked = getattr(exam, "stock_sheet_id", None)
+            if linked is None and _try_autolink_stock(db, exam, stock_row):
+                # Universal kart: imtahan hələ heç bir karta bağlı deyildi — skan imtahanı seçilib,
+                # kart uyğundursa sistem bağlantını özü yaradır.
+                linked = stock_row.id
+            if linked is None or int(linked) != int(stock_row.id):
+                _persist_notice_result(
+                    session_id,
+                    exam_id,
+                    logical_path,
+                    "Bu stok kart seçilmiş imtahana bağlı deyil — skan sessiyasının imtahanını yoxlayın",
+                    status=ResultStatus.MANUAL_REVIEW,
+                )
+                return
+            su_pre = stock_row.stock_uuid
+        elif qr_exam_id is not None:
             try:
                 if int(qr_exam_id) != int(exam.id):
                     _persist_notice_result(
@@ -977,27 +1206,25 @@ def _persist_result(
                 )
                 return
 
-        su_pre = qr_meta.get("sheet_uuid")
-        qr_fallback = False
-        sheet_row: AnswerSheetTemplate | None = None
-
-        if su_pre:
-            sheet_row = db.scalar(
-                select(AnswerSheetTemplate).where(
-                    AnswerSheetTemplate.exam_id == exam.id,
-                    AnswerSheetTemplate.sheet_uuid == str(su_pre),
-                    AnswerSheetTemplate.is_draft.is_(False),
+            su_pre = qr_meta.get("sheet_uuid")
+            if su_pre:
+                sheet_row = db.scalar(
+                    select(AnswerSheetTemplate).where(
+                        AnswerSheetTemplate.exam_id == exam.id,
+                        AnswerSheetTemplate.sheet_uuid == str(su_pre),
+                        AnswerSheetTemplate.is_draft.is_(False),
+                    )
                 )
-            )
-            if sheet_row is None:
-                _persist_notice_result(
-                    session_id,
-                    exam_id,
-                    logical_path,
-                    f"Naməlum vərəq (sheet_uuid={su_pre}) — şablon tapılmadı",
-                )
-                return
+                if sheet_row is None:
+                    _persist_notice_result(
+                        session_id,
+                        exam_id,
+                        logical_path,
+                        f"Naməlum vərəq (sheet_uuid={su_pre}) — şablon tapılmadı",
+                    )
+                    return
         else:
+            linked_stock_id = getattr(exam, "stock_sheet_id", None)
             confirmed_count = int(
                 db.scalar(
                     select(func.count())
@@ -1009,36 +1236,63 @@ def _persist_result(
                 )
                 or 0
             )
-            sheet_row = _latest_confirmed_sheet_row(db, exam.id)
-            if sheet_row is None:
-                _persist_notice_result(
-                    session_id,
-                    exam_id,
-                    logical_path,
-                    "QR oxunmadı — təsdiqlənmiş cavab kartı yoxdur. İmtahanda kartı PDF endirib çap/skan edin.",
-                )
-                return
-            if confirmed_count > 1:
-                _persist_notice_result(
-                    session_id,
-                    exam_id,
-                    logical_path,
-                    "QR oxunmadı — imtahanda bir neçə cavab kartı variantı var; düzgün açarı seçmək mümkün deyil. "
-                    "QR görünən tam səhifə skan yükləyin.",
-                    status=ResultStatus.MANUAL_REVIEW,
-                )
-                return
-            qr_fallback = True
-            su_pre = sheet_row.sheet_uuid
+            if linked_stock_id:
+                if confirmed_count > 0:
+                    _persist_notice_result(
+                        session_id,
+                        exam_id,
+                        logical_path,
+                        "QR oxunmadı — imtahanda həm stok, həm xüsusi kart var; QR görünən tam səhifə yükləyin.",
+                        status=ResultStatus.MANUAL_REVIEW,
+                    )
+                    return
+                stock_row = db.get(AnswerSheetStock, int(linked_stock_id))
+                if stock_row is None or not stock_row.is_active or not stock_row.pdf_path:
+                    _persist_notice_result(
+                        session_id,
+                        exam_id,
+                        logical_path,
+                        "Stok kart tapılmadı və ya aktiv deyil",
+                    )
+                    return
+                su_pre = stock_row.stock_uuid
+                qr_fallback = True
+            else:
+                sheet_row = _latest_confirmed_sheet_row(db, exam.id)
+                if sheet_row is None:
+                    _persist_notice_result(
+                        session_id,
+                        exam_id,
+                        logical_path,
+                        "QR oxunmadı — təsdiqlənmiş cavab kartı yoxdur. İmtahanda kartı PDF endirib çap/skan edin.",
+                    )
+                    return
+                if confirmed_count > 1:
+                    _persist_notice_result(
+                        session_id,
+                        exam_id,
+                        logical_path,
+                        "QR oxunmadı — imtahanda bir neçə cavab kartı variantı var; düzgün açarı seçmək mümkün deyil. "
+                        "QR görünən tam səhifə skan yükləyin.",
+                        status=ResultStatus.MANUAL_REVIEW,
+                    )
+                    return
+                qr_fallback = True
+                su_pre = sheet_row.sheet_uuid
 
-        omr_tmpl = _template_for_sheet_row(sheet_row, db, exam)
+        if stock_row is not None:
+            omr_tmpl = _omr_template_from_sheet_cfg(dict(stock_row.template_config or {}))
+            active_tpl_cfg = dict(stock_row.template_config or {})
+        else:
+            omr_tmpl = _template_for_sheet_row(sheet_row, db, exam)
+            active_tpl_cfg = dict(sheet_row.template_config) if sheet_row and sheet_row.template_config else {}
 
         student_id: int | None = None
         breakdown: dict[str, Any] = {}
         essay_crop_paths: dict[str, str] | None = None
 
         try:
-            tpl_cfg_probe = dict(sheet_row.template_config) if sheet_row and sheet_row.template_config else {}
+            tpl_cfg_probe = active_tpl_cfg
             use_a3_fold = bool(
                 omr_tmpl.get("a3_duplex_fold")
                 or is_a3_duplex_fold(tpl_cfg_probe)
@@ -1087,6 +1341,47 @@ def _persist_result(
                     "detail": detail_fold,
                     "sheet_uuid": su_pre,
                 }
+            elif is_a4_duplex(tpl_cfg_probe) and face2_bytes is not None:
+                # İkiüzlü A4/A3L: hər üz ayrı OMR, cavablar birləşir
+                omr1 = _call_omr(
+                    image_bytes,
+                    omr_tmpl,
+                    skip_qr=True,
+                    sheet_uuid_hint=str(su_pre) if su_pre else None,
+                    exam_id_hint=int(exam.id),
+                )
+                omr2 = _call_omr(
+                    face2_bytes,
+                    omr_tmpl,
+                    skip_qr=True,
+                    sheet_uuid_hint=str(su_pre) if su_pre else None,
+                    exam_id_hint=int(exam.id),
+                )
+                a1 = omr1.get("answers") if isinstance(omr1.get("answers"), dict) else {}
+                a2 = omr2.get("answers") if isinstance(omr2.get("answers"), dict) else {}
+                merged_ans = {**a1, **a2}
+                codes: list[str] = []
+                for src in (omr1, omr2):
+                    raw = src.get("review_codes")
+                    if isinstance(raw, list):
+                        codes.extend(str(c) for c in raw if c)
+                conf = min(float(omr1.get("confidence") or 0), float(omr2.get("confidence") or 0))
+                st_omr = "ok"
+                if omr1.get("status") == "error" or omr2.get("status") == "error":
+                    st_omr = "error"
+                elif omr1.get("status") == "manual_review" or omr2.get("status") == "manual_review":
+                    st_omr = "manual_review"
+                detail_bits = [str(x) for x in (omr1.get("detail"), omr2.get("detail")) if x]
+                omr = {
+                    "answers": merged_ans,
+                    "confidence": conf,
+                    "status": st_omr,
+                    "detail": "; ".join(detail_bits),
+                    "review_codes": list(dict.fromkeys(codes)),
+                    "sheet_uuid": omr1.get("sheet_uuid") or omr2.get("sheet_uuid") or su_pre,
+                    "multi_marked": int(omr1.get("multi_marked") or 0)
+                    + int(omr2.get("multi_marked") or 0),
+                }
             else:
                 # Worker artıq /qr çağırıb — OMR-də təkrar QR skanını keç
                 omr = _call_omr(
@@ -1101,7 +1396,7 @@ def _persist_result(
                 answers = {}
 
             # Grid-in sütunlarını Q{n} çoxsimvollu cavaba birləşdir
-            tpl_cfg_early = dict(sheet_row.template_config) if sheet_row and sheet_row.template_config else {}
+            tpl_cfg_early = active_tpl_cfg
             answers = compose_grid_in_from_detected(answers, tpl_cfg_early)
 
             # QR kodu ilə müəyyən edilmiş sheet_uuid metadata kimi əlavə et
@@ -1112,10 +1407,8 @@ def _persist_result(
             if qr_txt and str(qr_txt).strip():
                 answers["__qr_raw__"] = str(qr_txt).strip()
 
-            sheet_key = None
-            if sheet_row and sheet_row.template_config:
-                sheet_key = sheet_row.template_config.get("sheet_answer_key")
-            if not sheet_key and sheet_uuid_detected:
+            sheet_key = active_tpl_cfg.get("sheet_answer_key")
+            if not sheet_key and sheet_row and sheet_uuid_detected:
                 row2 = db.scalar(
                     select(AnswerSheetTemplate).where(
                         AnswerSheetTemplate.exam_id == exam.id,
@@ -1129,18 +1422,6 @@ def _persist_result(
             q_rows = list(
                 db.scalars(select(Question).where(Question.exam_id == exam.id).order_by(Question.order_index)).all()
             )
-            essay_qnums = essay_question_numbers_from_questions(q_rows)
-            essay_max = {int(q.order_index): float(q.points or 1.0) for q in q_rows if int(q.order_index) in essay_qnums}
-
-            score, max_score, breakdown = score_exam(
-                answers,
-                keys,
-                exam,
-                sheet_answer_key=sheet_key if isinstance(sheet_key, dict) else None,
-                essay_question_numbers=essay_qnums,
-                essay_max_points=essay_max,
-                question_types=question_types_from_questions(q_rows),
-            )
             tpl_src = sheet_row
             if not tpl_src and sheet_uuid_detected:
                 tpl_src = db.scalar(
@@ -1151,40 +1432,93 @@ def _persist_result(
                     )
                 )
             tpl_cfg = dict(tpl_src.template_config) if tpl_src and tpl_src.template_config else None
-            student_id, st_reason = resolve_student_id_from_scan(db, exam, answers, tpl_cfg)
+            if not tpl_cfg and active_tpl_cfg:
+                tpl_cfg = dict(active_tpl_cfg)
+
+            essay_qnums = essay_question_numbers_for_scan(q_rows, tpl_cfg)
+            essay_max = {
+                int(q.order_index): float(q.points or 1.0) for q in q_rows if int(q.order_index) in essay_qnums
+            }
+            for k in keys:
+                qn = int(k.question_number)
+                if qn in essay_qnums and qn not in essay_max:
+                    essay_max[qn] = float(k.points or 1.0)
+
+            keys_for_score, scored_variant, variant_err = _keys_for_detected(exam, keys, answers)
+            if scored_variant:
+                answers["__booklet_variant__"] = scored_variant
+
+            score, max_score, breakdown = score_exam(
+                answers,
+                keys_for_score,
+                exam,
+                sheet_answer_key=sheet_key if isinstance(sheet_key, dict) else None,
+                essay_question_numbers=essay_qnums,
+                essay_max_points=essay_max,
+                question_types=question_types_from_questions(q_rows),
+            )
+            sess_bill = db.get(ScanSession, session_id)
+            bill_cid = _billing_course_for_session(db, exam, sess_bill)
+            student_id, st_reason = resolve_student_id_from_scan(
+                db, exam, answers, tpl_cfg, billing_course_id=bill_cid
+            )
             conf = float(omr.get("confidence") or 0.0)
             st = ResultStatus.OK
             err = None
             q_count = int(exam.question_count or 0)
             blank_ratio = _mcq_blank_ratio(answers if isinstance(answers, dict) else {}, q_count)
             omr_detail_s = str(omr.get("detail") or "")
+            review_codes: list[str] = []
+            raw_codes = omr.get("review_codes")
+            if isinstance(raw_codes, list):
+                review_codes = [str(c) for c in raw_codes if c]
             if omr.get("status") == "error":
                 st = ResultStatus.ERROR
                 omr_detail = str(omr.get("detail") or omr.get("error") or "OMR emal uğursuz")
                 err = f"OMR emal xətası — {omr_detail[:900]}"
+                if "markers_not_found" not in review_codes:
+                    review_codes.append("markers_not_found")
             elif conf < settings.omr_confidence_threshold or omr.get("status") == "manual_review":
                 st = ResultStatus.MANUAL_REVIEW
                 if omr_detail_s == "omrchecker_alignment_failed":
-                    err = _append_err(
-                        err,
-                        "Kart şablona uyğunlaşdırıla bilmədi — tam səhifə skan/foto yükləyin (ankerlər və QR görünməlidir)",
-                    )
+                    err = _append_err(err, "Marker / hizalama — tam səhifə skan edin")
+                    if "alignment_failed" not in review_codes:
+                        review_codes.append("alignment_failed")
                 elif omr_detail_s == "omrchecker_multi_marked" or int(omr.get("multi_marked") or 0) > 0:
-                    err = _append_err(
-                        err,
-                        "Bəzi xanalarda qeyri-müəyyən/çoxlu işarələmə aşkarlandı — manual yoxlayın",
-                    )
+                    err = _append_err(err, "Çoxlu işarə — yoxlayın")
+                    if "multi_marked" not in review_codes:
+                        review_codes.append("multi_marked")
+                elif "low_confidence" not in review_codes:
+                    review_codes.append("low_confidence")
             if essay_qnums and (breakdown or {}).get("pending_manual_count", 0) > 0 and st != ResultStatus.ERROR:
                 st = ResultStatus.MANUAL_REVIEW
-                err = _append_err(err, "Açıq (essay) suallar əl ilə qiymətləndirmə gözləyir")
+                err = _append_err(err, "Açıq cavab — AI/müəllim")
+                if "open_answers_pending" not in review_codes:
+                    review_codes.append("open_answers_pending")
 
-            # Essay crop-lar
+            if variant_err and st != ResultStatus.ERROR:
+                st = ResultStatus.MANUAL_REVIEW
+                err = _append_err(err, variant_err)
+                if "variant_ambiguous" not in review_codes:
+                    review_codes.append("variant_ambiguous")
+            doubtful_qs = [int(x) for x in (omr.get("doubtful_questions") or []) if str(x).isdigit()]
+            if isinstance(breakdown, dict):
+                breakdown = {**breakdown, "review_codes": review_codes}
+                if doubtful_qs:
+                    breakdown["doubtful_questions"] = doubtful_qs
+            elif review_codes or doubtful_qs:
+                breakdown = {"review_codes": review_codes}
+                if doubtful_qs:
+                    breakdown["doubtful_questions"] = doubtful_qs
+
+            # Essay crop-lar (open_blocks; A4 duplex üz1/üz2 səhifə filtrli)
             essay_crop_paths: dict[str, str] | None = None
             if tpl_cfg and essay_qnums:
                 try:
                     storage = StorageService()
                     bucket = settings.minio_bucket_uploads
                     essay_crop_paths = {}
+                    duplex = is_a4_duplex(tpl_cfg)
                     if use_a3_fold and face2_bytes is not None:
                         for face_n, face_b in ((1, image_bytes), (2, face2_bytes)):
                             crops = crop_essay_regions_for_scan(face_b, tpl_cfg, face=face_n)
@@ -1192,13 +1526,28 @@ def _persist_result(
                                 key = f"{logical_path.rsplit('/', 1)[0]}/essay_q{qn_s}_{uuid.uuid4().hex[:8]}.jpg"
                                 storage.upload_bytes(bucket, key, jpeg, "image/jpeg")
                                 essay_crop_paths[qn_s] = key
+                    elif duplex and face2_bytes is not None:
+                        for face_b, page in ((image_bytes, 1), (face2_bytes, 2)):
+                            crops = crop_essay_regions_from_image(
+                                face_b, tpl_cfg, page_filter=page
+                            )
+                            for qn_s, jpeg in (crops or {}).items():
+                                key = f"{logical_path.rsplit('/', 1)[0]}/essay_q{qn_s}_{uuid.uuid4().hex[:8]}.jpg"
+                                storage.upload_bytes(bucket, key, jpeg, "image/jpeg")
+                                essay_crop_paths[qn_s] = key
                     else:
                         face_for_crop = (_face_hint_from_filename(logical_path) or 1) if use_a3_fold else None
-                        crops = crop_essay_regions_for_scan(
-                            image_bytes,
-                            tpl_cfg,
-                            face=face_for_crop,
-                        )
+                        page_hint = _face_hint_from_filename(logical_path) if duplex else None
+                        if duplex and page_hint:
+                            crops = crop_essay_regions_from_image(
+                                image_bytes, tpl_cfg, page_filter=int(page_hint)
+                            )
+                        else:
+                            crops = crop_essay_regions_for_scan(
+                                image_bytes,
+                                tpl_cfg,
+                                face=face_for_crop,
+                            )
                         if crops:
                             for qn_s, jpeg in crops.items():
                                 key = f"{logical_path.rsplit('/', 1)[0]}/essay_q{qn_s}_{uuid.uuid4().hex[:8]}.jpg"
@@ -1208,18 +1557,24 @@ def _persist_result(
                         essay_crop_paths = None
                 except Exception:
                     essay_crop_paths = None
-            if blank_ratio >= 0.9 and q_count > 0 and st != ResultStatus.ERROR:
+            filled_n = 0
+            if isinstance(answers, dict) and q_count > 0:
+                filled_n = sum(
+                    1
+                    for i in range(1, q_count + 1)
+                    if str(answers.get(f"Q{i}") or answers.get(f"q{i}") or "").strip()
+                )
+            # Yalnız heç bir cavab oxunmayıbsa boş kart sayılır. Az işarə (məs. 6/70) xəta deyil.
+            if filled_n <= 0 and blank_ratio >= 0.9 and q_count > 0 and st != ResultStatus.ERROR:
                 st = ResultStatus.MANUAL_REVIEW
+                if "blank_sheet" not in review_codes:
+                    review_codes.append("blank_sheet")
                 if omr_detail_s == "omrchecker_alignment_failed":
-                    err = _append_err(
-                        err,
-                        "Cavablar oxunmadı (bal 0) — şablon/align uyğunsuzluğu; kartı yenidən skan edin",
-                    )
+                    err = _append_err(err, "Cavablar oxunmadı — yenidən skan")
                 else:
-                    err = _append_err(
-                        err,
-                        "Cavablar oxunmadı (bal 0) — bal sıfır demək deyil ki açar səhvdir; kart oxunmayıb",
-                    )
+                    err = _append_err(err, "Cavablar oxunmadı — kart boş/oxunmayıb")
+                if isinstance(breakdown, dict):
+                    breakdown = {**breakdown, "review_codes": review_codes}
             if template_expects_student_code(tpl_cfg) and student_id is None and st != ResultStatus.ERROR:
                 st = ResultStatus.MANUAL_REVIEW
                 err = _append_err(err, _student_missing_hint(answers if isinstance(answers, dict) else {}, st_reason))
@@ -1235,22 +1590,50 @@ def _persist_result(
             err = str(e)[:1024]
             student_id = None
             essay_crop_paths = None
-        db.add(
-            ScanResult(
-                session_id=session_id,
-                student_id=student_id,
-                image_path=logical_path,
-                detected_answers=answers if isinstance(answers, dict) else {},
-                score=score,
-                max_score=max_score,
-                score_breakdown=breakdown if isinstance(breakdown, dict) and breakdown else None,
-                status=st,
-                error_message=err,
-                processed_at=datetime.utcnow(),
-                essay_crops=essay_crop_paths,
-            )
+        row = ScanResult(
+            session_id=session_id,
+            student_id=student_id,
+            image_path=logical_path,
+            detected_answers=answers if isinstance(answers, dict) else {},
+            score=score,
+            max_score=max_score,
+            score_breakdown=breakdown if isinstance(breakdown, dict) and breakdown else None,
+            status=st,
+            error_message=err,
+            processed_at=datetime.utcnow(),
+            essay_crops=essay_crop_paths,
         )
+        db.add(row)
+        db.flush()
+        if st != ResultStatus.ERROR:
+            ok = _debit_after_scan_result(db, exam, row, db.get(ScanSession, session_id))
+            if not ok:
+                row.status = ResultStatus.ERROR
+                row.error_message = _append_err(
+                    row.error_message,
+                    "Balans kifayət etmir — kart emal edildi, lakin ödəniş tutulmadı; skan dayandırıldı",
+                )
+                sess = db.get(ScanSession, session_id)
+                if sess and sess.status == SessionStatus.PROCESSING:
+                    sess.status = SessionStatus.ERROR
+                    sess.finished_at = datetime.utcnow()
+            elif student_id and exam is not None:
+                try:
+                    from app.services.bonus_awards_sync import evaluate_automatic_bonuses_sync
+
+                    evaluate_automatic_bonuses_sync(
+                        db, student_id=int(student_id), exam=exam, scan_result=row
+                    )
+                except Exception:
+                    pass
         db.commit()
+        if st != ResultStatus.ERROR and essay_crop_paths and exam is not None:
+            try:
+                from app.services.essay_ai_grading import run_paper_essay_ai_sync
+
+                run_paper_essay_ai_sync(int(row.id), int(exam.id))
+            except Exception:
+                pass
 
 
 def _persist_zip_error(session_id: int, exam_id: int, logical_path: str, message: str) -> None:
@@ -1319,6 +1702,12 @@ def _finalize_scan_session(session_id: int, lock_token: str | None) -> dict[str,
     if requeue:
         process_scan_session.delay(session_id)
         return {"session_id": session_id, "processed": processed, "requeued": True}
+    try:
+        from app.services.notify import enqueue_session_results_ready
+
+        enqueue_session_results_ready(session_id)
+    except Exception:  # noqa: BLE001
+        pass
     return {"session_id": session_id, "processed": processed, "done": True}
 
 
@@ -1497,14 +1886,17 @@ def process_scan_session(self, session_id: int) -> dict[str, Any]:
             default_tpl_cfg = _latest_template_config_for_exam(db, exam_id)
 
         a3_fold_mode = is_a3_duplex_fold(default_tpl_cfg or {})
+        a4_duplex_mode = is_a4_duplex(default_tpl_cfg or {})
         if len(collected) >= 2:
             with SyncSessionLocal() as db:
                 first_cfg, _ = _resolve_image_template_config(
                     db, exam_id, collected[0][1], default_tpl_cfg
                 )
                 a3_fold_mode = a3_fold_mode or is_a3_duplex_fold(first_cfg or {})
+                a4_duplex_mode = a4_duplex_mode or is_a4_duplex(first_cfg or {})
                 two_page_stitched = (
                     not a3_fold_mode
+                    and not a4_duplex_mode
                     and first_cfg.get("single_page_layout") is False
                     and bool(first_cfg.get("omr_two_page_stitched"))
                 )
@@ -1514,7 +1906,7 @@ def process_scan_session(self, session_id: int) -> dict[str, Any]:
         # (storage_key, logical_path, face2_storage_key|None)
         jobs: list[tuple[str, str, str | None]] = []
 
-        if a3_fold_mode:
+        if a3_fold_mode or a4_duplex_mode:
             a3_pairs = _pair_collected_for_a3_fold(collected)
             for f1_name, f1_b, f2_name, f2_b in a3_pairs:
                 extend_scan_session_lock(session_id, lock_token)
@@ -1566,11 +1958,42 @@ def process_scan_session(self, session_id: int) -> dict[str, Any]:
                         key = _save_work_image(storage, bucket, session_id, img)
                         jobs.append((key, fname, None))
 
+        # Fan-out öncəsi: kurs balansı bütün kartlar üçün kifayət etməlidir
+        with SyncSessionLocal() as db:
+            exam_row = db.get(Exam, exam_id)
+            sess_row = db.get(ScanSession, session_id)
+            bill_cid = _billing_course_for_session(db, exam_row, sess_row) if exam_row else None
+            if exam_row and bill_cid is not None and jobs:
+                price, _src = resolve_scan_price_cents_sync(
+                    db, billing_course_id=bill_cid, exam_id=exam_row.id
+                )
+                needed = price * len(jobs)
+                if price > 0 and not has_sufficient_balance_sync(db, bill_cid, needed):
+                    for _sk, logical, _f2 in jobs:
+                        _persist_notice_result(
+                            session_id,
+                            exam_id,
+                            logical,
+                            (
+                                f"Balans kifayət etmir — {len(jobs)} kart × "
+                                f"{cents_to_amount(price):.2f} AZN. Skan dayandırıldı."
+                            ),
+                            status=ResultStatus.ERROR,
+                        )
+                        inline_errors += 1
+                    jobs = []
+                    s = db.get(ScanSession, session_id)
+                    if s:
+                        s.status = SessionStatus.ERROR
+                        s.finished_at = datetime.utcnow()
+                        s.processed_images = inline_errors
+                        db.commit()
+
         total = len(jobs) + inline_errors
         _sync_session_progress(
             session_id,
             inline_errors,
-            status=SessionStatus.PROCESSING,
+            status=SessionStatus.PROCESSING if jobs else SessionStatus.ERROR,
             total=total,
         )
 
@@ -1579,7 +2002,8 @@ def process_scan_session(self, session_id: int) -> dict[str, Any]:
                 s = db.get(ScanSession, session_id)
                 if s:
                     s.processed_images = inline_errors
-                    s.status = SessionStatus.DONE
+                    if s.status == SessionStatus.PROCESSING:
+                        s.status = SessionStatus.DONE
                     s.finished_at = datetime.utcnow()
                     db.commit()
             if pop_scan_session_reprocess_pending(session_id):

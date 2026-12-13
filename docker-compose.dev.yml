@@ -41,3 +41,12 @@ services:
     command: []
     volumes:
       - ./backend:/app
+
+  celery-beat:
+    entrypoint:
+      - /bin/sh
+      - -c
+      - cd /app && exec celery -A app.celery_worker.celery_app beat --loglevel=info
+    command: []
+    volumes:
+      - ./backend:/app

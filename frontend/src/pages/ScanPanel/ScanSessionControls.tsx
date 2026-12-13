@@ -27,6 +27,9 @@ function sessionStatusAz(status: string): string {
   }
 }
 
+const fieldClass =
+  "mt-1 min-h-11 rounded-[12px] border-0 bg-[#f2f2f7] px-3 py-2 font-normal text-[#1d1d1f] outline-none focus:ring-2 focus:ring-[#007aff]/30";
+
 export default function ScanSessionControls({ examFilter, sessionId, onSessionChange }: Props) {
   const user = useAuthStore((s) => s.user);
   const canManageSessions = user?.role === "admin" || user?.role === "manager";
@@ -95,23 +98,19 @@ export default function ScanSessionControls({ examFilter, sessionId, onSessionCh
   };
 
   const defaults = createFormDefaults();
+  const standalone = examFilter == null;
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-      <h3 className="text-lg font-semibold text-slate-900">
-        {examFilter != null ? "Əvvəlki yoxlamalar (partiyalar)" : "Skan partiyası"}
-      </h3>
-      <p className="mt-1 text-sm text-slate-600">
-        {examFilter != null
-          ? "Klassik imtahan kimi: bitmiş partiyanın nəticələri saxlanır. Yeni kartlar üçün ayrı partiya açın."
-          : "Skan partiyası — bir imtahan üçün yüklənən şəkillər toplusudur. İmtahan səhifəsindən gəlsəniz, partiya avtomatik açılır."}
-      </p>
+    <section className={standalone ? "rounded-[20px] bg-white p-4 shadow-[0_1px_2px_rgb(0_0_0/0.06)]" : ""}>
+      {standalone ? (
+        <h3 className="text-[17px] font-semibold text-[#1d1d1f]">Skan partiyası</h3>
+      ) : null}
 
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
-        <label className="flex min-w-[260px] flex-1 flex-col text-sm font-medium text-slate-700">
+      <div className={`flex flex-col gap-3 sm:flex-row sm:items-end ${standalone ? "mt-3" : ""}`}>
+        <label className="flex min-w-[260px] flex-1 flex-col text-[13px] font-medium text-[#6e6e73]">
           Partiya
           <select
-            className="mt-1 rounded-md border border-slate-300 px-3 py-2 font-normal"
+            className={fieldClass}
             value={sessionId ?? ""}
             onChange={(e) => {
               const v = e.target.value;
@@ -137,7 +136,7 @@ export default function ScanSessionControls({ examFilter, sessionId, onSessionCh
         </label>
         <button
           type="button"
-          className="rounded-md border border-slate-300 px-4 py-2 text-sm text-slate-800 hover:bg-slate-50"
+          className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde]"
           onClick={() => sessionsQuery.refetch()}
           disabled={sessionsQuery.isFetching}
         >
@@ -146,7 +145,7 @@ export default function ScanSessionControls({ examFilter, sessionId, onSessionCh
         {examFilter != null && canNewBatch && (
           <button
             type="button"
-            className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-60"
+            className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6] disabled:opacity-40"
             disabled={newBatchMut.isPending}
             onClick={() => newBatchMut.mutate()}
           >
@@ -156,42 +155,31 @@ export default function ScanSessionControls({ examFilter, sessionId, onSessionCh
       </div>
 
       {selected && (selected.status === "done" || selected.status === "error") && (
-        <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50/90 px-3 py-2 text-sm text-emerald-950">
-          Bu partiya {selected.status === "done" ? "bitib" : "xəta ilə bitib"} — yoxlanılmış cavablar aşağıda
-          saxlanır. Əlavə kart yükləmək üçün <strong>Yeni partiya</strong> basın.
+        <p className="mt-3 text-[13px] text-[#6e6e73]">
+          Bu partiya {selected.status === "done" ? "bitib" : "xəta ilə bitib"} — yoxlanılmış cavablar saxlanır. Əlavə
+          kart üçün <strong className="font-semibold text-[#1d1d1f]">Yeni partiya</strong> basın.
         </p>
       )}
 
       {examFilter != null && filteredSessions.length === 0 && !sessionsQuery.isLoading && (
-        <p className="mt-2 text-sm text-slate-600">Bu imtahan üçün hələ skan partiyası yoxdur — yuxarıda avtomatik yaradılır.</p>
+        <p className="mt-2 text-[13px] text-[#6e6e73]">Bu imtahan üçün hələ skan partiyası yoxdur — avtomatik yaradılır.</p>
       )}
 
-      {sessionsQuery.isError && (
-        <p className="mt-2 text-sm text-red-600">Partiya siyahısı yüklənmədi.</p>
-      )}
-      {newBatchMut.isError && (
-        <p className="mt-2 text-sm text-red-600">Yeni partiya açıla bilmədi.</p>
-      )}
+      {sessionsQuery.isError && <p className="mt-2 text-[13px] text-[#ff3b30]">Partiya siyahısı yüklənmədi.</p>}
+      {newBatchMut.isError && <p className="mt-2 text-[13px] text-[#ff3b30]">Yeni partiya açıla bilmədi.</p>}
 
       {canManageSessions && examFilter == null && (
         <form
           key={`new-scan-${defaults.exam_id}-${defaults.operator_id}-all`}
-          className="mt-6 border-t border-slate-100 pt-4"
+          className="mt-5 border-t border-[#f2f2f7] pt-4"
           onSubmit={handleCreate}
         >
-          <h4 className="text-sm font-semibold text-slate-800">Yeni partiya (menecer)</h4>
-          <p className="mt-1 text-xs text-slate-500">
-            Köhnə nəticələr saxlanılır. Yeni yükləmə üçün ayrı partiya yaradın.
-          </p>
+          <h4 className="text-[15px] font-semibold text-[#1d1d1f]">Yeni partiya</h4>
+          <p className="mt-1 text-[13px] text-[#6e6e73]">Köhnə nəticələr saxlanılır. Yeni yükləmə üçün ayrı partiya yaradın.</p>
           <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
-            <label className="flex flex-col text-sm">
+            <label className="flex flex-col text-[13px] font-medium text-[#6e6e73]">
               İmtahan
-              <select
-                name="exam_id"
-                className="mt-1 min-w-[200px] rounded-md border border-slate-300 px-3 py-2"
-                defaultValue={defaults.exam_id || ""}
-                required
-              >
+              <select name="exam_id" className={`${fieldClass} min-w-[200px]`} defaultValue={defaults.exam_id || ""} required>
                 {(examsQuery.data ?? []).map((ex) => (
                   <option key={ex.id} value={ex.id}>
                     {ex.title} (#{ex.id})
@@ -199,11 +187,11 @@ export default function ScanSessionControls({ examFilter, sessionId, onSessionCh
                 ))}
               </select>
             </label>
-            <label className="flex flex-col text-sm">
+            <label className="flex flex-col text-[13px] font-medium text-[#6e6e73]">
               Operator (icraçı)
               <select
                 name="operator_id"
-                className="mt-1 min-w-[220px] rounded-md border border-slate-300 px-3 py-2"
+                className={`${fieldClass} min-w-[220px]`}
                 defaultValue={defaults.operator_id || ""}
                 required
                 disabled={operatorsQuery.isLoading || operatorsQuery.isError}
@@ -217,7 +205,7 @@ export default function ScanSessionControls({ examFilter, sessionId, onSessionCh
             </label>
             <button
               type="submit"
-              className="rounded-md bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6] disabled:opacity-40"
               disabled={operatorsQuery.isLoading || !operatorsQuery.data?.length}
             >
               Partiya yarat

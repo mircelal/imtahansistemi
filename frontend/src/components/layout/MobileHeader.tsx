@@ -20,8 +20,8 @@ export default function MobileHeader({
   user
 }: MobileHeaderProps) {
   return (
-    <header className="flex shrink-0 items-center justify-between border-b border-black/[0.06] bg-white/80 px-4 py-3 backdrop-blur-xl print:hidden md:hidden">
-      <Link to="/" className="flex min-w-0 items-center gap-2.5 font-semibold tracking-tight text-slate-900">
+    <header className="flex shrink-0 items-center justify-between border-b border-[rgb(60_60_67/0.12)] bg-[#f2f2f7]/80 px-4 py-3 backdrop-blur-xl print:hidden md:hidden">
+      <Link to="/" className="flex min-w-0 items-center gap-2.5 font-semibold tracking-tight text-[#1d1d1f]">
         {hasLogo ? (
           <img
             src={`/api/settings/public/logo?v=${logoVersion}`}
@@ -35,7 +35,7 @@ export default function MobileHeader({
         {user ? <UserAvatar fullName={user.full_name} role={user.role} size="sm" /> : null}
         <button
           type="button"
-          className="flex h-10 w-10 items-center justify-center rounded-full bg-surface text-slate-900 ring-1 ring-black/[0.06] transition hover:bg-[#e8e8ed]"
+          className="flex h-11 w-11 items-center justify-center rounded-full bg-[#e8e8ed] text-[#1d1d1f] transition hover:bg-[#dcdcde]"
           aria-expanded={menuOpen}
           aria-label={menuOpen ? "Menyunu bağla" : "Menyunu aç"}
           onClick={onToggleMenu}

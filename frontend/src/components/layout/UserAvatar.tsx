@@ -21,7 +21,7 @@ const sizeClasses = {
 };
 
 function resolveRole(role: string): UserRole {
-  return (["admin", "manager", "operator", "student"].includes(role) ? role : "operator") as UserRole;
+  return (["admin", "manager", "operator", "teacher", "student"].includes(role) ? role : "operator") as UserRole;
 }
 
 export default function UserAvatar({

@@ -8,7 +8,9 @@ import {
   type LayoutField,
 } from "./layoutBlockModel";
 import type { SheetConfig } from "./hooks/useSheetConfig";
+import SelectionHeader from "./components/SelectionHeader";
 import {
+  IDENTITY_LEFT_MIN_MM,
   LAYOUT_CONTENT_LEFT_MM,
   identityZoneTopMmRef,
   layoutContentRightMaxMm,
@@ -27,7 +29,7 @@ function clampFieldXMm(field: LayoutField, x: number, cfg: SheetConfig): number 
   const eff = effectiveConfig(cfg);
   const mcqMatch = defaultDimMcqMatchInfo(cfg);
   const pw = layoutPaperWidthMm(cfg.paper_size);
-  const xl = LAYOUT_CONTENT_LEFT_MM;
+  const xl = IDENTITY_LEFT_MIN_MM;
   const maxLeft = layoutContentRightMaxMm(pw) - estimateBlockWidthMm(field, eff, mcqMatch);
   return Math.min(Math.max(x, xl), Math.max(xl, maxLeft));
 }
@@ -43,6 +45,7 @@ type Props = {
   field: LayoutField;
   onUpdate: (updated: LayoutField) => void;
   onRemove: () => void;
+  onClose?: () => void;
   sheetConfig: SheetConfig;
 };
 
@@ -115,12 +118,13 @@ function Divider() {
   return <div className="border-t border-slate-200/80" />;
 }
 
-export default function FieldPropertiesPanel({ field, onUpdate, onRemove, sheetConfig }: Props) {
+export default function FieldPropertiesPanel({ field, onUpdate, onRemove, onClose, sheetConfig }: Props) {
   const upd = (changes: Record<string, unknown>) => onUpdate({ ...field, ...changes } as LayoutField);
   const effCfg = effectiveConfig(sheetConfig);
   const mcqMatch = defaultDimMcqMatchInfo(sheetConfig);
   const xMax = Math.max(
-    LAYOUT_CONTENT_LEFT_MM,
+    IDENTITY_LEFT_MIN_MM,
+    IDENTITY_LEFT_MIN_MM,
     layoutContentRightMaxMm(layoutPaperWidthMm(sheetConfig.paper_size)) -
       estimateBlockWidthMm(field, effCfg, mcqMatch),
   );
@@ -128,26 +132,21 @@ export default function FieldPropertiesPanel({ field, onUpdate, onRemove, sheetC
   const yMin = identityZoneTopMmRef() + 2;
 
   return (
-    <div className="space-y-5 overflow-y-auto">
-      <div className="flex items-start justify-between gap-2 px-4 pt-4">
-        <div>
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#9b1257]">
-            {KIND_LABELS[field.kind] ?? field.kind}
-          </p>
-          <h3 className="mt-0.5 text-[16px] font-semibold text-slate-900">
-            {String(field.label ?? field.id ?? "Sahə")}
-          </h3>
-        </div>
-        <button
-          type="button"
-          onClick={onRemove}
-          className="mt-0.5 rounded-full px-3 py-1.5 text-[12px] font-medium text-red-600 transition hover:bg-red-50"
-        >
-          Sil
-        </button>
-      </div>
-
-      <Divider />
+    <div className="space-y-5">
+      <SelectionHeader
+        kind={KIND_LABELS[field.kind] ?? field.kind}
+        title={String(field.label ?? field.id ?? "Sahə")}
+        onClose={onClose}
+        action={
+          <button
+            type="button"
+            onClick={onRemove}
+            className="rounded-full px-3 py-1.5 text-[12px] font-medium text-red-600 transition hover:bg-red-50"
+          >
+            Sil
+          </button>
+        }
+      />
 
       <div className="space-y-5 px-4 pb-6">
         {/* Label */}
@@ -353,12 +352,12 @@ export default function FieldPropertiesPanel({ field, onUpdate, onRemove, sheetC
                 type="number"
                 className={inp}
                 step={0.5}
-                min={LAYOUT_CONTENT_LEFT_MM}
+                min={IDENTITY_LEFT_MIN_MM}
                 max={Math.round(xMax * 10) / 10}
                 value={Number(field.x_mm.toFixed(1))}
                 onChange={(e) => {
                   const raw = Number(e.target.value);
-                  const cx = clampFieldXMm(field, Number.isFinite(raw) ? raw : LAYOUT_CONTENT_LEFT_MM, sheetConfig);
+                  const cx = clampFieldXMm(field, Number.isFinite(raw) ? raw : IDENTITY_LEFT_MIN_MM, sheetConfig);
                   onUpdate({ ...field, x_mm: cx });
                 }}
               />

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { OpenBlock, PaperSize, McqSection, SheetConfig, SheetFormat } from "./hooks/useSheetConfig";
+import type { PaperSize, McqSection, SheetConfig, SheetFormat } from "./hooks/useSheetConfig";
 import { ensureFoldPanels } from "./a3FoldLayout";
 
 type Props = {
@@ -12,6 +12,10 @@ type Props = {
   /** A3 qatlanan: yeni açıq sual bu panelə düşür */
   activeFoldPanel?: number;
   onJumpToFoldPanel?: (panel: number) => void;
+  /** Kartın faktiki səhifə sayı (kanvasdan) */
+  pagesCount?: number;
+  /** Səhifə rejimi: avto / yalnız 1 / 2 səhifə (index.tsx-dəki setPageMode) */
+  onPageMode?: (mode: "auto" | "one" | "two") => void;
 };
 
 const PAPER_LABELS: Record<PaperSize, string> = {
@@ -191,7 +195,7 @@ function McqSectionsEditor({
                 {
                   title: "Bölmə 1",
                   from_q: 1,
-                  to_q: Math.max(10, Math.min(config.question_count, 30)),
+                  to_q: Math.max(1, config.question_count),
                   columns_count: config.columns_count,
                 },
               ],
@@ -208,16 +212,36 @@ function McqSectionsEditor({
     <div className="divide-y divide-slate-100">
       {sections.map((sec, idx) => (
         <div key={idx} className="space-y-2 px-3 py-2.5">
-          <input
-            className={inpWide}
-            placeholder="Fənn adı"
-            value={sec.title}
-            onChange={(e) => {
-              const next = [...sections];
-              next[idx] = { ...sec, title: e.target.value };
-              onChange({ ...config, mcq_sections: next });
-            }}
-          />
+          <div className="flex items-center gap-1.5">
+            <input
+              className={inpWide}
+              placeholder="Fənn adı"
+              value={sec.title}
+              onChange={(e) => {
+                const next = [...sections];
+                next[idx] = { ...sec, title: e.target.value };
+                onChange({ ...config, mcq_sections: next });
+              }}
+            />
+            <button
+              type="button"
+              title="Bu fənn qrupunu sil"
+              aria-label={`Fənn qrupunu sil: ${sec.title || idx + 1}`}
+              className="shrink-0 rounded-md px-2 py-1 text-[11px] font-medium text-red-600 hover:bg-red-50"
+              onClick={() => {
+                const next = sections.filter((_, i) => i !== idx);
+                if (next.length) {
+                  onChange({ ...config, mcq_sections: next });
+                } else {
+                  // Son qrup silinəndə klassik (qrupsuz) şəbəkəyə qayıdılır
+                  const { mcq_sections: _drop, ...rest } = config;
+                  onChange(rest as SheetConfig);
+                }
+              }}
+            >
+              Sil
+            </button>
+          </div>
           <div className="grid grid-cols-3 gap-1.5">
             <div>
               <span className="mb-0.5 block text-[10px] text-slate-400">Başlanğıc</span>
@@ -269,6 +293,21 @@ function McqSectionsEditor({
               </select>
             </div>
           </div>
+          {(() => {
+            const f = Number(sec.from_q);
+            const t = Number(sec.to_q);
+            let msg: string | null = null;
+            if (!(f >= 1) || !(t >= f)) {
+              msg = "Son sual başlanğıcdan kiçik ola bilməz.";
+            } else if (
+              sections.some((o, i) => i !== idx && Number(o.from_q) <= t && Number(o.to_q) >= f)
+            ) {
+              msg = "Bu aralıq başqa fənn qrupu ilə toqquşur.";
+            } else if (t > config.question_count) {
+              msg = `Kartda yalnız ${config.question_count} sual var.`;
+            }
+            return msg ? <p className="text-[11px] leading-snug text-amber-700">{msg}</p> : null;
+          })()}
         </div>
       ))}
       <div className="px-3 py-2">
@@ -305,13 +344,16 @@ export default function ConfigPanel({
   compact: _compact = false,
   examManaged = false,
   showMcqGridLabel = true,
-  activeFoldPanel = 1,
-  onJumpToFoldPanel,
+  pagesCount,
+  onPageMode,
 }: Props) {
+  const hasSections = (config.mcq_sections?.length ?? 0) > 0;
   const layoutLabel =
-    (config.mcq_options_layout ?? "vertical") === "vertical" ? "DİM (şaquli A–E)" : "Köhnə (üfüqi)";
+    hasSections || (config.mcq_options_layout ?? "vertical") === "vertical"
+      ? `DİM (şaquli A–${"ABCDE"[Math.max(1, Math.min(5, config.options_per_question)) - 1]})`
+      : "Köhnə (üfüqi)";
   const foldMode = (config.sheet_format ?? "standard") === "a3_duplex_fold";
-  const targetPanel = foldMode ? activeFoldPanel : 1;
+  const a4Duplex = (config.sheet_format ?? "standard") === "a4_duplex";
 
   return (
     <div className="space-y-4">
@@ -336,6 +378,14 @@ export default function ConfigPanel({
         <Row label="Kağız" border={false}>
           <select
             className={sel}
+            disabled={a4Duplex || foldMode}
+            title={
+              foldMode
+                ? "A3 qatlanan kart həmişə A3 üfüqi vərəqdir (4 × A4 panel)"
+                : a4Duplex
+                  ? "A4 iki üzlü kart həmişə A4-dür"
+                  : undefined
+            }
             value={config.paper_size}
             onChange={(e) => onChange({ ...config, paper_size: e.target.value as PaperSize })}
           >
@@ -346,7 +396,7 @@ export default function ConfigPanel({
             ))}
           </select>
         </Row>
-        <Row label="Kart formatı" border={false}>
+        <Row label="Kart formatı">
           <select
             className={sel}
             value={config.sheet_format ?? "standard"}
@@ -354,25 +404,93 @@ export default function ConfigPanel({
               const fmt = e.target.value as SheetFormat;
               if (fmt === "a3_duplex_fold") {
                 onChange(ensureFoldPanels({ ...config, sheet_format: fmt }));
-              } else {
+              } else if (fmt === "a4_duplex") {
                 onChange({
                   ...config,
                   sheet_format: fmt,
-                  paper_size: config.paper_size === "A3L" ? "A4" : config.paper_size,
+                  paper_size: "A4",
+                  single_page_layout: false,
+                });
+              } else {
+                // Ikiüzlü/qatlanan rejimdən çıxanda həmin rejimlərin yan təsirləri geri alınır
+                // (single_page_layout A4-duplex-də false olmuşdu; A3L yalnız qatlanana məxsusdur).
+                const leavingFold = foldMode;
+                const leavingDuplex = a4Duplex;
+                onChange({
+                  ...config,
+                  sheet_format: fmt,
+                  paper_size: leavingFold || config.paper_size === "A3L" ? "A4" : config.paper_size,
+                  ...(leavingDuplex ? { single_page_layout: true } : {}),
                 });
               }
             }}
           >
             <option value="standard">Standart</option>
+            <option value="a4_duplex">A4 iki üzlü (ön + arxa)</option>
             <option value="a3_duplex_fold">A3 qatlanan (4 panel)</option>
           </select>
         </Row>
+        <Row
+          label="Səhifə sayı"
+          hint={
+            foldMode
+              ? "4 panel"
+              : a4Duplex
+                ? "həmişə 2"
+                : pagesCount != null
+                  ? `${pagesCount} səhifə${config.two_page_layout == null && pagesCount === 2 ? " (avto)" : ""}`
+                  : undefined
+          }
+          border={false}
+        >
+          <div className={`inline-flex rounded-lg bg-slate-100 p-0.5 ${foldMode || a4Duplex ? "opacity-50" : ""}`}>
+            {(
+              [
+                ["auto", "Avto"],
+                ["one", "1"],
+                ["two", "2"],
+              ] as const
+            ).map(([m, label]) => {
+              const cur =
+                config.two_page_layout === true ? "two" : config.two_page_layout === false ? "one" : "auto";
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  disabled={foldMode || a4Duplex || !onPageMode}
+                  onClick={() => onPageMode?.(m)}
+                  className={`min-w-[2.25rem] rounded-md px-2 py-1 text-[12px] font-semibold transition disabled:cursor-not-allowed ${
+                    !foldMode && !a4Duplex && cur === m
+                      ? "bg-white text-slate-900 shadow-sm"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </Row>
+        {!foldMode && !a4Duplex && config.two_page_layout === false && pagesCount === 2 ? (
+          <p className="mx-1 mb-2 text-[11px] leading-snug text-amber-700">
+            Məzmun bir səhifəyə sığmır. Sual sayını azaldın və ya sütun sayını artırın.
+          </p>
+        ) : null}
+        {a4Duplex ? (
+          <div className="mx-1 mb-2 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-2 text-[10px] leading-relaxed text-sky-950">
+            <p className="font-semibold">A4 iki üzlü çap</p>
+            <p className="mt-1 opacity-90">
+              PDF 2 səhifə olur: Üz 1 — şəxsiyyət, Üz 2 — cavab şəbəkəsi. Printerdə «Duplex /
+              iki tərəfli / long-edge» seçin.
+            </p>
+          </div>
+        ) : null}
         {(config.sheet_format ?? "standard") === "a3_duplex_fold" ? (
           <div className="mx-1 mb-2 rounded-lg border border-[#c0176a33] bg-[#fde8f3]/90 px-2.5 py-2 text-[10px] leading-relaxed text-[#7a1048]">
             <p className="font-semibold">A3 qatlanan — 4 A4 panel</p>
             <p className="mt-1 opacity-90">
-              Kanvasda P1–P4 / Üz 1–2 seçin. Suallar avtomatik panellərə bölünür; açıq
-              sualları Config-də panel nömrəsi ilə əlavə edin.
+              Kanvasda P1–P4 / Üz 1–2 seçin. Suallar avtomatik panellərə bölünür; yeni açıq sual
+              və qutular seçilmiş panelə əlavə olunur.
             </p>
             <button
               type="button"
@@ -400,12 +518,18 @@ export default function ConfigPanel({
                   ...config,
                   options_per_question: 4,
                   question_count: config.question_count > 0 ? config.question_count : 30,
+                  // DİM tipli şaquli zolaqlar + avtomatik sığdırma (həmişə eyni standart görünüş)
+                  mcq_options_layout: "vertical",
+                  mcq_hgap_mm: 3.35,
+                  mcq_auto_fit: true,
                 })
               }
             >
               DİM standartı
             </button>
-            <span className="text-[10px] text-slate-500">A–D · sual sayı saxlanılır (boşdursa 30)</span>
+            <span className="text-[10px] text-slate-500">
+              A–D · şaquli zolaqlar · avtomatik sığdır · sual sayı saxlanılır (boşdursa 30)
+            </span>
           </div>
           <Row label="Sual sayı">
             <input
@@ -481,7 +605,7 @@ export default function ConfigPanel({
           </RowStack>
         ) : null}
 
-        {(config.mcq_sections?.length ?? 0) > 0 || examManaged ? (
+        {!foldMode && ((config.mcq_sections?.length ?? 0) > 0 || examManaged) ? (
           <div className={showMcqGridLabel ? "border-t border-slate-100" : ""}>
             <p className="px-3 pt-2.5 text-[11px] font-medium text-slate-500">Fənn qrupları</p>
             <McqSectionsEditor config={config} onChange={onChange} />
@@ -489,10 +613,10 @@ export default function ConfigPanel({
         ) : null}
 
         <ToggleRow
-          label="Bir səhifəyə sığdır"
-          hint="Söndürülsə, lazım olanda 2-ci səhifə əlavə olunur"
-          checked={config.single_page_layout !== false}
-          onChange={(v) => onChange({ ...config, single_page_layout: v })}
+          label="Dar fənn zolaqları"
+          hint="Sütunlar arası məsafə 0.3 mm-ə qədər (universal kartlar)"
+          checked={config.mcq_tight_strips === true}
+          onChange={(v) => onChange({ ...config, mcq_tight_strips: v })}
         />
         <ToggleRow
           label="Avtomatik sığdır"
@@ -507,7 +631,9 @@ export default function ConfigPanel({
         <Row label="Sual yerləşməsi">
           <select
             className={`${sel} max-w-[9rem]`}
-            value={config.mcq_options_layout ?? "vertical"}
+            disabled={hasSections}
+            title={hasSections ? "Fənn qrupları olan kartlar həmişə DİM tipli şaquli zolaqdır" : undefined}
+            value={hasSections ? "vertical" : (config.mcq_options_layout ?? "vertical")}
             onChange={(e) => {
               const next = e.target.value as NonNullable<SheetConfig["mcq_options_layout"]>;
               const prev = config.mcq_options_layout ?? "vertical";
@@ -528,14 +654,14 @@ export default function ConfigPanel({
           </select>
         </Row>
         <Row
-          label={(config.mcq_options_layout ?? "vertical") === "horizontal" ? "Variant aralığı" : "Sütun aralığı"}
+          label={!hasSections && (config.mcq_options_layout ?? "vertical") === "horizontal" ? "Variant aralığı" : "Sütun aralığı"}
           hint="mm"
         >
           <input
             className={`${inp} w-16 text-right`}
             type="number"
             step={0.05}
-            min={3.2}
+            min={config.mcq_tight_strips ? 0.3 : 2.25}
             max={12}
             value={config.mcq_hgap_mm}
             onChange={(e) => onChange({ ...config, mcq_hgap_mm: Number(e.target.value) })}
@@ -570,7 +696,7 @@ export default function ConfigPanel({
       </Disclosure>
 
       <Disclosure title="Peşəkar ölçülər" summary="Şəxsiyyət zonası mm" defaultOpen={false}>
-        <Row label="AD sətir">
+        <Row label="Üfüqi hərf sətri" hint="yeni blok üçün">
           <input
             className={`${inp} w-14 text-right`}
             type="number"
@@ -592,12 +718,12 @@ export default function ConfigPanel({
           onChange={(v) => onChange({ ...config, identity_match_mcq_bubbles: v })}
         />
         <ToggleRow
-          label="DİQQƏT mətni"
+          label="Öz qeyd mətni"
           checked={config.identity_show_notice !== false}
           onChange={(v) => onChange({ ...config, identity_show_notice: v })}
         />
         {config.identity_show_notice !== false ? (
-          <RowStack label="Öz mətniniz" hint="Boş = avtomatik">
+          <RowStack label="Öz mətniniz" hint="Boş = kartda heç nə çəkilmir">
             <textarea
               className={`${inpWide} resize-none`}
               rows={2}
@@ -607,7 +733,17 @@ export default function ConfigPanel({
             />
           </RowStack>
         ) : null}
-        <div className="grid grid-cols-2 gap-px bg-slate-100">
+        {config.identity_match_mcq_bubbles !== false ? (
+          <p className="px-3 py-2 text-[10px] leading-snug text-slate-500">
+            «MCQ ilə eyni balon ölçüsü» açıqdır — hərf/rəqəm ölçüləri avtomatik MCQ-dən götürülür. Əl ilə
+            dəyişmək üçün onu söndürün.
+          </p>
+        ) : null}
+        <div
+          className={`grid grid-cols-2 gap-px bg-slate-100 ${
+            config.identity_match_mcq_bubbles !== false ? "opacity-50" : ""
+          }`}
+        >
           {(
             [
               ["Hərf Ø", "identity_letter_d_mm"],
@@ -622,6 +758,7 @@ export default function ConfigPanel({
                 className={`${inpWide} mt-0.5`}
                 type="number"
                 step={0.05}
+                disabled={config.identity_match_mcq_bubbles !== false}
                 value={config[key]}
                 onChange={(e) => onChange({ ...config, [key]: Number(e.target.value) })}
               />
@@ -629,224 +766,6 @@ export default function ConfigPanel({
           ))}
         </div>
       </Disclosure>
-
-      <Section
-        title="Açıq suallar (open_blocks)"
-        footer={
-          foldMode
-            ? `Yeni blok aktiv panelə (P${targetPanel}) düşür. Kanvasda sürükləyib hizalayın.`
-            : "Grid-in / Essay — kanvasda sürükləyib hizalayın."
-        }
-      >
-        <div className="flex flex-wrap gap-2 px-1 py-2">
-          <button
-            type="button"
-            className="rounded-md border border-emerald-300 bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-900 hover:bg-emerald-100"
-            onClick={() => {
-              const blocks = [...(config.open_blocks ?? [])];
-              const nextQ =
-                blocks.reduce((m, b) => Math.max(m, b.question_number), 0) + 1 || 1;
-              blocks.push({
-                kind: "grid_in",
-                question_number: nextQ,
-                x_mm: 20,
-                y_mm: 120 + blocks.length * 8,
-                answer_length: 3,
-                alphabet: "digits",
-                page: 1,
-                panel: targetPanel,
-              });
-              onChange({ ...config, open_blocks: blocks });
-            }}
-          >
-            + Grid-in{foldMode ? ` → P${targetPanel}` : ""}
-          </button>
-          <button
-            type="button"
-            className="rounded-md border border-indigo-300 bg-indigo-50 px-2 py-1 text-xs font-medium text-indigo-900 hover:bg-indigo-100"
-            onClick={() => {
-              const blocks = [...(config.open_blocks ?? [])];
-              const nextQ =
-                blocks.reduce((m, b) => Math.max(m, b.question_number), 0) + 1 || 1;
-              blocks.push({
-                kind: "essay",
-                question_number: nextQ,
-                x_mm: 20,
-                y_mm: 120 + blocks.length * 8,
-                box_w_mm: 55,
-                box_h_mm: 45,
-                max_lines: 8,
-                page: 1,
-                panel: targetPanel,
-              });
-              onChange({ ...config, open_blocks: blocks });
-            }}
-          >
-            + Essay{foldMode ? ` → P${targetPanel}` : ""}
-          </button>
-          <button
-            type="button"
-            className="rounded-md border border-rose-300 bg-rose-50 px-2 py-1 text-xs font-medium text-rose-900 hover:bg-rose-100"
-            title="Essay 31–38 → 5, 39–40 → 10"
-            onClick={() => {
-              const blocks = (config.open_blocks ?? []).map((b) => {
-                if (b.kind !== "essay") return b;
-                const qn = b.question_number;
-                let max_points = b.max_points;
-                if (qn >= 31 && qn <= 38) max_points = 5;
-                else if (qn >= 39 && qn <= 40) max_points = 10;
-                return { ...b, max_points };
-              });
-              onChange({ ...config, open_blocks: blocks });
-            }}
-          >
-            DİM essay xalları
-          </button>
-        </div>
-        {(config.open_blocks ?? []).length === 0 ? (
-          <p className="px-3 py-2 text-xs text-slate-500">Hələ blok yoxdur.</p>
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {(config.open_blocks ?? []).map((b, idx) => (
-              <li key={`${b.kind}-${b.question_number}-${idx}`} className="space-y-1.5 px-3 py-2 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    className="text-left font-semibold text-slate-800 hover:text-[#c0176a] hover:underline"
-                    onClick={() => {
-                      const p = Math.max(1, Math.min(4, Number(b.panel) || 1));
-                      onJumpToFoldPanel?.(p);
-                    }}
-                    title="Kanvasda bu panelə keç"
-                  >
-                    #{b.question_number} · {b.kind === "grid_in" ? "Grid-in" : "Essay"}
-                    {b.kind === "essay" && b.max_points != null ? ` · ${b.max_points}x` : ""}
-                    {foldMode ? ` · P${b.panel ?? 1}` : ""}
-                  </button>
-                  <button
-                    type="button"
-                    className="text-red-600 hover:underline"
-                    onClick={() => {
-                      const next = (config.open_blocks ?? []).filter((_, i) => i !== idx);
-                      onChange({ ...config, open_blocks: next });
-                    }}
-                  >
-                    Sil
-                  </button>
-                </div>
-                <div className="grid grid-cols-3 gap-1">
-                  {(
-                    [
-                      ["Q№", "question_number", 1],
-                      ["X mm", "x_mm", 0.5],
-                      ["Y mm", "y_mm", 0.5],
-                      ["Panel", "panel", 1],
-                    ] as const
-                  ).map(([lbl, key, step]) => (
-                    <label key={key} className="block">
-                      <span className="text-[10px] text-slate-400">{lbl}</span>
-                      <input
-                        className={`${inpWide} mt-0.5`}
-                        type="number"
-                        step={step}
-                        value={Number(b[key] ?? (key === "panel" ? 1 : 0))}
-                        onChange={(e) => {
-                          const next = [...(config.open_blocks ?? [])];
-                          const val = Number(e.target.value);
-                          next[idx] = { ...next[idx], [key]: val } as OpenBlock;
-                          onChange({ ...config, open_blocks: next });
-                          if (key === "panel" && foldMode) {
-                            onJumpToFoldPanel?.(Math.max(1, Math.min(4, val || 1)));
-                          }
-                        }}
-                      />
-                    </label>
-                  ))}
-                </div>
-                {b.kind === "grid_in" ? (
-                  <div className="grid grid-cols-2 gap-1">
-                    <label className="block">
-                      <span className="text-[10px] text-slate-400">Uzunluq</span>
-                      <input
-                        className={`${inpWide} mt-0.5`}
-                        type="number"
-                        min={1}
-                        max={12}
-                        value={b.answer_length ?? 3}
-                        onChange={(e) => {
-                          const next = [...(config.open_blocks ?? [])];
-                          next[idx] = { ...next[idx], answer_length: Number(e.target.value) };
-                          onChange({ ...config, open_blocks: next });
-                        }}
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[10px] text-slate-400">Əlifba</span>
-                      <select
-                        className={`${sel} mt-0.5`}
-                        value={b.alphabet ?? "digits"}
-                        onChange={(e) => {
-                          const next = [...(config.open_blocks ?? [])];
-                          next[idx] = {
-                            ...next[idx],
-                            alphabet: e.target.value as "digits" | "digits_letters_az",
-                          };
-                          onChange({ ...config, open_blocks: next });
-                        }}
-                      >
-                        <option value="digits">0–9</option>
-                        <option value="digits_letters_az">0–9 + AZ latın</option>
-                      </select>
-                    </label>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-3 gap-1">
-                    <label className="block">
-                      <span className="text-[10px] text-slate-400">En</span>
-                      <input
-                        className={`${inpWide} mt-0.5`}
-                        type="number"
-                        value={b.box_w_mm ?? 55}
-                        onChange={(e) => {
-                          const next = [...(config.open_blocks ?? [])];
-                          next[idx] = { ...next[idx], box_w_mm: Number(e.target.value) };
-                          onChange({ ...config, open_blocks: next });
-                        }}
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[10px] text-slate-400">Hün.</span>
-                      <input
-                        className={`${inpWide} mt-0.5`}
-                        type="number"
-                        value={b.box_h_mm ?? 45}
-                        onChange={(e) => {
-                          const next = [...(config.open_blocks ?? [])];
-                          next[idx] = { ...next[idx], box_h_mm: Number(e.target.value) };
-                          onChange({ ...config, open_blocks: next });
-                        }}
-                      />
-                    </label>
-                    <label className="block">
-                      <span className="text-[10px] text-slate-400">Sətir</span>
-                      <input
-                        className={`${inpWide} mt-0.5`}
-                        type="number"
-                        value={b.max_lines ?? 8}
-                        onChange={(e) => {
-                          const next = [...(config.open_blocks ?? [])];
-                          next[idx] = { ...next[idx], max_lines: Number(e.target.value) };
-                          onChange({ ...config, open_blocks: next });
-                        }}
-                      />
-                    </label>
-                  </div>
-                )}
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
     </div>
   );
 }

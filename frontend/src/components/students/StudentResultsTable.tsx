@@ -25,33 +25,35 @@ export default function StudentResultsTable({ results, compact }: Props) {
   }
 
   return (
-    <div className="overflow-x-auto rounded-xl border border-slate-100">
-      <table className="min-w-full text-left text-sm">
-        <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
-          <tr>
-            <th className="px-4 py-3">Tarix</th>
-            <th className="px-4 py-3">İmtahan</th>
-            {!compact ? <th className="px-4 py-3">Kapsam</th> : null}
-            <th className="px-4 py-3">Bal</th>
-            <th className="px-4 py-3">Faiz</th>
-            {!compact ? <th className="px-4 py-3">Status</th> : null}
+    <div className="overflow-x-auto rounded-[20px] bg-white shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+      <table className="min-w-full text-left text-[15px]">
+        <thead className="text-[13px] font-medium text-[#6e6e73]">
+          <tr className="border-y border-[#f2f2f7]">
+            <th className="px-4 py-2.5 font-medium">Tarix</th>
+            <th className="px-4 py-2.5 font-medium">İmtahan</th>
+            {!compact ? <th className="px-4 py-2.5 font-medium">Kapsam</th> : null}
+            <th className="px-4 py-2.5 font-medium">Bal</th>
+            <th className="px-4 py-2.5 font-medium">Faiz</th>
+            {!compact ? <th className="px-4 py-2.5 font-medium">Status</th> : null}
           </tr>
         </thead>
-        <tbody className="divide-y divide-slate-100 bg-white">
+        <tbody>
           {results.map((r) => (
-            <tr key={r.scan_result_id} className="hover:bg-slate-50/80">
-              <td className="whitespace-nowrap px-4 py-3 text-slate-600">{formatDt(r.processed_at)}</td>
-              <td className="max-w-[200px] truncate px-4 py-3 font-medium text-slate-900">{r.exam_title}</td>
-              {!compact ? <td className="px-4 py-3 text-slate-600">{r.exam_scope_label}</td> : null}
+            <tr key={r.scan_result_id} className="border-b border-[#f2f2f7] last:border-0 hover:bg-[#f2f2f7]/70">
+              <td className="whitespace-nowrap px-4 py-3 text-[#6e6e73]">{formatDt(r.processed_at)}</td>
+              <td className="max-w-[200px] truncate px-4 py-3 font-medium text-[#1d1d1f]">{r.exam_title}</td>
+              {!compact ? <td className="px-4 py-3 text-[#6e6e73]">{r.exam_scope_label}</td> : null}
               <td className="whitespace-nowrap px-4 py-3 tabular-nums">
                 {r.score != null && r.max_score != null ? `${r.score} / ${r.max_score}` : "—"}
               </td>
-              <td className="whitespace-nowrap px-4 py-3 tabular-nums font-medium">
+              <td className="whitespace-nowrap px-4 py-3 tabular-nums font-medium text-[#1d1d1f]">
                 {r.percent != null ? `${r.percent}%` : "—"}
               </td>
               {!compact ? (
                 <td className="px-4 py-3">
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{statusAz(r.status)}</span>
+                  <span className="rounded-full bg-[#e8e8ed] px-2 py-0.5 text-[12px] font-medium text-[#6e6e73]">
+                    {statusAz(r.status)}
+                  </span>
                 </td>
               ) : null}
             </tr>

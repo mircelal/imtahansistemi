@@ -36,7 +36,9 @@ def resolve_mcq_sections(cfg: dict[str, Any]) -> list[dict[str, Any]]:
                 continue
             if fq < 1 or tq < fq:
                 continue
-            title = str(row.get("title") or row.get("label") or "").strip() or f"Sual {fq}–{tq}"
+            title = str(row.get("title") or row.get("label") or "").strip()
+            if not title and cfg.get("mcq_section_titles") is not False:
+                title = f"Sual {fq}–{tq}"
             sec: dict[str, Any] = {"title": title, "from_q": fq, "to_q": tq}
             cc = row.get("columns_count")
             if cc is not None:
@@ -60,16 +62,96 @@ def resolve_mcq_sections(cfg: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"title": "", "from_q": 1, "to_q": q_count, "columns_count": cols}]
 
 
+def _open_question_numbers(cfg: dict[str, Any]) -> set[int]:
+    """open_blocks-dakı esse / grid_in / choice_group sual nömrələri (MCQ olmamalıdır)."""
+    raw = cfg.get("open_blocks")
+    if not isinstance(raw, list):
+        return set()
+    out: set[int] = set()
+    for b in raw:
+        if not isinstance(b, dict):
+            continue
+        kind = str(b.get("kind") or "").strip().lower()
+        if kind not in ("essay", "grid_in", "choice_group"):
+            continue
+        try:
+            qn = int(b.get("question_number") or 0)
+        except (TypeError, ValueError):
+            continue
+        if qn >= 1:
+            out.add(qn)
+    return out
+
+
+def _split_range_excluding(fq: int, tq: int, exclude: set[int]) -> list[tuple[int, int]]:
+    """[fq,tq] aralığını exclude nömrələrini çıxararaq bitişik alt-aralıqlara böl."""
+    if fq > tq:
+        return []
+    if not exclude:
+        return [(fq, tq)]
+    parts: list[tuple[int, int]] = []
+    start: int | None = None
+    for n in range(fq, tq + 1):
+        if n in exclude:
+            if start is not None:
+                parts.append((start, n - 1))
+                start = None
+            continue
+        if start is None:
+            start = n
+    if start is not None:
+        parts.append((start, tq))
+    return parts
+
+
+def exclude_open_questions_from_mcq_sections(
+    cfg: dict[str, Any],
+    extra: set[int] | None = None,
+) -> dict[str, Any]:
+    """Esse/grid_in sual nömrələrini MCQ bölmələrindən çıxar (qarışıq imtahanlar üçün)."""
+    out = copy.deepcopy(cfg)
+    exclude = _open_question_numbers(out) | set(extra or ())
+    if not exclude:
+        return out
+    secs = resolve_mcq_sections(out)
+    default_cols = max(1, min(6, int(out.get("columns_count", 2))))
+    rebuilt: list[dict[str, Any]] = []
+    for s in secs:
+        fq, tq = int(s["from_q"]), int(s["to_q"])
+        title = str(s.get("title") or "")
+        cols = s.get("columns_count", default_cols)
+        for a, b in _split_range_excluding(fq, tq, exclude):
+            row: dict[str, Any] = {"title": title, "from_q": a, "to_q": b, "columns_count": cols}
+            for key in ("top_mm", "left_mm"):
+                if key in s:
+                    row[key] = s[key]
+            rebuilt.append(row)
+    out["mcq_sections"] = rebuilt
+    # Default 1..question_count yolunu da açıq suallardan qoru
+    try:
+        qc = int(out.get("question_count") or 0)
+    except (TypeError, ValueError):
+        qc = 0
+    if qc > 0 and exclude:
+        mcq_max = max((n for n in range(1, qc + 1) if n not in exclude), default=0)
+        if mcq_max > 0:
+            out["question_count"] = mcq_max
+    return out
+
+
 def enrich_mcq_sections_from_grading(cfg: dict[str, Any], grading_config: dict[str, Any] | None) -> dict[str, Any]:
     """İmtahan `grading_config.question_blocks` → `mcq_sections` (şablonda yoxdursa)."""
+    from app.services.subject_order import grading_open_question_numbers
+
     out = copy.deepcopy(cfg)
+    open_from_grading = grading_open_question_numbers(grading_config)
     if out.get("mcq_sections"):
-        return out
+        return exclude_open_questions_from_mcq_sections(out, open_from_grading)
     if not grading_config or not isinstance(grading_config, dict):
-        return out
+        return exclude_open_questions_from_mcq_sections(out, open_from_grading)
     blocks = grading_config.get("question_blocks")
     if not isinstance(blocks, list) or not blocks:
-        return out
+        return exclude_open_questions_from_mcq_sections(out, open_from_grading)
     subjects_raw = grading_config.get("subjects") or []
     names: dict[str, str] = {}
     if isinstance(subjects_raw, list):
@@ -77,9 +159,10 @@ def enrich_mcq_sections_from_grading(cfg: dict[str, Any], grading_config: dict[s
             if isinstance(s, dict):
                 code = str(s.get("code", "")).strip()
                 if code:
-                    names[code] = str(s.get("name") or code).strip() or code
+                    names[code] = str(s.get("title") or s.get("name") or code).strip() or code
     sections: list[dict[str, Any]] = []
     default_cols = max(1, min(6, int(out.get("columns_count", 2))))
+    open_qs = _open_question_numbers(out) | open_from_grading
     for b in blocks:
         if not isinstance(b, dict):
             continue
@@ -90,29 +173,38 @@ def enrich_mcq_sections_from_grading(cfg: dict[str, Any], grading_config: dict[s
             continue
         sc = str(b.get("subject_code", "")).strip()
         title = names.get(sc, sc) if sc else f"Sual {fq}–{tq}"
-        sec: dict[str, Any] = {"title": title, "from_q": fq, "to_q": tq}
-        cc = b.get("columns_count")
-        if cc is not None:
-            try:
-                sec["columns_count"] = max(1, min(6, int(cc)))
-            except (TypeError, ValueError):
-                sec["columns_count"] = default_cols
-        else:
-            sec["columns_count"] = default_cols
-        sections.append(sec)
+        cc_raw = b.get("columns_count")
+        try:
+            cols = max(1, min(6, int(cc_raw))) if cc_raw is not None else default_cols
+        except (TypeError, ValueError):
+            cols = default_cols
+        for a, bb in _split_range_excluding(fq, tq, open_qs):
+            sections.append({"title": title, "from_q": a, "to_q": bb, "columns_count": cols})
     if sections:
         out["mcq_sections"] = sections
-    return out
+    return exclude_open_questions_from_mcq_sections(out, open_from_grading)
 
 
 def mcq_sections_use_stacked(cfg: dict[str, Any]) -> bool:
     """Çoxbölməli və ya başlıqlı fənn blokları — PDF/OMR/audit üçün eyni qayda."""
     secs = resolve_mcq_sections(cfg)
-    return len(secs) > 1 or any(str(s.get("title") or "").strip() for s in secs)
+    if len(secs) > 1 or any(str(s.get("title") or "").strip() for s in secs):
+        return True
+    # Tək bölmə, amma 1..question_count-u əhatə etmir (qalan nömrələr açıq/esse) və ya mövqe verilib.
+    if isinstance(cfg.get("mcq_sections"), list) and cfg["mcq_sections"]:
+        s = secs[0]
+        q_count = max(1, int(cfg.get("question_count", 50)))
+        if int(s["from_q"]) != 1 or int(s["to_q"]) != q_count:
+            return True
+        if s.get("top_mm") is not None or s.get("left_mm") is not None:
+            return True
+    return False
 
 
 def should_show_mcq_grid_label(cfg: dict[str, Any]) -> bool:
     """Fənn başlıqları olduqda ümumi CAVABLAR zolağını gizlət."""
+    if cfg.get("mcq_grid_label_hidden"):
+        return False
     if not mcq_sections_use_stacked(cfg):
         return True
     return not any(str(s.get("title") or "").strip() for s in resolve_mcq_sections(cfg))
@@ -124,6 +216,7 @@ def _section_anchor_mm(
     gt_anchor: float,
     left_anchor: float,
     stack_top_mm: float,
+    min_top_mm: float | None = None,
 ) -> tuple[float, float]:
     top_raw = sec.get("top_mm")
     left_raw = sec.get("left_mm")
@@ -137,6 +230,9 @@ def _section_anchor_mm(
         left_mm = None
     if top_mm is None:
         top_mm = float(gt_anchor) if section_index == 0 else float(stack_top_mm)
+    elif min_top_mm is not None:
+        # Pin edilmiş mövqe şəxsiyyət zonasının altından yuxarı düşə bilməz.
+        top_mm = max(top_mm, float(min_top_mm))
     if left_mm is None:
         left_mm = float(left_anchor)
     return top_mm, left_mm
@@ -148,16 +244,22 @@ def prepare_mcq_grid_blocks(
     cfg: dict[str, Any],
     gt_anchor: float,
     left_anchor: float,
+    min_top_mm: float | None = None,
 ) -> tuple[list[dict], float, float, float, float, float, float]:
     """
     PDF və OMR üçün eyni MCQ blok siyahısı.
     Qaytarır: (blocks, gt_first, gb, bubble_d, vgap, hgap, num_cell)
+
+    `min_top_mm` yalnız şəxsiyyət ilə eyni səhifədə verilir (1-ci səhifə);
+    2-ci səhifədə (şəxsiyyət yoxdur) None qalır.
     """
     q_count = max(1, int(cfg.get("question_count", 50)))
     cols = max(1, min(6, int(cfg.get("columns_count", 2))))
 
     if mcq_sections_use_stacked(cfg):
-        return compute_stacked_mcq_blocks(pw_mm, ph_mm, cfg, gt_anchor, left_anchor)
+        return compute_stacked_mcq_blocks(
+            pw_mm, ph_mm, cfg, gt_anchor, left_anchor, min_top_mm=min_top_mm,
+        )
 
     bd_f, vg_f, hg_f, nc_f = resolve_mcq_spacing(
         ph_mm, cols, q_count, gt_anchor, cfg, pw_mm=pw_mm, left_mm=left_anchor,
@@ -261,6 +363,7 @@ def compute_stacked_mcq_blocks(
     cfg: dict[str, Any],
     gt_anchor: float,
     left_anchor: float,
+    min_top_mm: float | None = None,
 ) -> tuple[list[dict], float, float, float, float, float, float]:
     """
     Bütün fənn bloklarını vertikal yığır.
@@ -285,7 +388,9 @@ def compute_stacked_mcq_blocks(
         cols = int(sec.get("columns_count") or default_cols)
         title = str(sec.get("title") or "").strip()
 
-        sec_top, sec_left = _section_anchor_mm(sec, si, gt_anchor, left_anchor, gt_cursor)
+        sec_top, sec_left = _section_anchor_mm(
+            sec, si, gt_anchor, left_anchor, gt_cursor, min_top_mm=min_top_mm,
+        )
         block_gt = float(sec_top)
         if title:
             block_gt = float(sec_top) + MCQ_SECTION_TITLE_H_MM + L_BASE["grid_top_pad"] * 0.35

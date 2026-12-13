@@ -54,3 +54,44 @@ def test_default_answer_key_map():
     assert m[25] == 2.0
     assert m[31] == 5.0
     assert m[39] == 10.0
+
+
+def test_points_map_from_grading_policy():
+    from app.services.dim_exam_preset import (
+        apply_policy_answer_key_points,
+        build_dim_grading_policy,
+        points_map_from_grading_policy,
+    )
+
+    assert points_map_from_grading_policy({}, 30) is None
+    gp = build_dim_grading_policy()
+    m = points_map_from_grading_policy(gp, 30)
+    assert m is not None
+    assert m[1] == 1.0
+    assert m[21] == 2.0
+    keys = [{"question_number": n, "points": 1.0} for n in range(1, 31)]
+    assert apply_policy_answer_key_points(keys, m) > 0
+    assert keys[20]["points"] == 2.0
+
+
+def test_excel_template_uses_points_map():
+    import pytest
+    from fastapi import HTTPException
+
+    from app.services.answer_key_excel import build_single_template, parse_single_workbook
+    from app.services.dim_exam_preset import default_answer_key_points_map
+
+    pts = default_answer_key_points_map(30)
+    raw = build_single_template(question_count=30, variants=["A"], points_by_q=pts)
+    # Boş şablon birbaşa yüklənə bilməz (cavab sütunu doldurulmalıdır)
+    with pytest.raises(HTTPException):
+        parse_single_workbook(raw)
+    # Fill answers in memory via openpyxl-less check: points embedded
+    from openpyxl import load_workbook
+    from io import BytesIO
+
+    wb = load_workbook(BytesIO(raw), data_only=True)
+    ws = wb["Açar"]
+    # row 2 = q1, col D = Xal
+    assert float(ws.cell(2, 4).value) == 1.0
+    assert float(ws.cell(22, 4).value) == 2.0  # q21

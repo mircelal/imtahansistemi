@@ -11,18 +11,18 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    "bg-brand text-white shadow-sm ring-1 ring-brand/20 hover:bg-brand-dark active:scale-[0.99] disabled:opacity-50",
+    "bg-[#007aff] text-white hover:bg-[#0066d6] active:scale-[0.98] disabled:opacity-40",
   secondary:
-    "bg-white text-slate-800 ring-1 ring-slate-200 hover:bg-slate-50 active:scale-[0.99] disabled:opacity-50",
-  ghost: "bg-transparent text-slate-700 hover:bg-slate-100 active:scale-[0.99] disabled:opacity-50",
+    "bg-[#e8e8ed] text-[#1d1d1f] hover:bg-[#dcdcde] active:scale-[0.98] disabled:opacity-40",
+  ghost: "bg-transparent text-[#007aff] hover:bg-[#007aff]/10 active:scale-[0.98] disabled:opacity-40",
   danger:
-    "bg-red-600 text-white shadow-sm hover:bg-red-700 active:scale-[0.99] disabled:opacity-50"
+    "bg-[#ff3b30] text-white hover:bg-[#d70015] active:scale-[0.98] disabled:opacity-40"
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
-  sm: "rounded-lg px-3 py-1.5 text-xs font-semibold",
-  md: "rounded-xl px-4 py-2.5 text-sm font-semibold",
-  lg: "rounded-xl px-5 py-3 text-sm font-semibold"
+  sm: "min-h-9 rounded-[10px] px-3 text-[13px] font-semibold",
+  md: "min-h-11 rounded-[12px] px-4 text-[15px] font-semibold",
+  lg: "min-h-12 rounded-[14px] px-5 text-[17px] font-semibold"
 };
 
 export default function Button({

@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import 'package:student_app/core/az_geo.dart';
+import 'package:student_app/core/date_format.dart';
+import 'package:student_app/design/page_layout.dart';
 import 'package:student_app/design/theme.dart';
 import 'package:student_app/features/auth/auth_controller.dart';
 import 'package:student_app/features/shell/main_shell.dart';
@@ -13,13 +14,13 @@ class ExamsScreen extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final c = AppPalette.of(context);
     final regions = ref.watch(regionsProvider);
     final regionId = ref.watch(filterRegionProvider);
     final areaId = ref.watch(filterAreaProvider);
     final nearMe = ref.watch(useNearMeProvider);
     final exams = ref.watch(examsProvider);
     final areas = regionId == null ? null : ref.watch(areasProvider(regionId));
-    final fmt = DateFormat('dd MMM yyyy · HH:mm', 'az');
 
     return Scaffold(
       appBar: studentAppBar(
@@ -36,7 +37,7 @@ class ExamsScreen extends ConsumerWidget {
       body: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
             child: Column(
               children: [
                 Row(
@@ -47,13 +48,13 @@ class ExamsScreen extends ConsumerWidget {
                         avatar: Icon(
                           Icons.near_me_rounded,
                           size: 18,
-                          color: nearMe ? Colors.white : AppColors.brand,
+                          color: nearMe ? c.onBrand : c.brand,
                         ),
                         label: const Text('Yaxınımdakılar'),
-                        selectedColor: AppColors.brand,
-                        checkmarkColor: Colors.white,
+                        selectedColor: c.brand,
+                        checkmarkColor: c.onBrand,
                         labelStyle: TextStyle(
-                          color: nearMe ? Colors.white : AppColors.ink,
+                          color: nearMe ? c.onBrand : c.ink,
                           fontWeight: FontWeight.w700,
                         ),
                         onSelected: (v) async {
@@ -91,10 +92,12 @@ class ExamsScreen extends ConsumerWidget {
                           key: ValueKey('reg-$regionId'),
                           initialValue: regionId,
                           isExpanded: true,
+                          style: TextStyle(color: c.ink),
+                          dropdownColor: c.card,
                           decoration: const InputDecoration(labelText: 'Bölgə', isDense: true),
                           items: [
-                            const DropdownMenuItem(value: null, child: Text('Bütün bölgələr')),
-                            ...list.map((r) => DropdownMenuItem(value: r.id, child: Text(r.name))),
+                            DropdownMenuItem(value: null, child: Text('Bütün bölgələr', style: TextStyle(color: c.ink))),
+                            ...list.map((r) => DropdownMenuItem(value: r.id, child: Text(r.name, style: TextStyle(color: c.ink)))),
                           ],
                           onChanged: (v) {
                             ref.read(filterRegionProvider.notifier).state = v;
@@ -102,7 +105,7 @@ class ExamsScreen extends ConsumerWidget {
                           },
                         ),
                         loading: () => const LinearProgressIndicator(),
-                        error: (_, __) => const SizedBox.shrink(),
+                        error: (_, _) => const SizedBox.shrink(),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -114,15 +117,17 @@ class ExamsScreen extends ConsumerWidget {
                                 key: ValueKey('area-$areaId-$regionId'),
                                 initialValue: areaId,
                                 isExpanded: true,
+                                style: TextStyle(color: c.ink),
+                                dropdownColor: c.card,
                                 decoration: const InputDecoration(labelText: 'Ərazi', isDense: true),
                                 items: [
-                                  const DropdownMenuItem(value: null, child: Text('Hamısı')),
-                                  ...list.map((a) => DropdownMenuItem(value: a.id, child: Text(a.name))),
+                                  DropdownMenuItem(value: null, child: Text('Hamısı', style: TextStyle(color: c.ink))),
+                                  ...list.map((a) => DropdownMenuItem(value: a.id, child: Text(a.name, style: TextStyle(color: c.ink)))),
                                 ],
                                 onChanged: (v) => ref.read(filterAreaProvider.notifier).state = v,
                               ),
                               loading: () => const SizedBox.shrink(),
-                              error: (_, __) => const SizedBox.shrink(),
+                              error: (_, _) => const SizedBox.shrink(),
                             ),
                     ),
                   ],
@@ -134,20 +139,18 @@ class ExamsScreen extends ConsumerWidget {
             child: exams.when(
               data: (list) {
                 if (list.isEmpty) {
-                  return const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(32),
-                      child: Text(
-                        'Bu filtr üzrə açıq imtahan yoxdur.\nBaşqa bölgə seçin və ya xəritədən baxın.',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
+                  return EmptyStatePanel(
+                    icon: Icons.menu_book_outlined,
+                    title: 'Açıq imtahan yoxdur',
+                    message: 'Bu filtr üzrə nəticə tapılmadı. Başqa bölgə seçin və ya xəritədən baxın.',
+                    actionLabel: 'Xəritəyə keç',
+                    onAction: () => context.go('/map'),
                   );
                 }
                 return ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 28),
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
                   itemCount: list.length,
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
+                  separatorBuilder: (_, _) => const SizedBox(height: 12),
                   itemBuilder: (context, i) {
                     final e = list[i];
                     final price = e.minTicketPrice ?? e.listPriceAmount;
@@ -167,16 +170,18 @@ class ExamsScreen extends ConsumerWidget {
                         (myLoc != null && point != null ? AzGeo.distanceKm(myLoc, point) : null);
 
                     return Material(
-                      color: AppColors.card,
+                      color: c.card,
                       borderRadius: BorderRadius.circular(20),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(20),
-                        onTap: () => context.push('/exams/${e.id}'),
+                        onTap: () => context.push(
+                          e.isOnline ? '/exams/${e.id}/online' : '/exams/${e.id}',
+                        ),
                         child: Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: AppColors.line),
+                            border: Border.all(color: c.line),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -187,27 +192,45 @@ class ExamsScreen extends ConsumerWidget {
                                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                     decoration: BoxDecoration(
                                       color: e.lifecycleStatus == 'live'
-                                          ? AppColors.success.withValues(alpha: 0.12)
-                                          : AppColors.accentSoft,
+                                          ? c.success.withValues(alpha: 0.12)
+                                          : c.accentSoft,
                                       borderRadius: BorderRadius.circular(999),
                                     ),
                                     child: Text(
                                       e.lifecycleStatus == 'live' ? 'Qeydiyyat açıq' : 'Yaxınlaşır',
                                       style: TextStyle(
                                         color: e.lifecycleStatus == 'live'
-                                            ? AppColors.success
-                                            : const Color(0xFF8A6A00),
+                                            ? c.success
+                                            : c.warning,
                                         fontWeight: FontWeight.w700,
                                         fontSize: 12,
                                       ),
                                     ),
                                   ),
+                                  if (e.isOnline) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: c.brandSoft,
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        'Onlayn',
+                                        style: TextStyle(
+                                          color: c.brand,
+                                          fontWeight: FontWeight.w800,
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                   if (e.examCategory != null) ...[
                                     const SizedBox(width: 8),
                                     Text(
                                       e.examCategory!.toUpperCase(),
-                                      style: const TextStyle(
-                                        color: AppColors.muted,
+                                      style: TextStyle(
+                                        color: c.muted,
                                         fontSize: 11,
                                         fontWeight: FontWeight.w700,
                                         letterSpacing: 0.6,
@@ -217,8 +240,10 @@ class ExamsScreen extends ConsumerWidget {
                                   const Spacer(),
                                   if (price != null)
                                     Text(
-                                      '${price.toStringAsFixed(0)} ${e.listPriceCurrency}',
-                                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                                      price <= 0
+                                          ? 'Pulsuz'
+                                          : '${price.toStringAsFixed(0)} ${e.listPriceCurrency}',
+                                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: c.ink),
                                     ),
                                 ],
                               ),
@@ -234,37 +259,65 @@ class ExamsScreen extends ConsumerWidget {
                                 const SizedBox(height: 6),
                                 Row(
                                   children: [
-                                    const Icon(Icons.schedule, size: 16, color: AppColors.muted),
+                                    Icon(Icons.schedule, size: 16, color: c.muted),
                                     const SizedBox(width: 6),
-                                    Text(
-                                      fmt.format(e.scheduledAt!.toLocal()),
-                                      style: const TextStyle(color: AppColors.muted),
+                                    Expanded(
+                                      child: Text(
+                                        formatDateTime(e.scheduledAt),
+                                        style: TextStyle(color: c.muted),
+                                      ),
                                     ),
                                   ],
                                 ),
                               ],
-                              if (place.isNotEmpty) ...[
+                              if (e.isOnline) ...[
                                 const SizedBox(height: 4),
                                 Row(
                                   children: [
-                                    const Icon(Icons.place_outlined, size: 16, color: AppColors.muted),
+                                    Icon(Icons.timer_outlined, size: 16, color: c.muted),
                                     const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(place, style: const TextStyle(color: AppColors.muted)),
+                                    Text(
+                                      e.durationMinutes != null
+                                          ? '${e.durationMinutes} dəqiqə · tətbiqdə'
+                                          : 'Tətbiqdə keçirilir',
+                                      style: TextStyle(color: c.muted),
                                     ),
+                                    const Spacer(),
+                                    Text(
+                                      'Zala keç',
+                                      style: TextStyle(
+                                        color: c.brand,
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    Icon(Icons.chevron_right_rounded, size: 18, color: c.brand),
                                   ],
                                 ),
-                              ],
-                              if (dist != null) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  '≈ ${dist.toStringAsFixed(1)} km məsafədə',
-                                  style: const TextStyle(
-                                    color: AppColors.info,
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13,
+                              ] else ...[
+                                if (place.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Row(
+                                    children: [
+                                      Icon(Icons.place_outlined, size: 16, color: c.muted),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(place, style: TextStyle(color: c.muted)),
+                                      ),
+                                    ],
                                   ),
-                                ),
+                                ],
+                                if (dist != null) ...[
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '≈ ${dist.toStringAsFixed(1)} km məsafədə',
+                                    style: TextStyle(
+                                      color: c.info,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ],
                               ],
                             ],
                           ),

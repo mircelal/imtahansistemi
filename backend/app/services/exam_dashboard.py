@@ -99,4 +99,9 @@ async def build_exam_dashboard(db: AsyncSession, exam: Exam) -> dict:
         "status_breakdown": detail["status_breakdown"],
         "results": full_results,
         "insights": detail.get("insights") or [],
+        "essay_grading": {
+            "status": exam.essay_grading_status or "not_required",
+            "submitted_at": exam.essay_results_submitted_at,
+            "submitted_by": exam.essay_results_submitted_by,
+        },
     }

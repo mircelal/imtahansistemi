@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { listCourses } from "../../api/courses";
 import { listExams } from "../../api/exams";
@@ -10,6 +10,14 @@ import {
   listAnswerSheetPresets,
   type AnswerSheetPresetOut,
 } from "../../api/sheetPresets";
+import { getApiErrorMessage } from "../../api/answerSheets";
+import {
+  cloneAnswerSheetStockToPreset,
+  createAnswerSheetStock,
+  downloadAnswerSheetStockPdf,
+  listAnswerSheetStocks,
+  type AnswerSheetStockOut,
+} from "../../api/sheetStocks";
 import { IconCopy, IconEye, IconLayout, IconPencil, IconPlus, IconTrash } from "../../components/icons";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
@@ -59,6 +67,19 @@ export default function AnswerSheetDesignerHub() {
   const [newName, setNewName] = useState("");
   const [newCourseId, setNewCourseId] = useState<number | "">("");
   const [showCreate, setShowCreate] = useState(false);
+  const [stockPresetId, setStockPresetId] = useState<number | "">("");
+  const [stockMaxQ, setStockMaxQ] = useState(100);
+  const [stockName, setStockName] = useState("");
+  const [stockCourseId, setStockCourseId] = useState<number | "">("");
+  const [cloningStockId, setCloningStockId] = useState<number | null>(null);
+
+  const stocksQuery = useQuery({
+    queryKey: ["sheet-stocks", courseFilter],
+    queryFn: () =>
+      listAnswerSheetStocks(
+        courseFilter === "" ? undefined : { course_id: Number(courseFilter) },
+      ),
+  });
 
   const examsQuery = useQuery({
     queryKey: ["exams-hub-picker"],
@@ -76,6 +97,14 @@ export default function AnswerSheetDesignerHub() {
     queryFn: listCourses,
     enabled: user?.role !== "student",
   });
+
+  // Manager/operator: kurs seçimi boşdursa ilk kursu təyin et
+  useEffect(() => {
+    if (user?.role === "admin" || user?.role === "student") return;
+    if (stockCourseId !== "") return;
+    const list = coursesQuery.data ?? [];
+    if (list.length === 1) setStockCourseId(list[0].id);
+  }, [user?.role, coursesQuery.data, stockCourseId]);
 
   const allPresets = presetsQuery.data ?? [];
 
@@ -158,6 +187,31 @@ export default function AnswerSheetDesignerHub() {
   const delMut = useMutation({
     mutationFn: deleteAnswerSheetPreset,
     onSuccess: async () => qc.invalidateQueries({ queryKey: ["sheet-presets"] }),
+  });
+
+  const publishStockMut = useMutation({
+    mutationFn: async () => {
+      const name = stockName.trim();
+      if (!name) throw new Error("Stok adı daxil edin");
+      if (stockPresetId === "") throw new Error("Şablon seçin");
+      let cid: number | null = null;
+      if (user?.role === "admin") {
+        cid = stockCourseId === "" ? null : Number(stockCourseId);
+      } else {
+        if (stockCourseId === "") throw new Error("Kurs seçin");
+        cid = Number(stockCourseId);
+      }
+      return createAnswerSheetStock({
+        name,
+        course_id: cid,
+        layout_preset_id: Number(stockPresetId),
+        max_question_count: stockMaxQ,
+      });
+    },
+    onSuccess: async () => {
+      setStockName("");
+      await qc.invalidateQueries({ queryKey: ["sheet-stocks"] });
+    },
   });
 
   const menuItems = (p: AnswerSheetPresetOut) => {
@@ -417,6 +471,125 @@ export default function AnswerSheetDesignerHub() {
             </table>
           </div>
         )}
+      </Card>
+
+      <Card className="border-violet-200/80">
+        <h2 className="text-base font-semibold text-violet-950">Stok (universal) kartlar</h2>
+        <p className="mt-1 text-sm text-violet-900/80">
+          Bir dəfə nəşr edib çap edin — eyni blankı uyğun bütün imtahanlarda skan edin. Fənn adları çapda olmur;
+          skan zamanı operator imtahanı seçir.
+        </p>
+        <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_1fr_120px_auto]">
+          <input
+            className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
+            placeholder="Stok adı (məs. DİM 100 sual A4)"
+            value={stockName}
+            onChange={(e) => setStockName(e.target.value)}
+          />
+          <select
+            className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
+            value={stockPresetId === "" ? "" : String(stockPresetId)}
+            onChange={(e) => setStockPresetId(e.target.value === "" ? "" : Number(e.target.value))}
+          >
+            <option value="">Dizayn şablonu seçin</option>
+            {filteredPresets.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <input
+            type="number"
+            min={1}
+            max={200}
+            className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
+            value={stockMaxQ}
+            onChange={(e) => setStockMaxQ(Number(e.target.value) || 100)}
+            title="Maksimum sual sayı"
+          />
+          <Button type="button" disabled={publishStockMut.isPending} onClick={() => publishStockMut.mutate()}>
+            {publishStockMut.isPending ? "Nəşr…" : "Stok nəşr et"}
+          </Button>
+        </div>
+        {user?.role === "admin" || user?.role === "manager" || user?.role === "operator" ? (
+          <select
+            className="mt-3 w-full max-w-md rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm"
+            value={stockCourseId === "" ? "" : String(stockCourseId)}
+            onChange={(e) => setStockCourseId(e.target.value === "" ? "" : Number(e.target.value))}
+          >
+            {user?.role === "admin" ? (
+              <option value="">Ümumi stok (bütün kurslar)</option>
+            ) : (
+              <option value="">Kurs seçin…</option>
+            )}
+            {(coursesQuery.data ?? []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        ) : null}
+        {publishStockMut.isError ? (
+          <p className="mt-2 text-sm text-red-600">
+            {publishStockMut.error instanceof Error ? publishStockMut.error.message : "Nəşr xətası"}
+          </p>
+        ) : null}
+        {publishStockMut.isSuccess ? (
+          <p className="mt-2 text-sm font-medium text-emerald-700">Stok kart nəşr olundu — aşağıdan PDF endirin.</p>
+        ) : null}
+        <ul className="mt-4 divide-y divide-violet-100 rounded-xl border border-violet-100 bg-white text-sm">
+          {(stocksQuery.data ?? []).map((s: AnswerSheetStockOut) => (
+            <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+              <div>
+                <span className="font-medium text-slate-900">{s.name}</span>
+                <span className="ml-2 text-xs text-slate-500">
+                  max {s.max_question_count} sual · {s.options_per_question} variant
+                </span>
+                <code className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[10px]">{s.stock_uuid.slice(0, 8)}…</code>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge variant="neutral">{s.exams_linked_count} imtahan</Badge>
+                <button
+                  type="button"
+                  className="text-sm font-medium text-violet-700 hover:text-violet-900"
+                  onClick={async () => {
+                    const blob = await downloadAnswerSheetStockPdf(s.id);
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `stok-kart-${s.stock_uuid.slice(0, 8)}.pdf`;
+                    a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  PDF endir
+                </button>
+                <button
+                  type="button"
+                  className="text-sm font-medium text-slate-600 hover:text-slate-900 disabled:opacity-50"
+                  title="Orijinala toxunmadan surət açılır; redaktədən sonra yeni kart kimi nəşr olunur"
+                  disabled={cloningStockId === s.id}
+                  onClick={async () => {
+                    setCloningStockId(s.id);
+                    try {
+                      const r = await cloneAnswerSheetStockToPreset(s.id);
+                      navigate(`/designer?presetId=${r.preset_id}&fromStock=${s.id}`);
+                    } catch (e) {
+                      window.alert(getApiErrorMessage(e));
+                    } finally {
+                      setCloningStockId(null);
+                    }
+                  }}
+                >
+                  {cloningStockId === s.id ? "Açılır…" : "Redaktə (yeni kart)"}
+                </button>
+              </div>
+            </li>
+          ))}
+          {!stocksQuery.isLoading && (stocksQuery.data ?? []).length === 0 && (
+            <li className="px-4 py-6 text-center text-slate-500">Hələ stok kart yoxdur.</li>
+          )}
+        </ul>
       </Card>
     </div>
   );

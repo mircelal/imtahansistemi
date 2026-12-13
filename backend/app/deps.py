@@ -6,11 +6,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_db
-from app.models.entities import Course, CourseOperator, Exam, ScanSession, User, UserRole
+from app.models.entities import Course, CourseOperator, Exam, ExamGradingAssignment, ScanSession, User, UserRole
 from app.services.auth_security import is_token_denylisted
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
+oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 settings = get_settings()
+
+
+async def get_optional_user(
+    token: str | None = Depends(oauth2_scheme_optional),
+    db: AsyncSession = Depends(get_db),
+) -> User | None:
+    if not token:
+        return None
+    try:
+        return await get_current_user(token=token, db=db)
+    except HTTPException:
+        return None
 
 
 async def get_current_user(
@@ -111,29 +124,50 @@ async def get_exam_or_404(exam_id: int, db: AsyncSession) -> Exam:
     return exam
 
 
-async def _can_access_courseless_exam(exam: Exam, user: User) -> bool:
-    if user.role == UserRole.ADMIN:
-        return True
-    if user.role == UserRole.MANAGER and exam.created_by_id == user.id:
-        return True
+async def _course_staff_may_view_resale(db: AsyncSession, user: User, exam: Exam) -> bool:
+    """Kurs heyəti satışa açıq platform imtahanını görə bilər, redaktə edə bilməz."""
+    if exam.course_id is not None or not exam.resale_enabled or not exam.is_active:
+        return False
+    if user.role == UserRole.MANAGER:
+        owned = await db.scalar(select(Course.id).where(Course.manager_id == user.id).limit(1))
+        return owned is not None
+    if user.role == UserRole.OPERATOR:
+        assigned = await db.scalar(
+            select(CourseOperator.course_id).where(CourseOperator.operator_user_id == user.id).limit(1)
+        )
+        return assigned is not None
     return False
 
 
 async def ensure_exam_access(exam_id: int, user: User, db: AsyncSession) -> Exam:
+    """Oxuma: kurs imtahanı, admin platform, satışa açıq kataloq və ya yoxlama qrantı."""
     exam = await get_exam_or_404(exam_id, db)
     if exam.course_id is None:
-        if not await _can_access_courseless_exam(exam, user):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Ümumi imtahan — yalnız yaradıcı və ya administrator")
-        return exam
+        if user.role == UserRole.ADMIN:
+            return exam
+        if await _course_staff_may_view_resale(db, user, exam):
+            return exam
+        from app.services.course_caps import user_may_access_platform_exam_for_check
+
+        if await user_may_access_platform_exam_for_check(db, user, exam):
+            return exam
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Ümumi imtahan — yalnız administrator və ya satış/yoxlama icazəsi olan kurs",
+        )
     await ensure_course_access(exam.course_id, user, db)
     return exam
 
 
 async def ensure_exam_write(exam_id: int, user: User, db: AsyncSession) -> Exam:
+    """Yazı: platform imtahanı yalnız administrator; kurs imtahanı — həmin kursun yazısı."""
     exam = await get_exam_or_404(exam_id, db)
     if exam.course_id is None:
-        if not await _can_access_courseless_exam(exam, user):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Ümumi imtahan — yalnız yaradıcı və ya administrator")
+        if user.role != UserRole.ADMIN:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Platform imtahanını yalnız administrator redaktə edə bilər. Kurs bileti kassadan satır.",
+            )
         return exam
     await ensure_course_write(exam.course_id, user, db)
     return exam
@@ -146,6 +180,26 @@ async def ensure_exam_content_write(exam_id: int, user: User, db: AsyncSession) 
     exam = await ensure_exam_write(exam_id, user, db)
     assert_exam_content_editable(exam)
     return exam
+
+
+async def ensure_grading_access(exam_id: int, user: User, db: AsyncSession) -> Exam:
+    """Açıq sual yoxlaması: admin/menecer (imtahan yazısı) və ya təyin olunmuş müəllim."""
+    exam = await get_exam_or_404(exam_id, db)
+    if user.role == UserRole.TEACHER:
+        assigned = await db.scalar(
+            select(ExamGradingAssignment.id).where(
+                ExamGradingAssignment.exam_id == exam_id,
+                ExamGradingAssignment.teacher_id == user.id,
+                ExamGradingAssignment.unassigned_at.is_(None),
+            )
+        )
+        if assigned is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Bu imtahan sizə təyin olunmayıb",
+            )
+        return exam
+    return await ensure_exam_write(exam_id, user, db)
 
 
 async def get_scan_session_or_404(session_id: int, db: AsyncSession) -> ScanSession:
@@ -164,6 +218,10 @@ async def ensure_scan_session_access(session_id: int, user: User, db: AsyncSessi
         if user.role == UserRole.MANAGER and exam.created_by_id == user.id:
             return session
         if user.role == UserRole.OPERATOR and session.operator_id == user.id:
+            return session
+        from app.services.course_caps import user_may_access_platform_exam_for_check
+
+        if await user_may_access_platform_exam_for_check(db, user, exam):
             return session
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
     course = await get_course_or_404(exam.course_id, db)

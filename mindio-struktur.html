@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="az">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mindio — açıq struktur</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Lora:wght@600&display=swap">
+<style>
+  :root {
+    --ink: #1c1730;
+    --muted: #5c5670;
+    --line: #e6e1f2;
+    --bg: #f6f4fb;
+    --card: #fff;
+    --brand: #5b42e8;
+    --brand-2: #b05ce8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: Inter, system-ui, sans-serif;
+    color: var(--ink);
+    background:
+      radial-gradient(900px 420px at 10% -10%, #efe8ff 0%, transparent 60%),
+      radial-gradient(700px 380px at 100% 0%, #e7fff4 0%, transparent 55%),
+      var(--bg);
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 40px 20px 72px; }
+  header h1 {
+    font-family: Lora, Georgia, serif;
+    font-size: clamp(2rem, 4vw, 2.8rem);
+    margin: 8px 0 10px;
+    letter-spacing: -0.03em;
+  }
+  header p { color: var(--muted); max-width: 68ch; line-height: 1.55; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12px; font-weight: 700; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--brand);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 99px; background: var(--brand); }
+  .note {
+    margin-top: 22px;
+    background: #fff;
+    border: 1px solid var(--line);
+    border-left: 4px solid var(--brand);
+    border-radius: 14px;
+    padding: 16px 18px;
+    line-height: 1.5;
+  }
+  .note strong { color: var(--brand); }
+  h2 { margin: 36px 0 12px; font-size: 1.25rem; }
+  .stats, .grid, .routes { display: grid; gap: 14px; }
+  .stats { grid-template-columns: repeat(4, 1fr); margin-top: 18px; }
+  .stat, .card, table {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+  }
+  .stat { padding: 16px 18px; }
+  .stat b { display: block; font-size: 1.35rem; }
+  .stat span { color: var(--muted); font-size: .88rem; }
+  .grid { grid-template-columns: repeat(3, 1fr); }
+  .card { padding: 18px 18px 16px; position: relative; overflow: hidden; }
+  .card::before {
+    content: "";
+    position: absolute; inset: 0 auto 0 0; width: 5px;
+    background: var(--accent, var(--brand));
+  }
+  .tag {
+    display: inline-block;
+    font-size: 12px; font-weight: 700;
+    color: var(--accent, var(--brand));
+    background: color-mix(in srgb, var(--accent, var(--brand)) 12%, white);
+    border-radius: 999px;
+    padding: 3px 9px;
+  }
+  .card h3 { margin: 12px 0 4px; font-size: 1.05rem; }
+  .card .sub { margin: 0 0 10px; color: var(--muted); }
+  .card ul { margin: 0; padding-left: 18px; color: #3d3752; }
+  .card li { margin: 4px 0; }
+  .slug { margin-top: 12px; font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: #6b6480; }
+  table { width: 100%; border-collapse: collapse; overflow: hidden; }
+  th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); background: #faf8ff; }
+  tr:last-child td { border-bottom: 0; }
+  code { font-family: ui-monospace, Consolas, monospace; font-size: .86em; background: #f3f0fa; padding: 1px 6px; border-radius: 6px; }
+  .ok { color: #0f766e; font-weight: 700; }
+  .no { color: #9a3412; font-weight: 700; }
+  .gate { color: #6d28d9; font-weight: 700; }
+  pre {
+    margin: 0;
+    background: #1c1730;
+    color: #efeaff;
+    border-radius: 16px;
+    padding: 18px;
+    overflow: auto;
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+  footer { margin-top: 28px; color: var(--muted); font-size: .85rem; }
+  @media (max-width: 860px) {
+    .stats, .grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow"><span class="dot"></span> mindio.ybc.az</div>
+    <h1>Açıq struktur</h1>
+    <p>Saytın ictimai səhifələrindən çıxarılmış kataloq və marşrut xəritəsi. Sual bankı və hesab məlumatı girişdən sonra gəlir, ona görə buraya düşməyib.</p>
+  </header>
+
+  <div class="note" id="finding"></div>
+  <div class="stats" id="stats"></div>
+
+  <h2>Test kataloqu</h2>
+  <div class="grid" id="tests"></div>
+
+  <h2>Marşrutlar</h2>
+  <table>
+    <thead><tr><th>Ünvan</th><th>Cavab</th><th>Nə üçündür</th></tr></thead>
+    <tbody id="routes"></tbody>
+  </table>
+
+  <h2>Forma sahələri</h2>
+  <table>
+    <thead><tr><th>Forma</th><th>Metod</th><th>Sahələr</th></tr></thead>
+    <tbody id="forms"></tbody>
+  </table>
+
+  <h2>Eyni məlumat JSON kimi</h2>
+  <pre id="json"></pre>
+  <footer>Mənbə: ana səhifə, /test, giriş, qeydiyyat və admin giriş səhifələrinin HTML-i. 9 dekabr 2026.</footer>
+</div>
+
+<script id="payload" type="application/json">
+{
+  "site": "https://mindio.ybc.az",
+  "publicJsonApi": false,
+  "probed": ["/api", "/api/v1", "/openapi.json", "/docs", "/swagger", "/graphql", "/test.json", "/data/tests.json"],
+  "rendering": "Server HTML. Sessiya kukisi: ccfw_session. Tema: /themes/Default/assets/css/mindio.css. Admin tema: /themes/Admin/assets/css/admin.css.",
+  "stats": [
+    {"value": "6", "label": "elmi test modeli"},
+    {"value": "20–40", "label": "sual, seçimə görə"},
+    {"value": "100%", "label": "Azərbaycan dilində"},
+    {"value": "AI", "label": "fərdi analiz"}
+  ],
+  "tests": [
+    {
+      "slug": "riasec",
+      "tag": "Karyera",
+      "title": "Holland RIASEC",
+      "subtitle": "Peşə yönümü testi",
+      "accent": "#0f766e",
+      "points": [
+        "Sizə uyğun peşə istiqamətlərini müəyyənləşdirir",
+        "Güclü və zəif tərəflərinizi üzə çıxarır",
+        "Konkret karyera və sahə tövsiyələri verir"
+      ],
+      "method": "John Holland — 6 tip: Realistic, Investigative, Artistic, Social, Enterprising, Conventional.",
+      "setup": "/test/riasec/setup"
+    },
+    {
+      "slug": "gardner",
+      "tag": "İstedad",
+      "title": "Gardner Multiple Intelligences",
+      "subtitle": "Gizli bacarıq testi",
+      "accent": "#7c3aed",
+      "points": [
+        "Gizli qalan təbii istedadlarınızı aşkarlayır",
+        "Hansı sahədə daha sürətli öyrəndiyinizi göstərir",
+        "8 fərqli zəka növü üzrə profilinizi çıxarır"
+      ],
+      "method": "Howard Gardner — 8 zəka növü üzrə çəkiləndirilmiş profil.",
+      "setup": "/test/gardner/setup"
+    },
+    {
+      "slug": "bigfive",
+      "tag": "Şəxsiyyət",
+      "title": "Big Five OCEAN",
+      "subtitle": "Şəxsiyyət profili testi",
+      "accent": "#2563eb",
+      "points": [
+        "Şəxsiyyət profilinizi 5 əsas ölçü üzrə təhlil edir",
+        "Davranış tərzinizi və iş üslubunuzu izah edir",
+        "Münasibətlərdə güclü tərəflərinizi tanıdır"
+      ],
+      "method": "Açıqlıq, Vicdanlılıq, Ekstraversiya, Razılaşma, Nevrotizm — faiz balı.",
+      "setup": "/test/bigfive/setup"
+    },
+    {
+      "slug": "hexaco",
+      "tag": "Şəxsiyyət",
+      "title": "HEXACO Personality Model",
+      "subtitle": "Dürüstlük və şəxsiyyət testi",
+      "accent": "#0e7490",
+      "points": [
+        "Dürüstlük və təvazökarlıq daxil 6 ölçü üzrə profil çıxarır",
+        "Big Five-dan daha zəngin şəxsiyyət mənzərəsi verir",
+        "Etibarlılıq və komanda uyğunluğunuzu göstərir"
+      ],
+      "method": "Dürüstlük-Təvazökarlıq daxil 6 ölçü.",
+      "setup": "/test/hexaco/setup"
+    },
+    {
+      "slug": "via",
+      "tag": "Xarakter",
+      "title": "VIA Character Strengths",
+      "subtitle": "Xarakter gücləri testi",
+      "accent": "#be185d",
+      "points": [
+        "Ən güclü xarakter fəzilətlərinizi üzə çıxarır",
+        "6 əsas fəzilət kateqoriyası üzrə güclü tərəflərinizi sıralayır",
+        "Şəxsi inkişaf və mənalı həyat üçün istiqamət verir"
+      ],
+      "method": "Müsbət psixologiya — 6 fəzilət kateqoriyası.",
+      "setup": "/test/via/setup"
+    },
+    {
+      "slug": "kids_skills",
+      "tag": "Uşaqlar üçün",
+      "title": "Uşaq Bacarıq Testi",
+      "subtitle": "Oyun əsaslı istedad kəşfi (4–9 yaş)",
+      "accent": "#c2410c",
+      "points": [
+        "Oyun formatında, uşağın yaşına uyğun tapşırıqlar",
+        "Diqqət, yaddaş və məntiq bacarıqlarını ölçür",
+        "Valideyn üçün aydın hesabat və tövsiyələr"
+      ],
+      "method": "Oyunlaşdırılmış idrak tapşırıqları, valideyn hesabatı.",
+      "setup": "/test/kids_skills/setup"
+    }
+  ],
+  "routes": [
+    {"path": "/", "status": "200", "kind": "ok", "note": "Ana səhifə: hero, test kartları, metodologiya, əlaqə forması"},
+    {"path": "/test", "status": "200", "kind": "ok", "note": "Bütün testlərin siyahısı"},
+    {"path": "/login", "status": "200", "kind": "ok", "note": "İstifadəçi girişi. next parametri kabinetə və ya testə qaytarır"},
+    {"path": "/register", "status": "200", "kind": "ok", "note": "Qeydiyyat"},
+    {"path": "/forgot-password", "status": "200", "kind": "ok", "note": "Şifrə bərpası"},
+    {"path": "/contact", "status": "POST", "kind": "ok", "note": "Əlaqə forması ana səhifədədir"},
+    {"path": "/account", "status": "302", "kind": "gate", "note": "Kabinet — girişə yönləndirir"},
+    {"path": "/test/{slug}/setup", "status": "302", "kind": "gate", "note": "Testə başlamaq üçün giriş tələb olunur"},
+    {"path": "/admin", "status": "302", "kind": "gate", "note": "/admin/login səhifəsinə yönləndirir"},
+    {"path": "/admin/login", "status": "200", "kind": "ok", "note": "Admin girişi, noindex"},
+    {"path": "/api, /openapi.json, /graphql", "status": "404", "kind": "no", "note": "Açıq JSON API yoxdur"}
+  ],
+  "forms": [
+    {"name": "Giriş", "method": "POST /login", "fields": "email, password, _csrf, next"},
+    {"name": "Qeydiyyat", "method": "POST /register", "fields": "name, email, age (5–120), password (ən azı 6), _csrf"},
+    {"name": "Əlaqə", "method": "POST /contact", "fields": "name, email, phone, message, website (gizli spam sahəsi), _csrf"},
+    {"name": "Admin giriş", "method": "POST /admin/login", "fields": "email, password, _csrf"}
+  ]
+}
+</script>
+<script>
+const data = JSON.parse(document.getElementById('payload').textContent);
+document.getElementById('finding').innerHTML =
+  '<strong>Açıq API yoxdur.</strong> ' + data.rendering +
+  ' Yoxlanan ünvanlar 404 qaytarır: ' + data.probed.map(p => '<code>' + p + '</code>').join(' ');
+
+document.getElementById('stats').innerHTML = data.stats.map(s =>
+  '<div class="stat"><b>' + s.value + '</b><span>' + s.label + '</span></div>'
+).join('');
+
+document.getElementById('tests').innerHTML = data.tests.map(t =>
+  '<article class="card" style="--accent:' + t.accent + '">' +
+    '<span class="tag">' + t.tag + '</span>' +
+    '<h3>' + t.title + '</h3>' +
+    '<p class="sub">' + t.subtitle + '</p>' +
+    '<ul>' + t.points.map(p => '<li>' + p + '</li>').join('') + '</ul>' +
+    '<div class="slug">' + t.setup + '</div>' +
+  '</article>'
+).join('');
+
+const kindClass = { ok: 'ok', no: 'no', gate: 'gate' };
+document.getElementById('routes').innerHTML = data.routes.map(r =>
+  '<tr><td><code>' + r.path + '</code></td><td class="' + kindClass[r.kind] + '">' + r.status + '</td><td>' + r.note + '</td></tr>'
+).join('');
+
+document.getElementById('forms').innerHTML = data.forms.map(f =>
+  '<tr><td>' + f.name + '</td><td><code>' + f.method + '</code></td><td>' + f.fields + '</td></tr>'
+).join('');
+
+document.getElementById('json').textContent = JSON.stringify({
+  site: data.site,
+  publicJsonApi: data.publicJsonApi,
+  tests: data.tests
+}, null, 2);
+</script>
+</body>
+</html>

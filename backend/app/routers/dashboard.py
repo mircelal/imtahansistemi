@@ -18,4 +18,6 @@ async def dashboard_overview(
     """İdarə paneli — KPI, xəbərdarlıqlar, son aktivlik, imtahan axını."""
     if user.role == UserRole.STUDENT:
         raise HTTPException(status_code=403, detail="Şagird kabinetindən istifadə edin")
+    if user.role == UserRole.TEACHER:
+        raise HTTPException(status_code=403, detail="Müəllim yoxlama panelindən istifadə edin")
     return await build_platform_dashboard(db, user)

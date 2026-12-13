@@ -1,3 +1,13 @@
+import 'package:student_app/core/config.dart';
+
+String? resolveMediaUrl(String? raw) {
+  final u = (raw ?? '').trim();
+  if (u.isEmpty) return null;
+  if (u.startsWith('http://') || u.startsWith('https://') || u.startsWith('blob:')) return u;
+  if (u.startsWith('/')) return '${AppConfig.apiOrigin}$u';
+  return '${AppConfig.apiOrigin}/$u';
+}
+
 class AuthTokens {
   AuthTokens({required this.accessToken, this.refreshToken, this.expiresIn});
 
@@ -58,6 +68,22 @@ class UserMe {
         schoolName: j['school_name'] as String?,
         gradeLabel: j['grade_label'] as String?,
       );
+
+  UserMe copyWith({bool? hasAvatar}) => UserMe(
+        id: id,
+        email: email,
+        fullName: fullName,
+        role: role,
+        finCode: finCode,
+        phone: phone,
+        preferredRegionId: preferredRegionId,
+        preferredAreaId: preferredAreaId,
+        linkedStudentId: linkedStudentId,
+        hasAvatar: hasAvatar ?? this.hasAvatar,
+        bio: bio,
+        schoolName: schoolName,
+        gradeLabel: gradeLabel,
+      );
 }
 
 class Region {
@@ -107,6 +133,8 @@ class CatalogExam {
     this.longitude,
     this.distanceKm,
     this.examCategory,
+    this.deliveryMode = 'in_person',
+    this.durationMinutes,
   });
 
   final int id;
@@ -126,6 +154,10 @@ class CatalogExam {
   final double? longitude;
   final double? distanceKm;
   final String? examCategory;
+  final String deliveryMode;
+  final int? durationMinutes;
+
+  bool get isOnline => deliveryMode == 'online' || deliveryMode == 'hybrid';
 
   factory CatalogExam.fromJson(Map<String, dynamic> j) => CatalogExam(
         id: j['id'] as int,
@@ -140,11 +172,13 @@ class CatalogExam {
         minTicketPrice: (j['min_ticket_price'] as num?)?.toDouble(),
         listPriceAmount: (j['list_price_amount'] as num?)?.toDouble(),
         listPriceCurrency: (j['list_price_currency'] as String?) ?? 'AZN',
-        ticketsAvailable: (j['tickets_available'] as int?) ?? 0,
+        ticketsAvailable: (j['tickets_available'] as num?)?.toInt() ?? 0,
         latitude: (j['latitude'] as num?)?.toDouble(),
         longitude: (j['longitude'] as num?)?.toDouble(),
         distanceKm: (j['distance_km'] as num?)?.toDouble(),
         examCategory: j['exam_category'] as String?,
+        deliveryMode: (j['delivery_mode'] as String?) ?? 'in_person',
+        durationMinutes: j['duration_minutes'] as int?,
       );
 }
 
@@ -194,6 +228,8 @@ class ExamDetail extends CatalogExam {
     super.longitude,
     super.distanceKm,
     super.examCategory,
+    super.deliveryMode,
+    super.durationMinutes,
     required this.tickets,
   });
 
@@ -222,9 +258,296 @@ class ExamDetail extends CatalogExam {
       longitude: base.longitude,
       distanceKm: base.distanceKm,
       examCategory: base.examCategory,
+      deliveryMode: base.deliveryMode,
+      durationMinutes: base.durationMinutes,
       tickets: tickets,
     );
   }
+}
+
+class OnlineExamAccess {
+  OnlineExamAccess({
+    required this.examId,
+    required this.title,
+    this.description,
+    required this.isFree,
+    required this.priceAmount,
+    this.currency = 'AZN',
+    this.scheduledAt,
+    this.endsAt,
+    this.durationMinutes,
+    this.maxLeaveCount,
+    this.timingMode = 'sync',
+    this.maxAttempts = 1,
+    this.attemptsUsed = 0,
+    this.attemptsLeft = 1,
+    this.navigationMode = 'free',
+    this.resultsPolicy = 'immediate',
+    this.resultsAvailable = false,
+    required this.serverNow,
+    required this.windowPhase,
+    required this.entitled,
+    this.entitlementReason,
+    this.attemptId,
+    this.attemptStatus,
+    this.attemptNo,
+    this.questionCount = 0,
+    this.canStart = false,
+    this.canResume = false,
+    this.canViewResult = false,
+    this.paymentPath = 'free',
+    this.hasPaidTickets = false,
+    this.readyForStart = true,
+    this.readyMessage,
+  });
+
+  final int examId;
+  final String title;
+  final String? description;
+  final bool isFree;
+  final double priceAmount;
+  final String currency;
+  final DateTime? scheduledAt;
+  final DateTime? endsAt;
+  final int? durationMinutes;
+  final int? maxLeaveCount;
+  final String timingMode;
+  final int maxAttempts;
+  final int attemptsUsed;
+  final int attemptsLeft;
+  final String navigationMode;
+  final String resultsPolicy;
+  final bool resultsAvailable;
+  final DateTime serverNow;
+  final String windowPhase;
+  final bool entitled;
+  final String? entitlementReason;
+  final String paymentPath;
+  final bool hasPaidTickets;
+  final int? attemptId;
+  final String? attemptStatus;
+  final int? attemptNo;
+  final int questionCount;
+  final bool canStart;
+  final bool canResume;
+  final bool canViewResult;
+  final bool readyForStart;
+  final String? readyMessage;
+
+  bool get isFlexibleTiming => timingMode == 'flexible';
+  bool get noBackNavigation => navigationMode == 'no_back';
+
+  factory OnlineExamAccess.fromJson(Map<String, dynamic> j) => OnlineExamAccess(
+        examId: j['exam_id'] as int,
+        title: j['title'] as String,
+        description: j['description'] as String?,
+        isFree: (j['is_free'] as bool?) ?? false,
+        priceAmount: (j['price_amount'] as num?)?.toDouble() ?? 0,
+        currency: (j['currency'] as String?) ?? 'AZN',
+        scheduledAt: j['scheduled_at'] != null ? DateTime.tryParse(j['scheduled_at'] as String) : null,
+        endsAt: j['ends_at'] != null ? DateTime.tryParse(j['ends_at'] as String) : null,
+        durationMinutes: j['duration_minutes'] as int?,
+        maxLeaveCount: j['max_leave_count'] as int?,
+        timingMode: (j['timing_mode'] as String?) ?? 'sync',
+        maxAttempts: (j['max_attempts'] as int?) ?? 1,
+        attemptsUsed: (j['attempts_used'] as int?) ?? 0,
+        attemptsLeft: (j['attempts_left'] as int?) ?? 1,
+        navigationMode: (j['navigation_mode'] as String?) ?? 'free',
+        resultsPolicy: (j['results_policy'] as String?) ?? 'immediate',
+        resultsAvailable: (j['results_available'] as bool?) ?? false,
+        serverNow: DateTime.tryParse(j['server_now'] as String? ?? '') ?? DateTime.now().toUtc(),
+        windowPhase: (j['window_phase'] as String?) ?? 'before',
+        entitled: (j['entitled'] as bool?) ?? false,
+        entitlementReason: j['entitlement_reason'] as String?,
+        paymentPath: (j['payment_path'] as String?) ?? 'free',
+        hasPaidTickets: (j['has_paid_tickets'] as bool?) ?? false,
+        attemptId: j['attempt_id'] as int?,
+        attemptStatus: j['attempt_status'] as String?,
+        attemptNo: j['attempt_no'] as int?,
+        questionCount: (j['question_count'] as int?) ?? 0,
+        canStart: (j['can_start'] as bool?) ?? false,
+        canResume: (j['can_resume'] as bool?) ?? false,
+        canViewResult: (j['can_view_result'] as bool?) ?? false,
+        readyForStart: (j['ready_for_start'] as bool?) ?? true,
+        readyMessage: j['ready_message'] as String?,
+      );
+}
+
+class OnlineQuestion {
+  OnlineQuestion({
+    required this.id,
+    required this.orderIndex,
+    this.displayNo,
+    required this.qtype,
+    required this.stem,
+    this.options,
+    this.points = 1,
+  });
+
+  final int id;
+  final int orderIndex;
+  final int? displayNo;
+  final String qtype;
+  final String stem;
+  final dynamic options;
+  final double points;
+
+  int get number => displayNo ?? orderIndex;
+
+  factory OnlineQuestion.fromJson(Map<String, dynamic> j) => OnlineQuestion(
+        id: j['id'] as int,
+        orderIndex: j['order_index'] as int,
+        displayNo: j['display_no'] as int?,
+        qtype: j['qtype'] as String,
+        stem: j['stem'] as String,
+        options: j['options'],
+        points: (j['points'] as num?)?.toDouble() ?? 1,
+      );
+
+  List<MapEntry<String, String>> get optionEntries {
+    final o = options;
+    if (o is Map) {
+      // Preserve server order (shuffle_options); do not alphabetically sort.
+      final secret = {'correct', 'correct_key', 'correctKey', 'choices', 'answer'};
+      final keys = o.keys
+          .map((e) => e.toString())
+          .where((k) => !secret.contains(k) && o[k] is! Map && o[k] is! List)
+          .toList();
+      return keys.map((k) => MapEntry(k.toUpperCase(), o[k]?.toString() ?? k)).toList();
+    }
+    if (o is List) {
+      const letters = ['A', 'B', 'C', 'D', 'E'];
+      return [
+        for (var i = 0; i < o.length && i < letters.length; i++)
+          MapEntry(letters[i], o[i]?.toString() ?? letters[i]),
+      ];
+    }
+    return const [];
+  }
+}
+
+class OnlineAttempt {
+  OnlineAttempt({
+    required this.id,
+    required this.examId,
+    this.attemptNo = 1,
+    required this.status,
+    required this.startedAt,
+    required this.deadlineAt,
+    this.submittedAt,
+    required this.serverNow,
+    required this.secondsRemaining,
+    this.leaveCount = 0,
+    this.leaveSecondsTotal = 0,
+    this.maxLeaveCount,
+    this.navigationMode = 'free',
+    this.closeReason,
+    required this.answers,
+    required this.questions,
+    this.score,
+    this.maxScore,
+    this.scoreBreakdown = const {},
+    this.showResults = false,
+  });
+
+  final int id;
+  final int examId;
+  final int attemptNo;
+  final String status;
+  final DateTime startedAt;
+  final DateTime deadlineAt;
+  final DateTime? submittedAt;
+  final DateTime serverNow;
+  final int secondsRemaining;
+  final int leaveCount;
+  final int leaveSecondsTotal;
+  final int? maxLeaveCount;
+  final String navigationMode;
+  final String? closeReason;
+  final Map<String, dynamic> answers;
+  final List<OnlineQuestion> questions;
+  final double? score;
+  final double? maxScore;
+  final Map<String, dynamic> scoreBreakdown;
+  final bool showResults;
+
+  bool get noBackNavigation => navigationMode == 'no_back';
+
+  factory OnlineAttempt.fromJson(Map<String, dynamic> j) => OnlineAttempt(
+        id: j['id'] as int,
+        examId: j['exam_id'] as int,
+        attemptNo: (j['attempt_no'] as int?) ?? 1,
+        status: j['status'] as String,
+        startedAt: DateTime.tryParse(j['started_at'] as String? ?? '') ?? DateTime.now().toUtc(),
+        deadlineAt: DateTime.tryParse(j['deadline_at'] as String? ?? '') ?? DateTime.now().toUtc(),
+        submittedAt: j['submitted_at'] != null ? DateTime.tryParse(j['submitted_at'] as String) : null,
+        serverNow: DateTime.tryParse(j['server_now'] as String? ?? '') ?? DateTime.now().toUtc(),
+        secondsRemaining: (j['seconds_remaining'] as int?) ?? 0,
+        leaveCount: (j['leave_count'] as int?) ?? 0,
+        leaveSecondsTotal: (j['leave_seconds_total'] as int?) ?? 0,
+        maxLeaveCount: j['max_leave_count'] as int?,
+        navigationMode: (j['navigation_mode'] as String?) ?? 'free',
+        closeReason: j['close_reason'] as String?,
+        answers: Map<String, dynamic>.from((j['answers'] as Map?) ?? {}),
+        questions: ((j['questions'] as List?) ?? [])
+            .map((e) => OnlineQuestion.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        score: (j['score'] as num?)?.toDouble(),
+        maxScore: (j['max_score'] as num?)?.toDouble(),
+        scoreBreakdown: Map<String, dynamic>.from((j['score_breakdown'] as Map?) ?? {}),
+        showResults: (j['show_results'] as bool?) ?? false,
+      );
+}
+
+class SellingCourse {
+  SellingCourse({
+    required this.courseId,
+    required this.courseName,
+    this.address,
+    this.phone,
+    this.email,
+    this.mapUrl,
+    required this.ticketId,
+    required this.ticketTitle,
+    required this.priceAmount,
+    this.currency = 'AZN',
+    this.remainingQuota,
+    this.listPriceAmount = 0,
+    this.examId,
+    this.examTitle,
+  });
+
+  final int courseId;
+  final String courseName;
+  final String? address;
+  final String? phone;
+  final String? email;
+  final String? mapUrl;
+  final int ticketId;
+  final String ticketTitle;
+  final double priceAmount;
+  final String currency;
+  final int? remainingQuota;
+  final double listPriceAmount;
+  final int? examId;
+  final String? examTitle;
+
+  factory SellingCourse.fromJson(Map<String, dynamic> j) => SellingCourse(
+        courseId: j['course_id'] as int,
+        courseName: j['course_name'] as String,
+        address: j['address'] as String?,
+        phone: j['phone'] as String?,
+        email: j['email'] as String?,
+        mapUrl: j['map_url'] as String?,
+        ticketId: j['ticket_id'] as int,
+        ticketTitle: j['ticket_title'] as String,
+        priceAmount: (j['price_amount'] as num).toDouble(),
+        currency: (j['currency'] as String?) ?? 'AZN',
+        remainingQuota: j['remaining_quota'] as int?,
+        listPriceAmount: (j['list_price_amount'] as num?)?.toDouble() ?? 0,
+        examId: j['exam_id'] as int?,
+        examTitle: j['exam_title'] as String?,
+      );
 }
 
 class CheckoutResult {
@@ -237,6 +560,239 @@ class CheckoutResult {
         checkoutUrl: j['checkout_url'] as String,
         publicId: (j['intent'] as Map)['public_id'] as String,
         driver: j['driver'] as String,
+      );
+}
+
+class ContentPost {
+  ContentPost({
+    required this.id,
+    required this.kind,
+    required this.title,
+    this.summary,
+    this.body = '',
+    this.coverImageUrl,
+    this.ctaLabel,
+    this.ctaUrl,
+    this.badge,
+    this.isPinned = false,
+    this.publishedAt,
+    this.likesCount = 0,
+    this.commentsCount = 0,
+    this.likedByMe = false,
+  });
+
+  final int id;
+  final String kind;
+  final String title;
+  final String? summary;
+  final String body;
+  final String? coverImageUrl;
+  final String? ctaLabel;
+  final String? ctaUrl;
+  final String? badge;
+  final bool isPinned;
+  final DateTime? publishedAt;
+  final int likesCount;
+  final int commentsCount;
+  final bool likedByMe;
+
+  ContentPost copyWith({
+    int? likesCount,
+    int? commentsCount,
+    bool? likedByMe,
+  }) =>
+      ContentPost(
+        id: id,
+        kind: kind,
+        title: title,
+        summary: summary,
+        body: body,
+        coverImageUrl: coverImageUrl,
+        ctaLabel: ctaLabel,
+        ctaUrl: ctaUrl,
+        badge: badge,
+        isPinned: isPinned,
+        publishedAt: publishedAt,
+        likesCount: likesCount ?? this.likesCount,
+        commentsCount: commentsCount ?? this.commentsCount,
+        likedByMe: likedByMe ?? this.likedByMe,
+      );
+
+  factory ContentPost.fromJson(Map<String, dynamic> j) => ContentPost(
+        id: j['id'] as int,
+        kind: j['kind'] as String? ?? 'blog',
+        title: j['title'] as String? ?? '',
+        summary: j['summary'] as String?,
+        body: j['body'] as String? ?? '',
+        coverImageUrl: resolveMediaUrl(j['cover_image_url'] as String?),
+        ctaLabel: j['cta_label'] as String?,
+        ctaUrl: j['cta_url'] as String?,
+        badge: j['badge'] as String?,
+        isPinned: (j['is_pinned'] as bool?) ?? false,
+        publishedAt: j['published_at'] != null ? DateTime.tryParse(j['published_at'] as String) : null,
+        likesCount: (j['likes_count'] as num?)?.toInt() ?? 0,
+        commentsCount: (j['comments_count'] as num?)?.toInt() ?? 0,
+        likedByMe: (j['liked_by_me'] as bool?) ?? false,
+      );
+}
+
+class ContentComment {
+  ContentComment({
+    required this.id,
+    required this.postId,
+    required this.userId,
+    required this.authorName,
+    required this.body,
+    required this.createdAt,
+    this.isMine = false,
+    this.parentId,
+    this.parentAuthorName,
+    this.replyCount = 0,
+  });
+
+  final int id;
+  final int postId;
+  final int userId;
+  final String authorName;
+  final String body;
+  final DateTime createdAt;
+  final bool isMine;
+  final int? parentId;
+  final String? parentAuthorName;
+  final int replyCount;
+
+  bool get isReply => parentId != null;
+
+  factory ContentComment.fromJson(Map<String, dynamic> j) => ContentComment(
+        id: j['id'] as int,
+        postId: j['post_id'] as int,
+        userId: j['user_id'] as int,
+        authorName: j['author_name'] as String? ?? 'İstifadəçi',
+        body: j['body'] as String? ?? '',
+        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
+        isMine: (j['is_mine'] as bool?) ?? false,
+        parentId: (j['parent_id'] as num?)?.toInt(),
+        parentAuthorName: j['parent_author_name'] as String?,
+        replyCount: (j['reply_count'] as num?)?.toInt() ?? 0,
+      );
+}
+
+class NotificationPrefs {
+  NotificationPrefs({
+    this.results = true,
+    this.news = true,
+    this.promos = false,
+    this.broadcast = true,
+    this.tickets = true,
+  });
+
+  final bool results;
+  final bool news;
+  final bool promos;
+  final bool broadcast;
+  final bool tickets;
+
+  NotificationPrefs copyWith({
+    bool? results,
+    bool? news,
+    bool? promos,
+    bool? broadcast,
+    bool? tickets,
+  }) =>
+      NotificationPrefs(
+        results: results ?? this.results,
+        news: news ?? this.news,
+        promos: promos ?? this.promos,
+        broadcast: broadcast ?? this.broadcast,
+        tickets: tickets ?? this.tickets,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'results': results,
+        'news': news,
+        'promos': promos,
+        'broadcast': broadcast,
+        'tickets': tickets,
+      };
+
+  factory NotificationPrefs.fromJson(Map<String, dynamic> j) => NotificationPrefs(
+        results: (j['results'] as bool?) ?? true,
+        news: (j['news'] as bool?) ?? true,
+        promos: (j['promos'] as bool?) ?? false,
+        broadcast: (j['broadcast'] as bool?) ?? true,
+        tickets: (j['tickets'] as bool?) ?? true,
+      );
+}
+
+class AppNotification {
+  AppNotification({
+    required this.id,
+    required this.kind,
+    required this.title,
+    this.body = '',
+    this.data = const {},
+    this.isRead = false,
+    required this.createdAt,
+  });
+
+  final int id;
+  final String kind;
+  final String title;
+  final String body;
+  final Map<String, dynamic> data;
+  final bool isRead;
+  final DateTime createdAt;
+
+  factory AppNotification.fromJson(Map<String, dynamic> j) => AppNotification(
+        id: j['id'] as int,
+        kind: j['kind'] as String? ?? 'system',
+        title: j['title'] as String? ?? '',
+        body: j['body'] as String? ?? '',
+        data: (j['data'] as Map?)?.cast<String, dynamic>() ?? {},
+        isRead: (j['is_read'] as bool?) ?? false,
+        createdAt: DateTime.tryParse(j['created_at'] as String? ?? '') ?? DateTime.now(),
+      );
+}
+
+class HomeFeed {
+  HomeFeed({
+    required this.announcements,
+    required this.promos,
+    required this.posts,
+  });
+
+  final List<ContentPost> announcements;
+  final List<ContentPost> promos;
+  final List<ContentPost> posts;
+
+  factory HomeFeed.fromJson(Map<String, dynamic> j) => HomeFeed(
+        announcements: ((j['announcements'] as List?) ?? [])
+            .map((e) => ContentPost.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        promos: ((j['promos'] as List?) ?? [])
+            .map((e) => ContentPost.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        posts: ((j['posts'] as List?) ?? [])
+            .map((e) => ContentPost.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}
+
+class PublicSettings {
+  PublicSettings({
+    required this.systemName,
+    required this.hasLogo,
+    required this.aboutText,
+  });
+
+  final String systemName;
+  final bool hasLogo;
+  final String aboutText;
+
+  factory PublicSettings.fromJson(Map<String, dynamic> j) => PublicSettings(
+        systemName: j['system_name'] as String? ?? 'bilgi',
+        hasLogo: (j['has_logo'] as bool?) ?? false,
+        aboutText: j['about_text'] as String? ?? '',
       );
 }
 
@@ -290,10 +846,17 @@ class StudentProfile {
     this.schoolName,
     this.gradeLabel,
     this.averagePercent,
+    this.bestPercent,
+    this.lowestPercent,
+    this.medianPercent,
+    this.totalAttempts = 0,
+    this.distinctExams = 0,
     this.performanceBand,
     required this.registrations,
     required this.results,
     required this.insights,
+    required this.progressTrend,
+    required this.subjectBreakdown,
     this.preferredRegionId,
     this.preferredAreaId,
   });
@@ -307,10 +870,17 @@ class StudentProfile {
   final String? schoolName;
   final String? gradeLabel;
   final double? averagePercent;
+  final double? bestPercent;
+  final double? lowestPercent;
+  final double? medianPercent;
+  final int totalAttempts;
+  final int distinctExams;
   final String? performanceBand;
   final List<Registration> registrations;
   final List<Map<String, dynamic>> results;
   final List<Map<String, dynamic>> insights;
+  final List<Map<String, dynamic>> progressTrend;
+  final List<Map<String, dynamic>> subjectBreakdown;
   final int? preferredRegionId;
   final int? preferredAreaId;
 
@@ -330,12 +900,19 @@ class StudentProfile {
       preferredRegionId: account['preferred_region_id'] as int?,
       preferredAreaId: account['preferred_area_id'] as int?,
       averagePercent: (stats['average_percent'] as num?)?.toDouble(),
+      bestPercent: (stats['best_percent'] as num?)?.toDouble(),
+      lowestPercent: (stats['lowest_percent'] as num?)?.toDouble(),
+      medianPercent: (stats['median_percent'] as num?)?.toDouble(),
+      totalAttempts: (stats['total_attempts'] as int?) ?? 0,
+      distinctExams: (stats['distinct_exams'] as int?) ?? 0,
       performanceBand: analytics['performance_band'] as String?,
       registrations: ((j['registrations'] as List?) ?? [])
           .map((e) => Registration.fromJson(e as Map<String, dynamic>))
           .toList(),
       results: ((j['results'] as List?) ?? []).cast<Map<String, dynamic>>(),
       insights: ((analytics['insights'] as List?) ?? []).cast<Map<String, dynamic>>(),
+      progressTrend: ((analytics['progress_trend'] as List?) ?? []).cast<Map<String, dynamic>>(),
+      subjectBreakdown: ((analytics['subject_breakdown'] as List?) ?? []).cast<Map<String, dynamic>>(),
     );
   }
 }

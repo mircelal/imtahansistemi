@@ -21,6 +21,12 @@ export function isA3DuplexFold(cfg: Pick<SheetConfig, "sheet_format"> | null | u
   return fmt === "a3_duplex_fold" || fmt === "a3_fold" || fmt === "a3_duplex";
 }
 
+/** A4 iki üzlü çap — həmişə 2 səhifə (ön + arxa). */
+export function isA4Duplex(cfg: Pick<SheetConfig, "sheet_format"> | null | undefined): boolean {
+  const fmt = String(cfg?.sheet_format || "").toLowerCase();
+  return fmt === "a4_duplex" || fmt === "a4_two_sided" || fmt === "a4_duplex_print";
+}
+
 /** Sualları 4 panelə bərabər böl (1-based from/to). */
 export function splitQuestionsAcrossPanels(
   qCount: number,
@@ -71,29 +77,72 @@ export function foldPanelRange(
 }
 
 /** A3 qatlanan seçiləndə fold_panels + A3L kağızını hazırla. */
+/**
+ * Panel diapazonları «avtomatik»dirmi? (ensureFoldPanels özü question_from/to yazır, ona görə
+ * «əl ilə verilib» bayrağı kifayət etmir — bölgü ilk dəfə hesablananda donurdu və sual sayı
+ * dəyişəndə (məs. imtahandan 81 sual gələndə) panellər köhnə 30 sualla qalırdı: sualların yarısı
+ * heç bir panelə düşmürdü.)
+ *
+ * Avtomatikdir: mövcud diapazonlar öz ümumi sayının bərabər bölgüsünə (splitQuestionsAcrossPanels)
+ * uyğundur və heç bir panelin 1-dən çox fənn bölməsi yoxdur. Əks halda istifadəçi əl ilə dəyişib.
+ */
+export function foldRangesAreAuto(config: SheetConfig): boolean {
+  const panels = config.fold_panels;
+  if (!panels) return true;
+  let total = 0;
+  for (let p = 1; p <= 4; p++) {
+    const ov = panels[String(p)];
+    if (ov?.question_from != null && ov?.question_to != null) {
+      total = Math.max(total, Number(ov.question_to) || 0);
+    }
+  }
+  if (total === 0) return true;
+  const expect = splitQuestionsAcrossPanels(total);
+  for (let p = 1; p <= 4; p++) {
+    const ov = panels[String(p)];
+    const has = ov?.question_from != null && ov?.question_to != null;
+    const e = expect[p];
+    if (!e) {
+      if (has) return false;
+      continue;
+    }
+    if (!has || Number(ov!.question_from) !== e.from_q || Number(ov!.question_to) !== e.to_q) return false;
+    if ((ov!.mcq_sections?.length ?? 0) > 1) return false;
+  }
+  return true;
+}
+
 export function ensureFoldPanels(config: SheetConfig, forceRanges = false): SheetConfig {
   const ranges = splitQuestionsAcrossPanels(config.question_count);
+  const auto = forceRanges || foldRangesAreAuto(config);
   const fold_panels: Record<string, FoldPanelOverride> = { ...(config.fold_panels ?? {}) };
   for (let p = 1; p <= 4; p++) {
     const key = String(p);
     const rng = ranges[p];
     const prev = fold_panels[key] ?? {};
     const hasManual = prev.question_from != null && prev.question_to != null;
-    if ((!hasManual || forceRanges) && rng) {
+    if ((!hasManual || auto) && rng) {
+      // Tək bölmə varsa onun ad/sütun/mövqeyini (top_mm/left_mm) saxla — yalnız diapazonu yenilə.
+      const keep = prev.mcq_sections?.length === 1 ? prev.mcq_sections[0] : null;
       fold_panels[key] = {
         ...prev,
         question_from: rng.from_q,
         question_to: rng.to_q,
         mcq_sections: [
           {
-            title: PANEL_META[p]?.short ?? `P${p}`,
+            ...(keep ?? {}),
+            title: keep?.title || (PANEL_META[p]?.short ?? `P${p}`),
             from_q: rng.from_q,
             to_q: rng.to_q,
-            columns_count: config.columns_count,
+            columns_count: keep?.columns_count ?? config.columns_count,
           },
         ],
-        identity_section: p === 1,
+        identity_section: prev.identity_section ?? p === 1,
       };
+    } else if (auto && !rng && hasManual) {
+      // Sual sayı azalıb: bu panelə sual düşmür — köhnə diapazonu sil.
+      const { question_from: _qf, question_to: _qt, ...rest } = prev;
+      fold_panels[key] = { ...rest, mcq_sections: [], identity_section: prev.identity_section ?? p === 1 };
     } else if (!fold_panels[key]) {
       fold_panels[key] = {
         identity_section: p === 1,

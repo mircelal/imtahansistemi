@@ -16,7 +16,7 @@ const paddingClasses = {
 export default function Card({ children, className = "", padding = "md" }: CardProps) {
   return (
     <section
-      className={`rounded-2xl border border-slate-200/80 bg-white shadow-sm ring-1 ring-slate-100 ${paddingClasses[padding]} ${className}`}
+      className={`rounded-[20px] bg-white shadow-[0_1px_2px_rgb(0_0_0/0.06)] ${paddingClasses[padding]} ${className}`}
     >
       {children}
     </section>

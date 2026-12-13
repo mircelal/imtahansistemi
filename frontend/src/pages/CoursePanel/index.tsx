@@ -1,14 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { getCourseDashboard } from "../../api/courses";
 import { useAuthStore } from "../../store/authStore";
+import CourseAdminEditSheet from "./CourseAdminEditSheet";
 import CoursePanelHeader from "./CoursePanelHeader";
-import { COURSE_PANEL_TABS, type CoursePanelTabId } from "./coursePanelUtils";
+import {
+  COURSE_PANEL_MORE_TABS,
+  COURSE_PANEL_TABS,
+  type CoursePanelTabId,
+} from "./coursePanelUtils";
+import BookletTab from "./tabs/BookletTab";
 import ExamsTab from "./tabs/ExamsTab";
 import OperatorsTab from "./tabs/OperatorsTab";
 import OverviewTab from "./tabs/OverviewTab";
+import ResultsTab from "./tabs/ResultsTab";
+import SalesTab from "./tabs/SalesTab";
+import SheetsTab from "./tabs/SheetsTab";
 import StudentsTab from "./tabs/StudentsTab";
-import TicketsTab from "./tabs/TicketsTab";
 import FinanceTab from "./tabs/FinanceTab";
 
 export default function CoursePanelPage() {
@@ -16,87 +25,169 @@ export default function CoursePanelPage() {
   const courseId = Number(courseIdParam);
   const [params, setParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
+  const isAdmin = user?.role === "admin";
   const canManageOperators = user?.role === "admin" || user?.role === "manager";
+  const canWriteBooklet =
+    user?.role === "admin" || user?.role === "manager" || user?.role === "operator";
+  const [editOpen, setEditOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   const tabParam = params.get("tab") as CoursePanelTabId | null;
-  const activeTab: CoursePanelTabId =
-    tabParam && COURSE_PANEL_TABS.some((t) => t.id === tabParam) ? tabParam : "overview";
+  const rawTab: CoursePanelTabId =
+    tabParam === "tickets"
+      ? "sales"
+      : tabParam &&
+          ([...COURSE_PANEL_TABS, ...COURSE_PANEL_MORE_TABS] as { id: string }[]).some((t) => t.id === tabParam)
+        ? tabParam
+        : "overview";
+  const activeTab = rawTab;
+  const examRaw = params.get("exam");
+  const examNum = examRaw != null ? Number(examRaw) : NaN;
+  const preselectExamId = Number.isFinite(examNum) ? examNum : undefined;
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    if (params.get("edit") === "1") setEditOpen(true);
+  }, [isAdmin, params]);
 
   const dashboardQ = useQuery({
     queryKey: ["course-dashboard", courseId],
-    queryFn: () => getCourseDashboard(courseId)
+    queryFn: () => getCourseDashboard(courseId),
   });
 
-  const setTab = (tab: CoursePanelTabId) => {
+  const setTab = (tab: CoursePanelTabId, examId?: number) => {
+    setMoreOpen(false);
     setParams((prev) => {
       const next = new URLSearchParams(prev);
       if (tab === "overview") next.delete("tab");
       else next.set("tab", tab);
+      if ((tab === "sales" || tab === "tickets") && examId != null && Number.isFinite(examId)) {
+        next.set("exam", String(examId));
+      } else if (tab !== "sales") {
+        next.delete("exam");
+      }
+      return next;
+    });
+  };
+
+  const closeEdit = () => {
+    setEditOpen(false);
+    setParams((prev) => {
+      if (!prev.has("edit")) return prev;
+      const next = new URLSearchParams(prev);
+      next.delete("edit");
       return next;
     });
   };
 
   const dashboard = dashboardQ.data;
+  const moreActive = COURSE_PANEL_MORE_TABS.some((t) => t.id === activeTab);
 
   if (!Number.isFinite(courseId)) {
-    return <p className="text-red-600">Yanlış kurs identifikatoru.</p>;
+    return <p className="page-container-wide text-[15px] text-[#6e6e73]">Yanlış kurs identifikatoru.</p>;
   }
 
   return (
     <div className="page-container-wide space-y-6">
-      <CoursePanelHeader courseId={courseId} dashboard={dashboard} isLoading={dashboardQ.isLoading} />
+      <CoursePanelHeader
+        courseId={courseId}
+        dashboard={dashboard}
+        isLoading={dashboardQ.isLoading}
+        canEdit={isAdmin}
+        onEdit={() => setEditOpen(true)}
+      />
+      {isAdmin && editOpen && dashboard ? (
+        <CourseAdminEditSheet courseId={courseId} dashboard={dashboard} onClose={closeEdit} />
+      ) : null}
 
-      <nav className="flex flex-wrap gap-1 border-b border-slate-200 pb-px">
-        {COURSE_PANEL_TABS.map((t) => {
-          if (t.id === "operators" && !canManageOperators) return null;
-          const active = activeTab === t.id;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`rounded-t-lg px-4 py-2.5 text-sm font-medium transition ${
-                active
-                  ? "border border-b-white border-slate-200 bg-white text-brand shadow-sm"
-                  : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"
-              }`}
-            >
-              {t.label}
-            </button>
-          );
-        })}
-      </nav>
+      <div className="relative">
+        <nav aria-label="Kurs paneli" className="flex gap-1 overflow-x-auto rounded-[12px] bg-[#e8e8ed] p-1">
+          {COURSE_PANEL_TABS.map((t) => {
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`min-h-11 min-w-0 flex-1 whitespace-nowrap rounded-[10px] px-3 py-2 text-center text-[13px] font-semibold transition ${
+                  active ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73] hover:bg-white/60"
+                }`}
+              >
+                {t.label}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMoreOpen((v) => !v)}
+            className={`min-h-11 whitespace-nowrap rounded-[10px] px-3 py-2 text-center text-[13px] font-semibold transition ${
+              moreActive || moreOpen ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73] hover:bg-white/60"
+            }`}
+          >
+            Daha çox
+          </button>
+        </nav>
+        {moreOpen ? (
+          <div className="absolute right-0 z-20 mt-2 min-w-[12rem] overflow-hidden rounded-[14px] bg-white py-1 shadow-[0_8px_30px_rgb(0_0_0/0.12)] ring-1 ring-black/5">
+            {COURSE_PANEL_MORE_TABS.map((t) => {
+              if (t.id === "operators" && !canManageOperators) return null;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  className="flex min-h-11 w-full items-center px-4 text-left text-[15px] text-[#1d1d1f] hover:bg-[#f2f2f7]"
+                  onClick={() => setTab(t.id)}
+                >
+                  {t.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
 
       {dashboardQ.isError ? (
-        <p className="text-red-600">Kurs məlumatı yüklənmədi.</p>
+        <div className="rounded-[20px] bg-white px-5 py-4 text-[15px] text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+          Kurs məlumatı yüklənmədi.
+        </div>
       ) : dashboardQ.isLoading ? (
-        <p className="text-slate-600">Yüklənir…</p>
+        <p className="text-[15px] text-[#6e6e73]">Yüklənir…</p>
       ) : dashboard ? (
         <>
           {activeTab === "overview" && (
             <OverviewTab
               dashboard={dashboard}
-              onGoTickets={() => setTab("tickets")}
-              onGoFinance={() => setTab("finance")}
+              onGoSales={(examId) => setTab("sales", examId)}
+              onGoSalesList={() => setTab("sales")}
             />
+          )}
+          {(activeTab === "sales" || activeTab === "tickets") && (
+            <SalesTab courseId={courseId} preselectExamId={preselectExamId} />
           )}
           {activeTab === "exams" && (
             <ExamsTab
               courseId={courseId}
               ownExams={dashboard.exams_own}
-              platformExams={dashboard.exams_platform_open}
-              onGoTickets={() => setTab("tickets")}
+              platformExamsFallback={dashboard.exams_platform_open}
+              canCreateOwnExams={dashboard.can_create_own_exams !== false}
+              canCheckAnswers={dashboard.can_check_answers !== false}
+              onGoTickets={(examId) => setTab("sales", examId)}
             />
           )}
-          {activeTab === "tickets" && (
-            <TicketsTab
+          {activeTab === "booklet" && (
+            <BookletTab
               courseId={courseId}
-              ownExams={dashboard.exams_own}
-              platformExams={dashboard.exams_platform_open}
+              bookletMode={dashboard.booklet_mode === "named" ? "named" : "anonymous"}
+              bookletUnitPrice={Number(dashboard.booklet_unit_price ?? 0)}
+              canWrite={canWriteBooklet}
             />
           )}
           {activeTab === "finance" && <FinanceTab courseId={courseId} dashboard={dashboard} />}
           {activeTab === "students" && <StudentsTab />}
+          {activeTab === "results" && <ResultsTab courseId={courseId} />}
+          {activeTab === "sheets" && (
+            <SheetsTab courseId={courseId} canDesignSheets={dashboard.can_design_sheets !== false} />
+          )}
           {activeTab === "operators" && <OperatorsTab courseId={courseId} canManage={canManageOperators} />}
         </>
       ) : null}

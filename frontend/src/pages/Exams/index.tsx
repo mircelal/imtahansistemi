@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -11,6 +11,7 @@ import {
   saveAnswerSheetDraft
 } from "../../api/answerSheets";
 import { listCourses } from "../../api/courses";
+import { fetchCourseWallet } from "../../api/finance";
 import type { Exam } from "../../api/exams";
 import {
   AnswerKeyRow,
@@ -20,41 +21,93 @@ import {
   downloadExamBookletCover,
   downloadExamQuestionBooklet,
   downloadExamQuestionBookletDocx,
+  downloadAnswerKeyTemplate,
+  downloadExternalBooklet,
+  downloadFilledAnswerKeys,
+  uploadExternalBooklet,
   getAnswerKey,
   getExam,
   getExamIntegrations,
   getExamReadiness,
+  importAnswerKeyExcel,
   listExams,
+  questionBookletPreviewPath,
   saveAnswerKey,
   updateExam,
   type ExamReadiness,
 } from "../../api/exams";
 import { listBankSubjects, listQuestionBank } from "../../api/questionBank";
+import AiQuestionGenerator from "../../components/AiQuestionGenerator";
 import { listAnswerSheetPresets } from "../../api/sheetPresets";
+import { downloadAnswerSheetStockPdf, listAnswerSheetStocks } from "../../api/sheetStocks";
 import { listScoringFormulaPresets } from "../../api/scoringFormulaPresets";
-import { addQuestionsFromBankBulk, createQuestion,
-  qtypeLabel, deleteQuestion, importQuestionsCsv, importQuestionsDocx, listQuestions } from "../../api/questions";
+import {
+  addQuestionsFromBankBulk,
+  createQuestion,
+  type Question,
+  qtypeLabel,
+  deleteQuestion,
+  importQuestionsCsv,
+  importQuestionsDocx,
+  listQuestions,
+} from "../../api/questions";
+import { api } from "../../api/client";
 import { useAuthStore } from "../../store/authStore";
 import PageHeader from "../../components/ui/PageHeader";
 import { plainTextFromHtml } from "../../utils/html";
+import { bakuDatetimeLocalToIso } from "../../utils/dateFormat";
 import {
-  buildAnswerSheetIdentityOverlay,
+  buildAnswerSheetRequestPayload,
   defaultAnswerCardIdentity,
   type AnswerCardIdentitySelection,
 } from "./buildAnswerCardIdentity";
-import ExamCreateForm from "./components/ExamCreateForm";
+import ExamCreateForm, { type CreateSubjectDraft } from "./components/ExamCreateForm";
+import type { ExamCreateContentPack } from "./components/ExamCreateBookletPanel";
+import ExamCreateChooser from "./components/ExamCreateChooser";
+import {
+  findAzTemplate,
+  resolveTemplateScoringProfileId,
+  templateToFormPatch,
+  type AzExamTemplate,
+} from "./examAzTemplates";
+import { bookletSectionsFromConfig, kindLabel, qtypeForQuestion } from "./bookletSections";
+import {
+  downloadSessionAnswerKeyTemplate,
+  getExamSession,
+  importSessionAnswerKeyExcel,
+} from "../../api/examSessions";
+import { listExamScoringProfiles } from "../../api/examScoringProfiles";
 import ExamListPage from "./components/ExamListPage";
+import ExamSessionCreateForm from "./components/ExamSessionCreateForm";
 import ScoringProfileApplyBar from "./components/ScoringProfileApplyBar";
 import ExamIntegrationsStrip from "./components/ExamIntegrationsStrip";
 import ExamSettingsEditor from "./components/ExamSettingsEditor";
 import ExamWizardStepper from "./components/ExamWizardStepper";
 import ExamQuestionBankPicker from "./components/ExamQuestionBankPicker";
+import ExamQuestionEditor from "./components/ExamQuestionEditor";
 import ExamQuestionsPanel, { ExamCsvImportZone, ExamDocxImportZone, type QuestionAddMode } from "./components/ExamQuestionsPanel";
 import ExamWizardGuide from "./components/ExamWizardGuide";
 import ExamStepSubNav from "./components/ExamStepSubNav";
+import ExamAnswerSheetStep from "./components/ExamAnswerSheetStep";
+import ExamBookletUploadCard from "./components/ExamBookletUploadCard";
+import QuestionKindList from "./components/QuestionKindList";
+import ExamSubjectCodeSelect, {
+  slugSubjectCode,
+  type SubjectOption,
+} from "./components/ExamSubjectCodeSelect";
+import { ESSAY_BOX_SIZES, essaySizeIdFromLines } from "./essayBoxSizes";
+import {
+  choiceMetaForQuestion,
+  collapseKindRuns,
+  essayLines,
+  questionMapBySubject,
+  remapKindRuns,
+  setEssayLinesForQuestion,
+  type KindRun,
+} from "./kindRuns";
+import ExamWizardActionBar from "./components/ExamWizardActionBar";
 import SheetStatusBadge, { sheetStatusFromReadiness } from "./components/SheetStatusBadge";
 import { examWizardSteps, type ExamStep1SubSection } from "./examWizardSteps";
-import LiveSheetPreview from "../AnswerSheetDesigner/LiveSheetPreview";
 import { RichHtmlEditor } from "../../components/RichHtmlEditor";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn, examSection, examSectionBody } from "./components/examUiTokens";
 import {
@@ -62,6 +115,8 @@ import {
   defaultBookletConfig,
   resolveBookletConfig,
 } from "../../constants/bookletLayoutSpec";
+
+const BOOKLET_VARIANT_LETTERS = ["A", "B", "C", "D", "E", "F"] as const;
 
 type PaperSize = "A4" | "A3" | "A4L" | "A3L";
 
@@ -101,6 +156,21 @@ type ExamBasicsForm = {
   use_dim_preset: boolean;
   exam_category: string;
   scoring_profile_id: number | "";
+  score_rule_slug: string;
+  grade_level: number | "";
+  manual_scoring: boolean;
+  delivery_mode: "in_person" | "online" | "hybrid";
+  duration_minutes: number | "";
+  max_leave_count: number | "";
+  timing_mode: "sync" | "flexible";
+  schedule_kind: "fixed" | "anytime";
+  max_attempts: number;
+  shuffle_questions: boolean;
+  shuffle_options: boolean;
+  navigation_mode: "free" | "no_back";
+  results_policy: "immediate" | "after_close" | "manual";
+  question_pool_size: number | "";
+  content_mode: "questions" | "answer_key_only";
 };
 
 type GradingSubjectRow = {
@@ -115,29 +185,105 @@ type GradingSubjectRow = {
   relative_max: number;
   round_step: number;
   guess_correction: boolean;
+  /** DİM altqrup əlavə fənni */
+  is_extra?: boolean;
 };
 
 type QuestionForm = {
   order_index: number;
-  qtype: "mcq" | "tf" | "grid_in" | "essay";
+  qtype: "mcq" | "tf" | "grid_in" | "essay" | "choice_group";
   stem: string;
   points: number;
   subject_id: string;
   difficulty: "" | "easy" | "medium" | "hard";
+  choice_a: string;
+  choice_b: string;
+  choice_c: string;
+  choice_d: string;
+  correct_key: "A" | "B" | "C" | "D";
+  /** Uyğunluq: bənd sayı (kartda 1 2 3 4) */
+  choice_parts: number;
+  /** Uyğunluq: hər bənddə variant (2=A/B, 3=A–C, 4=A–D) */
+  choice_choices: number;
+  /** Uyğunluq açarı, məs. ABAA */
+  choice_answer: string;
+  /** Esse: cavab kartındakı sətir sayı (1–40) */
+  essay_max_lines: number;
+  /** Esse: söz limiti (0 = limitsiz) */
+  essay_max_words: number;
+  essay_rubric: string;
+  essay_model_answer: string;
 };
 
 const steps = examWizardSteps;
 const inputClass = examInput;
 const labelClass = examLabel;
 
+function correctAnswerFromQuestion(q: {
+  qtype: string;
+  options?: unknown;
+} | undefined): string {
+  if (!q) return "A";
+  if (q.qtype === "essay") return "";
+  const opts =
+    q.options && typeof q.options === "object" && !Array.isArray(q.options)
+      ? (q.options as Record<string, unknown>)
+      : {};
+  const ck = String(opts.correct_key ?? opts.correct ?? opts.correct_answer ?? "")
+    .trim()
+    .toUpperCase();
+  if (ck) return ck;
+  if (q.qtype === "tf") return "T";
+  if (q.qtype === "grid_in") return "0";
+  return "A";
+}
+
+function answerRowFilled(row: { correct_answer?: string; accepted_answers?: string[] | null }): boolean {
+  if (String(row.correct_answer || "").trim()) return true;
+  return (row.accepted_answers || []).some((item) => String(item).trim().length > 0);
+}
+
+function essayModelText(row: { correct_answer?: string; accepted_answers?: string[] | null }): string {
+  const long = (row.accepted_answers || []).map((item) => String(item).trim()).find(Boolean) || "";
+  const short = String(row.correct_answer || "").trim();
+  const text = long.length >= short.length ? long : short;
+  if (/^[A-H]$/i.test(text)) return "";
+  return text;
+}
+
+function choiceMarks(raw: string, parts: number, choices: number): string {
+  const blank = "_".repeat(parts);
+  const text = String(raw || "").trim().toUpperCase();
+  if (!text) return blank;
+  const allowed = "ABCDE".slice(0, choices);
+  if (text.length === parts && [...text].every((ch) => allowed.includes(ch) || ch === "_")) {
+    return text;
+  }
+  return blank;
+}
+
+function digitAnswer(raw: string): string {
+  const text = String(raw || "").trim();
+  if (/^[A-H]$/i.test(text)) return "";
+  return text;
+}
+
+function modelAnswerFromQuestion(q: { options?: unknown } | undefined): string {
+  const opts = q?.options;
+  if (!opts || typeof opts !== "object" || Array.isArray(opts)) return "";
+  return String((opts as { model_answer?: unknown }).model_answer || "").trim();
+}
+
 function answerKeyStepBlockedReason(
   plannedQuestionCount: number,
   registered: number,
   readiness: ExamReadiness | undefined,
+  answerKeyOnly: boolean,
 ): string | null {
   if (plannedQuestionCount === 0) {
     return "Planlı sual sayı 0-dır — əvvəlcə imtahan parametrlərində sual sayını təyin edin.";
   }
+  if (answerKeyOnly) return null;
   if (registered > 0 && registered < plannedQuestionCount) {
     return `Qeydiyyatdan keçmiş sual sayı (${registered}) planlı saydan (${plannedQuestionCount}) azdır. Bütün sualları əlavə edin və ya planlı sayı düzəldin.`;
   }
@@ -154,10 +300,12 @@ function ExamsWizardPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
   const [umumiExam, setUmumiExam] = useState(false);
-  const canCreateUmumi = user?.role === "admin" || user?.role === "manager";
+  const canCreateUmumi = user?.role === "admin";
   const [step, setStep] = useState(0);
+  const [wizardDone, setWizardDone] = useState(false);
   const [examId, setExamId] = useState<number | null>(null);
   const [answerRows, setAnswerRows] = useState<AnswerKeyRow[]>([]);
+  const [answerKeyVariant, setAnswerKeyVariant] = useState("A");
   const [importMsg, setImportMsg] = useState<string | null>(null);
   const [pdfMsg, setPdfMsg] = useState<string | null>(null);
   const [participantLabel, setParticipantLabel] = useState("");
@@ -171,23 +319,37 @@ function ExamsWizardPage() {
   const [bookletOrganiser, setBookletOrganiser] = useState(defaultBookletConfig().organiser ?? "");
   const [bookletSector, setBookletSector] = useState("");
   const [bookletSeries, setBookletSeries] = useState("");
-  const [bookletVariants, setBookletVariants] = useState<string[]>([...DEFAULT_BOOKLET_VARIANTS]);
+  /** AKO default: tək A — DİM-də 4 gələ bilər, UI-dan 1–6 dəyişilir */
+  const [bookletVariants, setBookletVariants] = useState<string[]>(["A"]);
+  const [bookletVariantsSaving, setBookletVariantsSaving] = useState(false);
+  const [bookletColumns, setBookletColumns] = useState<1 | 2>(1);
+  const [bookletPreviewHtml, setBookletPreviewHtml] = useState<string | null>(null);
+  const [bookletPreviewBusy, setBookletPreviewBusy] = useState(false);
+  const [editingQuestion, setEditingQuestion] = useState<Question | null>(null);
   /** İki səhifəli PDF-də şəxsiyyət + MCQ tək şəkil/şablonda OMR üçün (backend `omr_two_page_stitched`). */
-  const [omrTwoPageStitched, setOmrTwoPageStitched] = useState(false);
+  const [omrTwoPageStitched, setOmrTwoPageStitched] = useState(true);
   const [gradingSubjectRows, setGradingSubjectRows] = useState<GradingSubjectRow[]>([]);
   const [gradingBlockRows, setGradingBlockRows] = useState<
     { subject_code: string; from_q: number; to_q: number }[]
   >([]);
+  const [subjectOrder, setSubjectOrder] = useState<string[]>([]);
+  const [createSubjects, setCreateSubjects] = useState<CreateSubjectDraft[]>([]);
+  const [kindRunRows, setKindRunRows] = useState<KindRun[]>([]);
+  const [bookletPack, setBookletPack] = useState<ExamCreateContentPack | null>(null);
+  const [bookletFileNote, setBookletFileNote] = useState<string | null>(null);
   const [gradingPolicyJson, setGradingPolicyJson] = useState("{}");
   const [showGradingAdvanced, setShowGradingAdvanced] = useState(false);
   const [answerCardIdentity, setAnswerCardIdentity] = useState<AnswerCardIdentitySelection>(() =>
     defaultAnswerCardIdentity(),
   );
+  /** Magenta üst zolaq mətni — boşdursa kartda «CAVAB KARTI» qalır */
+  const [answerCardTitle, setAnswerCardTitle] = useState("");
+  const [answerCardSubtitle, setAnswerCardSubtitle] = useState("");
   const [gradingLoadedForExamId, setGradingLoadedForExamId] = useState<number | null>(null);
   const [csvDragActive, setCsvDragActive] = useState(false);
   const [docxDragActive, setDocxDragActive] = useState(false);
   const [step1SubSection, setStep1SubSection] = useState<ExamStep1SubSection>("suallar");
-  const [questionAddMode, setQuestionAddMode] = useState<QuestionAddMode>("docx");
+  const [questionAddMode, setQuestionAddMode] = useState<QuestionAddMode>("ai");
   const [gradingSaveError, setGradingSaveError] = useState<string | null>(null);
   const [gradingSavedOk, setGradingSavedOk] = useState(false);
   const [bulkBankMsg, setBulkBankMsg] = useState<string | null>(null);
@@ -206,7 +368,7 @@ function ExamsWizardPage() {
       seat_quota: "",
       venue: "",
       city: "",
-      resale_enabled: false,
+      resale_enabled: true,
       add_ticket: false,
       ticket_title: "",
       ticket_description: "",
@@ -216,17 +378,183 @@ function ExamsWizardPage() {
       negative_marking: false,
       negative_ratio: 0.25,
       list_price_amount: 0,
+      delivery_mode: "in_person",
+      duration_minutes: 90,
+      max_leave_count: 3,
+      timing_mode: "sync",
+      schedule_kind: "fixed",
+      max_attempts: 1,
+      shuffle_questions: false,
+      shuffle_options: false,
+      navigation_mode: "free",
+      results_policy: "immediate",
+      question_pool_size: "",
       use_dim_preset: false,
       exam_category: "custom",
       scoring_profile_id: "",
+      score_rule_slug: "",
+      grade_level: "",
+      manual_scoring: false,
+      content_mode: "answer_key_only",
     }
   });
   const qForm = useForm<QuestionForm>({
-    defaultValues: { order_index: 1, qtype: "mcq", stem: "", points: 1, subject_id: "", difficulty: "" }
+    defaultValues: {
+      order_index: 1,
+      qtype: "mcq",
+      stem: "",
+      points: 1,
+      subject_id: "",
+      difficulty: "",
+      choice_a: "",
+      choice_b: "",
+      choice_c: "",
+      choice_d: "",
+      correct_key: "A",
+      choice_parts: 4,
+      choice_choices: 2,
+      choice_answer: "",
+      essay_max_lines: 9,
+      essay_max_words: 0,
+      essay_rubric: "",
+      essay_model_answer: "",
+    }
   });
+  const qtypeWatch = qForm.watch("qtype");
+  const choicePartsWatch = qForm.watch("choice_parts");
+  const choiceChoicesWatch = qForm.watch("choice_choices");
+  const choiceAnswerWatch = qForm.watch("choice_answer");
 
   const examParam = searchParams.get("exam");
   const wizardStepParam = searchParams.get("wizardStep");
+  const courseParamRaw = searchParams.get("course");
+  const lockedCourseId = (() => {
+    if (courseParamRaw == null || courseParamRaw === "") return null;
+    const n = Number(String(courseParamRaw).trim());
+    return Number.isFinite(n) && n > 0 ? n : null;
+  })();
+  const createIntentRaw = (searchParams.get("intent") || "").trim().toLowerCase();
+  const createIntent =
+    createIntentRaw === "booklet" ||
+    createIntentRaw === "questions" ||
+    createIntentRaw === "online" ||
+    createIntentRaw === "session"
+      ? createIntentRaw
+      : null;
+  const kindParam = searchParams.get("kind");
+  const templateParam = searchParams.get("tpl");
+  const useSessionForm = kindParam === "session" || createIntent === "session";
+  /** Tək imtahan forması: kurs panel, kind=single, və ya chooser intent (session istisna) */
+  const useSingleExamForm =
+    lockedCourseId != null ||
+    kindParam === "single" ||
+    (createIntent != null && createIntent !== "session");
+  const showCreateChooser =
+    examId == null && step === 0 && !useSingleExamForm && !useSessionForm;
+
+  const chooserProfilesQuery = useQuery({
+    queryKey: ["exam-scoring-profiles", "active", "tpl-resolve"],
+    queryFn: () => listExamScoringProfiles({ active_only: true }),
+    enabled: Boolean(templateParam) && useSingleExamForm && examId == null,
+  });
+
+  useEffect(() => {
+    if (!useSingleExamForm || examId != null) return;
+    if (createIntent === "booklet") {
+      setValue("content_mode", "answer_key_only");
+      setValue("delivery_mode", "in_person");
+    } else if (createIntent === "questions") {
+      setValue("content_mode", "questions");
+      setValue("delivery_mode", "in_person");
+    } else if (createIntent === "online") {
+      setValue("content_mode", "questions");
+      setValue("delivery_mode", "online");
+    } else if (lockedCourseId != null && createIntent == null) {
+      // Kurs paneli: default hazır kitabça
+      setValue("content_mode", "answer_key_only");
+      setValue("delivery_mode", "in_person");
+    }
+  }, [useSingleExamForm, createIntent, lockedCourseId, examId, setValue]);
+
+  /** Şablon tətbiqi: boyanmadan əvvəl (layout) — Sərbəst/custom flaşını kəsir */
+  const appliedTemplateKeyRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!useSingleExamForm || examId != null || !templateParam) {
+      appliedTemplateKeyRef.current = null;
+      return;
+    }
+    const profiles = chooserProfilesQuery.data ?? [];
+    const profilesReady = !chooserProfilesQuery.isLoading && !chooserProfilesQuery.isFetching;
+    // Dinamik qəbul şablonları yalnız profil gələndən sonra tapılır
+    const tpl = findAzTemplate(templateParam, profiles);
+    if (!tpl) return;
+
+    // Explicit id (profile_N şablonları) dərhal; slug həlli üçün profil siyahısı lazımdır
+    const hasExplicitProfileId =
+      tpl.scoring_profile_id !== "" && tpl.scoring_profile_id != null;
+    const needsSlugResolve =
+      !tpl.manual_scoring &&
+      !hasExplicitProfileId &&
+      Boolean(tpl.scoring_profile_slug || tpl.score_rule_slug);
+    const resolvedId = resolveTemplateScoringProfileId(tpl, profiles);
+    const profileKey = needsSlugResolve
+      ? profilesReady
+        ? `p:${resolvedId || "none"}`
+        : "p:pending"
+      : `p:${hasExplicitProfileId ? tpl.scoring_profile_id : resolvedId || "na"}`;
+    const applyKey = `${templateParam}|${profileKey}`;
+    if (appliedTemplateKeyRef.current === applyKey) return;
+
+    const patch = templateToFormPatch(tpl, watch("title"), profiles);
+    setValue("title", patch.title);
+    setValue("question_count", patch.question_count);
+    setValue("options_per_question", patch.options_per_question);
+    setValue("use_dim_preset", patch.use_dim_preset);
+    setValue("exam_category", patch.exam_category);
+    setValue("score_rule_slug", patch.score_rule_slug);
+    setValue("grade_level", patch.grade_level);
+    setValue("manual_scoring", patch.manual_scoring);
+    setValue("content_mode", patch.content_mode);
+    setValue("delivery_mode", patch.delivery_mode);
+    setValue("negative_marking", patch.negative_marking);
+    setValue("negative_ratio", patch.negative_ratio);
+    if (!needsSlugResolve || profilesReady) {
+      setValue("scoring_profile_id", patch.manual_scoring ? "" : patch.scoring_profile_id);
+      appliedTemplateKeyRef.current = applyKey;
+    } else {
+      // Kateqoriya artıq düzgün — slug→id gözlənilir
+      appliedTemplateKeyRef.current = `${templateParam}|p:pending`;
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- yalnız tpl / profil siyahısı
+  }, [
+    useSingleExamForm,
+    examId,
+    templateParam,
+    chooserProfilesQuery.data,
+    chooserProfilesQuery.isLoading,
+    chooserProfilesQuery.isFetching,
+    setValue,
+  ]);
+
+  function chooseCreateIntent(intent: "booklet" | "questions" | "online" | "session") {
+    if (intent === "session") {
+      setSearchParams({ kind: "session" }, { replace: true });
+      return;
+    }
+    const next = new URLSearchParams();
+    next.set("kind", "single");
+    next.set("intent", intent);
+    setSearchParams(next, { replace: true });
+  }
+
+  function chooseAzTemplate(template: AzExamTemplate) {
+    const next = new URLSearchParams();
+    next.set("kind", "single");
+    next.set("intent", template.intent);
+    next.set("tpl", template.id);
+    setSearchParams(next, { replace: true });
+  }
+
   useEffect(() => {
     if (examParam == null || examParam === "") return;
     const id = Number(String(examParam).trim());
@@ -246,20 +574,28 @@ function ExamsWizardPage() {
   const coursesQuery = useQuery({ queryKey: ["courses"], queryFn: listCourses });
 
   useEffect(() => {
+    if (lockedCourseId == null) return;
+    setUmumiExam(false);
+    setValue("course_id", lockedCourseId);
+  }, [lockedCourseId, setValue]);
+
+  useEffect(() => {
     if (!canCreateUmumi) return;
+    if (lockedCourseId != null) return;
     const cs = coursesQuery.data;
     if (cs == null) return;
     if (cs.length === 0) setUmumiExam(true);
-  }, [canCreateUmumi, coursesQuery.data]);
+  }, [canCreateUmumi, coursesQuery.data, lockedCourseId]);
 
   useEffect(() => {
+    if (lockedCourseId != null) return;
     const cs = coursesQuery.data;
     if (!cs?.length || umumiExam) return;
     const cur = watch("course_id");
     if (cur === "" || cur == null) {
       setValue("course_id", cs[0].id);
     }
-  }, [coursesQuery.data, umumiExam, setValue, watch]);
+  }, [coursesQuery.data, umumiExam, setValue, watch, lockedCourseId]);
 
   const createPresetsQuery = useQuery({
     queryKey: ["sheet-presets-create", umumiExam, watch("course_id")],
@@ -282,6 +618,18 @@ function ExamsWizardPage() {
     queryFn: () => getExam(examId!),
     enabled: examId != null
   });
+  const sessionIdParam = searchParams.get("session");
+  const sessionIdForBanner =
+    examQuery.data?.session_id ??
+    (sessionIdParam != null && Number(sessionIdParam) > 0 ? Number(sessionIdParam) : null);
+  const sessionQuery = useQuery({
+    queryKey: ["exam-session", sessionIdForBanner],
+    queryFn: () => getExamSession(sessionIdForBanner!),
+    enabled: sessionIdForBanner != null,
+  });
+  const isOnlineExam =
+    (examQuery.data?.delivery_mode || watch("delivery_mode") || "in_person") === "online" ||
+    (examQuery.data?.delivery_mode || watch("delivery_mode")) === "hybrid";
 
   const formulaPresetsQuery = useQuery({
     queryKey: ["scoring-formula-presets", "exam-grading"],
@@ -319,6 +667,7 @@ function ExamsWizardPage() {
             relative_max: Number(fp.relative_max) || 100,
             round_step: Number(fp.round_step) || 0.1,
             guess_correction: Boolean(fp.guess_correction),
+            is_extra: Boolean(s.is_extra),
           } satisfies GradingSubjectRow;
         })
         .filter((r) => r.code.length > 0),
@@ -334,6 +683,17 @@ function ExamsWizardPage() {
         }))
         .filter((r) => r.subject_code.length > 0),
     );
+    const storedRuns = Array.isArray(gc.kind_runs) ? gc.kind_runs : null;
+    const sectionRuns = Array.isArray(gc.booklet_sections) ? gc.booklet_sections : [];
+    setKindRunRows(
+      storedRuns && storedRuns.length
+        ? collapseKindRuns(
+            storedRuns as { from_q: number; to_q: number; qtype?: string; parts?: number; choices?: number; lines?: number }[],
+          )
+        : collapseKindRuns(
+            sectionRuns as { from_q: number; to_q: number; qtype?: string; parts?: number; choices?: number; lines?: number }[],
+          ),
+    );
     setGradingPolicyJson(JSON.stringify(ex.grading_policy ?? {}, null, 2));
     const policy = (ex.grading_policy ?? {}) as Record<string, unknown>;
     const dur = policy.duration_minutes;
@@ -347,14 +707,40 @@ function ExamsWizardPage() {
     setBookletOrganiser(bc.organiser ?? defaultBookletConfig().organiser ?? "");
     setBookletSector(bc.sector ?? "");
     setBookletSeries(bc.exam_series ?? "");
-    setBookletVariants(bc.variants ?? [...DEFAULT_BOOKLET_VARIANTS]);
-    setBookletVariant(bc.variants?.[0] ?? "A");
+    const rawBc = gc.booklet_config;
+    const explicitVariants =
+      rawBc &&
+      typeof rawBc === "object" &&
+      !Array.isArray(rawBc) &&
+      Array.isArray((rawBc as { variants?: unknown }).variants) &&
+      ((rawBc as { variants: unknown[] }).variants?.length ?? 0) > 0
+        ? (rawBc as { variants: unknown[] }).variants
+            .map((v) => String(v).trim().toUpperCase())
+            .filter(Boolean)
+        : null;
+    if (explicitVariants) {
+      setBookletVariants(explicitVariants);
+      setBookletVariant(explicitVariants[0] ?? "A");
+    } else if ((ex.content_mode || "questions") === "answer_key_only") {
+      setBookletVariants(["A"]);
+      setBookletVariant("A");
+    } else {
+      setBookletVariants([...(bc.variants ?? DEFAULT_BOOKLET_VARIANTS)]);
+      setBookletVariant(bc.variants?.[0] ?? "A");
+    }
+    if (ex.grade_level != null) {
+      const lang = ex.language_section === "rus" ? "Rus" : "Azərbaycan";
+      setCoverLine1(`${ex.grade_level}-ci sinif (${lang})`);
+      setCoverLine2(ex.title);
+    }
     const ac = gc.answer_card_identity;
     if (ac && typeof ac === "object" && !Array.isArray(ac)) {
       setAnswerCardIdentity({ ...defaultAnswerCardIdentity(), ...(ac as Partial<AnswerCardIdentitySelection>) });
     } else {
       setAnswerCardIdentity(defaultAnswerCardIdentity());
     }
+    setAnswerCardTitle(String(gc.answer_card_title ?? "").trim());
+    setAnswerCardSubtitle(String(gc.answer_card_subtitle ?? "").trim());
     setGradingLoadedForExamId(examId);
   }, [examId, examQuery.data, gradingLoadedForExamId]);
   const integrationsQuery = useQuery({
@@ -366,6 +752,13 @@ function ExamsWizardPage() {
     queryKey: ["exam-readiness", examId],
     queryFn: () => getExamReadiness(examId!),
     enabled: examId != null,
+  });
+
+  const examCourseId = examQuery.data?.course_id ?? null;
+  const examWalletQuery = useQuery({
+    queryKey: ["course-wallet", examCourseId],
+    queryFn: () => fetchCourseWallet(examCourseId!),
+    enabled: examCourseId != null && examId != null,
   });
 
   const sheetPresetsQuery = useQuery({
@@ -385,6 +778,28 @@ function ExamsWizardPage() {
     }
   });
 
+  const sheetStocksQuery = useQuery({
+    queryKey: ["sheet-stocks-exam", examId, examQuery.data?.course_id],
+    queryFn: () =>
+      listAnswerSheetStocks({
+        compatible_exam_id: examId!,
+        course_id: examQuery.data?.course_id ?? undefined,
+      }),
+    /** Cavab açarı mərhələsindən etibarən — kart addımına keçəndə siyahı hazır olsun */
+    enabled: examId != null && step >= 2 && examQuery.data != null,
+  });
+
+  const linkStockMut = useMutation({
+    mutationFn: (stockId: number | null) => updateExam(examId!, { stock_sheet_id: stockId }),
+    onSuccess: async (_data, stockId) => {
+      await queryClient.invalidateQueries({ queryKey: ["exam", examId] });
+      await queryClient.invalidateQueries({ queryKey: ["exam-readiness", examId] });
+      setPdfMsg(stockId ? "Stok kart bağlandı" : "Stok kart bağlantısı silindi");
+    },
+  });
+
+  const usesStockSheet = examQuery.data?.stock_sheet_id != null;
+
   const questionsQuery = useQuery({
     queryKey: ["questions", examId],
     queryFn: () => listQuestions(examId!),
@@ -399,20 +814,66 @@ function ExamsWizardPage() {
     queryFn: () =>
       listQuestionBank({
         search: bankStemSearch.trim() || undefined,
-        limit: 150,
+        limit: 100,
+        offset: 0,
         subject_id: bankFilterSubjectId === "" ? undefined : Number(bankFilterSubjectId),
-      }),
+      }).then((page) => page.items),
     enabled: examId != null && step === 1 && (user?.role === "admin" || user?.role === "manager"),
   });
 
   const bankSubjectsQuery = useQuery({
     queryKey: ["bank-subjects"],
     queryFn: () => listBankSubjects(true),
-    enabled: examId != null && step === 1 && (user?.role === "admin" || user?.role === "manager")
+    enabled: examId != null && (step === 1 || step === 2),
   });
 
+  const examSubjectOptions = useMemo((): SubjectOption[] => {
+    const byCode = new Map<string, SubjectOption>();
+    for (const row of gradingSubjectRows) {
+      const code = row.code.trim();
+      if (!code) continue;
+      byCode.set(code, { code, title: row.title.trim() || code });
+    }
+    for (const s of bankSubjectsQuery.data ?? []) {
+      const code = (s.short_code || slugSubjectCode(s.name)).trim();
+      if (!code || byCode.has(code)) continue;
+      byCode.set(code, { code, title: s.name });
+    }
+    return [...byCode.values()];
+  }, [gradingSubjectRows, bankSubjectsQuery.data]);
+
+  function emptyGradingSubject(priority: number): GradingSubjectRow {
+    return {
+      code: "",
+      title: "",
+      weight: 1,
+      priority,
+      formula: "raw_sum",
+      closed_coeff: 1,
+      open_coded_coeff: 1,
+      open_written_coeff: 1,
+      relative_max: 100,
+      round_step: 0.1,
+      guess_correction: false,
+    };
+  }
+
+  function addGradingSubjectFromOption(opt: SubjectOption) {
+    setGradingSubjectRows((rs) => {
+      if (rs.some((r) => r.code.trim() === opt.code)) return rs;
+      return [
+        ...rs,
+        {
+          ...emptyGradingSubject(rs.length + 1),
+          code: opt.code,
+          title: opt.title || opt.code,
+        },
+      ];
+    });
+  }
+
   const createExamMut = useMutation({
-    mutationFn: (payload: ExamBasicsForm) => {
+    mutationFn: async (payload: ExamBasicsForm) => {
       const quotaRaw = payload.ticket_quota.trim();
       const quotaNum = quotaRaw === "" ? null : Number(quotaRaw);
       const bundled =
@@ -430,78 +891,303 @@ function ExamsWizardPage() {
           : undefined;
       const sq = payload.seat_quota.trim();
       const seatQuotaNum = sq === "" ? NaN : Number(sq);
-      if (!payload.scheduled_at.trim() || !payload.ends_at.trim()) {
-        throw new Error("İmtahanın başlama və bitmə tarixi mütləqdir.");
-      }
-      const starts = new Date(payload.scheduled_at.trim());
-      const ends = new Date(payload.ends_at.trim());
-      if (Number.isNaN(starts.getTime()) || Number.isNaN(ends.getTime()) || ends <= starts) {
-        throw new Error("Bitmə vaxtı başlama vaxtından sonra olmalıdır.");
+      const mode = payload.delivery_mode || "in_person";
+      const isOnline = mode === "online" || mode === "hybrid";
+      const anytime = isOnline && payload.schedule_kind === "anytime";
+      let startsIso: string | null = null;
+      let endsIso: string | null = null;
+      if (anytime) {
+        if (payload.ends_at.trim()) {
+          endsIso = bakuDatetimeLocalToIso(payload.ends_at.trim());
+          const ends = new Date(endsIso);
+          if (ends.getTime() <= Date.now()) {
+            throw new Error("Son iştirak tarixi keçmişdə ola bilməz (Azərbaycan vaxtı).");
+          }
+        }
+      } else if (isOnline) {
+        if (!payload.scheduled_at.trim() || !payload.ends_at.trim()) {
+          throw new Error("Planlı onlayn imtahan üçün başlama və bitmə tarixi mütləqdir.");
+        }
+        startsIso = bakuDatetimeLocalToIso(payload.scheduled_at.trim());
+        endsIso = bakuDatetimeLocalToIso(payload.ends_at.trim());
+        const starts = new Date(startsIso);
+        const ends = new Date(endsIso);
+        if (Number.isNaN(starts.getTime()) || Number.isNaN(ends.getTime()) || ends <= starts) {
+          throw new Error("Bitmə vaxtı başlama vaxtından sonra olmalıdır.");
+        }
+        if (starts.getTime() < Date.now() - 2 * 60 * 1000) {
+          throw new Error("Başlama vaxtı keçmişdə ola bilməz (Azərbaycan vaxtı).");
+        }
+        if (ends.getTime() <= Date.now()) {
+          throw new Error("Bitmə vaxtı keçmişdə ola bilməz (Azərbaycan vaxtı).");
+        }
+      } else {
+        const hasStart = Boolean(payload.scheduled_at.trim());
+        const hasEnd = Boolean(payload.ends_at.trim());
+        if (hasStart !== hasEnd) {
+          throw new Error("Əyani imtahan üçün başlama və bitmə birlikdə yazın və ya hər ikisini boş buraxın.");
+        }
+        if (hasStart && hasEnd) {
+          startsIso = bakuDatetimeLocalToIso(payload.scheduled_at.trim());
+          endsIso = bakuDatetimeLocalToIso(payload.ends_at.trim());
+          const starts = new Date(startsIso);
+          const ends = new Date(endsIso);
+          if (Number.isNaN(starts.getTime()) || Number.isNaN(ends.getTime()) || ends <= starts) {
+            throw new Error("Bitmə vaxtı başlama vaxtından sonra olmalıdır.");
+          }
+        }
       }
       if (!umumiExam) {
         if (payload.course_id === "" || payload.course_id == null) {
           throw new Error("Kurs seçin və ya «Ümumi (kurs yoxdur)» tipinə keçin.");
         }
+        const selectedCourse = (coursesQuery.data ?? []).find((c) => c.id === Number(payload.course_id));
+        if (
+          selectedCourse &&
+          selectedCourse.can_create_own_exams === false &&
+          user?.role !== "admin"
+        ) {
+          throw new Error(
+            "Bu kursun öz imtahan yaratmaq icazəsi yoxdur — administratorla əlaqə saxlayın."
+          );
+        }
       } else if (!canCreateUmumi) {
         throw new Error("Kurssuz imtahan yalnız administrator və ya menecer yarada bilər.");
       }
-      return createExam({
+      if (isOnline) {
+        const dur = Number(payload.duration_minutes);
+        if (!Number.isFinite(dur) || dur < 1) {
+          throw new Error("Onlayn imtahan üçün müddət (dəqiqə) mütləqdir.");
+        }
+      }
+      const pack = bookletPack;
+      const pdfPack = pack?.source === "pdf" ? pack : null;
+      const aiPack = pack?.source === "ai" ? pack : null;
+      const draft = pack?.draft ?? null;
+      const exam = await createExam({
         course_id: umumiExam ? null : Number(payload.course_id),
         title: payload.title,
         description: payload.description || undefined,
-        question_count: Number(payload.question_count),
-        options_per_question: Number(payload.options_per_question),
-        columns_count: Number(payload.columns_count),
+        question_count: draft ? draft.question_count : Number(payload.question_count),
+        options_per_question: draft
+          ? draft.options_per_question
+          : Number(payload.options_per_question),
+        columns_count: Number(payload.columns_count) || 2,
         negative_marking: payload.negative_marking,
         negative_ratio: payload.negative_marking ? Number(payload.negative_ratio) || 0 : 0,
         is_active: true,
-        scheduled_at: starts.toISOString(),
-        ends_at: ends.toISOString(),
+        scheduled_at: startsIso,
+        ends_at: endsIso,
         seat_quota:
           sq !== "" && Number.isFinite(seatQuotaNum) && seatQuotaNum >= 1 ? Math.floor(seatQuotaNum) : undefined,
         resale_enabled: umumiExam ? payload.resale_enabled : false,
-        city: payload.city.trim() || undefined,
-        venue: payload.venue.trim() || undefined,
-        answer_sheet_preset_id:
-          payload.answer_sheet_preset_id === "" ? undefined : Number(payload.answer_sheet_preset_id),
-        list_price_amount: user?.role === "admin" ? Number(payload.list_price_amount) || 0 : undefined,
-        list_price_currency: user?.role === "admin" ? "AZN" : undefined,
-        bundled_ticket: bundled,
-        use_dim_preset: Boolean(payload.use_dim_preset),
-        exam_category: payload.exam_category || "custom",
-        scoring_profile_id:
-          payload.scoring_profile_id === "" || payload.scoring_profile_id == null
+        delivery_mode: mode,
+        duration_minutes: isOnline ? Number(payload.duration_minutes) : undefined,
+        max_leave_count: isOnline
+          ? payload.max_leave_count === "" || payload.max_leave_count == null
+            ? 3
+            : Number(payload.max_leave_count)
+          : undefined,
+        timing_mode: isOnline ? (anytime ? "flexible" : payload.timing_mode || "sync") : undefined,
+        max_attempts: isOnline ? Number(payload.max_attempts) || 1 : undefined,
+        shuffle_questions: isOnline ? Boolean(payload.shuffle_questions) : undefined,
+        shuffle_options: isOnline ? Boolean(payload.shuffle_options) : undefined,
+        navigation_mode: isOnline ? payload.navigation_mode || "free" : undefined,
+        results_policy: isOnline ? payload.results_policy || "immediate" : undefined,
+        question_pool_size: isOnline
+          ? payload.question_pool_size === "" || payload.question_pool_size == null
             ? undefined
-            : Number(payload.scoring_profile_id),
+            : Number(payload.question_pool_size)
+          : undefined,
+        city: payload.city.trim() || undefined,
+        venue: isOnline ? undefined : payload.venue.trim() || undefined,
+        answer_sheet_preset_id:
+          isOnline || payload.answer_sheet_preset_id === ""
+            ? undefined
+            : Number(payload.answer_sheet_preset_id),
+        list_price_amount:
+          user?.role === "admin" || user?.role === "manager"
+            ? Number(payload.list_price_amount) || 0
+            : undefined,
+        list_price_currency:
+          user?.role === "admin" || user?.role === "manager" ? "AZN" : undefined,
+        bundled_ticket: bundled,
+        use_dim_preset: Boolean(payload.use_dim_preset) && !isOnline,
+        exam_category: payload.exam_category || "custom",
+        grade_level:
+          payload.grade_level === "" || payload.grade_level == null
+            ? undefined
+            : Number(payload.grade_level),
+        score_rule_slug: payload.manual_scoring ? undefined : payload.score_rule_slug || undefined,
+        content_mode: isOnline || aiPack
+          ? "questions"
+          : pdfPack
+            ? "answer_key_only"
+            : payload.content_mode === "answer_key_only"
+              ? "answer_key_only"
+              : "questions",
+        // score_rule_slug varsa backend qaydanı tətbiq edir; əlavə profil id göndərmə
+        scoring_profile_id:
+          payload.manual_scoring || payload.score_rule_slug
+            ? undefined
+            : payload.scoring_profile_id === "" || payload.scoring_profile_id == null
+              ? undefined
+              : Number(payload.scoring_profile_id),
+        subject_order: subjectOrder.length >= 1 ? subjectOrder : undefined,
+        subjects: draft
+          ? draft.subjects.map((s) => ({
+              code: s.code,
+              title: s.title,
+              from_q: s.from_q,
+              to_q: s.to_q,
+            }))
+          : createSubjects.length >= 1
+            ? (() => {
+                let cursor = 1;
+                return createSubjects
+                  .filter((s) => s.code.trim())
+                  .map((s) => {
+                    const length = Math.max(1, Math.floor(Number(s.count) || 1));
+                    const from_q = cursor;
+                    const to_q = cursor + length - 1;
+                    cursor = to_q + 1;
+                    return {
+                      code: s.code.trim(),
+                      title: (s.title || s.code).trim(),
+                      from_q,
+                      to_q,
+                      is_extra: Boolean(s.is_extra),
+                    };
+                  });
+              })()
+            : undefined,
+        kind_runs: draft?.kind_runs.length
+          ? draft.kind_runs
+          : kindRunRows.length
+            ? kindRunRows
+            : undefined,
+        booklet_variants: draft?.variants,
+        initial_answer_keys:
+          !aiPack && draft?.answers_complete && draft.answers.length ? draft.answers : undefined,
+        initial_questions: aiPack?.draft.questions?.length
+          ? aiPack.draft.questions.map((q) => ({
+              order_index: q.order_index,
+              qtype: q.qtype,
+              stem: q.stem,
+              options: q.options ?? null,
+              points: q.points ?? 1,
+              explanation_text: q.explanation_text ?? null,
+              difficulty: q.difficulty ?? "medium",
+            }))
+          : undefined,
+        generate_booklet_pdf: Boolean(aiPack?.draft.questions?.length),
       });
+      if (pdfPack?.file) {
+        try {
+          await uploadExternalBooklet(exam.id, pdfPack.file);
+          setBookletFileNote(null);
+        } catch (err) {
+          setBookletFileNote(
+            `Kitabça faylı yazılmadı: ${getApiErrorMessage(err)}. Kitabça addımından yenidən yükləyin.`,
+          );
+        }
+      } else if (aiPack && !exam.external_booklet_object_key) {
+        setBookletFileNote(
+          "Suallar yaradıldı. Kitabça PDF sonra «Sənədlər» addımından endirilə bilər.",
+        );
+      }
+      return exam;
     },
     onSuccess: (exam) => {
       setExamId(exam.id);
-      setSearchParams({ exam: String(exam.id), wizardStep: "1" }, { replace: true });
+      const isAko = exam.content_mode === "answer_key_only";
+      // AKO: Fənn (step 1 / kart) — fənn, aralıq, tip; suallar addımı yoxdur
+      const nextStep = 1;
+      setStep1SubSection(isAko ? "kart" : "suallar");
+      setSearchParams({ exam: String(exam.id), wizardStep: String(nextStep) }, { replace: true });
       queryClient.invalidateQueries({ queryKey: ["exams"] });
       queryClient.invalidateQueries({ queryKey: ["exam-integrations", exam.id] });
-      setStep(1);
+      setStep(nextStep);
     }
   });
 
   const addQuestionMut = useMutation({
-    mutationFn: (payload: QuestionForm) =>
-      createQuestion(examId!, {
+    mutationFn: (payload: QuestionForm) => {
+      let options: unknown;
+      let apiQtype: "mcq" | "tf" | "grid_in" | "essay" = payload.qtype === "choice_group" ? "grid_in" : payload.qtype;
+      if (payload.qtype === "choice_group") {
+        const parts = Math.max(1, Math.min(12, Math.floor(Number(payload.choice_parts) || 4)));
+        const choices = Math.max(2, Math.min(5, Math.floor(Number(payload.choice_choices) || 2)));
+        const allowed = "ABCDE".slice(0, choices);
+        let key = String(payload.choice_answer || "")
+          .trim()
+          .toUpperCase()
+          .replace(new RegExp(`[^${allowed}]`, "g"), "")
+          .slice(0, parts);
+        if (key.length < parts) key = key.padEnd(parts, allowed[0] || "A");
+        options = {
+          answer_length: parts,
+          alphabet: `choice_${choices}`,
+          correct_key: key,
+        };
+      } else if (payload.qtype === "grid_in") {
+        options = { answer_length: 3, alphabet: "digits" };
+      } else if (payload.qtype === "essay") {
+        const maxLines = Math.max(1, Math.min(40, Math.floor(Number(payload.essay_max_lines) || 8)));
+        const maxWords = Math.max(0, Math.min(5000, Math.floor(Number(payload.essay_max_words) || 0)));
+        options = {
+          max_lines: maxLines,
+          max_words: maxWords,
+          rubric: (payload.essay_rubric || "").trim(),
+          model_answer: (payload.essay_model_answer || "").trim(),
+        };
+      } else {
+        const asHtml = (t: string) => {
+          const s = (t || "").trim();
+          if (!s) return "<p></p>";
+          return s.startsWith("<") ? s : `<p>${s}</p>`;
+        };
+        options = {
+          choices: [
+            { key: "A", html: asHtml(payload.choice_a) },
+            { key: "B", html: asHtml(payload.choice_b) },
+            { key: "C", html: asHtml(payload.choice_c) },
+            { key: "D", html: asHtml(payload.choice_d) },
+          ],
+          correct_key: payload.correct_key || "A",
+        };
+      }
+      return createQuestion(examId!, {
         order_index: payload.order_index,
-        qtype: payload.qtype,
+        qtype: apiQtype,
         stem: payload.stem,
         points: payload.points,
-        options:
-          payload.qtype === "grid_in"
-            ? { answer_length: 3, alphabet: "digits" }
-            : payload.qtype === "essay"
-              ? { max_lines: 8, rubric: "" }
-              : undefined,
+        options,
         subject_id: payload.subject_id.trim() === "" ? undefined : Number(payload.subject_id),
         difficulty: payload.difficulty === "" ? undefined : payload.difficulty
-      }),
+      });
+    },
     onSuccess: async () => {
-      qForm.reset({ order_index: 1, qtype: "mcq", stem: "", points: 1, subject_id: "", difficulty: "" });
+      qForm.reset({
+        order_index: 1,
+        qtype: "mcq",
+        stem: "",
+        points: 1,
+        subject_id: "",
+        difficulty: "",
+        choice_a: "",
+        choice_b: "",
+        choice_c: "",
+        choice_d: "",
+        correct_key: "A",
+        choice_parts: 4,
+        choice_choices: 2,
+        choice_answer: "",
+        essay_max_lines: 9,
+        essay_max_words: 0,
+        essay_rubric: "",
+        essay_model_answer: "",
+      });
       await queryClient.invalidateQueries({ queryKey: ["questions", examId] });
       await queryClient.invalidateQueries({ queryKey: ["exam", examId] });
     }
@@ -536,7 +1222,10 @@ function ExamsWizardPage() {
     if (examId == null && next > 0) return false;
     if (next === 0) return true;
     if (next === 1) return examId != null;
+    const answerKeyOnly =
+      (examQuery.data?.content_mode || readiness?.content_mode || "questions") === "answer_key_only";
     if (next === 2) {
+      if (answerKeyOnly && plannedQuestionCount > 0) return true;
       const registered = questionsQuery.data?.length ?? 0;
       if (registered === 0) return false;
       const qOk = readiness?.steps.find((s) => s.id === "questions")?.complete;
@@ -546,13 +1235,29 @@ function ExamsWizardPage() {
       return Boolean(qOk || (plannedQuestionCount > 0 && registered >= plannedQuestionCount));
     }
     if (next === 3) {
-      return Boolean(readiness?.steps.find((s) => s.id === "answer_key")?.complete);
+      // Online: cavab kartı addımı yoxdur
+      if (isOnlineExam) return false;
+      // readiness hələ yoxdursa clamp etmə — sonra açar natamamdırsa geriyə çəkilər
+      if (!readiness) return true;
+      return Boolean(readiness.steps.find((s) => s.id === "answer_key")?.complete);
     }
     return false;
   }
 
   useEffect(() => {
+    if (examId == null) {
+      setWizardDone(false);
+      return;
+    }
+    setWizardDone(sessionStorage.getItem(`bilik-wizard-done-${examId}`) === "1");
+  }, [examId]);
+
+  useEffect(() => {
     if (examId == null) return;
+    // exam/readiness gəlmədən clamp etmə — create sonrası step 1 sıfırlanmasın;
+    // step≥2 üçün readiness gəlmədən açar qapısını «yox» sayma
+    if (!examQuery.data && !readinessQuery.data) return;
+    if (step >= 2 && !readinessQuery.data) return;
     if (!wizardStepAllowed(step, readinessQuery.data)) {
       let clamp = 0;
       for (let i = Math.min(step, 3); i >= 0; i--) {
@@ -574,10 +1279,11 @@ function ExamsWizardPage() {
         );
       }
     }
-  }, [examId, step, readinessQuery.data, questionsQuery.data, plannedQuestionCount]);
+  }, [examId, step, examQuery.data, readinessQuery.data, questionsQuery.data, plannedQuestionCount]);
 
-  function goToWizardStep(next: number) {
-    if (!wizardStepAllowed(next, readinessQuery.data)) return;
+  function goToWizardStep(next: number, readinessOverride?: ExamReadiness | null) {
+    const readiness = readinessOverride ?? readinessQuery.data;
+    if (!wizardStepAllowed(next, readiness)) return;
     setStep(next);
     if (examId != null) {
       setSearchParams(
@@ -607,13 +1313,13 @@ function ExamsWizardPage() {
     qForm.setValue("order_index", nextQuestionOrder);
   }, [nextQuestionOrder, qForm]);
 
-  const canPickFromBank = user?.role === "admin" || user?.role === "manager";
+  const canPickFromBank = user?.role === "admin";
 
   useEffect(() => {
     if (canPickFromBank) {
-      setQuestionAddMode("bank");
+      setQuestionAddMode("ai");
     } else {
-      setQuestionAddMode("csv");
+      setQuestionAddMode("docx");
     }
   }, [canPickFromBank]);
 
@@ -638,14 +1344,99 @@ function ExamsWizardPage() {
   });
 
   const registeredQuestionCount = questionsQuery.data?.length ?? 0;
+  /**
+   * Hazır kitabça rejimi. İmtahan yaradılmamışdan əvvəl formadakı seçimdən oxunur
+   * (əks halda addım çubuğu əvvəl 4, yaradıldıqdan sonra 3 addım göstərirdi).
+   */
+  const contentModeFromData = examQuery.data?.content_mode || readinessQuery.data?.content_mode || null;
+  const akoRef = useRef(false);
+  const answerKeyOnlyMode =
+    examId == null
+      ? !isOnlineExam && watch("content_mode") === "answer_key_only"
+      : contentModeFromData != null
+        ? contentModeFromData === "answer_key_only"
+        : akoRef.current;
+  akoRef.current = answerKeyOnlyMode;
+  /** Mövcud imtahan açılır, rejim hələ yüklənməyib */
+  const wizardModePending = examId != null && contentModeFromData == null;
   const answerKeyBlockedReason = answerKeyStepBlockedReason(
     plannedQuestionCount,
     registeredQuestionCount,
     readinessQuery.data,
+    answerKeyOnlyMode,
   );
   const answerKeyComplete = Boolean(readinessQuery.data?.steps.find((s) => s.id === "answer_key")?.complete);
   const bookletDownloadReady =
-    registeredQuestionCount >= plannedQuestionCount && plannedQuestionCount > 0;
+    answerKeyOnlyMode
+      ? Boolean(examQuery.data?.external_booklet_object_key) || plannedQuestionCount > 0
+      : registeredQuestionCount >= plannedQuestionCount && plannedQuestionCount > 0;
+
+  const answerKeyVariants = useMemo(() => {
+    if (!answerKeyOnlyMode) return ["A"];
+    return bookletVariants.length > 0 ? bookletVariants : ["A"];
+  }, [answerKeyOnlyMode, bookletVariants]);
+
+  async function persistBookletVariants(next: string[]) {
+    const cleaned = next
+      .map((v) => String(v).trim().toUpperCase())
+      .filter(Boolean)
+      .filter((v, i, arr) => arr.indexOf(v) === i);
+    const final = cleaned.length > 0 ? cleaned : ["A"];
+    setBookletVariants(final);
+    if (!final.includes(answerKeyVariant)) {
+      setAnswerKeyVariant(final[0] ?? "A");
+    }
+    if (examId == null || !examQuery.data) return;
+    setBookletVariantsSaving(true);
+    try {
+      const gc = { ...(examQuery.data.grading_config ?? {}) } as Record<string, unknown>;
+      const prevBc =
+        gc.booklet_config && typeof gc.booklet_config === "object" && !Array.isArray(gc.booklet_config)
+          ? { ...(gc.booklet_config as Record<string, unknown>) }
+          : {};
+      gc.booklet_config = {
+        ...prevBc,
+        organiser: bookletOrganiser.trim() || defaultBookletConfig().organiser,
+        sector: bookletSector.trim(),
+        exam_series: bookletSeries.trim(),
+        variants: final,
+      };
+      await updateExam(examId, { grading_config: gc });
+      setGradingLoadedForExamId(null);
+      await queryClient.invalidateQueries({ queryKey: ["exam", examId] });
+      await queryClient.invalidateQueries({ queryKey: ["exam-readiness", examId] });
+      setImportMsg(final.length === 1 ? "1 variant · A" : `${final.length} variant · ${final.join(", ")}`);
+    } catch {
+      setImportMsg("Saxlanılmadı.");
+    } finally {
+      setBookletVariantsSaving(false);
+    }
+  }
+
+  function setBookletVariantCount(count: number) {
+    const n = Math.min(BOOKLET_VARIANT_LETTERS.length, Math.max(1, Math.floor(count)));
+    void persistBookletVariants([...BOOKLET_VARIANT_LETTERS.slice(0, n)]);
+  }
+
+  useEffect(() => {
+    if (isOnlineExam && step1SubSection === "kart") {
+      setStep1SubSection(answerKeyOnlyMode ? "kitabca" : "suallar");
+    }
+  }, [isOnlineExam, step1SubSection, answerKeyOnlyMode]);
+
+  useEffect(() => {
+    if (!answerKeyOnlyMode) return;
+    // AKO-da sual redaktoru yoxdur; Fənn (kart) və Kitabça açıq qalır
+    if (step1SubSection === "suallar") {
+      setStep1SubSection(isOnlineExam ? "kitabca" : "kart");
+    }
+  }, [answerKeyOnlyMode, step1SubSection, isOnlineExam]);
+
+  useEffect(() => {
+    if (!answerKeyVariants.includes(answerKeyVariant)) {
+      setAnswerKeyVariant(answerKeyVariants[0] ?? "A");
+    }
+  }, [answerKeyVariants, answerKeyVariant]);
 
   const canGoToAnswerKey = wizardStepAllowed(2, readinessQuery.data);
 
@@ -659,45 +1450,42 @@ function ExamsWizardPage() {
     if (step !== 2 || examId == null || plannedQuestionCount === 0) return;
     let cancelled = false;
     (async () => {
+      let existing: Awaited<ReturnType<typeof getAnswerKey>> = [];
       try {
-        const existing = await getAnswerKey(examId);
-        if (cancelled) return;
-        if (existing.length === plannedQuestionCount) {
-          setAnswerRows([...existing].sort((a, b) => a.question_number - b.question_number));
-          return;
-        }
+        existing = await getAnswerKey(examId, answerKeyVariant);
       } catch {
-        /* ignore */
+        existing = [];
       }
       if (cancelled) return;
+      const byExisting = new Map(existing.map((r) => [r.question_number, r]));
       const byOrder = new Map(orderedQuestions.map((q) => [q.order_index, q]));
+      const keySections = bookletSectionsFromConfig(examQuery.data?.grading_config);
       setAnswerRows(
         Array.from({ length: plannedQuestionCount }, (_, i) => {
           const n = i + 1;
+          const ex = byExisting.get(n);
           const q = byOrder.get(n);
+          const fromKey = (ex?.accepted_answers || []).map((item) => String(item).trim()).filter(Boolean);
+          const fromQuestion = modelAnswerFromQuestion(q);
+          const stored = fromKey[0] && fromKey[0].length >= fromQuestion.length ? fromKey : fromQuestion ? [fromQuestion] : fromKey;
+          let correct = String(ex?.correct_answer ?? correctAnswerFromQuestion(q) ?? "").trim();
+          const qt = qtypeForQuestion(n, keySections, q?.qtype);
+          if ((qt === "grid_in" || qt === "choice_group") && /^[A-H]$/i.test(correct)) correct = "";
           return {
             question_number: n,
-            correct_answer: q ? (q.qtype === "tf" ? "T" : q.qtype === "essay" ? "" : q.qtype === "grid_in" ? "0" : "A") : "A",
-            points: q ? q.points : 1
+            correct_answer: correct,
+            points: ex?.points ?? (q ? q.points : 1),
+            accepted_answers: stored.length ? stored : null,
+            tolerance: ex?.tolerance ?? null,
+            variant: answerKeyVariant,
           };
-        })
+        }),
       );
     })();
     return () => {
       cancelled = true;
     };
-  }, [step, examId, plannedQuestionCount, orderedQuestions]);
-
-  const saveKeyMut = useMutation({
-    mutationFn: () => saveAnswerKey(examId!, answerRows),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["exam-readiness", examId] });
-      goToWizardStep(3);
-    },
-    onError: () => {
-      setImportMsg("Cavab açarı saxlanılmadı — bütün sətirləri yoxlayın.");
-    },
-  });
+  }, [step, examId, plannedQuestionCount, orderedQuestions, answerKeyVariant, examQuery.data?.grading_config]);
 
   const saveGradingMut = useMutation({
     mutationFn: async () => {
@@ -722,6 +1510,7 @@ function ExamsWizardPage() {
               options_k: 4,
             };
           }
+          if (r.is_extra) row.is_extra = true;
           return row;
         })
         .filter((r) => String(r.code).length > 0);
@@ -755,16 +1544,37 @@ function ExamsWizardPage() {
         subject_weights[String(s.code)] = Number(s.weight) || 1;
       }
       grading_policy = { ...grading_policy, subject_weights };
+      const prevGc = (examQuery.data?.grading_config ?? {}) as Record<string, unknown>;
+      const dimMeta: Record<string, unknown> = {};
+      if (prevGc.ixtisas_qrup != null) dimMeta.ixtisas_qrup = prevGc.ixtisas_qrup;
+      if (prevGc.altqrup != null) dimMeta.altqrup = prevGc.altqrup;
+      if (Array.isArray(prevGc.extra_subject_codes)) {
+        dimMeta.extra_subject_codes = prevGc.extra_subject_codes;
+      } else {
+        const extras = gradingSubjectRows
+          .filter((r) => r.is_extra && r.code.trim())
+          .map((r) => r.code.trim());
+        if (extras.length) dimMeta.extra_subject_codes = extras;
+      }
       return updateExam(examId, {
         grading_config: {
           subjects,
           question_blocks,
+          ...dimMeta,
+          ...(kindRunRows.length ? { kind_runs: kindRunRows } : {}),
           answer_card_identity: answerCardIdentity,
+          answer_card_title: answerCardTitle.trim(),
+          answer_card_subtitle: answerCardSubtitle.trim(),
           booklet_config: {
             organiser: bookletOrganiser.trim() || defaultBookletConfig().organiser,
             sector: bookletSector.trim(),
             exam_series: bookletSeries.trim(),
-            variants: bookletVariants.length > 0 ? bookletVariants : [...DEFAULT_BOOKLET_VARIANTS],
+            variants:
+              bookletVariants.length > 0
+                ? bookletVariants
+                : answerKeyOnlyMode
+                  ? ["A"]
+                  : [...DEFAULT_BOOKLET_VARIANTS],
           },
         },
         grading_policy,
@@ -782,39 +1592,102 @@ function ExamsWizardPage() {
     },
   });
 
+  const saveKeyMut = useMutation({
+    mutationFn: async () => {
+      // Hazır PDF kitabça (AKO): sual yaratmadan yazılı zona ölçüsü dəyişilir — tip/sətirləri də saxla.
+      if (!isOnlineExam && kindRunRows.length > 0) {
+        await saveGradingMut.mutateAsync();
+      }
+      return saveAnswerKey(examId!, answerRows, answerKeyVariant);
+    },
+    onSuccess: async () => {
+      const ready = await readinessQuery.refetch();
+      if (isOnlineExam && examId != null) {
+        setImportMsg("Cavab açarı saxlanıldı — onlayn imtahan hazırdır.");
+        navigate(`/exams/${examId}/online`);
+        return;
+      }
+      const idx = answerKeyVariants.indexOf(answerKeyVariant);
+      const nextVariant =
+        answerKeyOnlyMode && idx >= 0 && idx < answerKeyVariants.length - 1
+          ? answerKeyVariants[idx + 1]
+          : null;
+      if (nextVariant) {
+        setImportMsg(`Variant ${answerKeyVariant} saxlanıldı — növbəti: ${nextVariant}`);
+        setAnswerKeyVariant(nextVariant);
+        return;
+      }
+      const keyOk = Boolean(ready.data?.steps.find((s) => s.id === "answer_key")?.complete);
+      if (keyOk) {
+        goToWizardStep(3, ready.data);
+      } else {
+        const detail = ready.data?.steps.find((s) => s.id === "answer_key")?.detail;
+        setImportMsg(
+          detail
+            ? `Saxlanıldı, amma açar natamamdır: ${detail}`
+            : "Saxlanıldı — bütün variantların açarını tamamlayın.",
+        );
+      }
+    },
+    onError: () => {
+      setImportMsg("Cavab açarı saxlanılmadı — bütün sətirləri yoxlayın.");
+    },
+  });
+
+  function moveGradingBlock(index: number, dir: -1 | 1) {
+    setGradingBlockRows((rows) => {
+      const target = index + dir;
+      if (target < 0 || target >= rows.length) return rows;
+      const next = rows.slice();
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      let cursor = 1;
+      const packed = next.map((row) => {
+        const length = Math.max(1, Math.floor(row.to_q) - Math.floor(row.from_q) + 1);
+        const item = { ...row, from_q: cursor, to_q: cursor + length - 1 };
+        cursor += length;
+        return item;
+      });
+      const mapping = questionMapBySubject(rows, packed);
+      if (mapping) setKindRunRows((runs) => remapKindRuns(runs, mapping));
+      return packed;
+    });
+  }
+
+  function buildCurrentAnswerSheetPayload() {
+    const exam = examQuery.data;
+    if (!exam || examId == null) throw new Error("İmtahan yüklənməyib");
+    const qn = plannedQuestionCount > 0 ? plannedQuestionCount : exam.question_count;
+    const paperSize = paperSizeFromPreset(exam.answer_sheet_preset_id, sheetPresetsQuery.data);
+    return buildAnswerSheetRequestPayload({
+      identity: answerCardIdentity,
+      paperSize,
+      courseId: exam.course_id,
+      participantLabel,
+      participantCode,
+      omrTwoPageStitched,
+      questionCount: qn,
+      optionsPerQuestion: exam.options_per_question,
+      columnsCount: exam.columns_count,
+      layoutPresetId: exam.answer_sheet_preset_id,
+      answerCardTitle,
+      answerCardSubtitle,
+    });
+  }
+
   const genPdfMut = useMutation({
     mutationFn: async () => {
-      const exam = examQuery.data;
-      if (!exam || examId == null) throw new Error("İmtahan yüklənməyib");
-      const qn = plannedQuestionCount > 0 ? plannedQuestionCount : exam.question_count;
-      const paperSize = paperSizeFromPreset(exam.answer_sheet_preset_id, sheetPresetsQuery.data);
-      const identityOv = buildAnswerSheetIdentityOverlay(answerCardIdentity, paperSize);
-      const runtimeOverlay: Record<string, unknown> = {
-        ...identityOv,
-        participant_label: participantLabel.trim() || undefined,
-        participant_code: participantCode.trim() || undefined,
-        sheet_code: participantCode.trim() || undefined,
-        ...(omrTwoPageStitched ? { omr_two_page_stitched: true } : {}),
-      };
-      const presetId = exam.answer_sheet_preset_id;
-      const res =
-        presetId != null
-          ? await generateAnswerSheet(examId, {
-              layout_preset_id: presetId,
-              template_config: runtimeOverlay,
-            })
-          : await generateAnswerSheet(examId, {
-              template_config: {
-                question_count: qn,
-                options_per_question: exam.options_per_question,
-                columns_count: exam.columns_count,
-                paper_size: paperSize,
-                title: "CAVAB KARTI",
-                header_subtitle: "",
-                ...runtimeOverlay,
-              },
-            });
-      await downloadAnswerSheetPdf(examId, res.sheet_uuid);
+      if (examId == null) throw new Error("İmtahan yüklənməyib");
+      const payload = buildCurrentAnswerSheetPayload();
+      const res = await generateAnswerSheet(examId, payload);
+      try {
+        await downloadAnswerSheetPdf(examId, res.sheet_uuid);
+      } catch (dlErr) {
+        const msg = dlErr instanceof Error ? dlErr.message : "PDF endirmə xətası";
+        throw new Error(
+          `Kart yaradıldı (${res.sheet_uuid.slice(0, 8)}…), amma endirmə uğursuz oldu: ${msg}`,
+        );
+      }
       return res;
     },
     onSuccess: (res) => {
@@ -829,36 +1702,8 @@ function ExamsWizardPage() {
 
   const draftPdfMut = useMutation({
     mutationFn: async () => {
-      const exam = examQuery.data;
-      if (!exam || examId == null) throw new Error("İmtahan yüklənməyib");
-      const qn = plannedQuestionCount > 0 ? plannedQuestionCount : exam.question_count;
-      const paperSize = paperSizeFromPreset(exam.answer_sheet_preset_id, sheetPresetsQuery.data);
-      const identityOv = buildAnswerSheetIdentityOverlay(answerCardIdentity, paperSize);
-      const runtimeOverlay: Record<string, unknown> = {
-        ...identityOv,
-        participant_label: participantLabel.trim() || undefined,
-        participant_code: participantCode.trim() || undefined,
-        sheet_code: participantCode.trim() || undefined,
-        ...(omrTwoPageStitched ? { omr_two_page_stitched: true } : {}),
-      };
-      const presetId = exam.answer_sheet_preset_id;
-      if (presetId != null) {
-        return saveAnswerSheetDraft(examId, {
-          layout_preset_id: presetId,
-          template_config: runtimeOverlay,
-        });
-      }
-      return saveAnswerSheetDraft(examId, {
-        template_config: {
-          question_count: qn,
-          options_per_question: exam.options_per_question,
-          columns_count: exam.columns_count,
-          paper_size: paperSize,
-          title: "CAVAB KARTI",
-          header_subtitle: "",
-          ...runtimeOverlay,
-        },
-      });
+      if (examId == null) throw new Error("İmtahan yüklənməyib");
+      return saveAnswerSheetDraft(examId, buildCurrentAnswerSheetPayload());
     },
     onSuccess: async () => {
       setPdfMsg("Qaralama saxlanıldı — siyahıdan «PDF təsdiqlə» ilə yaradın.");
@@ -872,7 +1717,12 @@ function ExamsWizardPage() {
       setPdfMsg(`Kart təsdiqləndi: ${res.sheet_uuid}`);
       await queryClient.invalidateQueries({ queryKey: ["answerSheets", examId] });
       await queryClient.invalidateQueries({ queryKey: ["exam-integrations", examId] });
-      await downloadAnswerSheetPdf(examId!, res.sheet_uuid);
+      try {
+        await downloadAnswerSheetPdf(examId!, res.sheet_uuid);
+      } catch (dlErr) {
+        const msg = dlErr instanceof Error ? dlErr.message : "PDF endirmə xətası";
+        setPdfMsg(`Kart təsdiqləndi (${res.sheet_uuid}), amma endirmə uğursuz: ${msg}`);
+      }
     }
   });
 
@@ -880,20 +1730,34 @@ function ExamsWizardPage() {
 
   const step3PreviewPayload = useMemo(() => {
     if (examId == null || !examQuery.data) return null;
-    const paperSize = paperSizeFromPreset(examQuery.data.answer_sheet_preset_id, sheetPresetsQuery.data);
-    const identity =
-      examQuery.data.course_id == null
-        ? { ...answerCardIdentity, student_code: false }
-        : answerCardIdentity;
-    return buildAnswerSheetIdentityOverlay(identity, paperSize);
+    const exam = examQuery.data;
+    const qn = plannedQuestionCount > 0 ? plannedQuestionCount : exam.question_count;
+    const paperSize = paperSizeFromPreset(exam.answer_sheet_preset_id, sheetPresetsQuery.data);
+    return buildAnswerSheetRequestPayload({
+      identity: answerCardIdentity,
+      paperSize,
+      courseId: exam.course_id,
+      participantLabel,
+      participantCode,
+      omrTwoPageStitched,
+      questionCount: qn,
+      optionsPerQuestion: exam.options_per_question,
+      columnsCount: exam.columns_count,
+      layoutPresetId: exam.answer_sheet_preset_id,
+      answerCardTitle,
+      answerCardSubtitle,
+    });
   }, [
     examId,
     examQuery.data,
     sheetPresetsQuery.data,
     answerCardIdentity,
+    answerCardTitle,
+    answerCardSubtitle,
     participantLabel,
     participantCode,
     omrTwoPageStitched,
+    plannedQuestionCount,
   ]);
 
   async function handleQuestionsCsvFile(file: File | undefined) {
@@ -906,6 +1770,84 @@ function ExamsWizardPage() {
       await queryClient.invalidateQueries({ queryKey: ["exam", examId] });
     } catch (e: unknown) {
       setImportMsg(e instanceof Error ? e.message : "CSV idxal alınmadı");
+    }
+  }
+
+  const lastWizardStep = isOnlineExam ? 2 : 3;
+  const onLastWizardStep = step === lastWizardStep;
+  const cardSelected =
+    Boolean(examQuery.data?.stock_sheet_id) ||
+    (sheetsQuery.data ?? []).some((s) => !s.is_draft && s.pdf_path);
+  const canDownloadBooklet =
+    Boolean(examQuery.data?.external_booklet_object_key) ||
+    (!answerKeyOnlyMode && bookletDownloadReady);
+
+  function continueWizard() {
+    if (step === 0) goToWizardStep(1);
+    else if (step === 1) goToWizardStep(2);
+    else if (step === 2 && !isOnlineExam) goToWizardStep(3);
+  }
+
+  function finishWizard() {
+    if (examId == null) return;
+    sessionStorage.setItem(`bilik-wizard-done-${examId}`, "1");
+    setWizardDone(true);
+  }
+
+  let wizardHint = step === 0 ? "İmtahan yaradılıb." : step === 1 ? "Bu addım hazırdır." : "Açar hazırdır.";
+  let wizardPrimaryDisabled = false;
+  if (step === 1 && answerKeyOnlyMode) {
+    wizardHint =
+      gradingSubjectRows.length === 0
+        ? "Fənn əlavə edin (və ya profil/qayda defaultlarını saxlayın), sonra açara keçin."
+        : "Fənn, aralıq və tipləri yoxlayıb saxlayın — sonra açara keçin.";
+  } else if (step === 1 && !canGoToAnswerKey) {
+    wizardPrimaryDisabled = true;
+    wizardHint = answerKeyBlockedReason || "Sualları tamamlayın.";
+  } else if (step === 2 && !onLastWizardStep && !answerKeyComplete) {
+    wizardPrimaryDisabled = true;
+    wizardHint = "Açarı saxlayın, sonra davam edin.";
+  } else if (onLastWizardStep && !wizardDone) {
+    if (isOnlineExam) {
+      wizardPrimaryDisabled = !answerKeyComplete;
+      wizardHint = answerKeyComplete ? "Açar hazırdır. Tamamla basın." : "Açarı saxlayın, sonra tamamlayın.";
+    } else if (!cardSelected) {
+      wizardPrimaryDisabled = true;
+      wizardHint = "Kartı seçin, sonra Tamamla basın.";
+    } else {
+      wizardHint = "Kart seçilib. Tamamla basın.";
+    }
+  } else if (onLastWizardStep && wizardDone) {
+    wizardHint = "Hazırdır. Faylları endirin.";
+  }
+
+  async function downloadWizardCard() {
+    if (examId == null) return;
+    const stockId = examQuery.data?.stock_sheet_id;
+    if (stockId != null) {
+      const blob = await downloadAnswerSheetStockPdf(stockId, examId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `cavab-karti-${examId}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    await downloadAnswerSheetPdf(examId);
+  }
+
+  async function downloadWizardBooklet() {
+    if (examId == null) return;
+    if (examQuery.data?.external_booklet_object_key) {
+      await downloadExternalBooklet(examId);
+      return;
+    }
+    const variants = answerKeyVariants.length > 0 ? answerKeyVariants : ["A"];
+    for (const variant of variants) {
+      await downloadExamQuestionBooklet(examId, { variant });
     }
   }
 
@@ -923,11 +1865,55 @@ function ExamsWizardPage() {
   }
 
   return (
-    <div className="page-container-wide mx-auto max-w-4xl space-y-4 px-0 py-0 sm:px-0 lg:py-0">
+    <div className="mx-auto w-full max-w-6xl print:h-auto">
+      <div className="space-y-4 pb-4">
       <header className="space-y-3">
         <Link to="/exams" className="inline-flex text-[13px] font-medium text-slate-600 hover:text-slate-900">
           ← İmtahanlar
         </Link>
+        {sessionIdForBanner != null && examQuery.data?.session_id != null ? (
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 px-3 py-2.5 text-[13px] text-indigo-950">
+            <p className="font-semibold">
+              Sessiya: {sessionQuery.data?.title ?? `№${sessionIdForBanner}`}
+            </p>
+            <p className="mt-0.5 text-[12px] text-indigo-800/90">
+              Sinif imtahanı
+              {examQuery.data.grade_level != null
+                ? ` · ${examQuery.data.grade_level}-ci sinif (${
+                    examQuery.data.language_section === "rus" ? "Rus" : "Azərbaycan"
+                  })`
+                : ""}
+              — öz sualları, cavab açarı və DİM kartı.
+            </p>
+            {(sessionQuery.data?.children?.length ?? 0) > 1 ? (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {sessionQuery.data!.children.map((ch) => (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                      ch.id === examId
+                        ? "bg-indigo-700 text-white"
+                        : "bg-white text-indigo-800 ring-1 ring-indigo-200 hover:bg-indigo-100"
+                    }`}
+                    onClick={() => {
+                      setGradingLoadedForExamId(null);
+                      setSearchParams({
+                        exam: String(ch.id),
+                        wizardStep: "1",
+                        session: String(sessionIdForBanner),
+                      });
+                    }}
+                  >
+                    {ch.grade_level != null
+                      ? `${ch.grade_level}-${ch.language_section === "rus" ? "Rus" : "Az"}`
+                      : `#${ch.id}`}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-slate-900 sm:text-2xl">
@@ -936,37 +1922,53 @@ function ExamsWizardPage() {
             <p className="mt-1 text-[13px] text-slate-500">
               {examId != null
                 ? `№${examId}${examQuery.data?.title ? ` · ${examQuery.data.title}` : ""}`
-                : "Parametrlər, bilet və kart addımları."}
+                : showCreateChooser
+                  ? "AI ilə sual, hazır kitabça və ya onlayn — yolu seçin."
+                  : useSessionForm
+                    ? "Ad və sinifləri seçin, sonra davam edin."
+                    : createIntent === "online"
+                      ? "Onlayn — suallar və müddət."
+                      : createIntent === "questions"
+                        ? "Yaratdan sonra «AI ilə sual yarat» açılır. Word və baza da oradadır."
+                        : "Hazır kitabça — açar və cavab kartı."}
             </p>
           </div>
-          {examId != null ? (
-            <button type="button" className={examSecondaryBtn} onClick={() => goToWizardStep(1)}>
-              Suallara keç →
-            </button>
-          ) : null}
         </div>
       </header>
 
-      <ExamWizardStepper
-        step={step}
-        examId={examId}
-        onStep={goToWizardStep}
-        stepAllowed={(i) => wizardStepAllowed(i, readinessQuery.data)}
-      />
+      {/* Yol seçilməyibsə (chooser) və ya sessiya formasıdırsa addım çubuğu göstərilmir — sonradan «peyda olub» tullanmasın */}
+      {!(examId == null && (showCreateChooser || useSessionForm)) && (
+        <ExamWizardStepper
+          step={step}
+          examId={examId}
+          onStep={goToWizardStep}
+          stepAllowed={(i) => wizardStepAllowed(i, readinessQuery.data)}
+          hideSheetStep={isOnlineExam}
+          answerKeyOnlyMode={answerKeyOnlyMode}
+          pending={wizardModePending}
+          showDescription={examId == null}
+        />
+      )}
 
+      {examId != null && (
       <ExamWizardGuide
         step={step}
         step1SubSection={step1SubSection}
         examId={examId}
+        createMode={useSessionForm ? "session" : "single"}
         plannedQuestionCount={plannedQuestionCount}
         registeredQuestionCount={registeredQuestionCount}
         gradingSaved={gradingSavedOk || Boolean(readinessQuery.data?.steps.find((s) => s.id === "grading")?.complete)}
         answerKeyComplete={Boolean(readinessQuery.data?.steps.find((s) => s.id === "answer_key")?.complete)}
+        readinessKnown={Boolean(readinessQuery.data)}
         sheetConfirmed={Boolean(readinessQuery.data?.steps.find((s) => s.id === "sheet_template")?.complete)}
+        readyForScan={Boolean(readinessQuery.data?.ready_for_scan)}
         canGoToAnswerKey={canGoToAnswerKey}
+        answerKeyOnlyMode={answerKeyOnlyMode}
         onGoToSubSection={setStep1SubSection}
         onGoToStep={goToWizardStep}
       />
+      )}
 
       {examId != null && (
         <SheetStatusBadge
@@ -979,12 +1981,14 @@ function ExamsWizardPage() {
         />
       )}
 
-      {examId != null && readinessQuery.data && step > 0 && (
+      {examId != null && readinessQuery.data && step > 0 && !(answerKeyOnlyMode && step === 3) && (
         <section className={examSection} aria-label="Hazırlıq">
           <div className={examSectionBody}>
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Hazırlıq</p>
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {readinessQuery.data.steps.map((s) => (
+              {readinessQuery.data.steps
+                .filter((s) => !(answerKeyOnlyMode && s.id === "questions"))
+                .map((s) => (
                 <span
                   key={s.id}
                   className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
@@ -998,11 +2002,40 @@ function ExamsWizardPage() {
             {!readinessQuery.data.ready_for_scan && readinessQuery.data.missing.length > 0 ? (
               <p className="mt-2 text-[11px] text-amber-700">Çatışmayan: {readinessQuery.data.missing.join(" · ")}</p>
             ) : null}
+            {examCourseId != null && examWalletQuery.data ? (
+              <p className="mt-2 text-[12px] text-slate-600">
+                {(examWalletQuery.data.scan_price_per_sheet ?? 0) > 0 ? (
+                  <>
+                    Yoxlama:{" "}
+                    <strong className="font-semibold text-slate-900">
+                      {Number(examWalletQuery.data.scan_price_per_sheet).toFixed(2)}{" "}
+                      {examWalletQuery.data.currency}/kart
+                    </strong>
+                    {" · "}
+                    balans{" "}
+                    <strong className="font-semibold text-slate-900">
+                      {examWalletQuery.data.balance.toFixed(2)} {examWalletQuery.data.currency}
+                    </strong>
+                    {examWalletQuery.data.estimated_sheets_remaining != null ? (
+                      <>
+                        {" · "}~{examWalletQuery.data.estimated_sheets_remaining} kart
+                      </>
+                    ) : null}
+                    {" · "}
+                    <Link to={`/courses/${examCourseId}?tab=finance`} className="font-medium text-indigo-700 hover:underline">
+                      Maliyyə
+                    </Link>
+                  </>
+                ) : (
+                  <>Cavab kartı yoxlaması hazırda pulsuzdur.</>
+                )}
+              </p>
+            ) : null}
           </div>
         </section>
       )}
 
-      {examId != null && (
+      {examId != null && !(answerKeyOnlyMode && step === 3) && (
         <ExamIntegrationsStrip
           examId={examId}
           data={integrationsQuery.data}
@@ -1015,22 +2048,25 @@ function ExamsWizardPage() {
         <ExamStepSubNav
           active={step1SubSection}
           onChange={setStep1SubSection}
+          hideKart={isOnlineExam}
+          hideSuallar={answerKeyOnlyMode}
           status={{
             kart: gradingSavedOk || Boolean(readinessQuery.data?.steps.find((s) => s.id === "grading")?.complete),
             suallar:
               plannedQuestionCount > 0 && registeredQuestionCount >= plannedQuestionCount,
+            kitabca: Boolean(examQuery.data?.external_booklet_object_key) || !answerKeyOnlyMode,
           }}
         />
       )}
 
-      {examId != null && step === 1 && step1SubSection === "kart" && (
+      {examId != null && step === 1 && step1SubSection === "kart" && !isOnlineExam && (
         <section className="card border-slate-200 bg-slate-50/50">
           <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <h2 className="text-base font-semibold text-slate-900">Fənnlər, cavab kartı və bal siyasəti</h2>
+              <h2 className="text-base font-semibold text-slate-900">Fənnlər, sual aralıqları və bal</h2>
               <p className="mt-1 max-w-2xl text-sm text-slate-600">
-                Fənn kodları və sual diapazonları bal bölgüsü üçündür; cavab kartında hansı xanaların olacağını işarələyin.
-                PDF yaradılanda seçimlər şablona tətbiq olunur (şablon seçilibsə, bu sahələr üstünlük verilir).
+                Blok, buraxılış, qəbul və digər — eyni redaktor. Fənn əlavə/sil, aralıq və sual tipini dəyişin;
+                profil/qayda yalnız başlanğıc default verir. PDF yaradılanda bu seçimlər kartda üstünlük alır.
               </p>
             </div>
             <button
@@ -1058,6 +2094,33 @@ function ExamsWizardPage() {
             }}
             onError={(msg) => setGradingSaveError(msg)}
           />
+
+          <div className="mt-5 rounded-xl border border-violet-100 bg-violet-50/50 p-4">
+            <h3 className="text-sm font-semibold text-violet-950">Cavab kartı — üst başlıq</h3>
+            <p className="mt-1 text-xs text-violet-950/80">
+              Kartın magenta zolağında görünən mətn. Boş saxlasanız «CAVAB KARTI» yazılır.
+            </p>
+            <label className={`${labelClass} mt-3`}>
+              Başlıq
+              <input
+                className={inputClass}
+                maxLength={72}
+                placeholder="Cavab Kartı — bizim mətn bura gələcək"
+                value={answerCardTitle}
+                onChange={(e) => setAnswerCardTitle(e.target.value)}
+              />
+            </label>
+            <label className={`${labelClass} mt-2`}>
+              Alt sətir (istəyə bağlı)
+              <input
+                className={inputClass}
+                maxLength={120}
+                placeholder="məs. 11-ci sinif buraxılış · dekabr 2026"
+                value={answerCardSubtitle}
+                onChange={(e) => setAnswerCardSubtitle(e.target.value)}
+              />
+            </label>
+          </div>
 
           <div className="mt-5 rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
             <h3 className="text-sm font-semibold text-indigo-950">Cavab kartı — şəxsiyyət sahələri</h3>
@@ -1128,30 +2191,78 @@ function ExamsWizardPage() {
           <div className="mt-6">
             <h3 className="text-sm font-semibold text-slate-900">Fənnlər (çəki, üstünlük, formula)</h3>
             <p className="mt-1 text-xs text-slate-600">
-              Hər fənnə qısa kod verin (məs. <code className="rounded bg-slate-100 px-1">riyaz</code>). Çəki əmsalı və
-              üstünlük dərəcəsi DİM qəbul qaydalarına uyğundur; «Çəkili» formula nisbi balı 100-ə normallaşdırır.
+              İmtahandakı fənnləri siyahıdan seçin və ya özünüz yazın. Kod (məs.{" "}
+              <code className="rounded bg-slate-100 px-1">riyaz</code>) bloklarda və balda istifadə olunur.
             </p>
+            {(bankSubjectsQuery.data ?? []).length > 0 ? (
+              <div className="mt-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+                  Siyahıdan əlavə et
+                </p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {(bankSubjectsQuery.data ?? []).map((s) => {
+                    const code = (s.short_code || slugSubjectCode(s.name)).trim();
+                    const on = gradingSubjectRows.some((r) => r.code.trim() === code);
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        disabled={on || !code}
+                        className={`rounded-lg px-2.5 py-1 text-[12px] font-semibold ring-1 transition ${
+                          on
+                            ? "bg-emerald-50 text-emerald-800 ring-emerald-200"
+                            : "bg-white text-slate-800 ring-slate-200 hover:bg-slate-50"
+                        } disabled:opacity-50`}
+                        onClick={() => addGradingSubjectFromOption({ code, title: s.name })}
+                      >
+                        {on ? "✓ " : "+ "}
+                        {s.name}
+                        {s.short_code ? (
+                          <span className="ml-1 font-mono text-[10px] text-slate-500">{s.short_code}</span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
             <div className="mt-3 space-y-2">
               {gradingSubjectRows.length === 0 && (
-                <p className="text-sm text-slate-500">Hələ fənn yoxdur — əlavə edin və ya boş buraxın.</p>
+                <p className="text-sm text-slate-500">
+                  Hələ fənn yoxdur — yuxarıdan seçin və ya «+ Fənn əlavə et» ilə özünüz yazın.
+                </p>
               )}
               {gradingSubjectRows.map((row, idx) => (
                 <div key={`sub-${idx}`} className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
                   <div className="flex flex-wrap items-end gap-2">
-                    <label className={`${labelClass} min-w-[90px] flex-1`}>
-                      Kod
-                      <input
-                        className={inputClass}
-                        value={row.code}
-                        onChange={(e) => {
-                          const v = e.target.value;
-                          setGradingSubjectRows((rs) => rs.map((r, i) => (i === idx ? { ...r, code: v } : r)));
-                        }}
-                        placeholder="məs. riyaz"
-                      />
-                    </label>
+                    <ExamSubjectCodeSelect
+                      className="min-w-[160px] flex-1"
+                      labelClassName={labelClass}
+                      inputClassName={inputClass}
+                      label="Fənn (siyahı / özün yaz)"
+                      value={row.code}
+                      options={examSubjectOptions}
+                      allowEmpty={false}
+                      onChange={(code) => {
+                        const hit = examSubjectOptions.find((o) => o.code === code);
+                        setGradingSubjectRows((rs) =>
+                          rs.map((r, i) =>
+                            i === idx
+                              ? {
+                                  ...r,
+                                  code,
+                                  title: hit?.title && (!r.title.trim() || r.title === r.code) ? hit.title : r.title || hit?.title || code,
+                                }
+                              : r,
+                          ),
+                        );
+                      }}
+                    />
                     <label className={`${labelClass} min-w-[120px] flex-[2]`}>
                       Ad
+                      {row.is_extra ? (
+                        <span className="ml-1 text-[11px] font-semibold text-amber-700">əlavə altqrup</span>
+                      ) : null}
                       <input
                         className={inputClass}
                         value={row.title}
@@ -1302,25 +2413,10 @@ function ExamsWizardPage() {
                 type="button"
                 className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100"
                 onClick={() =>
-                  setGradingSubjectRows((rs) => [
-                    ...rs,
-                    {
-                      code: "",
-                      title: "",
-                      weight: 1,
-                      priority: rs.length + 1,
-                      formula: "raw_sum",
-                      closed_coeff: 1,
-                      open_coded_coeff: 1,
-                      open_written_coeff: 1,
-                      relative_max: 100,
-                      round_step: 0.1,
-                      guess_correction: false,
-                    },
-                  ])
+                  setGradingSubjectRows((rs) => [...rs, emptyGradingSubject(rs.length + 1)])
                 }
               >
-                + Fənn əlavə et
+                + Fənn əlavə et (özün yaz)
               </button>
             </div>
           </div>
@@ -1328,32 +2424,55 @@ function ExamsWizardPage() {
           <div className="mt-6">
             <h3 className="text-sm font-semibold text-slate-900">Sual blokları (fənnə görə sual aralıqları)</h3>
             <p className="mt-1 text-xs text-slate-600">
-              Məsələn 1–20 riyaziyyat, 21–30 fizika — skan nəticəsində fənn üzrə alt-bal üçün istifadə olunur.
+              Məsələn 1–20 Azərbaycan dili, 31–65 riyaziyyat. Oxlarla sıra dəyişəndə nömrələr yenidən yığılır;
+              saxlayanda cavab kartı və yoxlama həmin sıra ilə uyğunlaşır. Artıq çap olunmuş kartı yenidən çıxarın.
             </p>
             <div className="mt-3 space-y-2">
               {gradingBlockRows.map((row, idx) => (
                 <div key={`blk-${idx}`} className="flex flex-wrap items-end gap-2 rounded-lg border border-slate-200 bg-white p-3">
-                  <label className={`${labelClass} min-w-[120px]`}>
-                    Fənn kodu
-                    <select
-                      className={inputClass}
-                      value={row.subject_code}
-                      onChange={(e) => {
-                        const v = e.target.value;
-                        setGradingBlockRows((rs) => rs.map((r, i) => (i === idx ? { ...r, subject_code: v } : r)));
-                      }}
+                  <div className="flex flex-col pb-1">
+                    <button
+                      type="button"
+                      className="rounded px-1 text-xs text-slate-500 disabled:opacity-30"
+                      disabled={idx === 0}
+                      aria-label="Bloku yuxarı"
+                      onClick={() => moveGradingBlock(idx, -1)}
                     >
-                      <option value="">— seçin —</option>
-                      {gradingSubjectRows
-                        .map((r) => r.code.trim())
-                        .filter((c) => c.length > 0)
-                        .map((c) => (
-                          <option key={c} value={c}>
-                            {c}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
+                      ↑
+                    </button>
+                    <button
+                      type="button"
+                      className="rounded px-1 text-xs text-slate-500 disabled:opacity-30"
+                      disabled={idx === gradingBlockRows.length - 1}
+                      aria-label="Bloku aşağı"
+                      onClick={() => moveGradingBlock(idx, 1)}
+                    >
+                      ↓
+                    </button>
+                  </div>
+                  <ExamSubjectCodeSelect
+                    className="min-w-[180px]"
+                    labelClassName={labelClass}
+                    inputClassName={inputClass}
+                    label="Fənn"
+                    value={row.subject_code}
+                    options={
+                      gradingSubjectRows
+                        .map((r) => ({ code: r.code.trim(), title: r.title.trim() || r.code.trim() }))
+                        .filter((o) => o.code.length > 0)
+                    }
+                    onChange={(code) => {
+                      setGradingBlockRows((rs) =>
+                        rs.map((r, i) => (i === idx ? { ...r, subject_code: code } : r)),
+                      );
+                      if (code && !gradingSubjectRows.some((s) => s.code.trim() === code)) {
+                        addGradingSubjectFromOption({
+                          code,
+                          title: examSubjectOptions.find((o) => o.code === code)?.title || code,
+                        });
+                      }
+                    }}
+                  />
                   <label className={`${labelClass} w-24`}>
                     Başlanğıc sual
                     <input
@@ -1403,6 +2522,13 @@ function ExamsWizardPage() {
                 + Blok əlavə et
               </button>
             </div>
+            <div className="mt-4">
+              <QuestionKindList
+                runs={kindRunRows}
+                questionCount={plannedQuestionCount || kindRunRows.reduce((max, row) => Math.max(max, row.to_q), 0)}
+                onChange={setKindRunRows}
+              />
+            </div>
           </div>
 
           <div className="mt-6">
@@ -1447,6 +2573,12 @@ function ExamsWizardPage() {
         </section>
       )}
 
+      {bookletFileNote && examId != null ? (
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          {bookletFileNote}
+        </p>
+      ) : null}
+
       {step === 0 && examId != null && examQuery.data && (
         <ExamSettingsEditor
           examId={examId}
@@ -1457,21 +2589,72 @@ function ExamsWizardPage() {
         />
       )}
 
-      {step === 0 && examId == null && (
+      {step === 0 && examId == null && showCreateChooser && (
+        <ExamCreateChooser
+          canCreateSession={canCreateUmumi}
+          onChooseTemplate={chooseAzTemplate}
+          onChoose={chooseCreateIntent}
+          onCancel={() => navigate("/exams")}
+        />
+      )}
+
+      {step === 0 && examId == null && useSessionForm && (
+        <ExamSessionCreateForm
+          onCancel={() => {
+            setSearchParams({}, { replace: true });
+          }}
+        />
+      )}
+
+      {step === 0 && examId == null && useSingleExamForm && (
+        (() => {
+          const profiles = chooserProfilesQuery.data ?? [];
+          const tplMissing =
+            Boolean(templateParam) &&
+            !findAzTemplate(templateParam, profiles) &&
+            (chooserProfilesQuery.isLoading || chooserProfilesQuery.isFetching);
+          if (tplMissing) {
+            return (
+              <div className="rounded-2xl bg-white px-5 py-8 text-center shadow-sm ring-1 ring-slate-200/70">
+                <p className="text-[15px] font-medium text-[#1d1d1f]">Şablon yüklənir…</p>
+                <p className="mt-1 text-[13px] text-[#6e6e73]">Hesablama profili gələndən sonra forma açılacaq.</p>
+              </div>
+            );
+          }
+          return (
         <ExamCreateForm
           register={register}
           watch={watch}
           setValue={setValue}
           courses={coursesQuery.data ?? []}
+          coursesLoading={coursesQuery.isPending && !coursesQuery.data}
           sheetPresets={createPresetsQuery.data ?? []}
           umumiExam={umumiExam}
           onUmumiExamChange={setUmumiExam}
           isAdmin={user?.role === "admin"}
           canCreateUmumi={canCreateUmumi}
+          lockedCourseId={lockedCourseId}
+          createIntent={createIntent === "session" ? null : createIntent}
+          templateId={templateParam}
+          subjectOrder={subjectOrder}
+          onSubjectOrderChange={setSubjectOrder}
+          createSubjects={createSubjects}
+          onCreateSubjectsChange={setCreateSubjects}
+          kindRuns={kindRunRows}
+          onKindRunsChange={setKindRunRows}
+          onBookletPackChange={setBookletPack}
           isPending={createExamMut.isPending}
           isError={createExamMut.isError}
+          errorMessage={createExamMut.error ? getApiErrorMessage(createExamMut.error) : null}
           onSubmit={handleSubmit((v) => createExamMut.mutate(v))}
+          onBackToChooser={
+            lockedCourseId == null
+              ? () => setSearchParams({}, { replace: true })
+              : undefined
+          }
         />
+          );
+        })()
       )}
 
       {step >= 1 && examId != null && (
@@ -1515,13 +2698,31 @@ function ExamsWizardPage() {
           </div>
 
 
-          {step === 1 && step1SubSection === "suallar" && (
+          {step === 1 && step1SubSection === "suallar" && !answerKeyOnlyMode && (
             <ExamQuestionsPanel
               mode={questionAddMode}
               onModeChange={setQuestionAddMode}
               canUseBank={canPickFromBank}
               plannedQuestionCount={plannedQuestionCount}
               registeredQuestionCount={registeredQuestionCount}
+              onOpenAdvancedKart={
+                isOnlineExam
+                  ? undefined
+                  : () => setStep1SubSection("kart")
+              }
+              aiPanel={
+                <AiQuestionGenerator
+                  asModal={false}
+                  subjects={bankSubjectsQuery.data ?? []}
+                  examId={examId!}
+                  startOrderIndex={nextQuestionOrder}
+                  onCommitted={async () => {
+                    await queryClient.invalidateQueries({ queryKey: ["questions", examId] });
+                    await queryClient.invalidateQueries({ queryKey: ["question-bank"] });
+                    await queryClient.invalidateQueries({ queryKey: ["exam-readiness", examId] });
+                  }}
+                />
+              }
               bankPanel={
                 <ExamQuestionBankPicker
                   questions={bankPickQuery.data ?? []}
@@ -1591,11 +2792,13 @@ function ExamsWizardPage() {
                       Növ
                       <select className={inputClass} {...qForm.register("qtype")}>
                         <option value="mcq">Çoxtan seçimli</option>
+                        <option value="choice_group">Uyğunluq (bəndli)</option>
+                        <option value="tf">Doğru / Yanlış</option>
                         <option value="grid_in">Açıq (ədədi grid)</option>
                         <option value="essay">Sərbəst cavab (essay)</option>
                       </select>
                       <p className="mt-1 text-xs text-slate-500">
-                        Grid-in: OMR ilə avtomatik; essay: skandan sonra əl ilə qiymətləndirilir.
+                        Uyğunluq: kartda 1 2 3 4 sütun × A/B (və ya A–D). Essay: əl ilə qiymətləndirilir.
                       </p>
                     </label>
                     <label className={`${labelClass} sm:col-span-12`}>
@@ -1607,12 +2810,183 @@ function ExamsWizardPage() {
                           <RichHtmlEditor
                             value={field.value}
                             onChange={field.onChange}
-                            placeholder="Word-dən yapışdıra bilərsiniz. Boş buraxmaq da olar."
+                            placeholder="Word-dən yapışdıra bilərsiniz. Düstur (∑) və şəkil əlavə edin."
                             minHeightClass="min-h-[120px]"
                           />
                         )}
                       />
                     </label>
+                    {qtypeWatch === "mcq" ? (
+                      <div className="sm:col-span-12 grid gap-3 sm:grid-cols-2">
+                        {(
+                          [
+                            ["choice_a", "A"],
+                            ["choice_b", "B"],
+                            ["choice_c", "C"],
+                            ["choice_d", "D"],
+                          ] as const
+                        ).map(([name, key]) => (
+                          <label key={name} className={labelClass}>
+                            <span className="inline-flex items-center gap-2">
+                              Variant {key}
+                              <input type="radio" value={key} {...qForm.register("correct_key")} />
+                              <span className="text-[11px] font-normal text-slate-500">doğru</span>
+                            </span>
+                            <Controller
+                              control={qForm.control}
+                              name={name}
+                              render={({ field }) => (
+                                <RichHtmlEditor
+                                  value={field.value || ""}
+                                  onChange={field.onChange}
+                                  minHeightClass="min-h-[64px]"
+                                  placeholder={`Variant ${key}`}
+                                />
+                              )}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    ) : null}
+                    {qtypeWatch === "choice_group" ? (
+                      <div className="sm:col-span-12 space-y-3 rounded-xl border border-sky-200 bg-sky-50/70 p-3">
+                        <p className="text-[13px] text-sky-950">
+                          Kartdakı kimi: yuxarıda bəndlər (1 2 3 4), altda hər sütunda A/B… Hər bənd üçün bir hərf seçin
+                          (məs. 1→A, 2→B, 3→A, 4→A → <span className="font-mono font-semibold">ABAA</span>).
+                        </p>
+                        <div className="flex flex-wrap gap-3">
+                          <label className={labelClass}>
+                            Bənd sayı
+                            <input
+                              className={inputClass}
+                              type="number"
+                              min={1}
+                              max={12}
+                              {...qForm.register("choice_parts", { valueAsNumber: true })}
+                            />
+                          </label>
+                          <label className={labelClass}>
+                            Variant (2=A/B, 3=A–C…)
+                            <input
+                              className={inputClass}
+                              type="number"
+                              min={2}
+                              max={5}
+                              {...qForm.register("choice_choices", { valueAsNumber: true })}
+                            />
+                          </label>
+                        </div>
+                        <div className="flex flex-wrap gap-3">
+                          {Array.from(
+                            { length: Math.max(1, Math.min(12, Math.floor(Number(choicePartsWatch) || 4))) },
+                            (_, part) => {
+                              const parts = Math.max(1, Math.min(12, Math.floor(Number(choicePartsWatch) || 4)));
+                              const choices = Math.max(2, Math.min(5, Math.floor(Number(choiceChoicesWatch) || 2)));
+                              const marks = choiceMarks(choiceAnswerWatch || "", parts, choices);
+                              return (
+                                <div key={part} className="flex flex-col items-center gap-1">
+                                  <span className="text-[11px] font-semibold text-slate-500">{part + 1}</span>
+                                  {"ABCDE".slice(0, choices).split("").map((letter) => {
+                                    const on = marks[part] === letter;
+                                    return (
+                                      <button
+                                        key={letter}
+                                        type="button"
+                                        aria-pressed={on}
+                                        className={`flex h-8 w-8 items-center justify-center rounded-full text-[13px] font-bold ${
+                                          on ? "bg-[#007aff] text-white" : "bg-white text-[#1d1d1f] ring-1 ring-slate-200"
+                                        }`}
+                                        onClick={() => {
+                                          const chars = marks.split("");
+                                          chars[part] = on ? "_" : letter;
+                                          const joined = chars.join("");
+                                          qForm.setValue(
+                                            "choice_answer",
+                                            joined.includes("_") && !/[A-E]/.test(joined) ? "" : joined,
+                                          );
+                                        }}
+                                      >
+                                        {letter}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              );
+                            },
+                          )}
+                        </div>
+                      </div>
+                    ) : null}
+                    {qtypeWatch === "essay" ? (
+                      <div className="sm:col-span-12 grid gap-3 rounded-xl border border-amber-200 bg-amber-50/60 p-3 sm:grid-cols-12">
+                        <p className="sm:col-span-12 text-[13px] text-amber-950">
+                          Esse cavabı kartda yazılı zona kimi çıxır; skandan sonra Sonnet OCR + AI yoxlama
+                          (nümunə həll varsa) işləyir.
+                        </p>
+                        <div className="sm:col-span-6">
+                          <p className="text-[12px] font-medium text-slate-700">Yazı kartı ölçüsü</p>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            {ESSAY_BOX_SIZES.map((s) => {
+                              const active = Number(qForm.watch("essay_max_lines")) === s.lines;
+                              return (
+                                <button
+                                  key={s.id}
+                                  type="button"
+                                  className={`rounded-lg px-2.5 py-1.5 text-left text-[12px] font-semibold ring-1 transition ${
+                                    active
+                                      ? "bg-amber-600 text-white ring-amber-700"
+                                      : "bg-white text-slate-800 ring-slate-200 hover:bg-amber-50"
+                                  }`}
+                                  onClick={() => qForm.setValue("essay_max_lines", s.lines, { shouldDirty: true })}
+                                >
+                                  <span className="block">{s.label}</span>
+                                  <span className={`block text-[10px] font-normal ${active ? "text-amber-100" : "text-slate-500"}`}>
+                                    {s.lines} sətir · {s.hint}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <label className={`${labelClass} mt-2 max-w-[9rem]`}>
+                            Dəqiq sətir
+                            <input
+                              className={inputClass}
+                              type="number"
+                              min={1}
+                              max={40}
+                              {...qForm.register("essay_max_lines", { valueAsNumber: true })}
+                            />
+                          </label>
+                        </div>
+                        <label className={`${labelClass} sm:col-span-3`}>
+                          Söz limiti
+                          <input
+                            className={inputClass}
+                            type="number"
+                            min={0}
+                            max={5000}
+                            {...qForm.register("essay_max_words", { valueAsNumber: true })}
+                          />
+                          <span className="mt-1 text-[11px] font-normal text-slate-500">0 = limitsiz; AI limit aşımını nəzərə alır</span>
+                        </label>
+                        <label className={`${labelClass} sm:col-span-12`}>
+                          Rubrika (qiymətləndirmə meyarları)
+                          <textarea
+                            className={`${inputClass} min-h-[72px]`}
+                            placeholder="Məs: əsas fikir 2xal, nümunə 1xal, dil 1xal…"
+                            {...qForm.register("essay_rubric")}
+                          />
+                        </label>
+                        <label className={`${labelClass} sm:col-span-12`}>
+                          Nümunə həll (AI üçün)
+                          <textarea
+                            className={`${inputClass} min-h-[88px]`}
+                            placeholder="Gözlənilən cavab / model həll — AI bununla tutuşdurur"
+                            {...qForm.register("essay_model_answer")}
+                          />
+                        </label>
+                      </div>
+                    ) : null}
                     <label className={`${labelClass} sm:col-span-2`}>
                       Xal
                       <input className={inputClass} type="number" {...qForm.register("points", { valueAsNumber: true })} />
@@ -1682,13 +3056,22 @@ function ExamsWizardPage() {
                               </td>
                               <td className="whitespace-nowrap px-4 py-3 text-slate-600">{q.points}</td>
                               <td className="px-4 py-3 text-right">
-                                <button
-                                  type="button"
-                                  className="text-sm font-medium text-red-600 hover:text-red-800"
-                                  onClick={() => delQuestionMut.mutate(q.id)}
-                                >
-                                  Sil
-                                </button>
+                                <div className="flex justify-end gap-3">
+                                  <button
+                                    type="button"
+                                    className="text-sm font-medium text-indigo-600 hover:text-indigo-800"
+                                    onClick={() => setEditingQuestion(q)}
+                                  >
+                                    Redaktə
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="text-sm font-medium text-red-600 hover:text-red-800"
+                                    onClick={() => delQuestionMut.mutate(q.id)}
+                                  >
+                                    Sil
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           ))}
@@ -1708,6 +3091,15 @@ function ExamsWizardPage() {
 
           {step === 1 && step1SubSection === "kitabca" && (
             <div className="space-y-6">
+              {examId != null ? (
+                <ExamBookletUploadCard
+                  examId={examId}
+                  uploaded={Boolean(examQuery.data?.external_booklet_object_key)}
+                  hint="PDF-i buraya atın və ya seçin."
+                  onChanged={() => queryClient.invalidateQueries({ queryKey: ["exam", examId] })}
+                />
+              ) : null}
+              {answerKeyOnlyMode ? null : (
               <div className="rounded-xl border border-[#c0176a]/25 bg-[#fde8f3]/30 p-4">
                 <h4 className="text-sm font-semibold text-[#9b1257]">Sual kitabçası (DİM standartı)</h4>
                 <p className="mt-1 text-xs text-slate-700">
@@ -1761,6 +3153,17 @@ function ExamsWizardPage() {
                     </select>
                   </label>
                   <label className={labelClass}>
+                    Sütun sayı
+                    <select
+                      className={inputClass}
+                      value={bookletColumns}
+                      onChange={(e) => setBookletColumns(Number(e.target.value) === 2 ? 2 : 1)}
+                    >
+                      <option value={1}>1 sütun</option>
+                      <option value={2}>2 sütun</option>
+                    </select>
+                  </label>
+                  <label className={labelClass}>
                     Müddət (dəqiqə)
                     <input
                       className={inputClass}
@@ -1787,7 +3190,12 @@ function ExamsWizardPage() {
                             .filter(Boolean),
                         )
                       }
-                      placeholder="A, B, C, D"
+                      onBlur={() => {
+                        void persistBookletVariants(
+                          bookletVariants.length > 0 ? bookletVariants : ["A"],
+                        );
+                      }}
+                      placeholder="A  və ya  A, B, C, D"
                     />
                   </label>
                   <label className={labelClass}>
@@ -1823,10 +3231,43 @@ function ExamsWizardPage() {
                         variant: bookletVariant,
                         duration_minutes:
                           typeof bookletDurationMinutes === "number" ? bookletDurationMinutes : undefined,
+                        course_id: examQuery.data?.course_id ?? undefined,
                       })
                     }
                   >
                     Üz qapağı (DİM PDF)
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-semibold text-indigo-800 hover:bg-indigo-100 disabled:opacity-40"
+                    disabled={examId == null || !bookletDownloadReady || bookletPreviewBusy}
+                    onClick={async () => {
+                      if (examId == null || !bookletDownloadReady) return;
+                      setBookletPreviewBusy(true);
+                      try {
+                        const path = questionBookletPreviewPath(examId, {
+                          cover_institution: institution.trim(),
+                          cover_subtitle: examQuery.data?.description ?? "",
+                          cover_line1: coverLine1.trim(),
+                          cover_line2: coverLine2.trim(),
+                          exam_code: examCode.trim() || undefined,
+                          variant: bookletVariant,
+                          duration_minutes:
+                            typeof bookletDurationMinutes === "number" ? bookletDurationMinutes : undefined,
+                          columns: bookletColumns,
+                          shuffle_questions: true,
+                          shuffle_choices: true,
+                        });
+                        const res = await api.get(path, { responseType: "text" });
+                        setBookletPreviewHtml(String(res.data ?? ""));
+                      } catch (e) {
+                        window.alert(e instanceof Error ? e.message : "Preview yüklənmədi");
+                      } finally {
+                        setBookletPreviewBusy(false);
+                      }
+                    }}
+                  >
+                    {bookletPreviewBusy ? "Preview…" : "Canlı preview (HTML)"}
                   </button>
                   <button
                     type="button"
@@ -1849,10 +3290,14 @@ function ExamsWizardPage() {
                         variant: bookletVariant,
                         duration_minutes:
                           typeof bookletDurationMinutes === "number" ? bookletDurationMinutes : undefined,
+                        columns: bookletColumns,
+                        shuffle_questions: true,
+                        shuffle_choices: true,
+                        engine: "auto",
                       })
                     }
                   >
-                    Tam kitabça (DİM PDF)
+                    Tam kitabça (enterprise PDF)
                   </button>
                   <button
                     type="button"
@@ -1881,9 +3326,43 @@ function ExamsWizardPage() {
                     Word (.docx)
                   </button>
                 </div>
+                {bookletPreviewHtml ? (
+                  <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                    <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2">
+                      <p className="text-xs font-semibold text-slate-700">
+                        Preview · variant {bookletVariant} · {bookletColumns} sütun
+                      </p>
+                      <button
+                        type="button"
+                        className="text-xs font-medium text-slate-500 hover:text-slate-800"
+                        onClick={() => setBookletPreviewHtml(null)}
+                      >
+                        Bağla
+                      </button>
+                    </div>
+                    <iframe
+                      title="Sual kitabçası preview"
+                      className="h-[70vh] w-full bg-white"
+                      srcDoc={bookletPreviewHtml}
+                      sandbox="allow-scripts allow-same-origin"
+                    />
+                  </div>
+                ) : null}
               </div>
+              )}
             </div>
           )}
+
+          {editingQuestion && examId != null ? (
+            <ExamQuestionEditor
+              examId={examId}
+              question={editingQuestion}
+              onClose={() => setEditingQuestion(null)}
+              onSaved={() => {
+                void queryClient.invalidateQueries({ queryKey: ["questions", examId] });
+              }}
+            />
+          ) : null}
 
           {step === 1 && (
             <div className="flex flex-col gap-2 border-t border-slate-100 pt-4">
@@ -1897,14 +3376,6 @@ function ExamsWizardPage() {
                     </span>
                   )}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => goToWizardStep(2)}
-                  disabled={!canGoToAnswerKey}
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  Cavab açarına keç
-                </button>
               </div>
               {!canGoToAnswerKey && answerKeyBlockedReason ? (
                 <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -1915,402 +3386,1013 @@ function ExamsWizardPage() {
           )}
 
           {step === 2 && (
-            <div className="space-y-4">
+            <div className="space-y-5">
+              {examId != null && !isOnlineExam ? (
+                <ExamBookletUploadCard
+                  examId={examId}
+                  uploaded={Boolean(examQuery.data?.external_booklet_object_key)}
+                  hint="PDF-i buraya atın. Cavab açarı aşağıdadır."
+                  onChanged={() => queryClient.invalidateQueries({ queryKey: ["exam", examId] })}
+                />
+              ) : null}
               <div>
-                <h3 className="text-base font-semibold text-slate-900">Cavab açarı</h3>
-                <p className="mt-1 text-sm text-slate-600">
-                  {plannedQuestionCount} sual üçün düzgün cavab və xal. Variant sayı:{" "}
-                  <strong>{examQuery.data?.options_per_question ?? "—"}</strong>.
+                <h3 className="text-[22px] font-semibold tracking-tight text-[#1d1d1f]">
+                  Cavab açarı
+                </h3>
+                <p className="mt-1 text-[15px] text-[#6e6e73]">
+                  {plannedQuestionCount} sual
+                  {answerKeyOnlyMode
+                    ? ` · ${answerKeyVariants.join(", ")}`
+                    : ` · ${examQuery.data?.options_per_question ?? 4} bənd`}
                 </p>
-                {examId != null ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-900 hover:bg-rose-100"
-                      onClick={async () => {
-                        try {
-                          await applyDimExamPreset(examId);
-                          await queryClient.invalidateQueries({ queryKey: ["exam", examId] });
-                          await queryClient.invalidateQueries({ queryKey: ["questions", examId] });
-                          const existing = await getAnswerKey(examId);
-                          if (existing.length) {
-                            setAnswerRows([...existing].sort((a, b) => a.question_number - b.question_number));
-                          } else {
-                            setAnswerRows((prev) =>
-                              prev.map((r) => {
-                                const qn = r.question_number;
-                                const qMeta = questionsQuery.data?.find((q) => q.order_index === qn);
-                                const isEssay = qMeta?.qtype === "essay";
-                                let points = r.points;
-                                if (isEssay) {
-                                  if (qn >= 31 && qn <= 38) points = 5;
-                                  else if (qn >= 39 && qn <= 40) points = 10;
-                                } else if (qn >= 1 && qn <= 20) points = 1;
-                                else if (qn >= 21 && qn <= 30) points = 2;
-                                return { ...r, points };
-                              }),
-                            );
-                          }
-                        } catch {
-                          /* ignore — user can set points manually */
-                        }
-                      }}
-                    >
-                      DİM xalları
-                    </button>
-                    <span className="text-[11px] text-slate-500">
-                      MCQ 1–20=1, 21–30=2 · Essay 31–38=5, 39–40=10
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-              <div className="max-h-[min(420px,55vh)] overflow-auto rounded-xl border border-slate-200 shadow-inner">
-                <table className="w-full min-w-[320px] text-left text-sm">
-                  <thead className="sticky top-0 z-10 bg-slate-100 text-xs font-semibold uppercase text-slate-600 shadow-sm">
-                    <tr>
-                      <th className="px-4 py-3">Sual №</th>
-                      <th className="px-4 py-3">Düzgün cavab</th>
-                      <th className="px-4 py-3">Xal</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 bg-white">
-                    {answerRows.map((row, idx) => {
-                      const optN = Math.min(5, Math.max(2, examQuery.data?.options_per_question ?? 4));
-                      const letters = ["A", "B", "C", "D", "E"].slice(0, optN);
-                      const qMeta = questionsQuery.data?.find((q) => q.order_index === row.question_number);
-                      const qt = qMeta?.qtype ?? "mcq";
-                      const isEssay = qt === "essay";
-                      const isGrid = qt === "grid_in";
-                      const isTf = qt === "tf";
-                      return (
-                        <tr key={`${row.question_number}-${idx}`} className="hover:bg-slate-50/90">
-                          <td className="whitespace-nowrap px-4 py-2 font-medium text-slate-900">
-                            {row.question_number}
-                            {isTf ? (
-                              <span className="ml-1 block text-[10px] font-normal text-amber-700">
-                                D/Y — skan dəstəklənmir
-                              </span>
-                            ) : null}
-                          </td>
-                          <td className="px-4 py-2">
-                            {isEssay ? (
-                              <span className="text-xs text-slate-500">əl ilə</span>
-                            ) : isGrid ? (
-                              <input
-                                className={`${inputClass} !mt-0 max-w-[120px] py-1.5 font-mono`}
-                                value={row.correct_answer}
-                                placeholder="042"
-                                onChange={(e) => {
-                                  const next = [...answerRows];
-                                  next[idx] = { ...next[idx], correct_answer: e.target.value.toUpperCase() };
-                                  setAnswerRows(next);
-                                }}
-                              />
-                            ) : (
-                              <select
-                                className={`${inputClass} !mt-0 max-w-[100px] py-1.5`}
-                                value={isTf ? "A" : row.correct_answer}
-                                onChange={(e) => {
-                                  const next = [...answerRows];
-                                  next[idx] = { ...next[idx], correct_answer: e.target.value };
-                                  setAnswerRows(next);
-                                }}
-                                disabled={isTf}
-                              >
-                                {letters.map((L) => (
-                                  <option key={L} value={L}>
-                                    {L}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                          </td>
-                          <td className="px-4 py-2">
-                            <input
-                              className={`${inputClass} !mt-0 w-20 py-1.5`}
-                              type="number"
-                              value={row.points}
-                              onChange={(e) => {
-                                const next = [...answerRows];
-                                next[idx] = { ...next[idx], points: Number(e.target.value) };
-                                setAnswerRows(next);
+
+                {!isOnlineExam ? (
+                  <div className="mt-4 rounded-[14px] bg-[#f2f2f7]/80 px-3.5 py-3 ring-1 ring-slate-200/70">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6e6e73]">
+                          Fənnlər
+                        </p>
+                        <p className="mt-1 text-[12px] text-[#6e6e73]">
+                          Fənn, sual aralığı və tip — bütün imtahanlarda eyni qaydada dəyişilir. Ətraflı
+                          paneli «Fənn» addımındadır.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className="inline-flex min-h-9 shrink-0 items-center rounded-[10px] bg-[#007aff] px-3 text-[13px] font-semibold text-white disabled:opacity-40"
+                        disabled={saveGradingMut.isPending}
+                        onClick={() => {
+                          setGradingSaveError(null);
+                          saveGradingMut.mutate(undefined, {
+                            onError: (e) =>
+                              setGradingSaveError(e instanceof Error ? e.message : "Saxlama xətası"),
+                          });
+                        }}
+                      >
+                        {saveGradingMut.isPending ? "Saxlanır…" : "Fənləri saxla"}
+                      </button>
+                    </div>
+                    {(bankSubjectsQuery.data ?? []).length > 0 ? (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {(bankSubjectsQuery.data ?? []).map((s) => {
+                          const code = (s.short_code || slugSubjectCode(s.name)).trim();
+                          const on = gradingSubjectRows.some((r) => r.code.trim() === code);
+                          return (
+                            <button
+                              key={`ak-sub-${s.id}`}
+                              type="button"
+                              disabled={on || !code}
+                              className={`rounded-lg px-2 py-1 text-[11px] font-semibold ring-1 ${
+                                on
+                                  ? "bg-emerald-50 text-emerald-800 ring-emerald-200"
+                                  : "bg-white text-slate-800 ring-slate-200 hover:bg-white"
+                              } disabled:opacity-50`}
+                              onClick={() => addGradingSubjectFromOption({ code, title: s.name })}
+                            >
+                              {on ? "✓ " : "+ "}
+                              {s.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    ) : null}
+                    <ul className="mt-2 space-y-1.5">
+                      {gradingSubjectRows.length === 0 ? (
+                        <li className="text-[12px] text-[#8e8e93]">
+                          Fənn yoxdur — yuxarıdan seçin və ya «+ özün yaz».
+                        </li>
+                      ) : (
+                        gradingSubjectRows.map((row, idx) => (
+                          <li
+                            key={`ak-fenn-${idx}`}
+                            className="flex flex-wrap items-end gap-2 rounded-[10px] bg-white px-2 py-1.5"
+                          >
+                            <ExamSubjectCodeSelect
+                              className="min-w-[140px] flex-1"
+                              labelClassName="block text-[11px] font-medium text-[#6e6e73]"
+                              inputClassName="mt-0.5 w-full rounded-md bg-[#f2f2f7] px-2 py-1 text-[13px] text-[#1d1d1f] outline-none focus:ring-2 focus:ring-[#007aff]/30"
+                              label="Fənn"
+                              value={row.code}
+                              options={examSubjectOptions}
+                              allowEmpty={false}
+                              onChange={(code) => {
+                                const hit = examSubjectOptions.find((o) => o.code === code);
+                                setGradingSubjectRows((rs) =>
+                                  rs.map((r, i) =>
+                                    i === idx
+                                      ? {
+                                          ...r,
+                                          code,
+                                          title:
+                                            hit?.title && (!r.title.trim() || r.title === r.code)
+                                              ? hit.title
+                                              : r.title || hit?.title || code,
+                                        }
+                                      : r,
+                                  ),
+                                );
                               }}
                             />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              {(answerRows.length !== plannedQuestionCount || plannedQuestionCount === 0) && (
-                <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
-                  Cavab sətirləri ({answerRows.length}) planlı sual sayı ({plannedQuestionCount}) ilə üst-üstə düşməlidir.
-                </p>
-              )}
-              <button
-                type="button"
-                onClick={() => saveKeyMut.mutate()}
-                disabled={
-                  saveKeyMut.isPending || answerRows.length !== plannedQuestionCount || plannedQuestionCount === 0
-                }
-                className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {saveKeyMut.isPending ? "Saxlanır…" : "Saxla və PDF addımına keç"}
-              </button>
-            </div>
-          )}
+                            <label className="min-w-[120px] flex-[2] text-[11px] font-medium text-[#6e6e73]">
+                              Ad
+                              {row.is_extra ? (
+                                <span className="ml-1 font-semibold text-amber-700">əlavə</span>
+                              ) : null}
+                              <input
+                                className="mt-0.5 w-full rounded-md bg-[#f2f2f7] px-2 py-1 text-[13px] text-[#1d1d1f] outline-none focus:ring-2 focus:ring-[#007aff]/30"
+                                value={row.title}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setGradingSubjectRows((rs) =>
+                                    rs.map((r, i) => (i === idx ? { ...r, title: v } : r)),
+                                  );
+                                }}
+                              />
+                            </label>
+                            <button
+                              type="button"
+                              className="px-1 pb-1 text-[12px] text-rose-700"
+                              onClick={() => setGradingSubjectRows((rs) => rs.filter((_, i) => i !== idx))}
+                            >
+                              Sil
+                            </button>
+                          </li>
+                        ))
+                      )}
+                    </ul>
+                    <button
+                      type="button"
+                      className="mt-2 text-[12px] font-medium text-[#007aff]"
+                      onClick={() =>
+                        setGradingSubjectRows((rs) => [...rs, emptyGradingSubject(rs.length + 1)])
+                      }
+                    >
+                      + Fənn əlavə et (özün yaz)
+                    </button>
+                    <div className="mt-3 border-t border-slate-200/70 pt-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6e6e73]">
+                        Sual blokları (aralıqlar)
+                      </p>
+                      <p className="mt-1 text-[12px] text-[#6e6e73]">
+                        Başlanğıc–son sualı dəyişin; fənn kodunu seçin. Boşdursa «+ Blok» ilə əlavə edin.
+                      </p>
+                      <ul className="mt-1.5 space-y-1.5">
+                        {gradingBlockRows.length === 0 ? (
+                          <li className="text-[12px] text-[#8e8e93]">Hələ blok yoxdur.</li>
+                        ) : (
+                          gradingBlockRows.map((row, idx) => (
+                            <li
+                              key={`ak-blk-${idx}`}
+                              className="flex flex-wrap items-end gap-2 rounded-[10px] bg-white px-2 py-1.5"
+                            >
+                              <ExamSubjectCodeSelect
+                                className="min-w-[140px] flex-1"
+                                labelClassName="block text-[11px] font-medium text-[#6e6e73]"
+                                inputClassName="mt-0.5 w-full rounded-md bg-[#f2f2f7] px-2 py-1 text-[13px] text-[#1d1d1f] outline-none focus:ring-2 focus:ring-[#007aff]/30"
+                                label="Fənn"
+                                value={row.subject_code}
+                                options={gradingSubjectRows
+                                  .map((r) => ({
+                                    code: r.code.trim(),
+                                    title: r.title.trim() || r.code.trim(),
+                                  }))
+                                  .filter((o) => o.code)}
+                                onChange={(code) =>
+                                  setGradingBlockRows((rs) =>
+                                    rs.map((r, i) => (i === idx ? { ...r, subject_code: code } : r)),
+                                  )
+                                }
+                              />
+                              <label className="w-20 text-[11px] font-medium text-[#6e6e73]">
+                                Başlanğıc
+                                <input
+                                  className="mt-0.5 w-full rounded-md bg-[#f2f2f7] px-2 py-1 font-mono text-[12px] text-[#1d1d1f] outline-none focus:ring-2 focus:ring-[#007aff]/30"
+                                  type="number"
+                                  min={1}
+                                  value={row.from_q}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    setGradingBlockRows((rs) =>
+                                      rs.map((r, i) =>
+                                        i === idx ? { ...r, from_q: Number.isFinite(v) ? v : 1 } : r,
+                                      ),
+                                    );
+                                  }}
+                                />
+                              </label>
+                              <label className="w-20 text-[11px] font-medium text-[#6e6e73]">
+                                Son
+                                <input
+                                  className="mt-0.5 w-full rounded-md bg-[#f2f2f7] px-2 py-1 font-mono text-[12px] text-[#1d1d1f] outline-none focus:ring-2 focus:ring-[#007aff]/30"
+                                  type="number"
+                                  min={1}
+                                  value={row.to_q}
+                                  onChange={(e) => {
+                                    const v = Number(e.target.value);
+                                    setGradingBlockRows((rs) =>
+                                      rs.map((r, i) =>
+                                        i === idx ? { ...r, to_q: Number.isFinite(v) ? v : 1 } : r,
+                                      ),
+                                    );
+                                  }}
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                className="px-1 pb-1 text-[12px] text-rose-700"
+                                onClick={() => setGradingBlockRows((rs) => rs.filter((_, i) => i !== idx))}
+                              >
+                                Sil
+                              </button>
+                            </li>
+                          ))
+                        )}
+                      </ul>
+                      <button
+                        type="button"
+                        className="mt-2 text-[12px] font-medium text-[#007aff]"
+                        onClick={() =>
+                          setGradingBlockRows((rs) => [...rs, { subject_code: "", from_q: 1, to_q: 1 }])
+                        }
+                      >
+                        + Blok əlavə et
+                      </button>
+                    </div>
+                    {gradingSaveError ? (
+                      <p className="mt-2 text-[12px] text-rose-700">{gradingSaveError}</p>
+                    ) : null}
+                  </div>
+                ) : null}
 
-          {step === 3 && (
-            <div className="space-y-6">
-              <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-                Cavab kartı şəxsiyyəti və fənn/blok parametrlərini dəyişmək üçün{" "}
-                <button
-                  type="button"
-                  className="font-semibold text-indigo-700 underline decoration-indigo-300 underline-offset-2 hover:text-indigo-900"
-                  onClick={() => goToWizardStep(1)}
-                >
-                  1-ci addım — Suallar və fənnlər
-                </button>{" "}
-                keçin (əlavə et «Saxla» etməyi unutmayın).
-              </p>
-              <div>
-                <h3 className="text-base font-semibold text-slate-900">Cavab kartı PDF (DİM standartı)</h3>
-                <p className="mt-1 text-sm text-slate-600">
-                  Şəxsiyyət xanaları «Suallar və fənnlər» addımında saxladığınız seçimlərdən generasiya olunur; mövcud
-                  dizayn şablonu seçmisinizsə, həmin seçimlər şablon üzərinə tətbiq olunur. Sahələr yalnız dairə ilə
-                  doldurulur.
-                </p>
-              </div>
-              <div className="flex flex-col gap-3 rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-sm text-indigo-950">
-                  Bu addımı bitirdikdən sonra <strong className="font-semibold">İmtahanlar siyahısında</strong> həmin
-                  imtahanı görəcəksiniz. Cavab açarı tam olduqda skan və nəticə keçidləri aktiv olur.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    queryClient.invalidateQueries({ queryKey: ["exams"] });
-                    navigate("/exams");
-                  }}
-                  className="shrink-0 rounded-lg bg-white px-4 py-2 text-sm font-semibold text-indigo-900 ring-1 ring-indigo-200 transition hover:bg-indigo-50"
-                >
-                  Siyahıya qayıt
-                </button>
-              </div>
-              <div className="rounded-xl border border-emerald-100 bg-emerald-50/50 p-4">
-                {examQuery.data?.course_id == null && (
-                  <p className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-                    Bu imtahan heç bir kursa aid deyil — yalnız <strong>ümumi (qlobal)</strong> dizayn şablonları
-                    seçilə bilər.
-                  </p>
-                )}
-                <label className={labelClass}>
-                  Dizayn şablonu (kitabxana)
-                  <select
-                    className={inputClass}
-                    disabled={linkSheetPresetMut.isPending || sheetPresetsQuery.isLoading}
-                    value={examQuery.data?.answer_sheet_preset_id ?? ""}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      linkSheetPresetMut.mutate(raw === "" ? null : Number(raw));
+                {!isOnlineExam ? (
+                  <div className="mt-4">
+                    <QuestionKindList
+                      runs={kindRunRows}
+                      questionCount={
+                        plannedQuestionCount ||
+                        kindRunRows.reduce((max, row) => Math.max(max, row.to_q), 0)
+                      }
+                      onChange={setKindRunRows}
+                      savePending={saveGradingMut.isPending}
+                      onSave={() => {
+                        setGradingSaveError(null);
+                        saveGradingMut.mutate(undefined, {
+                          onError: (e) =>
+                            setGradingSaveError(e instanceof Error ? e.message : "Saxlama xətası"),
+                        });
+                      }}
+                    />
+                    {gradingSaveError ? (
+                      <p className="mt-2 text-[12px] text-rose-700">{gradingSaveError}</p>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                {answerKeyOnlyMode ? (
+                  <div className="mt-4 space-y-2">
+                    <p className="text-[13px] font-medium text-[#6e6e73]">Variant sayı</p>
+                    <div
+                      className="inline-flex gap-1 rounded-[12px] bg-[#e8e8ed] p-1"
+                      role="group"
+                      aria-label="Variant sayı"
+                    >
+                      {[1, 2, 3, 4, 5, 6].map((n) => {
+                        const active = answerKeyVariants.length === n;
+                        return (
+                          <button
+                            key={n}
+                            type="button"
+                            disabled={bookletVariantsSaving || examId == null}
+                            className={`min-h-9 min-w-9 rounded-[10px] px-2.5 text-[14px] font-semibold transition ${
+                              active
+                                ? "bg-white text-[#1d1d1f] shadow-sm"
+                                : "text-[#6e6e73] hover:text-[#1d1d1f]"
+                            } disabled:opacity-40`}
+                            onClick={() => setBookletVariantCount(n)}
+                            title={BOOKLET_VARIANT_LETTERS.slice(0, n).join(", ")}
+                          >
+                            {n}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className={examSecondaryBtn}
+                    disabled={examId == null || bookletVariantsSaving}
+                    onClick={async () => {
+                      if (examId == null) return;
+                      try {
+                        if (answerKeyOnlyMode) {
+                          await persistBookletVariants(answerKeyVariants);
+                        }
+                        await downloadAnswerKeyTemplate(examId);
+                        setImportMsg(
+                          answerKeyVariants.length > 1
+                            ? `Şablon · ${answerKeyVariants.join(", ")}`
+                            : "Şablon endirildi",
+                        );
+                      } catch {
+                        setImportMsg("Şablon endirilmədi");
+                      }
                     }}
                   >
-                    <option value="">Standart kart (şablonsuz — aşağıdakı şəxsiyyət seçimləri)</option>
-                    {(sheetPresetsQuery.data ?? []).map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                        {p.course_id == null ? " — ümumi" : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <p className="mt-2 text-xs text-emerald-900/85">
-                  Şablon saxlanmış cavab kartı tərtibatını (sahələr, ölçülər) tətbiq edir; sual sayı və variant sayı bu
-                  imtahandan götürülür.
-                  {(user?.role === "admin" || user?.role === "manager" || user?.role === "operator") ? (
-                    <>
-                      {" "}
-                      <Link
-                        className="font-medium text-emerald-800 underline"
-                        to={`/designer?examId=${examId}${examQuery.data?.answer_sheet_preset_id ? `&presetId=${examQuery.data.answer_sheet_preset_id}` : ""}`}
-                      >
-                        Cavab kartı dizaynerində
-                      </Link>{" "}
-                      yeni şablon yaradıb saxlaya bilərsiniz.
-                    </>
-                  ) : (
-                    " Yeni şablon tərtibi üçün menecer və ya administrator əlaqə saxlayın."
-                  )}
-                </p>
-                {sheetPresetsQuery.isLoading && step === 3 && (
-                  <p className="mt-2 text-xs text-emerald-800">Şablonlar yüklənir…</p>
-                )}
-                {examQuery.data?.answer_sheet_preset && (
-                  <p className="mt-2 text-xs font-medium text-emerald-950">
-                    İmtahanda bağlı: {examQuery.data.answer_sheet_preset.name}
-                  </p>
-                )}
-              </div>
-              <div className="grid gap-4 lg:grid-cols-2">
-                <label className={labelClass}>
-                  Müəssisə adı
-                  <input className={inputClass} value={institution} onChange={(e) => setInstitution(e.target.value)} />
-                </label>
-                <label className={labelClass}>
-                  İştirakçı / qrup təsviri
-                  <input
-                    className={inputClass}
-                    placeholder="məs. 11B sinif — Azərbaycan bölməsi"
-                    value={participantLabel}
-                    onChange={(e) => setParticipantLabel(e.target.value)}
-                  />
-                </label>
-                <label className={`${labelClass} lg:col-span-2`}>
-                  İstinad kodu (QR-da da saxlanılır)
-                  <input
-                    className={inputClass}
-                    placeholder="məs. 2026-0421"
-                    value={participantCode}
-                    onChange={(e) => setParticipantCode(e.target.value)}
-                  />
-                </label>
-              </div>
-              <label className="flex max-w-3xl cursor-pointer items-start gap-3 rounded-xl border border-slate-200 bg-slate-50/80 p-4 text-sm text-slate-700">
-                <input
-                  type="checkbox"
-                  className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                  checked={omrTwoPageStitched}
-                  onChange={(e) => setOmrTwoPageStitched(e.target.checked)}
-                />
-                <span>
-                  <span className="font-semibold text-slate-900">İki səhifəli kart + vahid OMR şablonu</span>
-                  <span className="mt-1 block text-slate-600">
-                    Şəxsiyyət bloku ilə MCQ eyni şaquli koordinat sistemində birləşir (skan üçün tək uzun şəkil). Çox
-                    suallı kartlarda faydalıdır.
-                  </span>
-                </span>
-              </label>
-              {examId != null && step3PreviewPayload ? (
-                <div className="rounded-xl border border-slate-200 bg-white p-4">
-                  <h4 className="text-sm font-semibold text-slate-900">Canlı kart önizləməsi</h4>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Seçilmiş dizayn şablonu və şəxsiyyət parametrləri üzrə PDF önizləmə.
-                  </p>
-                  <div className="mt-3 max-h-[480px] overflow-auto rounded-lg border border-slate-100">
-                    <LiveSheetPreview
-                      examId={examId}
-                      templatePayload={{
-                        ...step3PreviewPayload,
-                        participant_label: participantLabel.trim() || undefined,
-                        participant_code: participantCode.trim() || undefined,
+                    Excel endir
+                  </button>
+                  <label
+                    className={`cursor-pointer ${examSecondaryBtn} ${examId == null ? "pointer-events-none opacity-40" : ""}`}
+                  >
+                    Excel yüklə
+                    <input
+                      type="file"
+                      accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                      className="hidden"
+                      disabled={examId == null}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!f || examId == null) return;
+                        try {
+                          const r = await importAnswerKeyExcel(examId, f);
+                          const existing = await getAnswerKey(examId, answerKeyVariant);
+                          setAnswerRows(
+                            [...existing].sort((a, b) => a.question_number - b.question_number),
+                          );
+                          const ready = await readinessQuery.refetch();
+                          const keyOk = Boolean(
+                            r.answer_key_complete ??
+                              ready.data?.steps.find((s) => s.id === "answer_key")?.complete,
+                          );
+                          if (r.errors?.length) {
+                            setImportMsg(r.errors.slice(0, 2).join(" · "));
+                          } else {
+                            setImportMsg(
+                              keyOk
+                                ? `${r.saved} sətir · hazır`
+                                : `${r.saved} sətir · natamam`,
+                            );
+                          }
+                        } catch (err: unknown) {
+                          const detail =
+                            err && typeof err === "object" && "response" in err
+                              ? String(
+                                  (err as { response?: { data?: { detail?: string } } }).response
+                                    ?.data?.detail ?? "",
+                                )
+                              : "";
+                          setImportMsg(detail || "İdxal alınmadı");
+                        }
                       }}
-                      layoutPresetId={examQuery.data?.answer_sheet_preset_id}
-                      depsKey={`${examId}-${JSON.stringify(step3PreviewPayload)}-${participantLabel}-${participantCode}`}
                     />
-                  </div>
+                  </label>
+                  {sessionIdForBanner != null ? (
+                    <>
+                      <button
+                        type="button"
+                        className={examSecondaryBtn}
+                        onClick={async () => {
+                          try {
+                            await downloadSessionAnswerKeyTemplate(sessionIdForBanner);
+                            setImportMsg("Toplu şablon");
+                          } catch {
+                            setImportMsg("Toplu şablon alınmadı");
+                          }
+                        }}
+                      >
+                        Toplu Excel
+                      </button>
+                      <label className={`cursor-pointer ${examSecondaryBtn}`}>
+                        Toplu yüklə
+                        <input
+                          type="file"
+                          accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!f || sessionIdForBanner == null) return;
+                            try {
+                              const r = await importSessionAnswerKeyExcel(sessionIdForBanner, f);
+                              if (examId != null) {
+                                const existing = await getAnswerKey(examId, answerKeyVariant);
+                                setAnswerRows(
+                                  [...existing].sort(
+                                    (a, b) => a.question_number - b.question_number,
+                                  ),
+                                );
+                              }
+                              const n =
+                                r.results?.reduce((s, x) => s + (x.saved || 0), 0) ?? 0;
+                              setImportMsg(`Toplu · ${n} sətir`);
+                              await readinessQuery.refetch();
+                            } catch (err: unknown) {
+                              const detail =
+                                err && typeof err === "object" && "response" in err
+                                  ? String(
+                                      (err as { response?: { data?: { detail?: string } } })
+                                        .response?.data?.detail ?? "",
+                                    )
+                                  : "";
+                              setImportMsg(detail || "Toplu idxal alınmadı");
+                            }
+                          }}
+                        />
+                      </label>
+                    </>
+                  ) : null}
+                  {importMsg ? (
+                    <span className="text-[13px] font-medium text-[#6e6e73]">{importMsg}</span>
+                  ) : null}
                 </div>
-              ) : null}
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50"
-                  onClick={() => genPdfMut.mutate()}
-                  disabled={genPdfMut.isPending || !answerKeyComplete}
-                  title={!answerKeyComplete ? "Əvvəlcə cavab açarını tam saxlayın" : undefined}
-                >
-                  {genPdfMut.isPending ? "Hazırlanır…" : "PDF yarat və endir"}
-                </button>
-                <button
-                  type="button"
-                  className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-50"
-                  onClick={() => draftPdfMut.mutate()}
-                  disabled={draftPdfMut.isPending || genPdfMut.isPending || !answerKeyComplete}
-                  title={!answerKeyComplete ? "Əvvəlcə cavab açarını tam saxlayın" : undefined}
-                >
-                  {draftPdfMut.isPending ? "Saxlanır…" : "Qaralama saxla"}
-                </button>
-                <button
-                  type="button"
-                  className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50"
-                  onClick={() => examId && downloadAnswerSheetPdf(examId)}
-                  disabled={genPdfMut.isPending}
-                >
-                  Son təsdiqlənmiş kartı endir
-                </button>
-              </div>
-              {pdfMsg && <p className="text-sm font-medium text-emerald-700">{pdfMsg}</p>}
-              {readinessQuery.data?.ready_for_scan && examId != null && (
-                <div className="flex flex-wrap gap-2 border-t border-slate-200 pt-4">
-                  <Link
-                    to={`/scan?exam=${examId}`}
-                    className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700"
-                  >
-                    Skana keç
-                  </Link>
-                  <Link
-                    to={`/exams/${examId}/dashboard`}
-                    className="rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
-                  >
-                    Nəticələrə keç
-                  </Link>
-                </div>
-              )}
-              {genPdfMut.isError && (
-                <p className="whitespace-pre-wrap text-sm text-red-600">{getApiErrorMessage(genPdfMut.error)}</p>
-              )}
-              {draftPdfMut.isError && (
-                <p className="whitespace-pre-wrap text-sm text-red-600">{getApiErrorMessage(draftPdfMut.error)}</p>
-              )}
-              {finalizePdfMut.isError && (
-                <p className="whitespace-pre-wrap text-sm text-red-600">{getApiErrorMessage(finalizePdfMut.error)}</p>
-              )}
 
-              <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4">
-                <h4 className="text-sm font-semibold text-slate-900">Yaradılmış kartlar</h4>
-                {sheetsQuery.isLoading && <p className="mt-2 text-sm text-slate-500">Yüklənir…</p>}
-                {(sheetsQuery.data ?? []).length === 0 && !sheetsQuery.isLoading && (
-                  <p className="mt-2 text-sm text-slate-500">Hələ kart yoxdur.</p>
-                )}
-                <ul className="mt-3 divide-y divide-slate-200 rounded-lg border border-slate-100 bg-white text-sm">
-                  {(sheetsQuery.data ?? []).map((s) => (
-                    <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-                      <div className="flex min-w-0 flex-wrap items-center gap-2">
-                        <code className="rounded bg-slate-100 px-2 py-0.5 text-xs">{s.sheet_uuid?.slice(0, 13)}…</code>
-                        <span className="text-slate-600">{s.participant_label || "—"}</span>
-                        {s.is_draft && (
-                          <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
-                            Qaralama
-                          </span>
-                        )}
+                {plannedQuestionCount > 0 ? (
+                  <div className="mt-4 space-y-3 rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-[15px] font-semibold text-[#1d1d1f]">
+                          {answerKeyVariants.length > 1
+                            ? `Variant ${answerKeyVariant}`
+                            : "Cavablar"}
+                        </p>
+                        <p className="mt-0.5 text-[13px] text-[#8e8e93]">
+                          {answerRows.filter((r) => answerRowFilled(r)).length}/
+                          {plannedQuestionCount} doldurulub
+                        </p>
+                        <div className="mt-2 h-1.5 w-44 overflow-hidden rounded-full bg-[#e8e8ed]">
+                          <div
+                            className="h-full rounded-full bg-emerald-500 transition-[width]"
+                            style={{
+                              width: `${
+                                plannedQuestionCount
+                                  ? Math.round(
+                                      (answerRows.filter((r) => answerRowFilled(r)).length /
+                                        plannedQuestionCount) *
+                                        100,
+                                    )
+                                  : 0
+                              }%`,
+                            }}
+                          />
+                        </div>
                       </div>
-                      {s.is_draft ? (
+                      <div className="flex flex-wrap gap-2">
                         <button
                           type="button"
-                          className="shrink-0 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-                          disabled={finalizePdfMut.isPending || !answerKeyComplete}
-                          title={!answerKeyComplete ? "Əvvəlcə cavab açarını tam saxlayın" : undefined}
-                          onClick={() => finalizePdfMut.mutate(s.id)}
+                          className={examPrimaryBtn}
+                          disabled={
+                            saveKeyMut.isPending ||
+                            saveGradingMut.isPending ||
+                            answerRows.length !== plannedQuestionCount ||
+                            plannedQuestionCount === 0
+                          }
+                          onClick={() => saveKeyMut.mutate()}
                         >
-                          PDF təsdiqlə
+                          {saveKeyMut.isPending || saveGradingMut.isPending
+                            ? "Saxlanır…"
+                            : isOnlineExam
+                              ? "Saxla"
+                              : answerKeyOnlyMode &&
+                                  answerKeyVariants.indexOf(answerKeyVariant) <
+                                    answerKeyVariants.length - 1
+                                ? `Saxla → ${answerKeyVariants[answerKeyVariants.indexOf(answerKeyVariant) + 1]}`
+                                : "Saxla"}
                         </button>
-                      ) : (
+                      </div>
+                    </div>
+
+                    {answerKeyVariants.length > 1 ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex gap-1 rounded-[12px] bg-[#e8e8ed] p-1">
+                          {answerKeyVariants.map((v) => (
+                            <button
+                              key={v}
+                              type="button"
+                              className={`rounded-[10px] px-3 py-1.5 text-[13px] font-semibold transition ${
+                                answerKeyVariant === v
+                                  ? "bg-white text-[#1d1d1f] shadow-sm"
+                                  : "text-[#6e6e73] hover:bg-white/60"
+                              }`}
+                              onClick={() => setAnswerKeyVariant(v)}
+                            >
+                              Variant {v}
+                            </button>
+                          ))}
+                        </div>
+                        {answerKeyVariant !== "A" ? (
+                          <button
+                            type="button"
+                            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                            onClick={async () => {
+                              if (examId == null) return;
+                              try {
+                                const fromA = await getAnswerKey(examId, "A");
+                                if (fromA.length === plannedQuestionCount) {
+                                  setAnswerRows(
+                                    [...fromA]
+                                      .sort((a, b) => a.question_number - b.question_number)
+                                      .map((r) => ({ ...r, variant: answerKeyVariant })),
+                                  );
+                                  setImportMsg(`A → ${answerKeyVariant}`);
+                                } else {
+                                  setImportMsg("Əvvəlcə A-nı doldurun");
+                                }
+                              } catch {
+                                setImportMsg("Kopyalama alınmadı");
+                              }
+                            }}
+                          >
+                            A → {answerKeyVariant}
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {(() => {
+                      const optN = Math.min(
+                        5,
+                        Math.max(2, examQuery.data?.options_per_question ?? 4),
+                      );
+                      const letters = ["A", "B", "C", "D", "E"].slice(0, optN);
+                      const sections = bookletSectionsFromConfig(examQuery.data?.grading_config);
+                      const indexed = answerRows.map((r, idx) => ({ r, idx }));
+                      const groups = sections.length
+                        ? sections
+                            .map((sec) => ({
+                              sec,
+                              rows: indexed.filter(
+                                ({ r }) => r.question_number >= sec.from_q && r.question_number <= sec.to_q,
+                              ),
+                            }))
+                            .filter((g) => g.rows.length > 0)
+                        : [
+                            {
+                              sec: null as { title: string; qtype: string; from_q: number; to_q: number } | null,
+                              rows: indexed,
+                            },
+                          ];
+                      if (sections.length) {
+                        const covered = new Set(groups.flatMap((g) => g.rows.map(({ r }) => r.question_number)));
+                        const rest = indexed.filter(({ r }) => !covered.has(r.question_number));
+                        if (rest.length) {
+                          groups.push({
+                            sec: {
+                              title: "Bölmədən kənar",
+                              qtype: "mcq",
+                              from_q: rest[0].r.question_number,
+                              to_q: rest[rest.length - 1].r.question_number,
+                            },
+                            rows: rest,
+                          });
+                        }
+                      }
+                      return (
+                        <div className="space-y-3">
+                          {groups.map((group) => (
+                            <section
+                              key={group.sec ? `${group.sec.from_q}-${group.sec.to_q}` : "all"}
+                              className="rounded-xl bg-[#f5f5f7] p-3"
+                            >
+                              {group.sec ? (
+                                <div className="mb-2 flex items-baseline justify-between gap-2">
+                                  <p className="text-[13px] font-semibold text-[#1d1d1f]">
+                                    {group.sec.title}
+                                  </p>
+                                  <p className="shrink-0 text-[12px] tabular-nums text-[#8e8e93]">
+                                    {group.sec.from_q}–{group.sec.to_q} · {kindLabel(group.sec.qtype)}
+                                  </p>
+                                </div>
+                              ) : null}
+                              <ul className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+                          {group.rows.map(({ r, idx }) => {
+                            const ans = String(r.correct_answer || "").trim().toUpperCase();
+                            const qMeta = questionsQuery.data?.find(
+                              (q) => q.order_index === r.question_number,
+                            );
+                            const liveKind = kindRunRows.find(
+                              (row) =>
+                                r.question_number >= row.from_q && r.question_number <= row.to_q,
+                            )?.qtype;
+                            const qt =
+                              liveKind ||
+                              qtypeForQuestion(r.question_number, sections, qMeta?.qtype);
+                            const isEssay = qt === "essay";
+                            const isGrid = qt === "grid_in";
+                            const isChoice = qt === "choice_group";
+                            const isTf = qt === "tf";
+                            const choiceMeta = isChoice
+                              ? choiceMetaForQuestion(r.question_number, kindRunRows, sections)
+                              : { parts: 4, choices: 2 };
+                            const choiceAns = choiceMarks(
+                              r.correct_answer || "",
+                              choiceMeta.parts,
+                              choiceMeta.choices,
+                            );
+                            const choiceFilled =
+                              isChoice &&
+                              choiceAns.length === choiceMeta.parts &&
+                              !choiceAns.includes("_");
+                            const digitAns = digitAnswer(r.correct_answer || "");
+                            return (
+                              <li
+                                key={`${r.variant || answerKeyVariant}-${r.question_number}`}
+                                className={
+                                  isEssay || isChoice
+                                    ? `col-span-full rounded-xl bg-white px-3 py-2 shadow-sm ring-1 ${
+                                        choiceFilled || (isEssay && answerRowFilled(r))
+                                          ? "ring-emerald-200"
+                                          : "ring-slate-200"
+                                      }`
+                                    : `flex items-center gap-2 rounded-xl bg-white px-2 py-1.5 shadow-sm ring-1 ${
+                                        (isGrid ? digitAns : ans) ? "ring-emerald-200" : "ring-amber-200/90"
+                                      }`
+                                }
+                              >
+                                {isEssay ? (
+                                  <div className="block">
+                                    <div className="flex flex-wrap items-start justify-between gap-2">
+                                      <span className="text-[12px] font-semibold text-[#1d1d1f]">
+                                        Sual {r.question_number}
+                                        <span className="ml-1 font-normal text-[#8e8e93]">
+                                          yazılı · gözlənilən cavab
+                                        </span>
+                                      </span>
+                                      <div
+                                        className="flex flex-wrap gap-1"
+                                        role="group"
+                                        aria-label={`Sual ${r.question_number} yazı kartı ölçüsü`}
+                                      >
+                                        {ESSAY_BOX_SIZES.map((s) => {
+                                          const run = kindRunRows.find(
+                                            (row) =>
+                                              r.question_number >= row.from_q &&
+                                              r.question_number <= row.to_q &&
+                                              row.qtype === "essay",
+                                          );
+                                          const current = essayLines(run);
+                                          const active = essaySizeIdFromLines(current) === s.id;
+                                          return (
+                                            <button
+                                              key={s.id}
+                                              type="button"
+                                              title={`${s.label}: ${s.lines} sətir`}
+                                              className={`rounded-md px-2 py-1 text-[11px] font-semibold ring-1 transition ${
+                                                active
+                                                  ? "bg-[#007aff] text-white ring-[#0066d6]"
+                                                  : "bg-[#f5f5f7] text-[#1d1d1f] ring-transparent hover:bg-white"
+                                              }`}
+                                              onClick={() =>
+                                                setKindRunRows((prev) =>
+                                                  setEssayLinesForQuestion(prev, r.question_number, s.lines, {
+                                                    forceEssay: true,
+                                                  }),
+                                                )
+                                              }
+                                            >
+                                              {s.label}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    </div>
+                                    <textarea
+                                      className="mt-1 min-h-20 w-full resize-none overflow-hidden rounded-lg border-0 bg-[#f5f5f7] px-3 py-2 text-[14px] leading-relaxed text-[#1d1d1f] outline-none focus:bg-white focus:ring-2 focus:ring-[#007aff]/35"
+                                      rows={3}
+                                      ref={(el) => {
+                                        if (!el) return;
+                                        el.style.height = "auto";
+                                        el.style.height = `${el.scrollHeight}px`;
+                                      }}
+                                      value={essayModelText(r)}
+                                      placeholder="Nümunə həll: şagirdin yazısından nə gözlənilir. AI bunu məna və məntiqlə tutuşdurub bal verəcək."
+                                      aria-label={`Sual ${r.question_number} nümunə cavab`}
+                                      onChange={(e) => {
+                                        const text = e.target.value;
+                                        const next = [...answerRows];
+                                        next[idx] = {
+                                          ...next[idx],
+                                          correct_answer: text.trim().slice(0, 64),
+                                          accepted_answers: text.trim() ? [text] : null,
+                                        };
+                                        setAnswerRows(next);
+                                      }}
+                                    />
+                                  </div>
+                                ) : isChoice ? (
+                                  <div>
+                                    <p className="text-[12px] font-semibold text-[#1d1d1f]">
+                                      Sual {r.question_number}
+                                      <span className="ml-1 font-normal text-[#8e8e93]">
+                                        {`uyğunluq · ${choiceMeta.parts} bənd × A–${"ABCDE"[choiceMeta.choices - 1]} · hər sütunda bir hərf`}
+                                      </span>
+                                    </p>
+                                    <div className="mt-2 flex flex-wrap gap-3">
+                                      {Array.from({ length: choiceMeta.parts }, (_, part) => (
+                                        <div key={part} className="flex flex-col items-center gap-1">
+                                          <span className="text-[10px] font-semibold text-[#8e8e93]">{part + 1}</span>
+                                          {"ABCDE".slice(0, choiceMeta.choices).split("").map((letter) => {
+                                            const on = choiceAns[part] === letter;
+                                            return (
+                                              <button
+                                                key={letter}
+                                                type="button"
+                                                aria-pressed={on}
+                                                aria-label={`Sual ${r.question_number}, bənd ${part + 1}, ${letter}`}
+                                                className={`flex h-8 w-8 items-center justify-center rounded-full text-[13px] font-bold ${
+                                                  on ? "bg-[#007aff] text-white" : "bg-[#f5f5f7] text-[#1d1d1f]"
+                                                }`}
+                                                onClick={() => {
+                                                  const chars = choiceAns.split("");
+                                                  chars[part] = on ? "_" : letter;
+                                                  const joined = chars.join("");
+                                                  const next = [...answerRows];
+                                                  next[idx] = {
+                                                    ...next[idx],
+                                                    correct_answer:
+                                                      joined.includes("_") && !/[A-E]/.test(joined) ? "" : joined,
+                                                  };
+                                                  setAnswerRows(next);
+                                                }}
+                                              >
+                                                {letter}
+                                              </button>
+                                            );
+                                          })}
+                                        </div>
+                                      ))}
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <>
+                                <span className="w-7 shrink-0 text-center text-[12px] font-semibold tabular-nums text-slate-500">
+                                  {r.question_number}
+                                </span>
+                                  {isGrid ? (
+                                    <input
+                                      id={`ak-ans-${r.question_number}`}
+                                      className="h-9 min-w-0 flex-1 rounded-lg border-0 bg-[#f5f5f7] px-1 text-center text-[15px] font-bold text-slate-900 outline-none ring-1 ring-transparent focus:bg-white focus:ring-2 focus:ring-[#007aff]/35"
+                                      value={digitAns}
+                                      placeholder="0–9"
+                                      maxLength={6}
+                                      inputMode="decimal"
+                                      autoComplete="off"
+                                      aria-label={`Sual ${r.question_number} rəqəm cavabı`}
+                                      onChange={(e) => {
+                                        const raw = e.target.value.replace(/[^\d.]/g, "").slice(0, 6);
+                                        const next = [...answerRows];
+                                        next[idx] = { ...next[idx], correct_answer: raw };
+                                        setAnswerRows(next);
+                                      }}
+                                    />
+                                  ) : (
+                                    <div className="flex min-w-0 flex-1 justify-end gap-1">
+                                      {(isTf ? ["T", "F"] : letters).map((letter) => {
+                                        const on = ans === letter;
+                                        return (
+                                          <button
+                                            key={letter}
+                                            type="button"
+                                            aria-pressed={on}
+                                            aria-label={`Sual ${r.question_number} cavab ${letter}`}
+                                            className={`flex h-8 w-8 items-center justify-center rounded-full text-[13px] font-bold ${
+                                              on ? "bg-[#007aff] text-white" : "bg-[#f5f5f7] text-[#1d1d1f]"
+                                            }`}
+                                            onClick={() => {
+                                              const next = [...answerRows];
+                                              next[idx] = { ...next[idx], correct_answer: on ? "" : letter };
+                                              setAnswerRows(next);
+                                            }}
+                                          >
+                                            {letter}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                  </>
+                                )}
+                              </li>
+                            );
+                          })}
+                              </ul>
+                            </section>
+                          ))}
+                        </div>
+                      );
+                    })()}
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {examId != null ? (
                         <button
                           type="button"
-                          className="shrink-0 text-sm font-medium text-indigo-600 hover:text-indigo-800"
-                          onClick={() => s.sheet_uuid && downloadAnswerSheetPdf(examId, s.sheet_uuid)}
+                          className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-900 hover:bg-rose-100"
+                          onClick={async () => {
+                            try {
+                              await applyDimExamPreset(examId);
+                              await queryClient.invalidateQueries({ queryKey: ["exam", examId] });
+                              await queryClient.invalidateQueries({
+                                queryKey: ["questions", examId],
+                              });
+                              const existing = await getAnswerKey(examId, answerKeyVariant);
+                              if (existing.length) {
+                                const byQn = new Map(existing.map((r) => [r.question_number, r]));
+                                setAnswerRows((prev) =>
+                                  prev.map((r) => {
+                                    const ex = byQn.get(r.question_number);
+                                    return ex
+                                      ? {
+                                          ...r,
+                                          correct_answer: ex.correct_answer,
+                                          points: ex.points,
+                                          accepted_answers: ex.accepted_answers,
+                                          tolerance: ex.tolerance,
+                                        }
+                                      : r;
+                                  }),
+                                );
+                              } else {
+                                setAnswerRows((prev) =>
+                                  prev.map((r) => {
+                                    const qn = r.question_number;
+                                    const qMeta = questionsQuery.data?.find(
+                                      (q) => q.order_index === qn,
+                                    );
+                                    const isEssay = qMeta?.qtype === "essay";
+                                    let points = r.points;
+                                    if (isEssay) {
+                                      if (qn >= 31 && qn <= 38) points = 5;
+                                      else if (qn >= 39 && qn <= 40) points = 10;
+                                    } else if (qn >= 1 && qn <= 20) points = 1;
+                                    else if (qn >= 21 && qn <= 30) points = 2;
+                                    return { ...r, points };
+                                  }),
+                                );
+                              }
+                            } catch {
+                              /* ignore */
+                            }
+                          }}
                         >
-                          Endir
+                          DİM xalları
                         </button>
-                      )}
-                    </li>
-                  ))}
-                </ul>
+                      ) : null}
+                    </div>
+
+                    <details className="rounded-xl bg-[#f2f2f7]/80">
+                      <summary className="cursor-pointer list-none px-3 py-2 text-[13px] font-medium text-[#6e6e73] [&::-webkit-details-marker]:hidden">
+                        Xallar ›
+                      </summary>
+                      <div className="border-t border-slate-200/70 px-2 pb-2">
+                        <table className="w-full text-left text-[13px]">
+                          <thead className="sticky top-0 bg-[#f2f2f7] text-[11px] uppercase tracking-wide text-slate-500">
+                            <tr>
+                              <th className="px-2 py-1.5 font-semibold">Sual</th>
+                              <th className="px-2 py-1.5 font-semibold">Cavab</th>
+                              <th className="px-2 py-1.5 font-semibold">Xal</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {answerRows.map((r, idx) => (
+                              <tr
+                                key={`detail-${r.question_number}`}
+                                className="border-t border-slate-200/60"
+                              >
+                                <td className="px-2 py-1 tabular-nums text-slate-600">
+                                  {r.question_number}
+                                </td>
+                                <td className="px-2 py-1 font-semibold text-slate-900">
+                                  {String(r.correct_answer || "").trim().toUpperCase() || "—"}
+                                </td>
+                                <td className="px-2 py-1">
+                                  <input
+                                    className="w-16 rounded-md border-0 bg-white px-2 py-1 text-[13px] tabular-nums ring-1 ring-slate-200"
+                                    type="number"
+                                    value={r.points}
+                                    onChange={(e) => {
+                                      const next = [...answerRows];
+                                      next[idx] = {
+                                        ...next[idx],
+                                        points: Number(e.target.value),
+                                      };
+                                      setAnswerRows(next);
+                                    }}
+                                  />
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </details>
+                  </div>
+                ) : null}
+
               </div>
             </div>
           )}
+
+          {step === 3 && examId != null && (
+            <ExamAnswerSheetStep
+              examId={examId}
+              exam={examQuery.data}
+              answerKeyOnlyMode={answerKeyOnlyMode}
+              answerKeyComplete={answerKeyComplete}
+              readinessKnown={Boolean(readinessQuery.data)}
+              readyForScan={Boolean(readinessQuery.data?.ready_for_scan)}
+              usesStockSheet={usesStockSheet}
+              userRole={user?.role}
+              examCourseId={examCourseId}
+              wallet={examWalletQuery.data}
+              participantLabel={participantLabel}
+              participantCode={participantCode}
+              onParticipantLabel={setParticipantLabel}
+              onParticipantCode={setParticipantCode}
+              omrTwoPageStitched={omrTwoPageStitched}
+              onOmrTwoPageStitched={setOmrTwoPageStitched}
+              answerCardIdentity={answerCardIdentity}
+              onAnswerCardIdentity={setAnswerCardIdentity}
+              answerCardTitle={answerCardTitle}
+              answerCardSubtitle={answerCardSubtitle}
+              onAnswerCardTitle={setAnswerCardTitle}
+              onAnswerCardSubtitle={setAnswerCardSubtitle}
+              onSaveIdentity={() => {
+                setGradingSaveError(null);
+                saveGradingMut.mutate(undefined, {
+                  onError: (e) =>
+                    setGradingSaveError(e instanceof Error ? e.message : "Saxlama xətası"),
+                });
+              }}
+              identitySavePending={saveGradingMut.isPending}
+              identitySaveError={gradingSaveError}
+              presets={sheetPresetsQuery.data ?? []}
+              presetsLoading={sheetPresetsQuery.isLoading}
+              onLinkPreset={(id) => linkSheetPresetMut.mutate(id)}
+              presetLinkPending={linkSheetPresetMut.isPending}
+              stocks={sheetStocksQuery.data ?? []}
+              stocksLoading={sheetStocksQuery.isLoading}
+              onLinkStock={(id) => linkStockMut.mutate(id)}
+              stockLinkPending={linkStockMut.isPending}
+              stockLinkError={linkStockMut.isError ? linkStockMut.error : null}
+              previewPayload={step3PreviewPayload}
+              sheets={sheetsQuery.data ?? []}
+              sheetsLoading={sheetsQuery.isLoading}
+              pdfMsg={pdfMsg}
+              genPending={genPdfMut.isPending}
+              genError={genPdfMut.isError ? genPdfMut.error : null}
+              draftPending={draftPdfMut.isPending}
+              draftError={draftPdfMut.isError ? draftPdfMut.error : null}
+              finalizePending={finalizePdfMut.isPending}
+              finalizeError={finalizePdfMut.isError ? finalizePdfMut.error : null}
+              onGenerate={() => genPdfMut.mutate()}
+              onDraft={() => draftPdfMut.mutate()}
+              onDownloadLatest={() => downloadAnswerSheetPdf(examId)}
+              onDownloadSheet={(uuid) => downloadAnswerSheetPdf(examId, uuid)}
+              onFinalize={(id) => finalizePdfMut.mutate(id)}
+            />
+          )}
+
         </div>
       )}
+      </div>
+      {examId != null ? (
+        <ExamWizardActionBar
+          hint={wizardHint}
+          primaryLabel={onLastWizardStep ? "Tamamla" : "Davam et"}
+          primaryDisabled={wizardPrimaryDisabled}
+          onPrimary={onLastWizardStep ? finishWizard : continueWizard}
+          downloads={
+            onLastWizardStep && wizardDone
+              ? [
+                  {
+                    id: "key",
+                    label: "Cavab açarı",
+                    run: () => downloadFilledAnswerKeys(examId, answerKeyVariants),
+                  },
+                  ...(isOnlineExam
+                    ? []
+                    : [
+                        {
+                          id: "card",
+                          label: "Cavab kartı",
+                          disabled: !cardSelected,
+                          run: downloadWizardCard,
+                        },
+                      ]),
+                  {
+                    id: "booklet",
+                    label: "Sual kitabçası",
+                    disabled: !canDownloadBooklet,
+                    run: downloadWizardBooklet,
+                  },
+                ]
+              : null
+          }
+        />
+      ) : null}
     </div>
   );
 }

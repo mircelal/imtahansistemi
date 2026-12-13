@@ -1,0 +1,86 @@
+"""Chromium (Playwright) ilə HTML → PDF sual kitabçası renderi."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from typing import Any
+
+from app.services.question_booklet_html import build_booklet_html
+
+logger = logging.getLogger(__name__)
+
+
+class BookletRenderError(RuntimeError):
+    pass
+
+
+def _sync_html_to_pdf(html: str, *, base_url: str | None = None) -> bytes:
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise BookletRenderError(
+            "Playwright quraşdırılmayıb. `pip install playwright && playwright install chromium`"
+        ) from exc
+
+    with sync_playwright() as p:
+        browser = p.chromium.launch(
+            headless=True,
+            args=["--no-sandbox", "--disable-dev-shm-usage"],
+        )
+        try:
+            page = browser.new_page()
+            page.set_content(html, wait_until="load", timeout=60_000)
+            # Wait for KaTeX render flag
+            try:
+                page.wait_for_function("() => window.__bookletMathReady === true", timeout=10_000)
+            except Exception:
+                logger.warning("KaTeX ready flag timeout — continuing PDF render")
+            # Give fonts a moment
+            page.wait_for_timeout(200)
+            pdf = page.pdf(
+                format="A4",
+                print_background=True,
+                margin={"top": "12mm", "bottom": "14mm", "left": "10mm", "right": "10mm"},
+                display_header_footer=True,
+                header_template="<div></div>",
+                footer_template=(
+                    '<div style="font-size:9px;width:100%;text-align:center;'
+                    'color:#555;font-family:DejaVu Sans,Arial,sans-serif;">'
+                    'Səhifə <span class="pageNumber"></span> / <span class="totalPages"></span>'
+                    "</div>"
+                ),
+            )
+            return pdf
+        finally:
+            browser.close()
+
+
+async def html_to_pdf_bytes(html: str, *, base_url: str | None = None) -> bytes:
+    """Run Playwright in a worker thread (async-friendly)."""
+    return await asyncio.to_thread(_sync_html_to_pdf, html, base_url=base_url)
+
+
+async def generate_enterprise_booklet_pdf(**kwargs: Any) -> bytes:
+    """Build HTML then render to PDF via Chromium."""
+    html = build_booklet_html(**kwargs)
+    return await html_to_pdf_bytes(html, base_url=kwargs.get("base_url"))
+
+
+def generate_enterprise_booklet_pdf_sync(**kwargs: Any) -> bytes:
+    html = build_booklet_html(**kwargs)
+    return _sync_html_to_pdf(html, base_url=kwargs.get("base_url"))
+
+
+def chromium_available() -> bool:
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return False
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox"])
+            browser.close()
+        return True
+    except Exception:
+        return False

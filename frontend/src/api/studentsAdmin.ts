@@ -124,6 +124,21 @@ export async function getCourseStudentProfile(courseId: number, studentId: numbe
   return data;
 }
 
+export type AdminStudentUpdatePayload = {
+  full_name?: string;
+  student_number?: string;
+  course_id?: number | null;
+  email?: string | null;
+  fin_code?: string | null;
+  phone?: string | null;
+  bio?: string | null;
+  school_name?: string | null;
+  grade_label?: string | null;
+  preferred_region_id?: number | null;
+  preferred_area_id?: number | null;
+  password?: string;
+};
+
 export async function updateStudent(
   courseId: number,
   studentId: number,
@@ -131,6 +146,16 @@ export async function updateStudent(
 ) {
   const { data } = await api.patch(`/api/courses/${courseId}/students/${studentId}`, payload);
   return data;
+}
+
+/** Admin/kurs: tam profil (Flutter User + Student) redaktəsi */
+export async function updateAdminStudent(studentId: number, payload: AdminStudentUpdatePayload) {
+  const { data } = await api.patch<StudentProfile>(`/api/admin/students/${studentId}`, payload);
+  return data;
+}
+
+export function adminStudentAvatarUrl(studentId: number) {
+  return `/api/admin/students/${studentId}/avatar`;
 }
 
 export async function deleteStudent(courseId: number, studentId: number) {
@@ -141,6 +166,14 @@ export async function deleteStudentLogin(courseId: number, studentId: number) {
   await api.delete(`/api/courses/${courseId}/students/${studentId}/login`);
 }
 
+export async function deleteAdminStudentLogin(studentId: number) {
+  await api.delete(`/api/admin/students/${studentId}/login`);
+}
+
 export async function resetStudentPassword(courseId: number, studentId: number, password: string) {
   await api.post(`/api/courses/${courseId}/students/${studentId}/reset-password`, { password });
+}
+
+export async function resetAdminStudentPassword(studentId: number, password: string) {
+  await api.post(`/api/admin/students/${studentId}/reset-password`, { password });
 }

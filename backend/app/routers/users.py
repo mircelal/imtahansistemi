@@ -1,20 +1,47 @@
-from fastapi import APIRouter, Depends, HTTPException
+import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.database import get_db
-from app.deps import require_admin
+from app.deps import get_current_user, require_admin, require_roles
 from app.models.entities import Student, User, UserRole
 from app.schemas.auth import UserOut
+from app.schemas.common import MessageResponse
 from app.schemas.users_admin import AdminUserCreate
 from app.security import hash_password
+from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/users", tags=["users"])
+_settings = get_settings()
+_storage = StorageService()
+_MAX_AVATAR = 2 * 1024 * 1024
+_AVATAR_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 
 
 @router.get("/", response_model=list[UserOut])
 async def list_users(_: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     rows = (await db.scalars(select(User).order_by(User.id.desc()))).all()
+    return [UserOut.model_validate(u) for u in rows]
+
+
+@router.get("/teachers", response_model=list[UserOut])
+async def list_teachers(
+    _: User = Depends(require_roles(UserRole.ADMIN, UserRole.MANAGER)),
+    db: AsyncSession = Depends(get_db),
+):
+    """Yoxlama təyini üçün müəllim siyahısı — admin və menecer."""
+    rows = (
+        await db.scalars(
+            select(User)
+            .where(User.role == UserRole.TEACHER, User.deleted_at.is_(None))
+            .order_by(User.full_name.asc(), User.id.asc())
+        )
+    ).all()
     return [UserOut.model_validate(u) for u in rows]
 
 
@@ -27,7 +54,12 @@ async def create_user(
     exists = await db.scalar(select(User).where(User.email == payload.email))
     if exists:
         raise HTTPException(status_code=400, detail="Bu e-poçt artıq qeydiyyatdadır")
-    role_map = {"admin": UserRole.ADMIN, "operator": UserRole.OPERATOR, "student": UserRole.STUDENT}
+    role_map = {
+        "admin": UserRole.ADMIN,
+        "operator": UserRole.OPERATOR,
+        "teacher": UserRole.TEACHER,
+        "student": UserRole.STUDENT,
+    }
     role = role_map[payload.role]
     linked_student_id: int | None = None
     if role == UserRole.STUDENT:
@@ -49,6 +81,67 @@ async def create_user(
     await db.commit()
     await db.refresh(user)
     return UserOut.model_validate(user)
+
+
+def _can_set_avatar(actor: User, target: User) -> bool:
+    if actor.id == target.id:
+        return True
+    if actor.role == UserRole.ADMIN:
+        return True
+    return False
+
+
+@router.post("/{user_id}/avatar", response_model=MessageResponse)
+async def upload_user_avatar(
+    user_id: int,
+    file: UploadFile = File(...),
+    actor: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    target = await db.get(User, user_id)
+    if target is None:
+        raise HTTPException(status_code=404, detail="İstifadəçi tapılmadı")
+    if not _can_set_avatar(actor, target):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    if not file.content_type or file.content_type not in _AVATAR_TYPES:
+        raise HTTPException(status_code=400, detail="Yalnız PNG, JPEG və ya WEBP qəbul edilir")
+    raw = await file.read()
+    if len(raw) > _MAX_AVATAR:
+        raise HTTPException(status_code=400, detail="Şəkil çox böyükdür (max 2 MB)")
+    ext = Path(file.filename or "avatar.jpg").suffix.lower()
+    if ext not in {".jpg", ".jpeg", ".png", ".webp"}:
+        ext = ".jpg" if file.content_type == "image/jpeg" else ".png"
+        if file.content_type == "image/webp":
+            ext = ".webp"
+    object_name = f"avatars/user-{target.id}-{uuid.uuid4().hex}{ext}"
+    _storage.upload_bytes(_settings.minio_bucket_uploads, object_name, raw, file.content_type)
+    target.avatar_object_key = object_name
+    await db.commit()
+    return MessageResponse(message="Profil şəkli yeniləndi")
+
+
+@router.get("/{user_id}/avatar")
+async def get_user_avatar(
+    user_id: int,
+    actor: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    target = await db.get(User, user_id)
+    if target is None or not target.avatar_object_key:
+        raise HTTPException(status_code=404, detail="Avatar yoxdur")
+    if actor.role == UserRole.STUDENT and actor.id != target.id:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    try:
+        data = _storage.get_bytes(_settings.minio_bucket_uploads, target.avatar_object_key)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail="Avatar tapılmadı") from exc
+    key = target.avatar_object_key
+    ct = "image/jpeg"
+    if key.endswith(".png"):
+        ct = "image/png"
+    elif key.endswith(".webp"):
+        ct = "image/webp"
+    return Response(content=data, media_type=ct)
 
 
 @router.delete("/{user_id}")

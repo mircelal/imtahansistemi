@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
-import 'package:qr_flutter/qr_flutter.dart';
+import 'package:student_app/core/date_format.dart';
 import 'package:student_app/core/models.dart';
+import 'package:student_app/design/page_layout.dart';
 import 'package:student_app/design/theme.dart';
 import 'package:student_app/features/auth/auth_controller.dart';
 import 'package:student_app/features/shell/main_shell.dart';
@@ -21,42 +21,23 @@ class TicketsScreen extends ConsumerWidget {
         return Scaffold(
           appBar: studentAppBar(context, 'Biletlərim'),
           body: regs.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.confirmation_number_outlined, size: 48, color: AppColors.muted),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Hələ bilet yoxdur',
-                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
-                        ),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Xəritədən və ya siyahıdan imtahan seçib bilet ala bilərsiniz.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: AppColors.muted),
-                        ),
-                        const SizedBox(height: 16),
-                        FilledButton(
-                          onPressed: () => context.go('/exams'),
-                          child: const Text('İmtahanlara bax'),
-                        ),
-                      ],
-                    ),
-                  ),
+              ? EmptyStatePanel(
+                  icon: Icons.confirmation_number_outlined,
+                  title: 'Hələ bilet yoxdur',
+                  message:
+                      'İmtahan seçib bilet alın. Çap PDF ilə telefonsuz da daxil ola bilərsiniz.',
+                  actionLabel: 'İmtahanlara bax',
+                  onAction: () => context.go('/exams'),
                 )
               : RefreshIndicator(
                   onRefresh: () async => ref.invalidate(profileProvider),
-                  child: ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 28),
+                  child: ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
                     itemCount: regs.length,
-                    itemBuilder: (context, i) => _AdmitCard(reg: regs[i])
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, i) => _TicketRow(reg: regs[i])
                         .animate()
-                        .fadeIn(delay: (40 * i).ms)
-                        .slideY(begin: 0.05, end: 0),
+                        .fadeIn(delay: (30 * i).ms),
                   ),
                 ),
         );
@@ -73,106 +54,81 @@ class TicketsScreen extends ConsumerWidget {
   }
 }
 
-class _AdmitCard extends StatelessWidget {
-  const _AdmitCard({required this.reg});
+class _TicketRow extends StatelessWidget {
+  const _TicketRow({required this.reg});
   final Registration reg;
 
   @override
   Widget build(BuildContext context) {
-    final fmt = DateFormat('dd MMM yyyy · HH:mm', 'az');
+    final c = AppPalette.of(context);
     final confirmed = reg.status == 'confirmed';
     final statusLabel = switch (reg.status) {
-      'confirmed' => 'Təsdiqlənib',
+      'confirmed' => 'Təsdiq',
       'pending' => 'Gözləyir',
       'cancelled' => 'Ləğv',
       _ => reg.status,
     };
-    return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppColors.line),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    final subtitle = [
+      if (reg.scheduledAt != null) formatDateTime(reg.scheduledAt),
+      if (reg.city != null) reg.city!,
+    ].join(' · ');
+
+    return Material(
+      color: c.card,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => context.push('/tickets/${reg.orderId}'),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: c.line),
+          ),
+          child: Row(
             children: [
-              Expanded(
-                child: Text(
-                  reg.examTitle ?? reg.ticketTitle,
-                  style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
-                ),
-              ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                width: 40,
+                height: 40,
                 decoration: BoxDecoration(
-                  color: confirmed ? AppColors.brandSoft : AppColors.accentSoft,
-                  borderRadius: BorderRadius.circular(999),
+                  color: confirmed ? c.brandSoft : c.accentSoft,
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                child: Text(
-                  statusLabel,
-                  style: TextStyle(
-                    color: confirmed ? AppColors.brand : const Color(0xFF8A6A00),
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12,
-                  ),
+                child: Icon(
+                  confirmed ? Icons.qr_code_2_rounded : Icons.hourglass_empty,
+                  color: confirmed ? c.onSoft : c.warning,
+                  size: 22,
                 ),
               ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      reg.examTitle ?? reg.ticketTitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontWeight: FontWeight.w700, color: c.ink),
+                    ),
+                    if (subtitle.isNotEmpty)
+                      Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: c.muted, fontSize: 12.5)),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                statusLabel,
+                style: TextStyle(
+                  color: confirmed ? c.onSoft : c.warning,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
+              ),
+              Icon(Icons.chevron_right, color: c.muted),
             ],
           ),
-          const SizedBox(height: 10),
-          if (reg.scheduledAt != null)
-            Row(
-              children: [
-                const Icon(Icons.schedule, size: 16, color: AppColors.muted),
-                const SizedBox(width: 6),
-                Text(fmt.format(reg.scheduledAt!.toLocal()), style: const TextStyle(color: AppColors.muted)),
-              ],
-            ),
-          if (reg.venueLabel != null || reg.city != null) ...[
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                const Icon(Icons.place_outlined, size: 16, color: AppColors.muted),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    [reg.city, reg.venueLabel].whereType<String>().join(' · '),
-                    style: const TextStyle(color: AppColors.muted),
-                  ),
-                ),
-              ],
-            ),
-          ],
-          if (confirmed && reg.admitQrPayload != null) ...[
-            const SizedBox(height: 16),
-            Center(
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.line),
-                ),
-                child: QrImageView(
-                  data: reg.admitQrPayload!,
-                  size: 168,
-                  backgroundColor: Colors.white,
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-            const Center(
-              child: Text(
-                'İmtahan zalında QR-ı göstərin',
-                style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ],
-        ],
+        ),
       ),
     );
   }

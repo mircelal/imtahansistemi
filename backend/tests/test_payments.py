@@ -16,11 +16,13 @@ from app.payments.registry import get_driver, list_driver_names
 from app.services.payment_fulfillment import fulfill_intent, mark_intent_failed
 
 
-def test_list_drivers_includes_offline_mock_payriff():
+def test_list_drivers_includes_psp_drivers():
     names = list_driver_names()
     assert "offline" in names
     assert "mock" in names
     assert "payriff" in names
+    assert "epoint" in names
+    assert "kapital" in names
 
 
 def test_get_driver_unknown_raises_400():
@@ -113,6 +115,7 @@ def test_fulfill_ticket_order_confirms_and_credits():
         driver="mock",
         paid_at=None,
         updated_at=None,
+        meta=None,
     )
 
     async def _get(model, pk):
@@ -165,3 +168,58 @@ def test_mark_failed_skips_if_paid():
 def test_payment_intent_public_id_is_uuid_shaped():
     pid = str(uuid4())
     assert len(pid) == 36
+
+
+def test_resolve_public_app_base_prefers_configured_url():
+    from app.services.public_app_url import resolve_public_app_base
+
+    with patch("app.services.public_app_url.get_settings") as gs:
+        gs.return_value = SimpleNamespace(
+            public_app_url="https://bilik.sayt.cam/",
+            cors_origins_list=["http://localhost:3000"],
+            environment="production",
+        )
+        assert resolve_public_app_base() == "https://bilik.sayt.cam"
+
+
+def test_resolve_public_app_base_skips_localhost_cors():
+    from app.services.public_app_url import resolve_public_app_base
+
+    with patch("app.services.public_app_url.get_settings") as gs:
+        gs.return_value = SimpleNamespace(
+            public_app_url=None,
+            cors_origins_list=[
+                "http://localhost:3000",
+                "http://127.0.0.1:3002",
+                "https://bilik.sayt.cam",
+            ],
+            environment="production",
+        )
+        assert resolve_public_app_base() == "https://bilik.sayt.cam"
+
+
+def test_resolve_public_app_base_prod_only_localhost_raises():
+    from app.services.public_app_url import resolve_public_app_base
+
+    with patch("app.services.public_app_url.get_settings") as gs:
+        gs.return_value = SimpleNamespace(
+            public_app_url=None,
+            cors_origins_list=["http://localhost:3000"],
+            environment="production",
+        )
+        with pytest.raises(HTTPException) as exc:
+            resolve_public_app_base()
+        assert exc.value.status_code == 500
+        assert "PUBLIC_APP_URL" in str(exc.value.detail)
+
+
+def test_resolve_public_app_base_dev_allows_localhost_fallback():
+    from app.services.public_app_url import resolve_public_app_base
+
+    with patch("app.services.public_app_url.get_settings") as gs:
+        gs.return_value = SimpleNamespace(
+            public_app_url=None,
+            cors_origins_list=["http://localhost:3000"],
+            environment="development",
+        )
+        assert resolve_public_app_base() == "http://localhost:3000"

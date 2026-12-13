@@ -5,6 +5,8 @@ from __future__ import annotations
 from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.payments.drivers.epoint import EpointPaymentDriver
+from app.payments.drivers.kapital import KapitalPaymentDriver
 from app.payments.drivers.mock import MockPaymentDriver
 from app.payments.drivers.offline import OfflinePaymentDriver
 from app.payments.drivers.payriff import PayriffPaymentDriver
@@ -14,6 +16,8 @@ _DRIVERS = {
     OfflinePaymentDriver.name: OfflinePaymentDriver(),
     MockPaymentDriver.name: MockPaymentDriver(),
     PayriffPaymentDriver.name: PayriffPaymentDriver(),
+    EpointPaymentDriver.name: EpointPaymentDriver(),
+    KapitalPaymentDriver.name: KapitalPaymentDriver(),
 }
 
 

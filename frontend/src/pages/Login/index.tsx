@@ -1,8 +1,9 @@
 import { useForm } from "react-hook-form";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { useState } from "react";
+import { getDemoLogin } from "../../api/demoLogin";
 import { bootstrapAdmin, bootstrapStatus, login, me, registerStudent } from "../../api/auth";
 import { getPublicSettings, publicLogoPath } from "../../api/settings";
 import PoweredByMirTech from "../../components/PoweredByMirTech";
@@ -15,6 +16,11 @@ type LoginForm = {
   full_name?: string;
   student_number?: string;
 };
+
+const inputClass =
+  "w-full min-h-11 rounded-[12px] border-0 bg-[#e8e8ed] px-3.5 text-[17px] text-[#1c1c1e] outline-none placeholder:text-[#8e8e93] focus:ring-4 focus:ring-[#007aff]/20";
+
+const labelClass = "mb-1.5 block text-[13px] font-medium text-[#3c3c43]";
 
 function apiErrorMessage(err: unknown): string {
   if (axios.isAxiosError(err)) {
@@ -42,6 +48,11 @@ export default function LoginPage() {
     queryKey: ["settings", "public"],
     queryFn: getPublicSettings,
     staleTime: 60_000
+  });
+  const demoQuery = useQuery({
+    queryKey: ["public", "demo-login"],
+    queryFn: getDemoLogin,
+    staleTime: 300_000,
   });
   const systemName = brandingQuery.data?.system_name ?? "OMR imtahan sistemi";
   const hasLogo = brandingQuery.data?.has_logo ?? false;
@@ -95,84 +106,79 @@ export default function LoginPage() {
   });
 
   const needsBootstrap = bootstrapStatusQuery.data?.needs_bootstrap === true;
+  const isRegister = mode === "register" && !needsBootstrap;
+  const busy = loginMutation.isPending || registerMutation.isPending || bootstrapMutation.isPending;
+
+  const title = needsBootstrap
+    ? "İlk administrator"
+    : isRegister
+      ? "Hesab yarat"
+      : systemName || "Daxil ol";
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-slate-950 via-slate-900 to-indigo-950 px-4 py-10">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-violet-600/20 via-transparent to-transparent" />
-      <div className="pointer-events-none absolute bottom-0 left-1/2 h-64 w-[120%] -translate-x-1/2 bg-[radial-gradient(circle,_rgba(56,189,248,0.12)_0%,_transparent_55%)]" />
+    <div className="flex min-h-screen flex-col items-center justify-center bg-[#f2f2f7] px-4 py-10">
+      <Link
+        to="/"
+        className="mb-6 inline-flex min-h-11 items-center text-[15px] font-medium text-[#007aff]"
+      >
+        ← Ana səhifə
+      </Link>
 
-      <div className="relative mb-8 text-center text-white">
-        {hasLogo ? (
-          <img
-            src={`${publicLogoPath()}?v=${brandingQuery.dataUpdatedAt ?? 0}`}
-            alt=""
-            className="mx-auto h-16 w-auto max-w-[200px] object-contain drop-shadow-lg sm:h-20"
-          />
-        ) : (
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-violet-500 to-indigo-600 text-lg font-bold shadow-lg shadow-indigo-900/40 sm:h-20 sm:w-20 sm:text-xl">
-            OMR
-          </div>
-        )}
-        <h1 className="mt-5 text-2xl font-bold tracking-tight sm:text-3xl">{systemName}</h1>
-        <p className="mt-2 text-sm text-slate-300">
-          {needsBootstrap ? "İlk administrator yaradın" : "Daxil olun və ya şagird kimi qeydiyyatdan keçin"}
-        </p>
-      </div>
-
-      <div className="relative w-full max-w-md rounded-2xl border border-white/10 bg-white/95 p-6 shadow-2xl shadow-black/40 backdrop-blur sm:p-8">
-        {!needsBootstrap ? (
-          <div className="mb-4 flex rounded-lg border border-slate-200 p-1 text-sm">
-            <button
-              type="button"
-              className={`flex-1 rounded-md py-2 font-medium ${mode === "login" ? "bg-indigo-600 text-white" : "text-slate-600"}`}
-              onClick={() => setMode("login")}
-            >
-              Daxil ol
-            </button>
-            <button
-              type="button"
-              className={`flex-1 rounded-md py-2 font-medium ${mode === "register" ? "bg-indigo-600 text-white" : "text-slate-600"}`}
-              onClick={() => setMode("register")}
-            >
-              Şagird qeydiyyatı
-            </button>
-          </div>
-        ) : null}
+      <div className="w-full max-w-md rounded-[20px] bg-white px-6 py-8 shadow-[0_4px_24px_rgba(0,0,0,0.06)] sm:px-8">
+        <div className="mb-6 text-center">
+          {hasLogo ? (
+            <img
+              src={`${publicLogoPath()}?v=${brandingQuery.dataUpdatedAt ?? 0}`}
+              alt=""
+              className="mx-auto h-14 w-auto max-w-[180px] object-contain"
+            />
+          ) : (
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-[16px] bg-[#e8e8ed] text-sm font-semibold text-[#1c1c1e]">
+              OMR
+            </div>
+          )}
+          <h1 className="mt-4 text-[28px] font-bold leading-tight tracking-tight text-[#1c1c1e]">
+            {title}
+          </h1>
+          {needsBootstrap ? (
+            <p className="mt-1.5 text-[15px] text-[#8e8e93]">İlk administrator yaradın</p>
+          ) : null}
+        </div>
 
         <form
           className="space-y-4"
           onSubmit={handleSubmit((v) =>
-            mode === "register" && !needsBootstrap ? registerMutation.mutate(v) : loginMutation.mutate(v)
+            isRegister ? registerMutation.mutate(v) : loginMutation.mutate(v)
           )}
         >
-          {(needsBootstrap || mode === "register") && (
+          {(needsBootstrap || isRegister) && (
             <div>
-              <label className="mb-1 block text-sm font-medium text-slate-700">
+              <label className={labelClass}>
                 {needsBootstrap ? "Tam ad (ilk quraşdırma)" : "Tam ad"}
               </label>
               <input
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none ring-indigo-500 focus:ring-2"
+                className={inputClass}
                 placeholder="Məs. Əli Məmmədov"
-                {...register("full_name", { required: mode === "register" || needsBootstrap })}
+                {...register("full_name", { required: isRegister || needsBootstrap })}
               />
             </div>
           )}
-          {mode === "register" && !needsBootstrap ? (
+          {isRegister ? (
             <div>
-              <label className="mb-1 block text-sm font-medium text-slate-700">FIN kodu</label>
+              <label className={labelClass}>FIN kodu</label>
               <input
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono uppercase outline-none ring-indigo-500 focus:ring-2"
+                className={`${inputClass} font-mono uppercase`}
                 placeholder="7 simvol (məs. AB12CDE)"
                 maxLength={7}
                 {...register("fin_code")}
               />
             </div>
           ) : null}
-          {mode === "register" && !needsBootstrap ? (
+          {isRegister ? (
             <div>
-              <label className="mb-1 block text-sm font-medium text-slate-700">OMR kodu (opsional)</label>
+              <label className={labelClass}>OMR kodu (opsional)</label>
               <input
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono outline-none ring-indigo-500 focus:ring-2"
+                className={`${inputClass} font-mono`}
                 placeholder="6 rəqəm — boşdursa avtomatik"
                 maxLength={6}
                 {...register("student_number")}
@@ -180,19 +186,23 @@ export default function LoginPage() {
             </div>
           ) : null}
           <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700">
-              {mode === "login" && !needsBootstrap ? "E-poçt və ya FIN" : "E-poçt (opsional)"}
+            <label className={labelClass}>
+              {mode === "login" && !needsBootstrap
+                ? "FIN və ya e-poçt"
+                : needsBootstrap
+                  ? "E-poçt"
+                  : "E-poçt (opsional)"}
             </label>
             {mode === "login" && !needsBootstrap ? (
               <input
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none ring-indigo-500 focus:ring-2"
+                className={inputClass}
                 placeholder="email@… və ya 7 simvollu FIN"
                 autoComplete="username"
                 {...register("email")}
               />
             ) : (
               <input
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none ring-indigo-500 focus:ring-2"
+                className={inputClass}
                 type="email"
                 autoComplete="email"
                 {...register("email", { required: needsBootstrap })}
@@ -200,62 +210,94 @@ export default function LoginPage() {
             )}
           </div>
           <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700">Şifrə</label>
+            <label className={labelClass}>Şifrə</label>
             <input
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 outline-none ring-indigo-500 focus:ring-2"
+              className={inputClass}
               type="password"
-              autoComplete={mode === "register" ? "new-password" : "current-password"}
+              autoComplete={isRegister ? "new-password" : "current-password"}
               {...register("password", { required: true, minLength: 6 })}
             />
           </div>
           <button
             type="submit"
-            disabled={loginMutation.isPending || registerMutation.isPending}
-            className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-semibold text-white shadow hover:bg-indigo-700 disabled:opacity-50"
+            disabled={busy}
+            className="flex w-full min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] text-[17px] font-semibold text-white disabled:opacity-50"
           >
             {loginMutation.isPending || registerMutation.isPending
               ? "Gözləyin…"
-              : mode === "register" && !needsBootstrap
+              : isRegister
                 ? "Qeydiyyatdan keç"
                 : "Daxil ol"}
           </button>
           {needsBootstrap && (
             <button
               type="button"
-              className="w-full rounded-lg border border-slate-300 py-2.5 text-sm font-medium text-slate-800 hover:bg-slate-50"
+              className="flex w-full min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] text-[17px] font-semibold text-[#1c1c1e] disabled:opacity-50"
               onClick={handleSubmit((v) => bootstrapMutation.mutate(v))}
-              disabled={bootstrapMutation.isPending || bootstrapStatusQuery.isFetching}
+              disabled={busy || bootstrapStatusQuery.isFetching}
             >
-              İlk administrator yarat
+              {bootstrapMutation.isPending ? "Gözləyin…" : "İlk administrator yarat"}
             </button>
           )}
         </form>
 
+        {!needsBootstrap ? (
+          <button
+            type="button"
+            className="mt-3 flex w-full min-h-11 items-center justify-center text-[15px] font-medium text-[#007aff]"
+            onClick={() => setMode(isRegister ? "login" : "register")}
+          >
+            {isRegister ? "Daxil ol" : "Hesab yarat"}
+          </button>
+        ) : null}
+
         {loginMutation.isError && (
-          <p className="mt-4 text-sm text-red-600">{apiErrorMessage(loginMutation.error)}</p>
+          <p className="mt-4 text-center text-[13px] text-[#ff3b30]">{apiErrorMessage(loginMutation.error)}</p>
         )}
         {registerMutation.isError && (
-          <p className="mt-4 text-sm text-red-600">{apiErrorMessage(registerMutation.error)}</p>
+          <p className="mt-4 text-center text-[13px] text-[#ff3b30]">{apiErrorMessage(registerMutation.error)}</p>
         )}
         {bootstrapMutation.isError && (
-          <p className="mt-4 text-sm text-red-600">
+          <p className="mt-4 text-center text-[13px] text-[#ff3b30]">
             {apiErrorMessage(bootstrapMutation.error) === "System already initialized"
               ? "Sistem artıq qurulub — birbaşa daxil olun və ya şifrəni administrator ilə dəyişdirin."
               : apiErrorMessage(bootstrapMutation.error)}
           </p>
         )}
         {bootstrapMutation.isSuccess && (
-          <p className="mt-4 text-sm text-emerald-700">Administrator yaradıldı. İndi daxil ola bilərsiniz.</p>
+          <p className="mt-4 text-center text-[13px] text-[#34c759]">Administrator yaradıldı. İndi daxil ola bilərsiniz.</p>
         )}
-        {mode === "register" && !needsBootstrap ? (
-          <p className="mt-4 text-xs text-slate-500">
+        {isRegister ? (
+          <p className="mt-4 text-center text-[13px] text-[#8e8e93]">
             FIN və ya e-poçt ilə qeydiyyat. Kurs sizə yazılanda profilinizdə görünəcək.
           </p>
         ) : null}
+
+        {!needsBootstrap && !isRegister && demoQuery.data ? (
+          <div className="mt-6 rounded-[14px] border border-[#d1d1d6] bg-[#f9f9fb] px-4 py-3.5 text-left">
+            <p className="text-[13px] font-semibold text-[#1c1c1e]">Demo şagird (sınaq)</p>
+            <p className="mt-1 text-[12px] leading-relaxed text-[#8e8e93]">
+              Play Store və kabinet yoxlaması üçün:
+            </p>
+            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">
+              <dt className="text-[#8e8e93]">FIN</dt>
+              <dd className="font-mono font-semibold text-[#1c1c1e]">{demoQuery.data.fin_code}</dd>
+              <dt className="text-[#8e8e93]">Şifrə</dt>
+              <dd className="font-mono font-semibold text-[#1c1c1e]">{demoQuery.data.password}</dd>
+            </dl>
+            <Link to="/gizlilik" className="mt-2 inline-block text-[12px] font-medium text-[#007aff]">
+              Gizlilik siyasəti →
+            </Link>
+          </div>
+        ) : null}
       </div>
 
-      <p className="relative mt-8 text-center text-xs text-slate-500">Giriş məlumatlarınızı təhlükəsiz saxlayın</p>
-      <PoweredByMirTech variant="login" className="relative mt-4" />
+      <p className="mt-8 text-center text-[13px] text-[#8e8e93]">
+        <Link to="/gizlilik" className="text-[#007aff]">
+          Gizlilik Siyasəti
+        </Link>
+      </p>
+      <PoweredByMirTech variant="login" className="mt-4" />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import JSON, Boolean, DateTime, Enum as SqlEnum, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Enum as SqlEnum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -11,6 +11,7 @@ class UserRole(str, Enum):
     ADMIN = "admin"
     MANAGER = "manager"
     OPERATOR = "operator"
+    TEACHER = "teacher"
     STUDENT = "student"
 
 
@@ -52,6 +53,18 @@ class ExamDeliveryMode(str, Enum):
     HYBRID = "hybrid"
 
 
+class ExamAttemptStatus(str, Enum):
+    IN_PROGRESS = "in_progress"
+    SUBMITTED = "submitted"
+    AUTO_SUBMITTED = "auto_submitted"
+
+
+class OnlineEnrollmentStatus(str, Enum):
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    CANCELLED = "cancelled"
+
+
 class ExamCategory(str, Enum):
     """İmtahan növü — buraxılış, blok, sinif, qəbul və ya sərbəst."""
 
@@ -67,6 +80,35 @@ class WalletTransactionType(str, Enum):
     TICKET_DEBIT = "ticket_debit"
     REFUND = "refund"
     ADJUSTMENT = "adjustment"
+    SCAN_DEBIT = "scan_debit"
+
+
+class BonusRewardType(str, Enum):
+    CERTIFICATE = "certificate"
+    FREE_TICKET = "free_ticket"
+    FREE_BOOK = "free_book"
+    FREE_PDF = "free_pdf"
+    PRIVILEGE = "privilege"
+    OTHER = "other"
+
+
+class BonusTriggerType(str, Enum):
+    EXAM_SCORE = "exam_score"
+    SUBJECT_SCORE = "subject_score"
+    ATTEMPT_COUNT = "attempt_count"
+    PERFORMANCE_BAND = "performance_band"
+
+
+class BonusAwardSource(str, Enum):
+    MANUAL = "manual"
+    AUTOMATIC = "automatic"
+
+
+class BonusAwardStatus(str, Enum):
+    AWARDED = "awarded"
+    CLAIMED = "claimed"
+    DELIVERED = "delivered"
+    REVOKED = "revoked"
 
 
 class User(Base):
@@ -191,6 +233,19 @@ class Course(Base):
     logo_content_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Admin icazələri: kurs öz imtahanını / yoxlamanı / dizaynı edə bilər
+    can_create_own_exams: Mapped[bool] = mapped_column(Boolean, default=True)
+    can_check_answers: Mapped[bool] = mapped_column(Boolean, default=True)
+    can_design_sheets: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Boşdursa qlobal scan.price_per_sheet_cents; doludursa kursun öz tarifi (qəpik)
+    scan_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Kitabça qeydiyyatı: named | anonymous — eyni anda yalnız biri
+    booklet_mode: Mapped[str] = mapped_column(String(16), default="anonymous")
+    booklet_unit_price: Mapped[float] = mapped_column(Float, default=0.0)
+    address: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    phone: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    map_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
 
 
 class CourseOperator(Base):
@@ -200,6 +255,67 @@ class CourseOperator(Base):
 
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
     operator_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class CourseExamGrant(Base):
+    """Admin platform imtahanı üçün kursa yoxlama icazəsi və fərdi tarif verir."""
+
+    __tablename__ = "course_exam_grants"
+    __table_args__ = (UniqueConstraint("course_id", "exam_id", name="uq_course_exam_grants_course_exam"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    can_check: Mapped[bool] = mapped_column(Boolean, default=False)
+    scan_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class CourseSheetAssignment(Base):
+    """Admin kursa hazır cavab kartı (preset və ya stock) təyin edir — dizayn etmədən çap."""
+
+    __tablename__ = "course_sheet_assignments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    preset_id: Mapped[int | None] = mapped_column(
+        ForeignKey("answer_sheet_layout_presets.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    stock_id: Mapped[int | None] = mapped_column(
+        ForeignKey("answer_sheet_stocks.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    exam_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exams.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    note: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
+class CourseBookletEntry(Base):
+    """Kurs kitabça qeydiyyatı — adlı və ya adsız (Student cədvəlinə qarışmır)."""
+
+    __tablename__ = "course_booklet_entries"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    mode: Mapped[str] = mapped_column(String(16))  # named | anonymous
+    grade_level: Mapped[int] = mapped_column(Integer, index=True)
+    language_section: Mapped[str] = mapped_column(String(8), index=True)  # az | rus
+    exam_type_slug: Mapped[str] = mapped_column(String(32), index=True)
+    block_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    first_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    last_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    father_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    fin_code: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
+    unit_price: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
 
 
 class ExamScoringProfile(Base):
@@ -255,10 +371,52 @@ class ScoringFormulaPreset(Base):
     )
 
 
+class ExamSession(Base):
+    """Ana imtahan sessiyası (məs. Payız) — daxilində sinif/bölmə uşaq-imtahanları."""
+
+    __tablename__ = "exam_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"), index=True, nullable=True)
+    scheduled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    ends_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    venue: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    city: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    region_id: Mapped[int | None] = mapped_column(
+        ForeignKey("regions.id", ondelete="SET NULL"), nullable=True
+    )
+    area_id: Mapped[int | None] = mapped_column(
+        ForeignKey("areas.id", ondelete="SET NULL"), nullable=True
+    )
+    venue_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exam_venues.id", ondelete="SET NULL"), nullable=True
+    )
+    exam_category: Mapped[str] = mapped_column(
+        String(32), default=ExamCategory.CUSTOM.value, index=True
+    )
+    delivery_mode: Mapped[str] = mapped_column(String(16), default=ExamDeliveryMode.IN_PERSON.value)
+    list_price_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    list_price_currency: Mapped[str] = mapped_column(String(8), default="AZN")
+    resale_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    capacity_matrix: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class Exam(Base):
     __tablename__ = "exams"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"), index=True, nullable=True)
+    session_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exam_sessions.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    language_section: Mapped[str | None] = mapped_column(String(8), nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(255))
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     question_count: Mapped[int] = mapped_column(Integer)
@@ -292,14 +450,163 @@ class Exam(Base):
     )
     list_price_amount: Mapped[float] = mapped_column(Float, default=0.0)
     list_price_currency: Mapped[str] = mapped_column(String(8), default="AZN")
+    # Online imtahan müddəti (dəqiqə); sync start = scheduled_at, deadline = min(start+duration, ends_at)
+    duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Online anti-cheat: tətbiqi tərk etmə limiti (None/0 = limitsiz, yalnız log)
+    max_leave_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Online qaydalar: sync | flexible
+    timing_mode: Mapped[str] = mapped_column(String(16), default="sync")
+    max_attempts: Mapped[int] = mapped_column(Integer, default=1)
+    shuffle_questions: Mapped[bool] = mapped_column(Boolean, default=False)
+    shuffle_options: Mapped[bool] = mapped_column(Boolean, default=False)
+    # free | no_back
+    navigation_mode: Mapped[str] = mapped_column(String(16), default="free")
+    # immediate | after_close | manual
+    results_policy: Mapped[str] = mapped_column(String(16), default="immediate")
+    results_published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # None = bütün suallar; N = hovuzdan təsadüfi N sual
+    question_pool_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # questions | answer_key_only — sual mətni olmadan yalnız cavab açarı
+    content_mode: Mapped[str] = mapped_column(String(32), default="questions")
+    # Ümumi imtahan planı: {"5": {"az": 30, "rus": 12}, ...}
+    capacity_matrix: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Xaricdə hazırlanmış sual kitabçası PDF (MinIO object key)
+    external_booklet_object_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # not_required | awaiting_assignment | in_review | submitted
+    essay_grading_status: Mapped[str] = mapped_column(String(32), default="not_required", index=True)
+    essay_results_submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    essay_results_submitted_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     answer_sheet_preset_id: Mapped[int | None] = mapped_column(
         ForeignKey("answer_sheet_layout_presets.id", ondelete="SET NULL"), nullable=True, index=True
     )
+    stock_sheet_id: Mapped[int | None] = mapped_column(
+        ForeignKey("answer_sheet_stocks.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     created_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
+
+
+class ExamGradingAssignment(Base):
+    """Açıq sual yoxlaması üçün imtahana təyin olunmuş müəllim."""
+
+    __tablename__ = "exam_grading_assignments"
+    __table_args__ = (UniqueConstraint("exam_id", "teacher_id", name="uq_exam_grading_exam_teacher"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    teacher_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    assigned_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    assigned_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    unassigned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+
+
+class OnlineExamEnrollment(Base):
+    """Online imtahana ödənişli/ödənişsiz qeydiyyat (bilet əvəzinə və ya əlavə)."""
+
+    __tablename__ = "online_exam_enrollments"
+    __table_args__ = (UniqueConstraint("exam_id", "user_id", name="uq_online_enroll_exam_user"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    student_id: Mapped[int | None] = mapped_column(
+        ForeignKey("students.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[OnlineEnrollmentStatus] = mapped_column(
+        SqlEnum(
+            OnlineEnrollmentStatus,
+            name="onlineenrollmentstatus",
+            values_callable=lambda enum: [e.value for e in enum],
+        ),
+        default=OnlineEnrollmentStatus.PENDING,
+        index=True,
+    )
+    amount_cents: Mapped[int] = mapped_column(Integer, default=0)
+    currency: Mapped[str] = mapped_column(String(8), default="AZN")
+    payment_intent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payment_intents.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ExamAttempt(Base):
+    """Online imtahan cəhdi — cavablar, vaxt, proktorinq (app tərk etmə)."""
+
+    __tablename__ = "exam_attempts"
+    __table_args__ = (
+        UniqueConstraint("exam_id", "user_id", "attempt_no", name="uq_exam_attempts_exam_user_attempt_no"),
+        Index("ix_exam_attempts_exam_user", "exam_id", "user_id"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    student_id: Mapped[int | None] = mapped_column(
+        ForeignKey("students.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    attempt_no: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[ExamAttemptStatus] = mapped_column(
+        SqlEnum(
+            ExamAttemptStatus,
+            name="examattemptstatus",
+            values_callable=lambda enum: [e.value for e in enum],
+        ),
+        default=ExamAttemptStatus.IN_PROGRESS,
+        index=True,
+    )
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    deadline_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Servis olunan sual id-ləri (sıra ilə); boş = bütün suallar order_index ilə
+    question_order: Mapped[list] = mapped_column(JSON, default=list)
+    # {str(qid): ["C","A","D","B"]} — MCQ variant sırası
+    option_order: Mapped[dict] = mapped_column(JSON, default=dict)
+    # {str(question_id): {"value": "A"|text, "updated_at": iso}}
+    answers: Mapped[dict] = mapped_column(JSON, default=dict)
+    # [{event, at, meta?}]
+    proctor_events: Mapped[list] = mapped_column(JSON, default=list)
+    leave_count: Mapped[int] = mapped_column(Integer, default=0)
+    leave_seconds_total: Mapped[int] = mapped_column(Integer, default=0)
+    # timeout | leave_limit | manual
+    close_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # {auto_score, essay_pending, essay_score, by_question: {...}}
+    score_breakdown: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class OnlineEssayGrade(Base):
+    """Online imtahan açıq sualı üçün admin / AI balı."""
+
+    __tablename__ = "online_essay_grades"
+    __table_args__ = (
+        UniqueConstraint("attempt_id", "question_id", name="uq_online_essay_attempt_question"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    attempt_id: Mapped[int] = mapped_column(ForeignKey("exam_attempts.id", ondelete="CASCADE"), index=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"), index=True)
+    question_number: Mapped[int] = mapped_column(Integer)
+    awarded_points: Mapped[float] = mapped_column(Float, default=0.0)
+    max_points: Mapped[float] = mapped_column(Float, default=1.0)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    graded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    graded_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    # confirmed | doubtful | mismatch | pending | error
+    ai_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    ai_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ai_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_suggested_points: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ai_ocr_text: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class BankSubject(Base):
@@ -330,6 +637,9 @@ class BankQuestion(Base):
     stem: Mapped[str] = mapped_column(Text)
     options: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     points: Mapped[float] = mapped_column(Float, default=1.0)
+    explanation_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    explanation_audio_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    explanation_video_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     metadata_json: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
@@ -349,6 +659,9 @@ class Question(Base):
     stem: Mapped[str] = mapped_column(Text)
     options: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     points: Mapped[float] = mapped_column(Float, default=1.0)
+    explanation_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    explanation_audio_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    explanation_video_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     metadata_json: Mapped[dict] = mapped_column("metadata", JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
@@ -357,15 +670,23 @@ class Question(Base):
 
 class AnswerKey(Base):
     __tablename__ = "answer_keys"
-    __table_args__ = (UniqueConstraint("exam_id", "question_number", name="uq_answer_keys_exam_question"),)
+    __table_args__ = (
+        UniqueConstraint("exam_id", "variant", "question_number", name="uq_answer_keys_exam_variant_question"),
+    )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
     question_id: Mapped[int | None] = mapped_column(ForeignKey("questions.id"), nullable=True, index=True)
     question_number: Mapped[int] = mapped_column(Integer)
+    # Kitabça / kart variantı (A–D); köhnə imtahanlar üçün default A
+    variant: Mapped[str] = mapped_column(String(8), default="A", index=True)
     # MCQ: "A"–"E"; grid_in: çoxsimvollu (məs. "042"); essay: boş ("") — əl ilə qiymətləndirilir
     correct_answer: Mapped[str] = mapped_column(String(64))
     points: Mapped[float] = mapped_column(Float, default=1.0)
+    # grid_in: əlavə qəbul edilən cavablar (məs. ["1/2", "0.5"])
+    accepted_answers: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # grid_in: ədədi tolerans (None = dəqiq uyğunluq)
+    tolerance: Mapped[float | None] = mapped_column(Float, nullable=True)
 
 
 class AnswerSheetLayoutPreset(Base):
@@ -380,6 +701,32 @@ class AnswerSheetLayoutPreset(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     template_config: Mapped[dict] = mapped_column(JSON)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AnswerSheetStock(Base):
+    """Bir dəfə çap olunub müxtəlif imtahanlarda istifadə olunan universal cavab kartı."""
+
+    __tablename__ = "answer_sheet_stocks"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    stock_uuid: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    course_id: Mapped[int | None] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    layout_preset_id: Mapped[int | None] = mapped_column(
+        ForeignKey("answer_sheet_layout_presets.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    template_config: Mapped[dict] = mapped_column(JSON)
+    pdf_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    max_question_count: Mapped[int] = mapped_column(Integer)
+    options_per_question: Mapped[int] = mapped_column(Integer)
+    columns_count: Mapped[int] = mapped_column(Integer, default=2)
+    paper_size: Mapped[str] = mapped_column(String(16), default="A4")
+    sheet_format: Mapped[str] = mapped_column(String(32), default="standard")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    published_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -406,6 +753,10 @@ class Student(Base):
     course_id: Mapped[int | None] = mapped_column(ForeignKey("courses.id"), index=True, nullable=True)
     student_number: Mapped[str] = mapped_column(String(64), index=True)
     full_name: Mapped[str] = mapped_column(String(255))
+    # 1–11 sinif; None = təyin edilməyib
+    grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    # az | rus
+    language_section: Mapped[str | None] = mapped_column(String(8), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -421,6 +772,10 @@ class ExamTicket(Base):
     quota: Mapped[int | None] = mapped_column(Integer, nullable=True)
     starts_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     ends_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # Kursun keçirilmə vaxtı/məkanı (platform məhsulunu satanda)
+    event_starts_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    event_venue: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    event_city: Mapped[str | None] = mapped_column(String(128), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
@@ -445,6 +800,15 @@ class TicketOrder(Base):
     )
     idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    checked_in_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    checked_in_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    unit_price_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    list_price_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    platform_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    course_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
 
 
 class PaymentIntent(Base):
@@ -535,7 +899,7 @@ class ManualCorrection(Base):
 
 
 class EssayGrade(Base):
-    """Sərbəst mətn (essay) sualı üçün əl ilə verilən bal."""
+    """Sərbəst mətn (essay) sualı üçün əl / AI balı."""
 
     __tablename__ = "essay_grades"
     __table_args__ = (
@@ -549,5 +913,216 @@ class EssayGrade(Base):
     awarded_points: Mapped[float] = mapped_column(Float, default=0.0)
     max_points: Mapped[float] = mapped_column(Float, default=1.0)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
-    graded_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    graded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     graded_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    ai_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    ai_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ai_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_suggested_points: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ai_ocr_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class ContentKind(str, Enum):
+    """App ana səhifə feed: xəbər / elan / reklam."""
+
+    BLOG = "blog"  # UI-də «Xəbər»
+    ANNOUNCEMENT = "announcement"
+    PROMO = "promo"
+
+
+class ContentPost(Base):
+    """Admin-dən yazılan xəbər, elan və reklam — şagird app-də görünür."""
+
+    __tablename__ = "content_posts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True, default=ContentKind.BLOG.value)
+    title: Mapped[str] = mapped_column(String(255))
+    summary: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    body: Mapped[str] = mapped_column(Text, default="")
+    cover_image_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    cta_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    cta_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    badge: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    is_pinned: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, index=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ContentPostLike(Base):
+    __tablename__ = "content_post_likes"
+    __table_args__ = (UniqueConstraint("post_id", "user_id", name="uq_content_post_like"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    post_id: Mapped[int] = mapped_column(
+        ForeignKey("content_posts.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ContentPostComment(Base):
+    __tablename__ = "content_post_comments"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    post_id: Mapped[int] = mapped_column(
+        ForeignKey("content_posts.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("content_post_comments.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class StudentNotificationPrefs(Base):
+    """Şagird push / in-app bildiriş tercihləri (bir sətir / user)."""
+
+    __tablename__ = "student_notification_prefs"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    results: Mapped[bool] = mapped_column(Boolean, default=True)
+    news: Mapped[bool] = mapped_column(Boolean, default=True)
+    promos: Mapped[bool] = mapped_column(Boolean, default=False)
+    broadcast: Mapped[bool] = mapped_column(Boolean, default=True)
+    tickets: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class StudentNotification(Base):
+    """In-app bildiriş mərkəzi."""
+
+    __tablename__ = "student_notifications"
+    __table_args__ = (
+        UniqueConstraint("user_id", "dedupe_key", name="uq_student_notifications_user_dedupe"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    body: Mapped[str] = mapped_column(Text, default="")
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    dedupe_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
+class PushCampaign(Base):
+    """Admin ümumi push elanı / kampaniya jurnalı."""
+
+    __tablename__ = "push_campaigns"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(255))
+    body: Mapped[str] = mapped_column(Text, default="")
+    kind: Mapped[str] = mapped_column(String(32), default="broadcast", index=True)
+    audience: Mapped[str] = mapped_column(String(32), default="pref_filter")
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    targeted_count: Mapped[int] = mapped_column(Integer, default=0)
+    sent_count: Mapped[int] = mapped_column(Integer, default=0)
+    failed_count: Mapped[int] = mapped_column(Integer, default=0)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class BonusReward(Base):
+    """Admin tərəfindən yaradılan mükafat kataloqu (sertifikat, bilet, PDF və s.)."""
+
+    __tablename__ = "bonus_rewards"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int | None] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    reward_type: Mapped[str] = mapped_column(String(32), index=True)
+    payload_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    image_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    stock_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    rules: Mapped[list["BonusRule"]] = relationship(back_populates="reward")
+    awards: Mapped[list["StudentBonusAward"]] = relationship(back_populates="reward")
+
+
+class BonusRule(Base):
+    """Avtomatik mükafat qaydası — bal/fənn/cəhd/band hədlərinə görə."""
+
+    __tablename__ = "bonus_rules"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    reward_id: Mapped[int] = mapped_column(ForeignKey("bonus_rewards.id", ondelete="CASCADE"), index=True)
+    course_id: Mapped[int | None] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    trigger_type: Mapped[str] = mapped_column(String(32), index=True)
+    conditions_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+    reward: Mapped[BonusReward] = relationship(back_populates="rules")
+    awards: Mapped[list["StudentBonusAward"]] = relationship(back_populates="rule")
+
+
+class StudentBonusAward(Base):
+    """Şagirdə verilmiş mükafat (manual və ya avtomatik)."""
+
+    __tablename__ = "student_bonus_awards"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id", ondelete="CASCADE"), index=True)
+    reward_id: Mapped[int] = mapped_column(ForeignKey("bonus_rewards.id", ondelete="CASCADE"), index=True)
+    rule_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bonus_rules.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    source: Mapped[str] = mapped_column(String(16))
+    status: Mapped[str] = mapped_column(String(16), default=BonusAwardStatus.AWARDED.value, index=True)
+    awarded_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    fulfillment_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    exam_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exams.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    claimed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    reward: Mapped[BonusReward] = relationship(back_populates="awards")
+    rule: Mapped[BonusRule | None] = relationship(back_populates="awards")
+
+
+class QuestionAIMessage(Base):
+    """Şagirdin sual üzrə AI söhbət tarixçəsi."""
+
+    __tablename__ = "question_ai_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id", ondelete="CASCADE"), index=True)
+    question_id: Mapped[int] = mapped_column(ForeignKey("questions.id", ondelete="CASCADE"), index=True)
+    role: Mapped[str] = mapped_column(String(16))
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

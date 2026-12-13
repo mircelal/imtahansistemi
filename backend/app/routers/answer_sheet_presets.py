@@ -22,6 +22,36 @@ def _require_staff(user: User) -> None:
         raise HTTPException(status_code=403, detail="Bu əməliyyat üçün menecer və ya administrator lazımdır")
 
 
+@router.get("/format-profiles")
+async def list_format_profiles(user: User = Depends(get_current_user)):
+    """A4 / A3 / buraxılış CK və s. — çoxformatlı kart kataloqu."""
+    _require_staff(user)
+    from app.services.sheet_format_profiles import list_sheet_format_profiles
+
+    return list_sheet_format_profiles()
+
+
+@router.post("/ensure-buraxilis-ref")
+async def ensure_buraxilis_ref_preset(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Buraxılış A3 istinad preset (açıq/esse zonaları) — admin."""
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Yalnız administrator")
+    from app.services.buraxilis_a3_ref_layout import ensure_buraxilis_a3_ref_preset
+
+    row = await ensure_buraxilis_a3_ref_preset(db)
+    await db.commit()
+    await db.refresh(row)
+    return {
+        "id": row.id,
+        "name": row.name,
+        "sheet_format_profile": (row.template_config or {}).get("sheet_format_profile"),
+        "open_blocks": len((row.template_config or {}).get("open_blocks") or []),
+    }
+
+
 async def _ensure_preset_readable(row: AnswerSheetLayoutPreset, user: User, db: AsyncSession) -> None:
     _require_staff(user)
     if row.course_id is None:
@@ -117,8 +147,10 @@ async def create_answer_sheet_preset(
             raise HTTPException(status_code=403, detail="Ümumi şablon yalnız administrator yarada bilər")
     else:
         from app.deps import ensure_course_write
+        from app.services.course_caps import assert_course_can_design
 
         await ensure_course_write(payload.course_id, user, db)
+        await assert_course_can_design(db, payload.course_id, user)
 
     clean_cfg = apply_layout_publish_guards(
         _strip_volatile_from_preset_config(dict(payload.template_config)),
@@ -186,7 +218,12 @@ async def update_answer_sheet_preset(
     if "template_config" in data:
         incoming = _strip_volatile_from_preset_config(dict(data["template_config"]))
         merged = dict(row.template_config or {})
-        merged.update(incoming)
+        for key, value in incoming.items():
+            # Açıq null = «bu açarı sil» (dizayner seçimi «Avtomatik»ə qaytaranda köhnə dəyər qalmasın).
+            if value is None:
+                merged.pop(key, None)
+            else:
+                merged[key] = value
         data["template_config"] = apply_layout_publish_guards(
             merged,
             preserve_identity_positions=True,

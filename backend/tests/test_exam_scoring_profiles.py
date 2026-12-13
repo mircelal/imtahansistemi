@@ -25,7 +25,24 @@ def test_apply_scoring_profile_builds_blocks():
     assert gc["subjects"][0]["priority"] == 1
     assert gc["subjects"][0]["formula"] == "weighted_linear"
     assert len(gc["question_blocks"]) == 3
+    assert gc.get("ixtisas_qrup") == "I"
+    assert gc.get("altqrup") == "RK"
     validate_grading_config(gc, 90)
+
+
+def test_qebul_i_ri_and_iii_dual_extra():
+    ri = builtin_profile_by_slug("qebul_i_ri")
+    assert ri is not None
+    assert [s["code"] for s in ri["formula_config"]["subjects"]] == ["riyaz", "fizika", "informatika"]
+    dual = builtin_profile_by_slug("qebul_iii_dt_tc")
+    assert dual is not None
+    gc = apply_scoring_profile_to_grading_config(dual["formula_config"], {}, replace_blocks=True)
+    assert len(gc["subjects"]) == 4
+    assert gc["subjects"][3]["code"] == "cografiya"
+    assert gc["subjects"][3].get("is_extra") is True
+    assert gc.get("altqrup") == "DT+TC"
+    assert gc.get("extra_subject_codes") == ["cografiya"]
+    validate_grading_config(gc, 120)
 
 
 def test_apply_preserves_existing_blocks_when_requested():

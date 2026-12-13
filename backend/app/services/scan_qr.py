@@ -38,6 +38,7 @@ def qr_meta_from_service_response(raw: dict[str, Any]) -> dict[str, Any]:
     qr_raw = str(raw.get("qr_raw") or "").strip() or None
     parsed = parse_omr_qr_payload(qr_raw)
     sheet_uuid = raw.get("sheet_uuid") or parsed.get("sheet_uuid")
+    stock_uuid = raw.get("stock_uuid") or parsed.get("stock_uuid")
     exam_id = raw.get("exam_id_from_qr")
     if exam_id is None:
         exam_id = parsed.get("exam_id")
@@ -48,6 +49,7 @@ def qr_meta_from_service_response(raw: dict[str, Any]) -> dict[str, Any]:
     return {
         "qr_raw": qr_raw,
         "sheet_uuid": str(sheet_uuid).strip() if sheet_uuid else None,
+        "stock_uuid": str(stock_uuid).strip() if stock_uuid else None,
         "exam_id": exam_id,
         "format": parsed.get("format"),
     }

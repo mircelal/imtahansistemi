@@ -20,6 +20,9 @@ class BankQuestionCreate(BaseModel):
     options: dict[str, Any] | list[Any] | None = None
     points: float = Field(default=1.0, ge=0)
     metadata: dict[str, Any] | None = None
+    explanation_text: str | None = Field(default=None, max_length=100_000)
+    explanation_audio_url: str | None = Field(default=None, max_length=512)
+    explanation_video_url: str | None = Field(default=None, max_length=512)
 
 
 class BankQuestionUpdate(BaseModel):
@@ -30,6 +33,9 @@ class BankQuestionUpdate(BaseModel):
     options: dict[str, Any] | list[Any] | None = None
     points: float | None = Field(default=None, ge=0)
     metadata: dict[str, Any] | None = None
+    explanation_text: str | None = Field(default=None, max_length=100_000)
+    explanation_audio_url: str | None = Field(default=None, max_length=512)
+    explanation_video_url: str | None = Field(default=None, max_length=512)
 
 
 class BankQuestionOut(BaseModel):
@@ -41,8 +47,18 @@ class BankQuestionOut(BaseModel):
     stem: str
     options: dict[str, Any] | list[Any] | None
     points: float
+    explanation_text: str | None = None
+    explanation_audio_url: str | None = None
+    explanation_video_url: str | None = None
     metadata_json: dict[str, Any]
     created_at: datetime
+
+
+class BankQuestionPageOut(BaseModel):
+    items: list[BankQuestionOut]
+    total: int
+    limit: int
+    offset: int
 
 
 class QuestionFromBankCreate(BaseModel):

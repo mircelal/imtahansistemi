@@ -1,9 +1,25 @@
+import java.util.Properties
+import java.io.FileInputStream
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+// Play AAB: BILIK_ANDROID_SIGNING=play → android/key-play.properties
+val playKeyPropertiesFile = rootProject.file("key-play.properties")
+val playKeyProperties = Properties()
+if (playKeyPropertiesFile.exists()) {
+    playKeyProperties.load(FileInputStream(playKeyPropertiesFile))
+}
+val hasPlayKeystore = playKeyPropertiesFile.exists() &&
+    playKeyProperties["storeFile"] != null &&
+    playKeyProperties["keyAlias"] != null &&
+    playKeyProperties["storePassword"] != null &&
+    playKeyProperties["keyPassword"] != null
+val signingMode = (System.getenv("BILIK_ANDROID_SIGNING") ?: "debug").trim().lowercase()
+val isPlayStoreBuild = signingMode == "play"
 
 android {
     namespace = "az.imtahansistemi.student_app"
@@ -11,6 +27,7 @@ android {
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
+        isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -20,25 +37,46 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "az.imtahansistemi.student_app"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        multiDexEnabled = true
+    }
+
+    signingConfigs {
+        if (hasPlayKeystore) {
+            create("play") {
+                keyAlias = playKeyProperties["keyAlias"] as String
+                keyPassword = playKeyProperties["keyPassword"] as String
+                storeFile = rootProject.file(playKeyProperties["storeFile"] as String)
+                storePassword = playKeyProperties["storePassword"] as String
+            }
+        }
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (isPlayStoreBuild) {
+                if (!hasPlayKeystore) {
+                    throw GradleException(
+                        "BILIK_ANDROID_SIGNING=play amma android/key-play.properties yoxdur. " +
+                            "Əvvəlcə: .\\scripts\\create-play-upload-keystore.ps1"
+                    )
+                }
+                signingConfigs.getByName("play")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 }
 
 flutter {
     source = "../.."
+}
+
+dependencies {
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }

@@ -90,8 +90,13 @@ class EssayGradeOut(BaseModel):
     awarded_points: float
     max_points: float
     notes: str | None = None
-    graded_by: int
-    graded_at: datetime
+    graded_by: int | None = None
+    graded_at: datetime | None = None
+    ai_status: str | None = None
+    ai_confidence: float | None = None
+    ai_reason: str | None = None
+    ai_suggested_points: float | None = None
+    ai_ocr_text: str | None = None
 
 
 class ScanReadingOut(BaseModel):

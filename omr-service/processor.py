@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 import pandas as pd
 
+import fast_engine
 from template_manager import build_template_config
 
 OMRCHECKER_ROOT = Path(os.environ.get("OMRCHECKER_ROOT", "/opt/OMRChecker"))
@@ -77,7 +78,9 @@ def _read_qr(image_bytes: bytes) -> str | None:
                 return hit
         return None
 
-    for scale in (1.0, 1.5, 2.0, 2.5, 3.0):
+    # Böyük (skaner/stitched) şəkillərdə böyütmə çox bahalıdır — yalnız 1x/1.5x
+    scales = (1.0, 1.5, 2.0, 2.5, 3.0) if max(img.shape[:2]) <= 2600 else (1.0, 1.5)
+    for scale in scales:
         if scale == 1.0:
             frame = img
         else:
@@ -93,6 +96,8 @@ def _parse_qr(qr_data: str | None) -> tuple[str | None, int | None]:
         return None, None
     try:
         parts = qr_data.split(":")
+        if len(parts) >= 3 and parts[0] == "omr" and parts[1] == "v2":
+            return parts[2], None
         if len(parts) >= 4 and parts[0] == "omr" and parts[1] == "v1":
             return parts[2], int(parts[3])
     except (ValueError, IndexError):
@@ -112,6 +117,9 @@ def preprocess_image(image_bytes: bytes) -> np.ndarray:
 def _sanitize_field_block(block: dict[str, Any]) -> dict[str, Any]:
     """OMRChecker fieldBlock: fieldType və ya bubbleValues+direction tələb edir."""
     blk = dict(block)
+    # Schema oneOf: (bubbleValues+direction) XOR fieldType — ikisi birdən etibarsızdır
+    if "fieldType" in blk and "bubbleValues" in blk and "direction" in blk:
+        blk.pop("fieldType", None)
     if "fieldType" not in blk and "bubbleValues" in blk and "direction" not in blk:
         n = len(blk.get("bubbleValues") or [])
         if n in (4, 5):
@@ -128,12 +136,16 @@ def _sanitize_template_for_omr(tpl: dict[str, Any]) -> dict[str, Any]:
         "_processor",
         "two_page_pdf",
         "omr_two_page_stitched",
+        "a4_duplex",
+        "open_blocks",
+        "a3_duplex_fold",
+        "fold_panel_templates",
         "identity_fieldBlocks",
         "identity_outputColumns",
         "bubbleValues",
         "options",
     }
-    out = {k: v for k, v in tpl.items() if k not in drop}
+    out = {k: v for k, v in tpl.items() if k not in drop and not str(k).startswith("_")}
     raw_blocks = out.get("fieldBlocks")
     if isinstance(raw_blocks, dict):
         out["fieldBlocks"] = {k: _sanitize_field_block(v) for k, v in raw_blocks.items()}
@@ -173,6 +185,10 @@ def _heuristic_fallback(
         answers[f"q{i}"] = ""
     status = "error" if as_error else "manual_review"
     confidence = 0.0 if as_error else 0.35
+    codes: list[str] = []
+    if "align" in detail or "fiducial" in detail or "marker" in detail:
+        codes.append("markers_not_found")
+        codes.append("alignment_failed")
     return {
         "answers": answers,
         "confidence": confidence,
@@ -180,6 +196,7 @@ def _heuristic_fallback(
         "multi_marked": 0,
         "blank_ratio": 1.0,
         "detail": detail,
+        "review_codes": codes,
         "sheet_uuid": sheet_uuid,
         "exam_id_from_qr": exam_id_from_qr,
     }
@@ -376,10 +393,54 @@ def _decode_bgr(image_bytes: bytes) -> np.ndarray | None:
     return img
 
 
+def _maybe_upscale_for_omr(
+    img: np.ndarray, page_dims: list | tuple | None = None
+) -> np.ndarray:
+    """WhatsApp/telefon şəkilləri çox kiçik olanda OMR səhv oxuyur və ya marker itirir.
+
+    Empirik (A4 300dpi şablon, Universal 75):
+      · ~723×1024 → verify_markers 2/4, oxuma yoxdur
+      · ~1131×1600 / hədəf 1200 → marker keçir amma cavablar səhv (Q5=B əvəzinə A)
+      · qısa tərəf ≥ ~1300 → doğru oxuma (Q5/Q15/Q65 = A)
+    Qısa tərəfi min 1400 (və ya page-in ~56%-i) CUBIC ilə böyüdür, max 3×.
+    """
+    if img is None or img.size == 0:
+        return img
+    h, w = img.shape[:2]
+    short = min(h, w)
+    target = 1400
+    if page_dims is not None and len(page_dims) >= 2:
+        try:
+            page_short = min(int(page_dims[0]), int(page_dims[1]))
+            target = max(target, int(round(page_short * 0.56)))
+        except (TypeError, ValueError):
+            pass
+    if short >= target:
+        return img
+    scale = min(3.0, float(target) / float(short))
+    if scale <= 1.05:
+        return img
+    return cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+
+
+def _upscale_image_bytes_if_needed(
+    image_bytes: bytes, page_dims: list | tuple | None = None
+) -> bytes:
+    """Kiçik skanları OMR-dən əvvəl böyüdür (JPEG qaytarır)."""
+    img = _decode_bgr(image_bytes)
+    if img is None:
+        return image_bytes
+    up = _maybe_upscale_for_omr(img, page_dims)
+    if up is img or up.shape[:2] == img.shape[:2]:
+        return image_bytes
+    ok, buf = cv2.imencode(".jpg", up, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+    return buf.tobytes() if ok else image_bytes
+
+
 def _fiducial_inset_px(page_w: float, page_h: float) -> int:
     """PDF fiducial mərkəzi: edge_inset 0.7mm + outer_r 3.0mm → A4/300dpi ≈ 44px."""
-    dpi = float(page_w) / 210.0 * 25.4 if page_w > 0 else 300.0
-    return max(20, int(round(3.7 / 25.4 * dpi)))
+    # pageDimensions həmişə 300 dpi pikseldir (A3L də daxil) — kağız ölçüsündən asılı deyil
+    return int(round(3.7 / 25.4 * 300.0))
 
 
 def _corner_fiducial_candidates(
@@ -682,11 +743,19 @@ def _intensity_decode_sheet(
             lg = float(block.get("labelsGap") or bg)
         except (TypeError, ValueError):
             continue
+        blk_dir = block.get("direction")
+        meta_horizontal = blk_dir == "horizontal" or (
+            blk_dir is None and str(block.get("fieldType") or "").startswith("QTYPE_MCQ")
+        )
         for i, lab in enumerate(labels):
             key = str(lab)
             means: list[tuple[float, str]] = []
             for j, val in enumerate(values):
-                means.append((peak(ox, oy, i, j, lg, bg), str(val)))
+                if key in optional_meta and meta_horizontal:
+                    # Variant/bölmə/dil/qrup: balonlar üfüqi düzülür (j → x, label → y)
+                    means.append((peak(ox, oy, j, i, bg, lg), str(val)))
+                else:
+                    means.append((peak(ox, oy, i, j, lg, bg), str(val)))
             means.sort(key=lambda t: t[0])
             if not means:
                 continue
@@ -959,6 +1028,186 @@ def _variant_good_enough(
     return True
 
 
+def _read_qr_warped(warped: np.ndarray) -> str | None:
+    """Normalize edilmiş vərəqdə QR yeri sabitdir (alt künclər) — kiçik kəsiklər, 1x/2x."""
+    h, w = warped.shape[:2]
+    det = cv2.QRCodeDetector()
+    # alt-sağ, alt-sol, alt-orta (A3/duplex və stitched üçün)
+    regions = [
+        (0.0, 1.0, 0.55, 1.0),
+        (0.0, 1.0, 0.0, 0.45),
+        (0.0, 1.0, 0.3, 0.7),
+    ]
+    band_h = max(600, int(min(h * 0.12, 1000)))
+    for scale in (1.0, 2.0):
+        for _ys, _ye, xs, xe in regions:
+            crop = warped[h - band_h :, int(w * xs) : int(w * xe)]
+            if crop.size == 0:
+                continue
+            if scale != 1.0:
+                crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+            for frame in (crop, gray, cv2.createCLAHE(2.0, (8, 8)).apply(gray)):
+                data, _, _ = det.detectAndDecode(frame)
+                if data and str(data).strip():
+                    return str(data).strip()
+    return None
+
+
+FAST_EDGE_STRONG = 0.45  # tək başına kifayət edən halqa-kənar uyğunluğu
+FAST_EDGE_MIN = 0.15  # marker təsdiqindən sonra minimum halqa-kənar uyğunluğu
+FAST_GRAD_MIN = 1.2  # halqa gradient nisbəti (bulanıq telefon)
+
+
+def _fast_warp_best(
+    img: np.ndarray, tmpl: dict[str, Any], pw: int, ph: int, inset: int
+) -> tuple[np.ndarray | None, float, float, bool]:
+    """Fiducial namizədləri arasından ən yaxşı hizalanmış warp. (warped, edge, grad, ok)."""
+    quads = _detect_fiducial_quad_candidates(img)
+    if not quads:
+        return None, 0.0, 0.0, False
+    best: tuple[float, np.ndarray, float, float] | None = None
+    for quad in quads[:4]:
+        warped = _warp_quad_to_page(img, quad, pw, ph, inset)
+        n_ok, _flags = fast_engine.verify_markers(warped, pw, ph, inset)
+        if n_ok < 4:
+            continue  # stray dairə / çatışmayan marker — etibarsız namizəd
+        g = fast_engine.to_gray_half(warped)
+        edge = fast_engine.alignment_score(g, tmpl)
+        grad = fast_engine.ring_gradient_ratio(g, tmpl)
+        combo = edge + 0.5 * max(0.0, grad - 1.0)
+        if best is None or combo > best[0]:
+            best = (combo, warped, edge, grad)
+    if best is None:
+        return None, 0.0, 0.0, False
+    _, warped, edge, grad = best
+    # 4/4 marker təsdiqi artıq güclü sübutdur; edge yalnız ağır deformasiya/kağız əyilməsi üçün sanity
+    ok = edge >= FAST_EDGE_MIN or (edge >= 0.10 and grad >= FAST_GRAD_MIN)
+    return warped, edge, grad, ok
+
+
+def _fast_path(
+    image_bytes: bytes,
+    full_template: dict[str, Any],
+    out_cols: list[str],
+    q_count: int,
+    sheet_uuid: str | None,
+    exam_id_from_qr: int | None,
+    *,
+    need_qr: bool = False,
+    stitched: bool = False,
+    split_y: int | None = None,
+) -> dict[str, Any] | None:
+    """Fiducial warp + normalizasiya olunmuş bubble intensivliyi (OMRChecker-siz, ~1–3 s)."""
+    if not _env_flag("OMR_FAST", True):
+        return None
+    img = _decode_bgr(image_bytes)
+    if img is None:
+        return None
+    page_dims = full_template.get("pageDimensions") or [2480, 3508]
+    try:
+        pw, ph = int(page_dims[0]), int(page_dims[1])
+    except (TypeError, ValueError, IndexError):
+        return None
+    inset = _fiducial_inset_px(pw, ph)
+    bad_halves = 0
+    bad_q_halves = 0
+    if stitched and img.shape[0] >= 2000:
+        # İki ayrı skan şaquli birləşdirilib: hər yarı öz fiducial-ları ilə ayrıca düzəldilir
+        split = int(split_y) if split_y and 0 < int(split_y) < img.shape[0] else img.shape[0] // 2
+        half_h = ph // 2
+        parts: list[np.ndarray] = []
+        qualities: list[tuple[float, float]] = []
+        for y0, y1, o0 in ((0, split, 0), (split, img.shape[0], half_h)):
+            sub = img[y0:y1]
+            tpart = fast_engine.crop_template_y(full_template, o0, o0 + half_h)
+            warped_p, edge_p, grad_p, ok_p = _fast_warp_best(sub, tpart, pw, half_h, inset)
+            if warped_p is None or not ok_p:
+                bad_halves += 1
+                if any(re.match(r"^q\d+$", str(lb), re.I) for b in tpart.get("fieldBlocks", {}).values() for lb in (b.get("fieldLabels") or [])):
+                    bad_q_halves += 1
+                parts.append(np.full((half_h, pw, 3), 255, np.uint8))  # oxunmur → boş
+            else:
+                parts.append(warped_p)
+                qualities.append((edge_p, grad_p))
+        if not qualities:
+            return None
+        warped = np.vstack(parts)
+        score = min(e for e, _g in qualities)
+        grad_q = min(g for _e, g in qualities)
+    else:
+        warped_s, score, grad_q, ok_s = _fast_warp_best(img, full_template, pw, ph, inset)
+        if warped_s is None or not ok_s:
+            return None
+        warped = warped_s
+    gray_half = fast_engine.to_gray_half(warped)
+    ring = grad_q
+    if need_qr:
+        raw = _read_qr_warped(warped)
+        q_uuid, q_exam = _parse_qr(raw)
+        sheet_uuid = q_uuid or sheet_uuid
+        if q_exam is not None:
+            exam_id_from_qr = q_exam
+
+    decoded = _intensity_decode_sheet(warped, full_template)
+    mcq = fast_engine.decode_mcq(gray_half, full_template)
+    answers: dict[str, str] = {}
+    for col in out_cols:
+        key = str(col)
+        answers[key] = str(decoded.get(key) or "")
+    multi_marked = 0
+    doubtful: list[int] = []
+    for key, res in mcq.items():
+        m = re.match(r"^q(\d+)$", key, re.I)
+        if not m:
+            continue
+        num = int(m.group(1))
+        val = str(res["answer"])
+        answers[f"q{num}"] = val
+        answers[f"Q{num}"] = val
+        if res["state"] == "multi":
+            multi_marked += 1
+        elif res["state"] == "doubtful":
+            doubtful.append(num)
+    doubtful.sort()
+    blank_ratio = _blank_ratio_questions(answers, q_count)
+    confidence = 1.0 - min(0.5, 0.02 * len(doubtful))
+    if multi_marked > 0:
+        confidence = min(confidence, 0.6)
+    # Hizalanma keyfiyyəti: edge (aydın şəkil) və ya ring kontrastı (bulanıq) — hansı yaxşıdırsa
+    quality = max(min(1.0, score / 0.5), min(1.0, max(0.0, ring - 1.0) / 0.3))
+    confidence = min(confidence, max(0.0, quality))
+    review_codes: list[str] = []
+    if bad_q_halves:
+        review_codes.extend(["markers_not_found", "alignment_failed"])
+        confidence = min(confidence, 0.25)
+    elif bad_halves:
+        review_codes.append("low_confidence")  # şəxsiyyət/başlıq səhifəsi oxunmadı
+        confidence = min(confidence, 0.5)
+    if multi_marked > 0:
+        review_codes.append("multi_marked")
+    if (doubtful or confidence < 0.85) and "low_confidence" not in review_codes and not bad_q_halves:
+        review_codes.append("low_confidence")
+    if blank_ratio >= 0.9 and q_count > 0:
+        review_codes.append("blank_sheet")
+    status = "ok" if not review_codes else "manual_review"
+    return {
+        "answers": answers,
+        "confidence": round(confidence, 4),
+        "status": status,
+        "multi_marked": multi_marked,
+        "blank_ratio": round(blank_ratio, 4),
+        "detail": "fast_fiducial",
+        "engine": "fast",
+        "alignment_score": round(score, 3),
+        "grad_ratio": round(ring, 3),
+        "doubtful_questions": doubtful,
+        "review_codes": review_codes,
+        "sheet_uuid": sheet_uuid,
+        "exam_id_from_qr": exam_id_from_qr,
+    }
+
+
 def process_omr(image_bytes: bytes, template_config: dict[str, Any]) -> dict[str, Any]:
     # Worker artıq QR oxuyubsa təkrar skanı atla
     skip_qr = bool(template_config.get("_skip_qr"))
@@ -972,11 +1221,11 @@ def process_omr(image_bytes: bytes, template_config: dict[str, Any]) -> dict[str
             exam_id_from_qr = None
         qr_raw = None
     else:
-        qr_raw = _read_qr(image_bytes)
-        sheet_uuid, exam_id_from_qr = _parse_qr(qr_raw)
-        if hint_uuid and not sheet_uuid:
-            sheet_uuid = str(hint_uuid).strip() or None
-        if exam_id_from_qr is None and hint_exam is not None:
+        # QR sonradan: əvvəlcə sürətli yol (warp edilmiş vərəqdən ucuz QR), olmasa köhnə yol
+        qr_raw = None
+        sheet_uuid = str(hint_uuid).strip() if hint_uuid else None
+        exam_id_from_qr = None
+        if hint_exam is not None:
             try:
                 exam_id_from_qr = int(hint_exam)
             except (TypeError, ValueError):
@@ -987,6 +1236,40 @@ def process_omr(image_bytes: bytes, template_config: dict[str, Any]) -> dict[str
     q_count = _count_question_columns(out_cols)
     if q_count == 0:
         q_count = int(template_config.get("question_count", 50))
+
+    # WhatsApp/telefon aşağı qətnamə: marker verify uğursuz olur → avtomatik böyüt
+    page_dims_up = full_template.get("pageDimensions") or [2480, 3508]
+    image_bytes = _upscale_image_bytes_if_needed(
+        image_bytes, page_dims_up if isinstance(page_dims_up, (list, tuple)) else [2480, 3508]
+    )
+
+    need_qr = not (skip_qr and (hint_uuid or hint_exam is not None))
+    inner_tpl = template_config.get("omr_template")
+    stitched = bool(
+        template_config.get("omr_two_page_stitched")
+        or (isinstance(inner_tpl, dict) and inner_tpl.get("omr_two_page_stitched"))
+    )
+    split_hint = template_config.get("_split_y")
+    fast = _fast_path(
+        image_bytes,
+        full_template,
+        out_cols,
+        q_count,
+        sheet_uuid,
+        exam_id_from_qr,
+        need_qr=need_qr,
+        stitched=stitched,
+        split_y=int(split_hint) if split_hint else None,
+    )
+    if fast is not None:
+        return fast
+
+    if need_qr:
+        qr_raw = _read_qr(image_bytes)
+        qr_uuid, qr_exam = _parse_qr(qr_raw)
+        sheet_uuid = qr_uuid or sheet_uuid
+        if qr_exam is not None:
+            exam_id_from_qr = qr_exam
 
     if not OMRCHECKER_ROOT.joinpath("main.py").is_file():
         return _heuristic_fallback(
@@ -1018,7 +1301,19 @@ def process_omr(image_bytes: bytes, template_config: dict[str, Any]) -> dict[str
         normalized_variants = normalized_variants[:max_variants]
 
     tried = 0
+    try:
+        leg_pw, leg_ph = int(page_dims[0]), int(page_dims[1])
+    except (TypeError, ValueError, IndexError):
+        leg_pw, leg_ph = 2480, 3508
     for _label, sheet_bgr, strip_crop, inset_pen in normalized_variants:
+        verified = False
+        m_ins = re.match(r"^fiducial_q\d+_i(\d+)$", str(_label))
+        if m_ins:
+            # Marker-i təsdiqlənməyən warp-ı OMRChecker-ə vermə (yavaş + səssiz səhv riski)
+            n_ok, _fl = fast_engine.verify_markers(sheet_bgr, leg_pw, leg_ph, int(m_ins.group(1)))
+            if n_ok < 4:
+                continue
+            verified = True
         tried += 1
         df, hint = _run_omr_once(sheet_bgr, full_template, strip_crop=strip_crop)
         if df is None:
@@ -1055,6 +1350,7 @@ def process_omr(image_bytes: bytes, template_config: dict[str, Any]) -> dict[str
             "name_q": name_q,
             "inset_pen": int(inset_pen),
             "hint": hint,
+            "verified": verified,
             "sheet_bgr": sheet_bgr,
         }
         cand_key = (
@@ -1129,6 +1425,24 @@ def process_omr(image_bytes: bytes, template_config: dict[str, Any]) -> dict[str
         output_columns=out_cols,
     )
 
+    # Marker-i təsdiqlənməyən (raw/CropPage) oxunuş etibarsızdır: cavabları göstərmə, operatora yönləndir
+    unverified = not bool(best.get("verified"))
+    if unverified:
+        for col in out_cols:
+            if re.match(r"^q\d+$", str(col), re.I):
+                answers[str(col)] = ""
+                answers[f"Q{str(col)[1:]}"] = ""
+        best["alignment_failed"] = True
+
+    # Marker-i təsdiqlənməyən (raw/CropPage) oxunuş etibarsızdır: cavabları göstərmə, operatora yönləndir
+    unverified = not bool(best.get("verified"))
+    if unverified:
+        for col in out_cols:
+            if re.match(r"^q\d+$", str(col), re.I):
+                answers[str(col)] = ""
+                answers[f"Q{str(col)[1:]}"] = ""
+        best["alignment_failed"] = True
+
     multi_marked = 0
     for col in out_cols:
         key = str(col)
@@ -1152,6 +1466,20 @@ def process_omr(image_bytes: bytes, template_config: dict[str, Any]) -> dict[str
         detail = "omrchecker_multi_marked"
     if alignment_failed:
         detail = "omrchecker_alignment_failed"
+    review_codes: list[str] = []
+    if alignment_failed:
+        review_codes.extend(["markers_not_found", "alignment_failed"])
+    if multi_marked > 0:
+        review_codes.append("multi_marked")
+    if confidence < 0.85 and not alignment_failed:
+        review_codes.append("low_confidence")
+    if blank_ratio >= 0.9 and q_count > 0:
+        review_codes.append("blank_sheet")
+    uniq: list[str] = []
+    for c in review_codes:
+        if c not in uniq:
+            uniq.append(c)
+    review_codes = uniq
     return {
         "answers": answers,
         "confidence": round(confidence, 4),
@@ -1159,6 +1487,7 @@ def process_omr(image_bytes: bytes, template_config: dict[str, Any]) -> dict[str
         "multi_marked": multi_marked,
         "blank_ratio": round(blank_ratio, 4),
         "detail": detail,
+        "review_codes": review_codes,
         "sheet_uuid": sheet_uuid,
         "exam_id_from_qr": exam_id_from_qr,
     }

@@ -9,15 +9,27 @@ from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.deps import ensure_exam_access, ensure_exam_content_write, get_current_user
-from app.models.entities import BankQuestion, BankSubject, Question, QuestionType, User
+from app.models.entities import BankQuestion, BankSubject, Question, QuestionType, User, UserRole
 from app.schemas.question_bank import QuestionFromBankBulkCreate, QuestionFromBankBulkResult, QuestionFromBankCreate
 from app.schemas.questions import QuestionCreate, QuestionImportResult, QuestionOut, QuestionUpdate
+from app.services.answer_key_from_question import ensure_answer_key_from_question
 from app.services.bank_question_options import normalize_bank_options
+from app.services.html_sanitize import sanitize_question_html
 from app.services.question_bank_norm import normalize_difficulty, parse_difficulty_csv
 
 from app.services.omr_template_stale import mark_exam_omr_templates_stale
 
 router = APIRouter(prefix="/api/exams", tags=["questions"])
+
+
+def _require_bank_editor(user: User) -> None:
+    """Qlobal sual bazası yalnız platform administratoruna aiddir — kursa aid deyil."""
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Sual bazası yalnız administratora açıqdır")
+
+
+def _can_write_global_bank(user: User) -> bool:
+    return user.role == UserRole.ADMIN
 
 
 def _default_options_if_needed(qtype: QuestionType, options):
@@ -77,21 +89,42 @@ async def _insert_bank_row(
     options,
     points: float,
     metadata: dict,
+    explanation_text: str | None = None,
+    explanation_audio_url: str | None = None,
+    explanation_video_url: str | None = None,
 ) -> BankQuestion:
     raw_opts = _default_options_if_needed(qtype, options)
     opts = normalize_bank_options(qtype, raw_opts)
+    clean_stem = sanitize_question_html(stem or "")
     b = BankQuestion(
         subject_id=subject_id,
         difficulty=normalize_difficulty(difficulty),
         qtype=qtype,
-        stem=stem or "",
+        stem=clean_stem,
         options=opts,
         points=points,
+        explanation_text=explanation_text,
+        explanation_audio_url=explanation_audio_url,
+        explanation_video_url=explanation_video_url,
         metadata_json=metadata or {},
     )
     db.add(b)
     await db.flush()
     return b
+
+
+def _prepare_question_payload(
+    *,
+    qtype: QuestionType,
+    stem: str,
+    options,
+    metadata: dict | None,
+) -> tuple[str, dict | None, dict]:
+    """İmtahan sualı üçün stem/options — bank yazmadan."""
+    raw_opts = _default_options_if_needed(qtype, options)
+    opts = normalize_bank_options(qtype, raw_opts)
+    clean_stem = sanitize_question_html(stem or "")
+    return clean_stem, opts, metadata or {}
 
 
 def _serialize_question(q: Question) -> QuestionOut:
@@ -124,6 +157,9 @@ def _serialize_question(q: Question) -> QuestionOut:
         stem=q.stem,
         options=q.options,
         points=q.points,
+        explanation_text=q.explanation_text,
+        explanation_audio_url=q.explanation_audio_url,
+        explanation_video_url=q.explanation_video_url,
         metadata_json=q.metadata_json or {},
         created_at=q.created_at,
     )
@@ -174,28 +210,53 @@ async def create_question(
     if exists is not None:
         raise HTTPException(status_code=400, detail="order_index already exists for this exam")
     meta = payload.metadata if payload.metadata is not None else {}
-    sid = await _resolve_bank_subject_id(db, subject_id=payload.subject_id, subject_short_code=None)
-    bank = await _insert_bank_row(
-        db,
-        subject_id=sid,
-        difficulty=payload.difficulty,
-        qtype=payload.qtype,
-        stem=payload.stem,
-        options=payload.options,
-        points=payload.points,
-        metadata=meta,
-    )
+    bank_id: int | None = None
+    if _can_write_global_bank(user):
+        sid = await _resolve_bank_subject_id(db, subject_id=payload.subject_id, subject_short_code=None)
+        bank = await _insert_bank_row(
+            db,
+            subject_id=sid,
+            difficulty=payload.difficulty,
+            qtype=payload.qtype,
+            stem=payload.stem,
+            options=payload.options,
+            points=payload.points,
+            metadata=meta,
+            explanation_text=payload.explanation_text,
+            explanation_audio_url=payload.explanation_audio_url,
+            explanation_video_url=payload.explanation_video_url,
+        )
+        bank_id = bank.id
+        stem, options, meta = bank.stem, bank.options, meta
+        expl_text = bank.explanation_text
+        expl_audio = bank.explanation_audio_url
+        expl_video = bank.explanation_video_url
+    else:
+        stem, options, meta = _prepare_question_payload(
+            qtype=payload.qtype,
+            stem=payload.stem,
+            options=payload.options,
+            metadata=meta,
+        )
+        expl_text = payload.explanation_text
+        expl_audio = payload.explanation_audio_url
+        expl_video = payload.explanation_video_url
     row = Question(
         exam_id=exam_id,
-        bank_question_id=bank.id,
+        bank_question_id=bank_id,
         order_index=payload.order_index,
         qtype=payload.qtype,
-        stem=payload.stem,
-        options=bank.options,
+        stem=stem,
+        options=options,
         points=payload.points,
+        explanation_text=expl_text,
+        explanation_audio_url=expl_audio,
+        explanation_video_url=expl_video,
         metadata_json=meta,
     )
     db.add(row)
+    await db.flush()
+    await ensure_answer_key_from_question(db, row, overwrite=True)
     await mark_exam_omr_templates_stale(db, exam_id)
     await db.commit()
     loaded = await _load_question(db, row.id)
@@ -211,6 +272,7 @@ async def create_question_from_bank(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    _require_bank_editor(user)
     await ensure_exam_content_write(exam_id, user, db)
     exists = await db.scalar(
         select(Question.id).where(Question.exam_id == exam_id, Question.order_index == payload.order_index)
@@ -231,9 +293,14 @@ async def create_question_from_bank(
         stem=bank.stem,
         options=bank.options,
         points=bank.points,
+        explanation_text=bank.explanation_text,
+        explanation_audio_url=bank.explanation_audio_url,
+        explanation_video_url=bank.explanation_video_url,
         metadata_json=meta,
     )
     db.add(row)
+    await db.flush()
+    await ensure_answer_key_from_question(db, row, overwrite=True)
     await db.commit()
     loaded = await _load_question(db, row.id)
     if loaded is None:
@@ -248,6 +315,7 @@ async def create_questions_from_bank_bulk(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    _require_bank_editor(user)
     await ensure_exam_content_write(exam_id, user, db)
     seen_ids: set[int] = set()
     unique_ids: list[int] = []
@@ -296,9 +364,14 @@ async def create_questions_from_bank_bulk(
             stem=bank.stem,
             options=bank.options,
             points=bank.points,
+            explanation_text=bank.explanation_text,
+            explanation_audio_url=bank.explanation_audio_url,
+            explanation_video_url=bank.explanation_video_url,
             metadata_json=meta,
         )
         db.add(row)
+        await db.flush()
+        await ensure_answer_key_from_question(db, row, overwrite=True)
         imported += 1
         next_order += 1
     await db.commit()
@@ -348,6 +421,9 @@ async def update_question(
         if dval is not None:
             bank_side["difficulty"] = normalize_difficulty(dval)
 
+    if "stem" in data and data["stem"] is not None:
+        data["stem"] = sanitize_question_html(str(data["stem"]))
+
     for key, value in data.items():
         setattr(row, key, value)
 
@@ -376,6 +452,9 @@ async def update_question(
         qt = row.qtype
         raw_opts = _default_options_if_needed(qt, row.options)
         row.options = normalize_bank_options(qt, raw_opts)
+
+    if any(k in data for k in ("options", "qtype", "points", "order_index")):
+        await ensure_answer_key_from_question(db, row, overwrite=True)
 
     await db.commit()
     loaded = await _load_question(db, question_id)
@@ -460,24 +539,32 @@ async def import_questions_csv(
             if exists is not None:
                 skipped += 1
                 continue
-            bank = await _insert_bank_row(
-                db,
-                subject_id=subject_resolved,
-                difficulty=difficulty_s,
-                qtype=qtype,
-                stem=stem,
-                options=options,
-                points=points,
-                metadata={},
-            )
+            bank_id: int | None = None
+            if _can_write_global_bank(user):
+                bank = await _insert_bank_row(
+                    db,
+                    subject_id=subject_resolved,
+                    difficulty=difficulty_s,
+                    qtype=qtype,
+                    stem=stem,
+                    options=options,
+                    points=points,
+                    metadata={},
+                )
+                bank_id = bank.id
+                q_stem, q_opts = bank.stem, bank.options
+            else:
+                q_stem, q_opts, _ = _prepare_question_payload(
+                    qtype=qtype, stem=stem, options=options, metadata={}
+                )
             db.add(
                 Question(
                     exam_id=exam_id,
-                    bank_question_id=bank.id,
+                    bank_question_id=bank_id,
                     order_index=order_index,
                     qtype=qtype,
-                    stem=stem,
-                    options=bank.options,
+                    stem=q_stem,
+                    options=q_opts,
                     points=points,
                     metadata_json={},
                 )
@@ -508,10 +595,20 @@ async def import_questions_docx(
     if not raw:
         raise HTTPException(status_code=400, detail="Fayl boşdur")
 
+    from app.config import get_settings
     from app.services.question_docx_import import parse_questions_from_docx, parsed_to_bank_options
+    from app.services.storage import StorageService
+
+    cfg = get_settings()
+    storage = StorageService()
+
+    def _upload_media(data: bytes, content_type: str, filename: str) -> str:
+        object_name = f"questions/{filename}"
+        storage.upload_bytes(cfg.minio_bucket_uploads, object_name, data, content_type)
+        return f"/api/media/questions/{filename}"
 
     try:
-        parsed = parse_questions_from_docx(raw)
+        parsed = parse_questions_from_docx(raw, media_uploader=_upload_media)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Word faylı oxunmadı: {exc}") from exc
 
@@ -532,32 +629,43 @@ async def import_questions_docx(
         if exists is not None:
             skipped += 1
             continue
-        qtype = QuestionType.ESSAY if pq.qtype == "essay" or not pq.options else QuestionType.MCQ
+        has_opts = bool(pq.option_html or pq.options)
+        qtype = QuestionType.ESSAY if pq.qtype == "essay" or not has_opts else QuestionType.MCQ
         options = parsed_to_bank_options(pq)
         if qtype == QuestionType.MCQ and options is None:
             skipped += 1
             continue
+        stem = pq.stem if pq.stem_is_html else sanitize_question_html(f"<p>{pq.stem}</p>")
         try:
-            bank = await _insert_bank_row(
-                db,
-                subject_id=None,
-                difficulty=None,
-                qtype=qtype,
-                stem=pq.stem,
-                options=options,
-                points=1.0,
-                metadata={"imported_from": "docx"},
-            )
+            bank_id: int | None = None
+            meta = {"imported_from": "docx"}
+            if _can_write_global_bank(user):
+                bank = await _insert_bank_row(
+                    db,
+                    subject_id=None,
+                    difficulty=None,
+                    qtype=qtype,
+                    stem=stem,
+                    options=options,
+                    points=1.0,
+                    metadata=meta,
+                )
+                bank_id = bank.id
+                q_stem, q_opts = bank.stem, bank.options
+            else:
+                q_stem, q_opts, meta = _prepare_question_payload(
+                    qtype=qtype, stem=stem, options=options, metadata=meta
+                )
             db.add(
                 Question(
                     exam_id=exam_id,
-                    bank_question_id=bank.id,
+                    bank_question_id=bank_id,
                     order_index=pq.order_index,
                     qtype=qtype,
-                    stem=pq.stem,
-                    options=bank.options,
+                    stem=q_stem,
+                    options=q_opts,
                     points=1.0,
-                    metadata_json={"imported_from": "docx"},
+                    metadata_json=meta,
                 )
             )
             imported += 1

@@ -9,6 +9,7 @@ import ImageUploader from "./ImageUploader";
 import ManualCorrection from "./ManualCorrection";
 import ProcessingStatus from "./ProcessingStatus";
 import ResultsTable from "./ResultsTable";
+import ScanBillingStrip from "./ScanBillingStrip";
 import ScanSessionControls from "./ScanSessionControls";
 import PageHeader from "../../components/ui/PageHeader";
 
@@ -97,6 +98,15 @@ export default function ScanPanelPage() {
         sessionId: session.id,
         examId: session.exam_id,
       });
+    },
+  });
+
+  const newBatchMut = useMutation({
+    mutationFn: () => ensureScanSession(examFilter!, true),
+    onSuccess: (session) => {
+      setSessionId(session.id);
+      setSelectedResultId(null);
+      goStep(1, { sessionId: session.id, examId: session.exam_id });
     },
   });
 
@@ -201,30 +211,80 @@ export default function ScanPanelPage() {
   const sessionReady = sessionId != null;
   const bootstrapping = examFilter != null && !sessionReady && (ensureMut.isPending || !ensureMut.isError);
 
+  const examTitle =
+    examQ.data?.title ?? integrationsQ.data?.exam_title ?? sessionQ.data?.exam_title ?? (examId != null ? `İmtahan #${examId}` : null);
+
+  const headerSubtitle = examTitle
+    ? `${examTitle}${sessionId != null ? ` · partiya №${sessionId}` : ""}${
+        sessionQ.data?.status ? ` · ${sessionStatusAz(sessionQ.data.status)}` : ""
+      }`
+    : "Cavab kartı şəkillərini yükləyin — QR kod imtahanı tanıyır.";
+
+  const sessionClosed = sessionStatus === "done" || sessionStatus === "error";
+  const canNewBatch = examFilter != null && sessionReady && sessionClosed;
+
   return (
-    <div className="page-container-wide space-y-4">
+    <div className="page-container-wide space-y-5">
       <PageHeader
-        title="Skan və OMR"
-        subtitle="Cavab kartı şəkillərini yükləyin — QR kod imtahanı avtomatik tanıyır, sistem oxuyub qiymətləndirir."
+        title="Skan"
+        subtitle={headerSubtitle}
+        action={
+          canNewBatch ? (
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6] disabled:opacity-40"
+              disabled={newBatchMut.isPending}
+              onClick={() => newBatchMut.mutate()}
+            >
+              {newBatchMut.isPending ? "Açılır…" : "Yeni partiya"}
+            </button>
+          ) : null
+        }
       />
+      {newBatchMut.isError && (
+        <p className="text-[13px] text-[#ff3b30]">Yeni partiya açıla bilmədi.</p>
+      )}
+
+      {examQ.data?.stock_sheet_id != null && (
+        <div className="rounded-[20px] border border-violet-200 bg-violet-50 px-5 py-4 text-[15px] text-violet-950 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+          <strong className="font-semibold">Stok cavab kartı</strong>
+          <p className="mt-1 text-[13px] text-violet-900/90">
+            Bu imtahan universal stok blank istifadə edir. QR kod imtahanı göstərmir — skan partiyasının düzgün imtahan
+            üçün açıldığından əmin olun ({examQ.data.stock_sheet?.name ?? "stok kart"}).
+          </p>
+          {(() => {
+            const stockQc = Number(examQ.data.stock_sheet?.max_question_count ?? 0);
+            const examQc = Number(examQ.data.question_count ?? 0);
+            if (stockQc > 0 && examQc > 0 && stockQc !== examQc) {
+              return (
+                <p className="mt-2 rounded-[12px] bg-amber-100/80 px-3 py-2 text-[13px] font-medium text-amber-950">
+                  Diqqət: stok kartda {stockQc} sual yeri var, imtahanda isə {examQc} sual/açar.
+                  Qiymətləndirmə imtahan açarına görə aparılır — artıq balonlar nəzərə alınmır.
+                </p>
+              );
+            }
+            return null;
+          })()}
+        </div>
+      )}
 
       {bootstrapping && (
-        <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-4 text-sm text-indigo-950">
+        <div className="rounded-[20px] bg-white px-5 py-4 text-[15px] text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
           <strong className="font-semibold">Skan hazırlanır…</strong>
-          <p className="mt-1 text-indigo-900/90">İmtahan üçün skan partiyası avtomatik açılır, bir neçə saniyə gözləyin.</p>
+          <p className="mt-1 text-[13px] text-[#6e6e73]">İmtahan üçün skan partiyası avtomatik açılır.</p>
         </div>
       )}
 
       {ensureMut.isError && examFilter != null && sessionId == null && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-4 text-sm text-red-950">
+        <div className="rounded-[20px] bg-white px-5 py-4 text-[15px] text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
           <strong className="font-semibold">Skan partiyası açıla bilmədi.</strong>
-          <p className="mt-1">
+          <p className="mt-1 text-[13px] text-[#6e6e73]">
             {(ensureMut.error as { response?: { data?: { detail?: string } } })?.response?.data?.detail ??
               "Şəbəkə və ya icazə xətası. Yenidən cəhd edin."}
           </p>
           <button
             type="button"
-            className="mt-3 rounded-lg bg-red-800 px-4 py-2 text-sm font-medium text-white hover:bg-red-900"
+            className="mt-3 inline-flex min-h-11 items-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
             onClick={() => {
               ensureAttemptedRef.current = null;
               ensureMut.mutate(examFilter);
@@ -236,11 +296,11 @@ export default function ScanPanelPage() {
       )}
 
       {!examFilter && !sessionReady && !bootstrapping && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 px-4 py-2.5 text-sm text-slate-700">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[13px] text-[#6e6e73]">
           <span>İmtahan seçməyə ehtiyac yoxdur — kartın QR kodu kifayətdir.</span>
           <button
             type="button"
-            className="text-[13px] font-medium text-indigo-700 underline hover:text-indigo-900"
+            className="font-medium text-[#007aff]"
             onClick={() => syncUrl({ sessions: !showManualSessions })}
           >
             {showManualSessions ? "Əl ilə seçimi gizlət" : "Əl ilə imtahan seç"}
@@ -260,118 +320,115 @@ export default function ScanPanelPage() {
         />
       )}
 
-      {(examFilter != null || sessionReady) && sessionReady && (
-        <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 px-4 py-3 text-sm text-emerald-950">
-          <strong className="font-semibold">
-            {examQ.data?.title ?? integrationsQ.data?.exam_title ?? sessionQ.data?.exam_title ?? `İmtahan #${examId}`}
-          </strong>
-          <span className="text-emerald-900/80">
-            {" "}
-            · Skan partiyası №{sessionId}
-            {sessionQ.data?.status ? ` · ${sessionStatusAz(sessionQ.data.status)}` : ""}
-          </span>
-        </div>
-      )}
-
-      {/* İmtahan seçilibsə əvvəlki yoxlamalar (partiyalar) həmişə görünsün */}
       {examFilter != null && sessionReady && (
-        <ScanSessionControls
-          examFilter={examFilter}
-          sessionId={sessionId}
-          onSessionChange={(id, meta) => {
-            setSessionId(id);
-            setSelectedResultId(null);
-            if (id == null) return;
-            const st = meta?.status;
-            const toReview = st === "done" || st === "error";
-            goStep(toReview ? 3 : 1, { sessionId: id });
-          }}
-        />
+        <details className="group rounded-[20px] bg-white px-4 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 py-3 text-[15px] font-medium text-[#1d1d1f] [&::-webkit-details-marker]:hidden">
+            <span>
+              Əvvəlki partiyalar
+              {sessionId != null ? <span className="ml-1 font-normal text-[#6e6e73]">· №{sessionId}</span> : null}
+            </span>
+            <span className="text-[13px] font-normal text-[#007aff] group-open:hidden">Göstər</span>
+            <span className="hidden text-[13px] font-normal text-[#007aff] group-open:inline">Gizlət</span>
+          </summary>
+          <div className="border-t border-[#f2f2f7] pb-4 pt-3">
+            <ScanSessionControls
+              examFilter={examFilter}
+              sessionId={sessionId}
+              onSessionChange={(id, meta) => {
+                setSessionId(id);
+                setSelectedResultId(null);
+                if (id == null) return;
+                const st = meta?.status;
+                const toReview = st === "done" || st === "error";
+                goStep(toReview ? 3 : 1, { sessionId: id });
+              }}
+            />
+          </div>
+        </details>
       )}
 
-      <nav
-        aria-label="Skan addımları"
-        className="flex gap-1 overflow-x-auto rounded-2xl bg-slate-100/80 p-1 ring-1 ring-slate-200/60"
-      >
-        {SCAN_STEPS.map((label, i) => {
-          const n = i + 1;
-          const disabled = n > 1 && !sessionReady;
-          return (
-            <button
-              key={label}
-              type="button"
-              disabled={disabled}
-              onClick={() => !disabled && goStep(n)}
-              className={`min-w-0 flex-1 whitespace-nowrap rounded-xl px-3 py-2 text-center text-[12px] font-semibold sm:text-[13px] ${
-                disabled
-                  ? "cursor-not-allowed text-slate-400"
-                  : step === n
-                    ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80"
-                    : "text-slate-600 hover:bg-white/50"
-              }`}
-            >
-              <span className="mr-1 tabular-nums text-slate-400">{n}.</span>
-              {label}
-            </button>
-          );
-        })}
+      <nav aria-label="Skan addımları" className="rounded-2xl bg-[#e8e8ed] p-1">
+        <div className="flex gap-0.5">
+          {SCAN_STEPS.map((label, i) => {
+            const n = i + 1;
+            const disabled = n > 1 && !sessionReady;
+            return (
+              <button
+                key={label}
+                type="button"
+                disabled={disabled}
+                onClick={() => !disabled && goStep(n)}
+                className={`min-h-9 min-w-0 flex-1 whitespace-nowrap rounded-[14px] px-3 text-center text-[13px] font-semibold sm:text-[15px] ${
+                  disabled
+                    ? "cursor-not-allowed text-[#aeaeb2]"
+                    : step === n
+                      ? "bg-white text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.08)]"
+                      : "text-[#6e6e73] hover:text-[#1d1d1f]"
+                }`}
+              >
+                {label}
+              </button>
+            );
+          })}
+        </div>
       </nav>
 
       {examId != null && readinessQ.data && !scanReady && (
-        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        <div className="rounded-[20px] bg-white px-5 py-4 text-[15px] text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
           <strong className="font-semibold">İmtahan skan üçün hazır deyil.</strong>
-          <ul className="mt-2 list-inside list-disc text-amber-900/90">
+          <ul className="mt-2 list-inside list-disc text-[13px] text-[#6e6e73]">
             {readinessQ.data.missing.map((m) => (
               <li key={m}>{m}</li>
             ))}
           </ul>
-          <Link
-            to={`/exams/yarat?exam=${examId}`}
-            className="mt-2 inline-block font-medium text-indigo-700 underline hover:text-indigo-900"
-          >
-            İmtahan quruluşuna keç →
+          <Link to={`/exams/yarat?exam=${examId}`} className="mt-2 inline-block text-[15px] font-medium text-[#007aff]">
+            İmtahan quruluşuna keç
           </Link>
         </div>
       )}
 
+      {examQ.data?.course_id != null ? <ScanBillingStrip courseId={examQ.data.course_id} /> : null}
+
       {sessionId != null && coverage.totalScans > 0 && (
-        <div className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm text-indigo-950">
-          <strong className="font-semibold">Əhatə:</strong>{" "}
-          {coverage.uniqueStudents} unikal şagird skan olunub
+        <p className="px-1 text-[13px] text-[#6e6e73]">
+          {coverage.uniqueStudents} unikal şagird
           {coverage.courseTotal != null ? ` / ${coverage.courseTotal} kurs şagirdi` : ""}
           {" · "}
-          {coverage.totalScans} skan sətiri (fayl/ZIP)
-        </div>
+          {coverage.totalScans} skan sətiri
+        </p>
       )}
 
-      {step >= 1 && (
+      {step === 1 && (
         <>
-          <ImageUploader
-            sessionId={sessionId}
-            autoDetect={!sessionReady && examFilter == null}
-            uploadDisabled={
-              (examId != null && !scanReady && sessionReady) ||
-              sessionStatus === "done" ||
-              sessionStatus === "error"
-            }
-            sessionClosed={sessionStatus === "done" || sessionStatus === "error"}
-            onQuickUpload={handleQuickUpload}
-          />
-          {step === 1 && sessionReady && (
+          <div className="rounded-[20px] bg-white p-4 shadow-[0_1px_2px_rgb(0_0_0/0.06)] sm:min-h-[220px] sm:p-6">
+            <ImageUploader
+              sessionId={sessionId}
+              autoDetect={!sessionReady && examFilter == null}
+              uploadDisabled={
+                (examId != null && !scanReady && sessionReady) ||
+                sessionStatus === "done" ||
+                sessionStatus === "error"
+              }
+              sessionClosed={sessionStatus === "done" || sessionStatus === "error"}
+              onQuickUpload={handleQuickUpload}
+              courseId={examQ.data?.course_id ?? null}
+            />
+          </div>
+          {sessionReady && (
             <div className="flex justify-end">
               <button
                 type="button"
-                className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+                className="inline-flex min-h-11 items-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
                 onClick={() => goStep(2)}
               >
-                Emala keç →
+                Emala keç
               </button>
             </div>
           )}
         </>
       )}
 
-      {step >= 2 && sessionReady && (
+      {step === 2 && sessionReady && (
         <>
           <ProcessingStatus sessionId={sessionId} />
           <ResultsTable
@@ -383,21 +440,19 @@ export default function ScanPanelPage() {
               if (id != null) goStep(3);
             }}
           />
-          {step === 2 && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50"
-                onClick={() => goStep(3)}
-              >
-                Yoxlamaya keç →
-              </button>
-            </div>
-          )}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              className="inline-flex min-h-11 items-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
+              onClick={() => goStep(3)}
+            >
+              Yoxlamaya keç
+            </button>
+          </div>
         </>
       )}
 
-      {step >= 3 && sessionReady && (
+      {step === 3 && sessionReady && (
         <>
           <ManualCorrection
             examId={examId}
@@ -411,9 +466,9 @@ export default function ScanPanelPage() {
             <div className="flex justify-end">
               <Link
                 to={`/reports?exam=${examId}`}
-                className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-medium text-indigo-800 hover:bg-indigo-100"
+                className="inline-flex min-h-11 items-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
               >
-                Hesabata keç →
+                Hesabata keç
               </Link>
             </div>
           )}

@@ -1,148 +1,126 @@
-import { Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import type { CourseDashboard } from "../../../api/courses";
-import Badge from "../../../components/ui/Badge";
-import Card from "../../../components/ui/Card";
-import EmptyState from "../../../components/ui/EmptyState";
+import { getCourseSalesSummary } from "../../../api/tickets";
+import SalesPeriodPicker from "../../../components/sales/SalesPeriodPicker";
+import {
+  applyPeriodToSearchParams,
+  periodFromSearchParams,
+  periodToApiParams,
+  type SalesPeriodRange,
+} from "../../../components/sales/salesPeriod";
+import { hig } from "../../../design/tokens";
+import { useAuthStore } from "../../../store/authStore";
 import { formatExamDt } from "../coursePanelUtils";
 
 type Props = {
   dashboard: CourseDashboard;
-  onGoTickets: () => void;
-  onGoFinance: () => void;
+  onGoSales: (examId?: number) => void;
+  onGoSalesList: () => void;
 };
 
-export default function OverviewTab({ dashboard, onGoTickets, onGoFinance }: Props) {
-  const { stats, exams_own, exams_platform_open, tickets } = dashboard;
-  const currency = stats.wallet_currency || "AZN";
+function money(n: number) {
+  return `${n.toFixed(2)} AZN`;
+}
+
+export default function OverviewTab({ dashboard, onGoSales, onGoSalesList }: Props) {
+  const { stats, exams_own, exams_platform_open } = dashboard;
+  const user = useAuthStore((s) => s.user);
+  const canWrite = user && user.role !== "student" && user.role !== "teacher";
+  const [params, setParams] = useSearchParams();
+  const period = periodFromSearchParams(params);
+  const setPeriod = (next: SalesPeriodRange) => {
+    setParams((prev) => applyPeriodToSearchParams(prev, next), { replace: true });
+  };
+  const apiDates = periodToApiParams(period);
+
+  const summaryQ = useQuery({
+    queryKey: ["course-sales-summary", dashboard.course_id, apiDates],
+    queryFn: () => getCourseSalesSummary(dashboard.course_id, apiDates),
+  });
+  const summary = summaryQ.data;
+
+  const sellRows = [
+    ...exams_platform_open.slice(0, 6).map((e) => ({
+      id: e.id,
+      title: e.title,
+      meta: formatExamDt(e.scheduled_at),
+      kind: "platform" as const,
+    })),
+    ...exams_own.slice(0, 4).map((e) => ({
+      id: e.id,
+      title: e.title,
+      meta: `Kurs imtahanı · ${formatExamDt(e.scheduled_at)}`,
+      kind: "own" as const,
+    })),
+  ].slice(0, 8);
 
   return (
     <div className="space-y-6">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-8">
-        <StatCard label="Şagirdlər" value={stats.students_count} />
-        <StatCard label="Operatorlar" value={stats.operators_count} />
-        <StatCard label="Kurs imtahanları" value={stats.exams_own_count} />
-        <StatCard label="Aktiv biletlər" value={stats.tickets_active_count} />
-        <StatCard label="Gözləyən sifariş" value={stats.orders_pending_count} accent="warning" />
-        <StatCard label="Bu gün təsdiqlənib" value={stats.orders_confirmed_today} accent="success" />
-        <StatCard
-          label="Kurs balansı"
-          value={`${(stats.wallet_balance ?? 0).toFixed(2)} ${currency}`}
-          accent="money"
-          onClick={onGoFinance}
-        />
-        <StatCard
-          label="Ümumi gəlir"
-          value={`${(stats.revenue_total ?? 0).toFixed(2)} ${currency}`}
-          accent="money"
-          onClick={onGoFinance}
-        />
+      <SalesPeriodPicker value={period} onChange={setPeriod} />
+
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className={`${hig.card} p-4`}>
+          <p className="text-[13px] text-[#6e6e73]">Satılan bilet</p>
+          <p className="mt-1 text-[28px] font-semibold tabular-nums text-[#1d1d1f]">
+            {summary?.tickets_sold ?? "—"}
+          </p>
+        </div>
+        <div className={`${hig.card} p-4`}>
+          <p className="text-[13px] text-[#6e6e73]">Gəlir</p>
+          <p className="mt-1 text-[28px] font-semibold tabular-nums text-[#1d1d1f]">
+            {summary ? money(summary.revenue_total) : "—"}
+          </p>
+        </div>
+        <div className={`${hig.card} p-4`}>
+          <p className="text-[13px] text-[#6e6e73]">Kurs payı</p>
+          <p className="mt-1 text-[28px] font-semibold tabular-nums text-[#1d1d1f]">
+            {summary ? money(summary.course_amount) : "—"}
+          </p>
+        </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <div className="mb-4 flex items-center justify-between">
-            <h3 className="font-semibold text-slate-900">Son biletlər</h3>
-            <button type="button" className="text-sm text-brand hover:underline" onClick={onGoTickets}>
-              Hamısı
-            </button>
-          </div>
-          {tickets.length === 0 ? (
-            <EmptyState title="Bilet yoxdur" description="Biletlər tabından yeni satış yaradın." />
-          ) : (
-            <ul className="divide-y divide-slate-100">
-              {tickets.slice(0, 5).map((t) => (
-                <li key={t.id} className="flex items-center justify-between gap-3 py-3 first:pt-0 last:pb-0">
-                  <div>
-                    <p className="font-medium text-slate-900">{t.title}</p>
-                    <p className="text-xs text-slate-500">
-                      {t.exam_title ?? "Ümumi bilet"} · {t.price_amount} {t.currency}
-                    </p>
-                  </div>
-                  <Badge variant={t.sale_status === "active" ? "success" : "neutral"}>{t.sale_status}</Badge>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-
-        <Card>
-          <h3 className="mb-4 font-semibold text-slate-900">Açıq platform imtahanları</h3>
-          {exams_platform_open.length === 0 ? (
-            <EmptyState title="Açıq imtahan yoxdur" description="Admin platform imtahanında bilet satışını aktiv edəndə burada görünəcək." />
-          ) : (
-            <ul className="divide-y divide-slate-100">
-              {exams_platform_open.slice(0, 5).map((e) => (
-                <li key={e.id} className="py-3 first:pt-0 last:pb-0">
-                  <p className="font-medium text-slate-900">{e.title}</p>
-                  <p className="text-xs text-slate-500">
-                    {formatExamDt(e.scheduled_at)}
-                    {e.city ? ` · ${e.city}` : ""}
-                    {e.seat_remaining != null ? ` · qalan: ${e.seat_remaining}` : ""}
-                    {e.list_price_amount > 0 ? ` · rəsmi: ${e.list_price_amount} ${e.list_price_currency}` : ""}
-                  </p>
-                  {e.has_course_ticket ? (
-                    <span className="mt-1 inline-block text-xs text-emerald-700">Bilet yaradılıb</span>
-                  ) : (
-                    <span className="mt-1 inline-block text-xs text-amber-700">Bilet yoxdur</span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+      <div className="flex flex-wrap gap-3 px-1 text-[15px]">
+        <button type="button" className="font-semibold text-[#007aff]" onClick={onGoSalesList}>
+          Bütün satışlar
+        </button>
+        <span className="text-[#d1d1d6]">·</span>
+        <span className="text-[#6e6e73]">
+          Balans {Number(stats.wallet_balance ?? 0).toFixed(2)} {stats.wallet_currency || "AZN"}
+        </span>
       </div>
 
-      {exams_own.length > 0 ? (
-        <Card>
-          <h3 className="mb-4 font-semibold text-slate-900">Kurs imtahanları</h3>
-          <ul className="divide-y divide-slate-100">
-            {exams_own.slice(0, 5).map((e) => (
-              <li key={e.id} className="flex flex-wrap items-center justify-between gap-2 py-3 first:pt-0 last:pb-0">
-                <div>
-                  <p className="font-medium text-slate-900">{e.title}</p>
-                  <p className="text-xs text-slate-500">{formatExamDt(e.scheduled_at)} · {e.question_count} sual</p>
+      <section className={hig.card} aria-label="Bilet sat">
+        <div className="px-5 py-4">
+          <h2 className="text-[17px] font-semibold text-[#1d1d1f]">Bilet sat</h2>
+          <p className="text-[13px] text-[#6e6e73]">Aktiv imtahanı seçin — kassa açılır</p>
+        </div>
+        {sellRows.length === 0 ? (
+          <p className="border-t border-[#f2f2f7] px-5 py-5 text-[15px] text-[#6e6e73]">
+            Satışa açıq imtahan yoxdur.
+          </p>
+        ) : (
+          <ul className="divide-y divide-[#f2f2f7] border-t border-[#f2f2f7]">
+            {sellRows.map((e) => (
+              <li key={`${e.kind}-${e.id}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+                <div className="min-w-0">
+                  <p className="truncate text-[15px] font-medium text-[#1d1d1f]">{e.title}</p>
+                  <p className="text-[13px] text-[#6e6e73]">{e.meta}</p>
                 </div>
-                <Link to={`/exams?exam=${e.id}`} className="text-sm text-brand hover:underline">
-                  Aç
-                </Link>
+                {canWrite ? (
+                  <button
+                    type="button"
+                    className="inline-flex min-h-11 items-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white"
+                    onClick={() => onGoSales(e.id)}
+                  >
+                    Sat
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>
-        </Card>
-      ) : null}
+        )}
+      </section>
     </div>
   );
 }
-
-function StatCard({
-  label,
-  value,
-  accent,
-  onClick
-}: {
-  label: string;
-  value: number | string;
-  accent?: "success" | "warning" | "money";
-  onClick?: () => void;
-}) {
-  const tone =
-    accent === "success"
-      ? "border-emerald-100 bg-emerald-50/50"
-      : accent === "warning"
-        ? "border-amber-100 bg-amber-50/50"
-        : accent === "money"
-          ? "border-emerald-200 bg-emerald-50/60 cursor-pointer hover:shadow-md"
-          : "border-slate-200 bg-white";
-  const Tag = onClick ? "button" : "div";
-  return (
-    <Tag
-      type={onClick ? "button" : undefined}
-      onClick={onClick}
-      className={`rounded-xl border p-4 shadow-sm text-left w-full ${tone}`}
-    >
-      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{value}</p>
-    </Tag>
-  );
-}
-

@@ -6,7 +6,7 @@ Essay: 31–38 → 5 xal, 39–40 → 10 xal.
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Sequence  # noqa: F401 — Any used by policy helpers
 
 DIM_OPTIONS_PER_QUESTION = 4
 DIM_DEFAULT_QUESTION_COUNT = 30
@@ -148,3 +148,78 @@ def default_answer_key_points_map(
         pts = dim_points_for_question(qn, essay=qn in essay_q)
         out[qn] = float(pts) if pts is not None else 1.0
     return out
+
+
+def _parse_policy_ranges(raw: Any) -> list[tuple[int, int, float]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[tuple[int, int, float]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            lo = int(item.get("from_q") or item.get("from") or 0)
+            hi = int(item.get("to_q") or item.get("to") or 0)
+            pts = float(item.get("points") or item.get("xal") or 0)
+        except (TypeError, ValueError):
+            continue
+        if lo >= 1 and hi >= lo and pts >= 0:
+            out.append((lo, hi, pts))
+    return out
+
+
+def points_map_from_grading_policy(
+    grading_policy: dict[str, Any] | None,
+    question_count: int,
+    *,
+    essay_question_numbers: set[int] | None = None,
+) -> dict[int, float] | None:
+    """İmtahan grading_policy-dən (DİM/şablon) sual→xal xəritəsi.
+
+    dim_preset və ya dim_*_point_ranges yoxdursa None — Excel 1.0 saxlanılsın.
+    """
+    gp = grading_policy if isinstance(grading_policy, dict) else {}
+    mcq_ranges = _parse_policy_ranges(gp.get("dim_mcq_point_ranges"))
+    essay_ranges = _parse_policy_ranges(gp.get("dim_essay_point_ranges"))
+    if not mcq_ranges and not essay_ranges and not gp.get("dim_preset"):
+        return None
+    if not mcq_ranges and gp.get("dim_preset"):
+        mcq_ranges = list(DIM_MCQ_POINT_RANGES)
+    if not essay_ranges and gp.get("dim_preset"):
+        essay_ranges = list(DIM_ESSAY_POINT_RANGES)
+
+    essay_q = essay_question_numbers or set()
+    out: dict[int, float] = {}
+    for qn in range(1, max(0, int(question_count)) + 1):
+        if qn in essay_q:
+            pts = _points_from_ranges(qn, essay_ranges)
+        else:
+            pts = _points_from_ranges(qn, mcq_ranges)
+        out[qn] = float(pts) if pts is not None else 1.0
+    return out
+
+
+def apply_policy_answer_key_points(
+    keys: Iterable[Any],
+    points_by_q: dict[int, float],
+) -> int:
+    """AnswerKey / dict siyahısına policy xəritəsini yaz."""
+    updated = 0
+    for k in keys:
+        if isinstance(k, dict):
+            qn = int(k.get("question_number") or 0)
+            if qn not in points_by_q:
+                continue
+            pts = float(points_by_q[qn])
+            if float(k.get("points", -1)) != pts:
+                k["points"] = pts
+                updated += 1
+            continue
+        qn = int(getattr(k, "question_number", 0) or 0)
+        if qn not in points_by_q:
+            continue
+        pts = float(points_by_q[qn])
+        if float(getattr(k, "points", 0) or 0) != pts:
+            k.points = pts
+            updated += 1
+    return updated

@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 export type PaperSize = "A4" | "A4L" | "A3" | "A3L";
-export type SheetFormat = "standard" | "a3_duplex_fold";
+export type SheetFormat = "standard" | "a3_duplex_fold" | "a4_duplex";
 
 export type FoldPanelOverride = {
   question_from?: number;
@@ -12,12 +12,18 @@ export type FoldPanelOverride = {
 };
 
 export type OpenBlock = {
-  kind: "grid_in" | "essay";
+  kind: "grid_in" | "essay" | "choice_group";
   question_number: number;
   x_mm: number;
   y_mm: number;
   answer_length?: number;
-  alphabet?: "digits" | "digits_letters_az";
+  alphabet?: "digits" | "digits_dot" | "digits_letters_az";
+  /** choice_group: hər bənddə variant sayı (A, B, …), 2–5. Bənd sayı = answer_length */
+  choices?: number;
+  /** choice_group: hüceyrə (kvadrat) ölçüsü, mm. Defolt 4.275 (DİM nümunəsi) */
+  cell_mm?: number;
+  /** choice_group: balon diametri, mm. Defolt 3.7 */
+  bubble_d_mm?: number;
   box_w_mm?: number;
   box_h_mm?: number;
   max_lines?: number;
@@ -32,7 +38,7 @@ export type SheetConfig = {
   options_per_question: 2 | 3 | 4 | 5;
   columns_count: 1 | 2 | 3 | 4 | 5 | 6;
   paper_size: PaperSize;
-  /** A3 ikitərəfli qatlanan 4-panelli kart */
+  /** standard | a3_duplex_fold | a4_duplex (A4 ön+arxa) */
   sheet_format?: SheetFormat;
   /** Panel üzrə override (sual diapazonu, şəxsiyyət və s.) */
   fold_panels?: Record<string, FoldPanelOverride>;
@@ -91,6 +97,24 @@ export type SheetConfig = {
   mcq_sections?: McqSection[];
   /** Dizaynerdə cavab şəbəkəsi blokunun maqenta başlığı (PDF şəbəkə anchoru) */
   mcq_grid_label?: string;
+  /** true → "CAVABLAR" başlığı çəkilmir */
+  mcq_grid_label_hidden?: boolean;
+  /** true: ön + arxa (2 səhifə) məcburi; false + mcq_sections: tək səhifə məcburi */
+  two_page_layout?: boolean;
+  /** 2-ci səhifəyə yönəldən göstərişi gizlət */
+  two_page_hide_hint?: boolean;
+  /** Dar fənn zolaqları (hgap 0.3 mm-ə qədər) */
+  mcq_tight_strips?: boolean;
+  /** Əlyazma məlumat qutusu (Ad, Soyad…) + qaralama nümunələri — yalnız çap */
+  info_boxes?: InfoBox[];
+};
+
+export type InfoBox = {
+  page?: number;
+  x_mm: number;
+  y_mm: number;
+  w_mm?: number;
+  row_mm?: number;
 };
 
 export type McqSection = {

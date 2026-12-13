@@ -9,50 +9,138 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import get_settings
 from app.database import get_db
 from app.deps import ensure_course_write, get_current_user, require_admin
 from app.models.entities import Exam, ExamTicket, PaymentIntent, TicketOrder, TicketOrderStatus, User, UserRole
 from app.payments.registry import get_active_driver, get_driver, list_driver_names
 from app.payments.settings_store import (
+    epoint_is_configured,
     get_active_driver_name,
+    get_enabled_drivers,
+    get_epoint_admin_view,
+    get_kapital_admin_view,
     get_payment_config,
+    get_payriff_admin_view,
     is_wallet_payments_enabled,
+    kapital_is_configured,
+    payriff_is_configured,
     save_payment_settings,
 )
 from app.schemas.payments import (
     CheckoutResponse,
+    EpointCredentialsOut,
+    KapitalCredentialsOut,
     PaymentIntentOut,
+    PayriffCredentialsOut,
     PaymentSettingsOut,
     PaymentSettingsUpdate,
+    ProviderStatus,
     PublicTicketCheckoutCreate,
     StudentTicketCheckoutCreate,
     WalletTopupCreate,
+    WebPayLinkOut,
 )
 from app.schemas.tickets import ExamTicketOut
-from app.services.course_wallet import amount_to_cents
+from app.services.course_wallet import amount_to_cents, credit_ticket_sale
 from app.services.payment_fulfillment import fulfill_intent, mark_intent_failed
+from app.services.public_app_url import resolve_public_app_base
 from app.services.ticket_helpers import (
     confirmed_count_for_ticket,
     enrich_ticket,
     ensure_platform_seat_quota,
 )
+from app.services.ticket_split import apply_split_snapshot
 
 router = APIRouter(tags=["payments"])
 
 
 def _app_base(request: Request) -> str:
-    cfg = get_settings()
-    if cfg.public_app_url:
-        return cfg.public_app_url.rstrip("/")
-    origins = cfg.cors_origins_list
-    if origins:
-        return origins[0].rstrip("/")
-    return str(request.base_url).rstrip("/")
+    return resolve_public_app_base(request)
 
 
 def _default_return(request: Request, path: str = "/") -> str:
     return f"{_app_base(request)}{path}"
+
+
+PROVIDER_LABELS = {
+    "offline": "Offline (kassa)",
+    "mock": "Mock (test)",
+    "payriff": "Payriff",
+    "epoint": "ePoint",
+    "kapital": "Kapital Bank",
+}
+
+
+def _provider_configured(name: str) -> bool:
+    if name == "payriff":
+        return payriff_is_configured()
+    if name == "epoint":
+        return epoint_is_configured()
+    if name == "kapital":
+        return kapital_is_configured()
+    if name in {"mock", "offline"}:
+        return True
+    return False
+
+
+async def _confirm_free_ticket_checkout(
+    db: AsyncSession,
+    *,
+    ticket: ExamTicket,
+    order: TicketOrder,
+    request: Request,
+    meta: dict | None = None,
+) -> CheckoutResponse:
+    """0 AZN bilet — ödəniş olmadan dərhal CONFIRMED + success URL."""
+    now = datetime.utcnow()
+    exam = await db.get(Exam, ticket.exam_id) if ticket.exam_id else None
+    order.status = TicketOrderStatus.CONFIRMED
+    order.payment_method = order.payment_method or "free"
+    db.add(order)
+    await db.flush()
+    split = apply_split_snapshot(order, ticket, exam)
+    if ticket.course_id is not None and split.course_amount:
+        await credit_ticket_sale(
+            db,
+            course_id=ticket.course_id,
+            order_id=order.id,
+            amount_cents=amount_to_cents(split.course_amount),
+            created_by=None,
+            note=f"Pulsuz bilet: {ticket.title} × {order.quantity}",
+        )
+    intent = PaymentIntent(
+        public_id=str(uuid4()),
+        purpose="ticket_order",
+        amount_cents=0,
+        currency=ticket.currency or "AZN",
+        status="paid",
+        driver="free",
+        course_id=ticket.course_id,
+        ticket_order_id=order.id,
+        buyer_email=order.buyer_email,
+        meta=meta or {"ticket_id": ticket.id, "quantity": order.quantity, "free": True},
+        paid_at=now,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(intent)
+    await db.flush()
+    order.payment_intent_id = intent.id
+    success = f"{_app_base(request)}/biletle/{ticket.id}?paid=1&intent={intent.public_id}"
+    intent.checkout_url = success
+    try:
+        from app.services.notify import enqueue_ticket_confirmed
+
+        enqueue_ticket_confirmed(order.id)
+    except Exception:  # noqa: BLE001
+        pass
+    await db.commit()
+    await db.refresh(intent)
+    return CheckoutResponse(
+        intent=PaymentIntentOut.model_validate(intent),
+        checkout_url=success,
+        driver="free",
+    )
 
 
 async def _start_checkout(
@@ -154,9 +242,6 @@ async def public_ticket_checkout(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     line_cents = amount_to_cents(float(ticket.price_amount) * payload.quantity)
-    if line_cents <= 0:
-        raise HTTPException(status_code=400, detail="Ödənişli bilet tələb olunur")
-
     order = TicketOrder(
         ticket_id=ticket_id,
         buyer_name=payload.buyer_name.strip(),
@@ -165,9 +250,17 @@ async def public_ticket_checkout(
         quantity=payload.quantity,
         status=TicketOrderStatus.PENDING,
         notes=payload.notes,
-        payment_method="online",
+        payment_method="online" if line_cents > 0 else "free",
         created_at=datetime.utcnow(),
     )
+    if line_cents <= 0:
+        return await _confirm_free_ticket_checkout(
+            db,
+            ticket=ticket,
+            order=order,
+            request=request,
+            meta={"ticket_id": ticket_id, "quantity": payload.quantity, "free": True, "channel": "public"},
+        )
     db.add(order)
     await db.flush()
 
@@ -188,8 +281,12 @@ async def public_ticket_checkout(
     await db.flush()
     order.payment_intent_id = intent.id
 
-    return_url = payload.return_url or _default_return(request, f"/biletle/{ticket_id}?paid=1")
-    cancel_url = payload.cancel_url or _default_return(request, f"/biletle/{ticket_id}?paid=0")
+    return_url = payload.return_url or _default_return(
+        request, f"/biletle/{ticket_id}?paid=1&intent={intent.public_id}"
+    )
+    cancel_url = payload.cancel_url or _default_return(
+        request, f"/biletle/{ticket_id}?paid=0&intent={intent.public_id}"
+    )
     return await _start_checkout(db, intent, return_url=return_url, cancel_url=cancel_url)
 
 
@@ -217,6 +314,12 @@ async def payment_webhook(
             PaymentIntent.external_id == event.external_id,
         )
     )
+    # ePoint order_id = intent.public_id fallback
+    if intent is None and driver.name == "epoint":
+        raw = event.raw or {}
+        order_id = str(raw.get("order_id") or "")
+        if order_id:
+            intent = await db.scalar(select(PaymentIntent).where(PaymentIntent.public_id == order_id))
     if intent is None:
         raise HTTPException(status_code=404, detail="Intent tapılmadı")
     if event.status == "paid":
@@ -254,14 +357,39 @@ async def get_payment_settings_admin(
     _: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ):
-    cfg = get_settings()
+    enabled = await get_enabled_drivers(db)
+    drivers = list_driver_names()
+    providers = [
+        ProviderStatus(
+            id=name,
+            label=PROVIDER_LABELS.get(name, name),
+            configured=_provider_configured(name),
+            enabled=name in enabled,
+        )
+        for name in drivers
+    ]
+    payriff_view = await get_payriff_admin_view(db)
+    epoint_view = await get_epoint_admin_view(db)
+    kapital_view = await get_kapital_admin_view(db)
+    try:
+        web_base = resolve_public_app_base()
+    except HTTPException:
+        web_base = None
     return PaymentSettingsOut(
         active_driver=await get_active_driver_name(db),
-        drivers=list_driver_names(),
+        drivers=drivers,
+        enabled_drivers=enabled,
+        providers=providers,
         config=await get_payment_config(db),
         wallet_enabled=await is_wallet_payments_enabled(db),
-        payriff_configured=bool(cfg.payriff_secret_key and cfg.payriff_merchant_id),
+        payriff_configured=_provider_configured("payriff"),
+        payriff=PayriffCredentialsOut(**payriff_view),
+        epoint_configured=_provider_configured("epoint"),
+        epoint=EpointCredentialsOut(**epoint_view),
+        kapital_configured=_provider_configured("kapital"),
+        kapital=KapitalCredentialsOut(**kapital_view),
         mock_available=True,
+        web_checkout_base=web_base,
     )
 
 
@@ -277,11 +405,42 @@ async def put_payment_settings_admin(
             active_driver=payload.active_driver,
             config=payload.config,
             wallet_enabled=payload.wallet_enabled,
+            enabled_drivers=[payload.active_driver],
+            payriff_merchant_id=payload.payriff_merchant_id,
+            payriff_secret_key=payload.payriff_secret_key,
+            payriff_api_base=payload.payriff_api_base,
+            epoint_public_key=payload.epoint_public_key,
+            epoint_private_key=payload.epoint_private_key,
+            kapital_username=payload.kapital_username,
+            kapital_password=payload.kapital_password,
+            kapital_test_mode=payload.kapital_test_mode,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     await db.commit()
     return await get_payment_settings_admin(user, db)
+
+
+@router.get("/api/student/tickets/{ticket_id}/pay-link", response_model=WebPayLinkOut)
+async def student_web_pay_link(
+    ticket_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Mobil/app: ödənişi brauzerdə sayta yönləndir (IAP / Apple-Google faiz yox)."""
+    if user.role != UserRole.STUDENT:
+        raise HTTPException(status_code=403, detail="Yalnız şagirdlər üçün")
+    ticket = await db.get(ExamTicket, ticket_id)
+    if ticket is None or not ticket.is_active:
+        raise HTTPException(status_code=404, detail="Bilet tapılmadı")
+    now = datetime.utcnow()
+    if ticket.starts_at and ticket.starts_at > now:
+        raise HTTPException(status_code=400, detail="Bilet hələ satışda deyil")
+    if ticket.ends_at and ticket.ends_at < now:
+        raise HTTPException(status_code=400, detail="Bilet satış müddəti bitib")
+    base = _app_base(request)
+    return WebPayLinkOut(checkout_url=f"{base}/biletle/{ticket_id}", ticket_id=ticket_id)
 
 
 @router.post("/api/student/tickets/{ticket_id}/checkout", response_model=CheckoutResponse)
@@ -293,7 +452,7 @@ async def student_ticket_checkout(
     user: User = Depends(get_current_user),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
-    """Authenticated student checkout — PaymentIntent + deep-link friendly return URLs."""
+    """Authenticated student checkout — yalnız HTTPS sayt return URL (deep-link yox)."""
     if user.role != UserRole.STUDENT:
         raise HTTPException(status_code=403, detail="Yalnız şagirdlər üçün")
     if user.linked_student_id is None:
@@ -336,11 +495,6 @@ async def student_ticket_checkout(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     line_cents = amount_to_cents(float(ticket.price_amount) * qty)
-    if line_cents <= 0:
-        raise HTTPException(status_code=400, detail="Ödənişli bilet tələb olunur")
-
-    cfg = get_settings()
-    scheme = cfg.mobile_app_scheme or "imtahansistemi"
     order = TicketOrder(
         ticket_id=ticket_id,
         buyer_name=user.full_name,
@@ -350,10 +504,25 @@ async def student_ticket_checkout(
         status=TicketOrderStatus.PENDING,
         notes=payload.notes,
         student_id=user.linked_student_id,
-        payment_method="online",
+        payment_method="online" if line_cents > 0 else "free",
         idempotency_key=key,
         created_at=datetime.utcnow(),
     )
+    if line_cents <= 0:
+        return await _confirm_free_ticket_checkout(
+            db,
+            ticket=ticket,
+            order=order,
+            request=request,
+            meta={
+                "ticket_id": ticket_id,
+                "quantity": qty,
+                "user_id": user.id,
+                "student_id": user.linked_student_id,
+                "channel": "web",
+                "free": True,
+            },
+        )
     db.add(order)
     await db.flush()
 
@@ -372,6 +541,7 @@ async def student_ticket_checkout(
             "quantity": qty,
             "user_id": user.id,
             "student_id": user.linked_student_id,
+            "channel": "web",
         },
         created_at=datetime.utcnow(),
     )
@@ -379,12 +549,43 @@ async def student_ticket_checkout(
     await db.flush()
     order.payment_intent_id = intent.id
 
-    return_url = (
-        payload.return_url
-        or f"{scheme}://payments/return?intent={intent.public_id}&paid=1"
-    )
-    cancel_url = (
-        payload.cancel_url
-        or f"{scheme}://payments/return?intent={intent.public_id}&paid=0"
-    )
+    # Always HTTPS web return — never mobile deep-link (Apple/Google IAP bypass)
+    base = _app_base(request)
+    default_return = f"{base}/biletle/{ticket_id}?paid=1&intent={intent.public_id}"
+    default_cancel = f"{base}/biletle/{ticket_id}?paid=0&intent={intent.public_id}"
+    return_url = payload.return_url or default_return
+    cancel_url = payload.cancel_url or default_cancel
+    if not return_url.startswith("https://") and not return_url.startswith("http://"):
+        return_url, cancel_url = default_return, default_cancel
+    elif "intent=" not in return_url:
+        rsep = "&" if "?" in return_url else "?"
+        csep = "&" if "?" in cancel_url else "?"
+        return_url = f"{return_url}{rsep}intent={intent.public_id}"
+        cancel_url = f"{cancel_url}{csep}intent={intent.public_id}"
     return await _start_checkout(db, intent, return_url=return_url, cancel_url=cancel_url)
+
+
+@router.post("/api/payments/intents/{public_id}/sync", response_model=PaymentIntentOut)
+async def sync_payment_intent(public_id: str, db: AsyncSession = Depends(get_db)):
+    """Return səhifəsindən PSP statusunu yoxla və lazım olsa fulfill et."""
+    intent = await db.scalar(select(PaymentIntent).where(PaymentIntent.public_id == public_id))
+    if intent is None:
+        raise HTTPException(status_code=404, detail="Intent tapılmadı")
+    if intent.status == "paid":
+        return PaymentIntentOut.model_validate(intent)
+    if not intent.external_id or intent.driver in {"offline", "mock"}:
+        return PaymentIntentOut.model_validate(intent)
+    driver = get_driver(intent.driver)
+    status = await driver.fetch_status(intent.external_id)
+    if status.status == "paid":
+        try:
+            await fulfill_intent(db, intent)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        await db.commit()
+        await db.refresh(intent)
+    elif status.status in {"failed", "cancelled"}:
+        await mark_intent_failed(intent, status.status)
+        await db.commit()
+        await db.refresh(intent)
+    return PaymentIntentOut.model_validate(intent)

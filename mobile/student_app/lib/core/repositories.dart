@@ -4,7 +4,6 @@ import 'package:http_parser/http_parser.dart';
 import 'package:student_app/core/api_client.dart';
 import 'package:student_app/core/models.dart';
 import 'package:student_app/core/token_store.dart';
-import 'package:uuid/uuid.dart';
 
 final authRepositoryProvider = Provider((ref) => AuthRepository(ref));
 
@@ -119,13 +118,21 @@ class CatalogRepository {
   }
 
   Future<CheckoutResult> checkout(int ticketId, {int quantity = 1}) async {
-    final key = const Uuid().v4();
-    final res = await _dio.post(
-      '/api/student/tickets/$ticketId/checkout',
-      data: {'quantity': quantity},
-      options: Options(headers: {'Idempotency-Key': key}),
+    // Ödəniş saytda — IAP / Apple-Google faizi yoxdur
+    final res = await _dio.get('/api/student/tickets/$ticketId/pay-link');
+    final data = res.data as Map<String, dynamic>;
+    return CheckoutResult(
+      checkoutUrl: data['checkout_url'] as String,
+      publicId: 'web',
+      driver: (data['channel'] as String?) ?? 'web',
     );
-    return CheckoutResult.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<List<SellingCourse>> sellingCourses(int ticketId) async {
+    final res = await _dio.get('/api/public/tickets/$ticketId/selling-courses');
+    return (res.data as List)
+        .map((e) => SellingCourse.fromJson(e as Map<String, dynamic>))
+        .toList();
   }
 }
 
@@ -187,8 +194,175 @@ class PortalRepository {
     });
   }
 
+  Future<void> unregisterDevice({required String pushToken}) async {
+    await _dio.delete('/api/me/student/devices', data: {
+      'push_token': pushToken,
+    });
+  }
+
+  Future<NotificationPrefs> notificationPrefs() async {
+    final res = await _dio.get('/api/me/student/notification-prefs');
+    return NotificationPrefs.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<NotificationPrefs> updateNotificationPrefs(NotificationPrefs prefs) async {
+    final res = await _dio.put('/api/me/student/notification-prefs', data: prefs.toJson());
+    return NotificationPrefs.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<List<AppNotification>> notifications({int limit = 50}) async {
+    final res = await _dio.get('/api/me/student/notifications', queryParameters: {'limit': limit});
+    final list = res.data as List? ?? [];
+    return list.map((e) => AppNotification.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<int> unreadNotificationCount() async {
+    final res = await _dio.get('/api/me/student/notifications/unread-count');
+    return (res.data as Map<String, dynamic>)['unread_count'] as int? ?? 0;
+  }
+
+  Future<void> markNotificationRead(int id) async {
+    await _dio.post('/api/me/student/notifications/$id/read');
+  }
+
+  Future<void> markAllNotificationsRead() async {
+    await _dio.post('/api/me/student/notifications/read-all');
+  }
+
   Future<Map<String, dynamic>> examDetail(int examId) async {
     final res = await _dio.get('/api/me/student/exams/$examId');
+    return res.data as Map<String, dynamic>;
+  }
+
+  Future<List<int>> admitPdf(int orderId) async {
+    final res = await _dio.get<List<int>>(
+      '/api/me/student/orders/$orderId/admit-pdf',
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return res.data ?? <int>[];
+  }
+
+  Future<HomeFeed> homeFeed() async {
+    final res = await _dio.get('/api/public/feed');
+    return HomeFeed.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<ContentPost> feedDetail(int id) async {
+    final res = await _dio.get('/api/public/feed/$id');
+    return ContentPost.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<List<ContentComment>> feedComments(int id) async {
+    final res = await _dio.get('/api/public/feed/$id/comments');
+    final list = res.data as List? ?? [];
+    return list.map((e) => ContentComment.fromJson(e as Map<String, dynamic>)).toList();
+  }
+
+  Future<({int likesCount, bool likedByMe})> toggleFeedLike(int id) async {
+    final res = await _dio.post('/api/student/feed/$id/like');
+    final j = res.data as Map<String, dynamic>;
+    return (
+      likesCount: (j['likes_count'] as num?)?.toInt() ?? 0,
+      likedByMe: (j['liked_by_me'] as bool?) ?? false,
+    );
+  }
+
+  Future<ContentComment> postFeedComment(int id, String body, {int? parentId}) async {
+    final res = await _dio.post('/api/student/feed/$id/comments', data: {
+      'body': body,
+      if (parentId != null) 'parent_id': parentId,
+    });
+    return ContentComment.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<void> deleteFeedComment(int commentId) async {
+    await _dio.delete('/api/student/feed/comments/$commentId');
+  }
+
+  Future<PublicSettings> publicSettings() async {
+    final res = await _dio.get('/api/settings/public');
+    return PublicSettings.fromJson(res.data as Map<String, dynamic>);
+  }
+}
+
+final homeFeedProvider = FutureProvider.autoDispose<HomeFeed>((ref) async {
+  return ref.read(portalRepositoryProvider).homeFeed();
+});
+
+final publicSettingsProvider = FutureProvider.autoDispose<PublicSettings>((ref) async {
+  return ref.read(portalRepositoryProvider).publicSettings();
+});
+
+final operatorRepositoryProvider = Provider((ref) => OperatorRepository(ref));
+
+class OperatorRepository {
+  OperatorRepository(this._ref);
+  final Ref _ref;
+  Dio get _dio => _ref.read(dioProvider);
+
+  Future<Map<String, dynamic>> verify({String? qrPayload, int? orderId}) async {
+    final res = await _dio.post('/api/operator/tickets/verify', data: {
+      if (qrPayload != null) 'qr_payload': qrPayload,
+      if (orderId != null) 'order_id': orderId,
+    });
+    return res.data as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> checkIn({String? qrPayload, int? orderId, bool force = false}) async {
+    final res = await _dio.post('/api/operator/tickets/check-in', data: {
+      if (qrPayload != null) 'qr_payload': qrPayload,
+      if (orderId != null) 'order_id': orderId,
+      'force': force,
+    });
+    return res.data as Map<String, dynamic>;
+  }
+}
+
+final onlineExamRepositoryProvider = Provider((ref) => OnlineExamRepository(ref));
+
+class OnlineExamRepository {
+  OnlineExamRepository(this._ref);
+  final Ref _ref;
+  Dio get _dio => _ref.read(dioProvider);
+
+  Future<OnlineExamAccess> access(int examId) async {
+    final res = await _dio.get('/api/student/online-exams/$examId/access');
+    return OnlineExamAccess.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<Map<String, dynamic>> enroll(int examId) async {
+    final res = await _dio.post('/api/student/online-exams/$examId/enroll');
+    return res.data as Map<String, dynamic>;
+  }
+
+  Future<OnlineAttempt> start(int examId) async {
+    final res = await _dio.post('/api/student/online-exams/$examId/start');
+    return OnlineAttempt.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<OnlineAttempt> getAttempt(int attemptId) async {
+    final res = await _dio.get('/api/student/online-exams/attempts/$attemptId');
+    return OnlineAttempt.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<void> saveAnswers(int attemptId, Map<String, String> answers) async {
+    await _dio.put('/api/student/online-exams/attempts/$attemptId/answers', data: {
+      'answers': answers,
+    });
+  }
+
+  Future<Map<String, dynamic>> heartbeat(
+    int attemptId, {
+    List<Map<String, dynamic>> events = const [],
+  }) async {
+    final res = await _dio.post('/api/student/online-exams/attempts/$attemptId/heartbeat', data: {
+      'events': events,
+    });
+    return res.data as Map<String, dynamic>;
+  }
+
+  Future<Map<String, dynamic>> submit(int attemptId) async {
+    final res = await _dio.post('/api/student/online-exams/attempts/$attemptId/submit');
     return res.data as Map<String, dynamic>;
   }
 }

@@ -7,6 +7,7 @@ from datetime import datetime
 from fastapi import HTTPException
 
 from app.models.entities import Exam
+from app.services.datetime_utils import format_baku, utc_now_naive
 
 
 def effective_exam_end(exam: Exam) -> datetime | None:
@@ -18,12 +19,31 @@ def effective_exam_end(exam: Exam) -> datetime | None:
     return None
 
 
+def _is_anytime_online(exam: Exam) -> bool:
+    mode = (exam.delivery_mode or "").strip().lower()
+    tm = (getattr(exam, "timing_mode", None) or "sync").strip().lower()
+    return mode in ("online", "hybrid") and tm == "flexible" and exam.scheduled_at is None
+
+
 def exam_lifecycle_status(exam: Exam, *, now: datetime | None = None) -> str:
     """draft | scheduled | live | ended"""
-    now = now or datetime.utcnow()
+    now = now or utc_now_naive()
     start = exam.scheduled_at
     end = effective_exam_end(exam)
+    # Vaxtsız onlayn: aktivdirsə həmişə live (istəyəndə giriş)
     if start is None and end is None:
+        if _is_anytime_online(exam) and exam.is_active:
+            return "live"
+        mode = (exam.delivery_mode or "").strip().lower()
+        if mode not in ("online", "hybrid") and exam.is_active:
+            return "live"
+        return "draft"
+    if start is None and end is not None:
+        # Yalnız son tarix (vaxtsız + cutoff)
+        if now >= end:
+            return "ended"
+        if _is_anytime_online(exam) and exam.is_active:
+            return "live"
         return "draft"
     if start is not None and now < start:
         return "scheduled"
@@ -40,7 +60,7 @@ def assert_exam_content_editable(exam: Exam, *, now: datetime | None = None) -> 
     """Bitmiş imtahanın parametrləri, sualları, cavab açarı dəyişdirilməsin."""
     if is_exam_ended(exam, now=now):
         end = effective_exam_end(exam)
-        when = end.strftime("%d.%m.%Y %H:%M") if end else ""
+        when = format_baku(end) if end else ""
         raise HTTPException(
             status_code=409,
             detail=(
@@ -52,7 +72,7 @@ def assert_exam_content_editable(exam: Exam, *, now: datetime | None = None) -> 
 
 
 def lifecycle_payload(exam: Exam, *, now: datetime | None = None) -> dict:
-    now = now or datetime.utcnow()
+    now = now or utc_now_naive()
     status = exam_lifecycle_status(exam, now=now)
     end = effective_exam_end(exam)
     return {

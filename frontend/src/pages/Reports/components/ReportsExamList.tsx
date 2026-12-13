@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import type { ReportOverviewExam } from "../../../api/reports";
-import { formatDt, formatScore } from "../reportsFormat";
 
 type Props = {
   exams: ReportOverviewExam[];
@@ -8,110 +7,86 @@ type Props = {
   onSelect: (examId: number) => void;
 };
 
-export default function ReportsExamList({ exams, selectedId, onSelect }: Props) {
+export default function ReportsExamPicker({ exams, selectedId, onSelect }: Props) {
   const [query, setQuery] = useState("");
+  const showSearch = exams.length > 12;
+
+  const sorted = useMemo(() => {
+    return [...exams].sort((a, b) => {
+      if (a.has_results !== b.has_results) return a.has_results ? -1 : 1;
+      const ta = a.last_processed_at ? new Date(a.last_processed_at).getTime() : 0;
+      const tb = b.last_processed_at ? new Date(b.last_processed_at).getTime() : 0;
+      return tb - ta;
+    });
+  }, [exams]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return exams;
-    return exams.filter(
+    if (!q) return sorted;
+    return sorted.filter(
       (e) =>
         e.title.toLowerCase().includes(q) ||
         (e.course_name?.toLowerCase().includes(q) ?? false) ||
-        String(e.exam_id).includes(q),
+        String(e.exam_id).includes(q)
     );
-  }, [exams, query]);
+  }, [sorted, query]);
 
-  const withData = filtered.filter((e) => e.has_results);
-  const withoutData = filtered.filter((e) => !e.has_results);
+  const withResults = filtered.filter((e) => e.has_results);
+  const withoutResults = filtered.filter((e) => !e.has_results);
+
+  const optionLabel = (e: ReportOverviewExam) => {
+    const course = e.course_name ? `${e.course_name} — ` : "";
+    return `${course}${e.title}`;
+  };
 
   return (
-    <div className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white shadow-sm ring-1 ring-slate-200/50">
-      <div className="border-b border-slate-100 p-3">
-        <label className="sr-only" htmlFor="report-exam-search">
-          İmtahan axtar
+    <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:gap-3" aria-label="İmtahan seçimi">
+      {showSearch ? (
+        <label className="min-w-0 flex-1 sm:max-w-[14rem]">
+          <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">Axtar</span>
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Ad və ya kurs…"
+            className="min-h-11 w-full rounded-[12px] border-0 bg-white px-3 text-[15px] text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.06)] outline-none placeholder:text-[#86868b] focus:ring-2 focus:ring-[#007aff]/30"
+          />
         </label>
-        <input
-          id="report-exam-search"
-          type="search"
-          placeholder="İmtahan və ya kurs axtar…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          className="w-full rounded-lg border border-slate-200 bg-slate-50/80 px-3 py-2 text-sm outline-none ring-indigo-500/0 transition focus:border-indigo-300 focus:bg-white focus:ring-2 focus:ring-indigo-500/20"
-        />
-      </div>
-      <div className="flex-1 overflow-y-auto p-2">
-        {filtered.length === 0 ? (
-          <p className="px-2 py-6 text-center text-sm text-slate-500">Uyğun imtahan tapılmadı.</p>
-        ) : (
-          <div className="space-y-3">
-            {withData.length > 0 && (
-              <ExamGroup title="Nəticəli imtahanlar" exams={withData} selectedId={selectedId} onSelect={onSelect} />
-            )}
-            {withoutData.length > 0 && (
-              <ExamGroup title="Hələ skan olunmayan" exams={withoutData} selectedId={selectedId} onSelect={onSelect} muted />
-            )}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function ExamGroup({
-  title,
-  exams,
-  selectedId,
-  onSelect,
-  muted = false,
-}: {
-  title: string;
-  exams: ReportOverviewExam[];
-  selectedId: number | null;
-  onSelect: (id: number) => void;
-  muted?: boolean;
-}) {
-  return (
-    <div>
-      <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-400">{title}</p>
-      <ul className="space-y-1">
-        {exams.map((e) => {
-          const active = selectedId === e.exam_id;
-          return (
-            <li key={e.exam_id}>
-              <button
-                type="button"
-                onClick={() => onSelect(e.exam_id)}
-                className={`w-full rounded-xl px-3 py-2.5 text-left transition ${
-                  active
-                    ? "bg-indigo-600 text-white shadow-sm"
-                    : muted
-                      ? "text-slate-600 hover:bg-slate-50"
-                      : "text-slate-900 hover:bg-indigo-50/80"
-                }`}
-              >
-                <p className={`truncate text-sm font-semibold ${active ? "text-white" : ""}`}>{e.title}</p>
-                <p className={`mt-0.5 truncate text-xs ${active ? "text-indigo-100" : "text-slate-500"}`}>
-                  {e.course_name ?? "Ümumi imtahan"}
-                  {e.has_results ? (
-                    <>
-                      {" "}
-                      · {e.unique_students} şagird · orta {formatScore(e.average_score)}
-                    </>
-                  ) : (
-                    " · skan gözləyir"
-                  )}
-                </p>
-                {e.last_processed_at ? (
-                  <p className={`mt-0.5 text-[10px] ${active ? "text-indigo-200" : "text-slate-400"}`}>
-                    Son: {formatDt(e.last_processed_at)}
-                  </p>
-                ) : null}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+      ) : null}
+      <label className="min-w-0 flex-1">
+        <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">İmtahan</span>
+        <select
+          className="min-h-11 w-full rounded-[12px] border-0 bg-white px-3 text-[15px] text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.06)] outline-none focus:ring-2 focus:ring-[#007aff]/30"
+          value={selectedId ?? ""}
+          onChange={(e) => {
+            const id = Number(e.target.value);
+            if (Number.isFinite(id) && id > 0) onSelect(id);
+          }}
+        >
+          <option value="" disabled>
+            Seçin…
+          </option>
+          {withResults.length > 0 ? (
+            <optgroup label="Nəticəli">
+              {withResults.map((e) => (
+                <option key={e.exam_id} value={e.exam_id}>
+                  {optionLabel(e)}
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
+          {withoutResults.length > 0 ? (
+            <optgroup label="Skan gözləyən">
+              {withoutResults.map((e) => (
+                <option key={e.exam_id} value={e.exam_id}>
+                  {optionLabel(e)}
+                </option>
+              ))}
+            </optgroup>
+          ) : null}
+          {filtered.length === 0 ? <option disabled>Tapılmadı</option> : null}
+        </select>
+      </label>
     </div>
   );
 }

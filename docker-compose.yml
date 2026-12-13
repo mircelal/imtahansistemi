@@ -10,6 +10,10 @@ services:
       # Boş: axios /api istifadə edir; Vite proxy backend konteynerinə yönləndirir
       - VITE_API_BASE_URL=
       - VITE_PROXY_API=http://backend:8000
+      # Brauzer host portu (məs. 3002) — Vite HMR WebSocket eyni porta qoşulsun
+      - FRONTEND_HOST_PORT=${FRONTEND_HOST_PORT:-3000}
+      - VITE_HMR_CLIENT_PORT=${FRONTEND_HOST_PORT:-3000}
+      - VITE_HMR_HOST=${VITE_HMR_HOST:-127.0.0.1}
     depends_on:
       backend:
         condition: service_healthy
@@ -76,6 +80,24 @@ services:
         condition: service_healthy
       omr-service:
         condition: service_healthy
+
+  celery-beat:
+    build:
+      context: ./backend
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - cd /app && exec celery -A app.celery_worker.celery_app beat --loglevel=info
+    environment:
+      - SKIP_ALEMBIC=1
+    env_file:
+      - .env
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      worker:
+        condition: service_started
 
   postgres:
     image: postgres:15-alpine

@@ -23,10 +23,11 @@ function formatMoney(v: number, currency = "AZN") {
 
 function txTypeLabel(t: string) {
   const map: Record<string, string> = {
-    deposit: "Mədaxil",
+    deposit: "Kurs payı",
     refund: "Geri qaytarma",
     adjustment: "Düzəliş",
-    ticket_debit: "Satış",
+    ticket_debit: "Kurs payı",
+    scan_debit: "Cavab kartı yoxlaması",
   };
   return map[t] ?? t;
 }
@@ -83,17 +84,50 @@ export default function FinanceTab({ courseId, dashboard }: Props) {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-950">
-        <strong>Bilik əməkdaşlıq modeli:</strong> Bilik platform imtahanları təşkil edir; kurs öz biletlərini satır və
-        gəlir kurs balansına köçür. Təsdiqlənmiş hər bilet satışı avtomatik balansa əlavə olunur.
+      <div className="rounded-[20px] bg-white px-5 py-4 text-[15px] text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+        <strong>Reseller satış:</strong> Admin platform imtahanına tarif (rəsmi qiymət) təyin edir — hər
+        satılan bilet üçün bu məbləğ adminə ödənilir. Kurs istəsə daha yüksək qiymətə sata bilər; fərq
+        kurs kisəsinə düşür.
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <StatCard label="Kurs balansı" value={formatMoney(wallet?.balance ?? stats.wallet_balance, stats.wallet_currency)} accent />
-        <StatCard label="Ümumi gəlir" value={formatMoney(stats.revenue_total, stats.wallet_currency)} />
-        <StatCard label="Bu gün" value={formatMoney(stats.revenue_today, stats.wallet_currency)} success />
+        <StatCard
+          label="Adminə ödənilən"
+          value={formatMoney(
+            wallet?.platform_owed_total ?? stats.platform_owed_total ?? 0,
+            stats.wallet_currency
+          )}
+        />
+        <StatCard label="Kurs payı (ümumi)" value={formatMoney(stats.revenue_total, stats.wallet_currency)} />
+        <StatCard label="Kurs payı (bugün)" value={formatMoney(stats.revenue_today, stats.wallet_currency)} success />
         <StatCard label="Satılan bilet" value={String(stats.tickets_sold_total)} />
       </div>
+
+      {(wallet?.scan_price_per_sheet ?? stats.scan_price_per_sheet ?? 0) > 0 ? (
+        <div className="rounded-[20px] border border-slate-200 bg-slate-50 px-5 py-4 text-[15px] text-slate-800">
+          <p>
+            <strong className="font-semibold">Cavab kartı yoxlaması:</strong>{" "}
+            {Number(wallet?.scan_price_per_sheet ?? stats.scan_price_per_sheet).toFixed(2)}{" "}
+            {stats.wallet_currency}/kart
+          </p>
+          <p className="mt-1 text-sm text-slate-600">
+            Təxmini qalan yoxlama:{" "}
+            <strong className="font-semibold text-slate-900">
+              ~
+              {wallet?.estimated_sheets_remaining ??
+                stats.estimated_sheets_remaining ??
+                0}{" "}
+              kart
+            </strong>
+            . Uğursuz oxunuş (ERROR) tutulmur; platform (ümumi) imtahanlarında skan pulsuzdur.
+          </p>
+        </div>
+      ) : (
+        <div className="rounded-[20px] border border-slate-200 bg-slate-50 px-5 py-4 text-sm text-slate-600">
+          Cavab kartı yoxlama qiyməti hazırda 0 — skan tutulmur. Admin Ayarlardan qiymət təyin edə bilər.
+        </div>
+      )}
 
       {canTopup ? (
         <Card>
@@ -189,9 +223,9 @@ export default function FinanceTab({ courseId, dashboard }: Props) {
           <Card>
             <h3 className="mb-3 font-semibold text-slate-900">Satış axını</h3>
             <ol className="list-inside list-decimal space-y-2 text-sm text-slate-700">
-              <li>Biletlər tabından imtahana bilet yaradın (qiymət mütləq).</li>
+              <li>Biletlər tabından imtahana bilet yaradın (pərakəndə ≥ rəsmi qiymət).</li>
               <li>Şagird sifarişi qəbul edin və təsdiqləyin.</li>
-              <li>Məbləğ avtomatik kurs balansına köçür.</li>
+              <li>Rəsmi qiymət platformaya qalır; yalnız əlavə kurs balansına köçür.</li>
               <li>Hesabatlar və skan nəticələri ayrıca izlənir.</li>
             </ol>
           </Card>

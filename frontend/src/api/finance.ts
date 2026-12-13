@@ -6,8 +6,12 @@ export type CourseWallet = {
   currency: string;
   revenue_total: number;
   revenue_today: number;
+  platform_owed_total?: number;
+  platform_owed_today?: number;
   tickets_sold_total: number;
   updated_at: string | null;
+  scan_price_per_sheet?: number;
+  estimated_sheets_remaining?: number | null;
 };
 
 export type CourseWalletTransaction = {
@@ -28,6 +32,8 @@ export type AdminFinanceOverview = {
   revenue_today: number;
   tickets_sold_total: number;
   pending_orders: number;
+  platform_revenue?: number;
+  course_revenue?: number;
   courses: Array<{
     course_id: number;
     course_name: string;

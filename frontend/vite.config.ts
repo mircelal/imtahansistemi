@@ -28,6 +28,8 @@ export default defineConfig({
   server: {
     host: "0.0.0.0",
     port: vitePort,
+    // Tunnel / gateway Host: bilik.sayt.cam — Vite 6 default block-u (403) olmasın.
+    allowedHosts: true,
     // Docker: konteyner 3000, brauzer host portu (FRONTEND_HOST_PORT) ilə açılır.
     hmr: {
       host: hmrHost,

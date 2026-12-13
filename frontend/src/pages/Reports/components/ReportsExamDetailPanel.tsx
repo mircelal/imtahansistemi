@@ -64,15 +64,15 @@ export default function ReportsExamDetailPanel({ detail, loading, examId, onExpo
 
   if (loading) {
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-8 shadow-sm">
+      <div className="rounded-[20px] bg-white p-8 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
         <div className="animate-pulse space-y-4">
-          <div className="h-6 w-48 rounded bg-slate-200" />
+          <div className="h-6 w-48 rounded-lg bg-[#e8e8ed]" />
           <div className="grid gap-3 sm:grid-cols-4">
             {Array.from({ length: 4 }).map((_, i) => (
-              <div key={i} className="h-20 rounded-xl bg-slate-100" />
+              <div key={i} className="h-20 rounded-[20px] bg-[#e8e8ed]" />
             ))}
           </div>
-          <div className="h-56 rounded-xl bg-slate-100" />
+          <div className="h-56 rounded-[20px] bg-[#e8e8ed]" />
         </div>
       </div>
     );
@@ -80,8 +80,8 @@ export default function ReportsExamDetailPanel({ detail, loading, examId, onExpo
 
   if (!detail) {
     return (
-      <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/50 p-10 text-center">
-        <p className="text-sm text-slate-600">Sol paneldən imtahan seçin və ya aşağıdakı siyahıdan baxın.</p>
+      <div className="rounded-[20px] bg-white px-6 py-12 text-center shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+        <p className="text-[15px] text-[#6e6e73]">Yuxarıdan imtahan seçin.</p>
       </div>
     );
   }
@@ -90,15 +90,13 @@ export default function ReportsExamDetailPanel({ detail, loading, examId, onExpo
   const hasData = summary.scan_rows > 0;
 
   return (
-    <div className="space-y-4">
-      <header className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm ring-1 ring-slate-200/50 sm:p-5">
+    <div className="space-y-5">
+      <header className="rounded-[20px] bg-white p-5 shadow-[0_1px_2px_rgb(0_0_0/0.06)] sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-xs font-medium uppercase tracking-wide text-indigo-600">
-              {exam.course_name ?? "Ümumi imtahan"}
-            </p>
-            <h2 className="mt-1 truncate text-xl font-bold text-slate-900">{exam.title}</h2>
-            <p className="mt-1 text-sm text-slate-600">
+            <p className="text-[13px] font-medium text-[#6e6e73]">{exam.course_name ?? "Ümumi imtahan"}</p>
+            <h2 className="mt-1 truncate text-[22px] font-semibold tracking-tight text-[#1d1d1f]">{exam.title}</h2>
+            <p className="mt-1 text-[15px] text-[#6e6e73]">
               {exam.question_count} sual
               {exam.scheduled_at ? ` · ${formatDt(exam.scheduled_at)}` : ""}
             </p>
@@ -106,7 +104,7 @@ export default function ReportsExamDetailPanel({ detail, loading, examId, onExpo
           <div className="flex flex-wrap gap-2">
             <Link
               to={`/scan?exam=${examId}`}
-              className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-800 hover:bg-indigo-100"
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] px-3 text-[15px] font-medium text-[#007aff] hover:bg-[#007aff]/10"
             >
               Skan
             </Link>
@@ -114,7 +112,7 @@ export default function ReportsExamDetailPanel({ detail, loading, examId, onExpo
               type="button"
               disabled={exporting || !hasData}
               onClick={() => onExport("pdf")}
-              className="rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6] disabled:opacity-40"
             >
               PDF
             </button>
@@ -122,7 +120,7 @@ export default function ReportsExamDetailPanel({ detail, loading, examId, onExpo
               type="button"
               disabled={exporting || !hasData}
               onClick={() => onExport("excel")}
-              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium hover:bg-slate-50 disabled:opacity-50"
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde] disabled:opacity-40"
             >
               Excel
             </button>
@@ -130,30 +128,32 @@ export default function ReportsExamDetailPanel({ detail, loading, examId, onExpo
         </div>
 
         {insights.length > 0 && (
-          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <div className="mt-5 grid gap-2 sm:grid-cols-2">
             {insights.map((ins) => (
-              <article key={ins.key} className={`rounded-xl border p-3 text-sm ring-1 ring-black/5 ${insightToneClass(ins.tone)}`}>
-                <h3 className="font-semibold">{ins.title}</h3>
-                <p className="mt-0.5 leading-relaxed opacity-90">{ins.message}</p>
+              <article key={ins.key} className={`rounded-[12px] p-3 text-[13px] ${insightToneClass(ins.tone)}`}>
+                <h3 className="font-semibold text-[#1d1d1f]">{ins.title}</h3>
+                <p className="mt-0.5 leading-relaxed text-[#6e6e73]">{ins.message}</p>
               </article>
             ))}
           </div>
         )}
       </header>
 
-      <nav className="flex gap-1 overflow-x-auto rounded-xl bg-slate-100/80 p-1 ring-1 ring-slate-200/60">
-        {TAB_KEYS.map((k) => (
-          <button
-            key={k}
-            type="button"
-            onClick={() => setTab(k)}
-            className={`flex-1 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-semibold transition ${
-              tab === k ? "bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/80" : "text-slate-600 hover:bg-white/60"
-            }`}
-          >
-            {TAB_LABELS[k]}
-          </button>
-        ))}
+      <nav className="rounded-[16px] bg-[#e8e8ed] p-1" aria-label="Hesabat bölmələri">
+        <div className="flex gap-0.5">
+          {TAB_KEYS.map((k) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setTab(k)}
+              className={`min-h-9 min-w-0 flex-1 whitespace-nowrap rounded-[14px] px-3 text-center text-[13px] font-semibold sm:text-[15px] ${
+                tab === k ? "bg-white text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.08)]" : "text-[#6e6e73] hover:text-[#1d1d1f]"
+              }`}
+            >
+              {TAB_LABELS[k]}
+            </button>
+          ))}
+        </div>
       </nav>
 
       {!hasData ? (
@@ -171,16 +171,16 @@ export default function ReportsExamDetailPanel({ detail, loading, examId, onExpo
 
 function EmptyExamState({ examId }: { examId: number }) {
   return (
-    <div className="rounded-2xl border border-amber-200 bg-amber-50/60 p-8 text-center">
-      <h3 className="text-lg font-semibold text-amber-950">Bu imtahan üçün hələ skan nəticəsi yoxdur</h3>
-      <p className="mt-2 text-sm text-amber-900/80">
+    <div className="rounded-[20px] bg-white px-6 py-12 text-center shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+      <h3 className="text-[20px] font-semibold text-[#1d1d1f]">Bu imtahan üçün hələ skan nəticəsi yoxdur</h3>
+      <p className="mt-2 text-[15px] leading-snug text-[#6e6e73]">
         Cavab kartlarını skan edin — QR kod imtahanı avtomatik tanıyacaq, hesabatlar dərhal dolacaq.
       </p>
       <Link
         to={`/scan?exam=${examId}`}
-        className="mt-4 inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
+        className="mt-5 inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
       >
-        Skana keç →
+        Skana keç
       </Link>
     </div>
   );
@@ -209,19 +209,19 @@ function OverviewTab({
   ];
 
   return (
-    <div className="space-y-4">
-      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="space-y-5">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {kpis.map((k) => (
-          <div key={k.label} className="rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{k.label}</p>
-            <p className="mt-1 text-lg font-bold tabular-nums text-slate-900">{k.value}</p>
+          <div key={k.label} className="rounded-[20px] bg-white px-4 py-3 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+            <p className="text-[13px] text-[#6e6e73]">{k.label}</p>
+            <p className="mt-1 text-xl font-semibold tabular-nums tracking-tight text-[#1d1d1f]">{k.value}</p>
           </div>
         ))}
       </div>
 
       <div className="flex flex-wrap gap-2">
         {Object.entries(statusBreakdown).map(([st, cnt]) => (
-          <span key={st} className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ring-1 ${statusBadgeClass(st)}`}>
+          <span key={st} className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[12px] font-medium ring-1 ${statusBadgeClass(st)}`}>
             {statusLabelAz(st)}: {cnt}
           </span>
         ))}
@@ -232,15 +232,15 @@ function OverviewTab({
           {scoreChart.length > 0 ? (
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={scoreChart}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="name" tick={{ fontSize: 10 }} interval="preserveStartEnd" />
-                <YAxis allowDecimals={false} width={28} tick={{ fontSize: 11 }} />
-                <Tooltip />
-                <Bar dataKey="count" fill="#6366f1" radius={[4, 4, 0, 0]} />
+                <CartesianGrid stroke="#f2f2f7" vertical={false} />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: "#86868b" }} interval="preserveStartEnd" />
+                <YAxis allowDecimals={false} width={28} axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: "#86868b" }} />
+                <Tooltip cursor={{ fill: "#f2f2f7" }} />
+                <Bar dataKey="count" fill="#007aff" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           ) : (
-            <p className="py-12 text-center text-sm text-slate-500">Məlumat yoxdur</p>
+            <p className="py-12 text-center text-[15px] text-[#6e6e73]">Məlumat yoxdur</p>
           )}
         </ChartCard>
 
@@ -248,21 +248,21 @@ function OverviewTab({
           {percentChart.length > 0 ? (
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={percentChart}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
-                <XAxis dataKey="name" tick={{ fontSize: 10 }} />
-                <YAxis allowDecimals={false} width={28} tick={{ fontSize: 11 }} />
-                <Tooltip />
+                <CartesianGrid stroke="#f2f2f7" vertical={false} />
+                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 10, fill: "#86868b" }} />
+                <YAxis allowDecimals={false} width={28} axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: "#86868b" }} />
+                <Tooltip cursor={{ fill: "#f2f2f7" }} />
                 <ReferenceLine
                   x={`${summary.pass_threshold_percent.toFixed(0)}%`}
-                  stroke="#f59e0b"
+                  stroke="#ff9500"
                   strokeDasharray="4 4"
-                  label={{ value: "Keçid", fontSize: 10, position: "insideTopRight" }}
+                  label={{ value: "Keçid", fontSize: 10, position: "insideTopRight", fill: "#6e6e73" }}
                 />
-                <Bar dataKey="count" fill="#059669" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="count" fill="#34c759" radius={[6, 6, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           ) : (
-            <p className="py-12 text-center text-sm text-slate-500">Məlumat yoxdur</p>
+            <p className="py-12 text-center text-[15px] text-[#6e6e73]">Məlumat yoxdur</p>
           )}
         </ChartCard>
       </div>
@@ -272,9 +272,9 @@ function OverviewTab({
 
 function ChartCard({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-      <h3 className="text-sm font-semibold text-slate-900">{title}</h3>
-      <p className="text-xs text-slate-500">{subtitle}</p>
+    <div className="rounded-[20px] bg-white p-5 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+      <h3 className="text-[17px] font-semibold text-[#1d1d1f]">{title}</h3>
+      <p className="text-[13px] text-[#6e6e73]">{subtitle}</p>
       <div className="mt-3">{children}</div>
     </div>
   );
@@ -282,7 +282,11 @@ function ChartCard({ title, subtitle, children }: { title: string; subtitle: str
 
 function ItemsTab({ items }: { items: ReportExamDetail["item_analysis"]["items"] }) {
   if (!items.length) {
-    return <p className="rounded-xl border bg-white p-6 text-center text-sm text-slate-500">Cavab açarı tapılmadı.</p>;
+    return (
+      <p className="rounded-[20px] bg-white px-6 py-10 text-center text-[15px] text-[#6e6e73] shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+        Cavab açarı tapılmadı.
+      </p>
+    );
   }
 
   const chartData = items.slice(0, 30).map((it) => ({
@@ -292,21 +296,21 @@ function ItemsTab({ items }: { items: ReportExamDetail["item_analysis"]["items"]
   }));
 
   return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-        <h3 className="text-sm font-semibold text-slate-900">Sual çətinliyi (p-value)</h3>
-        <p className="text-xs text-slate-500">Düzgün cavab faizi — yüksək = asan sual</p>
+    <div className="space-y-5">
+      <div className="rounded-[20px] bg-white p-5 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+        <h3 className="text-[17px] font-semibold text-[#1d1d1f]">Sual çətinliyi (p-value)</h3>
+        <p className="text-[13px] text-[#6e6e73]">Düzgün cavab faizi — yüksək = asan sual</p>
         <div className="mt-3 h-64">
           <ResponsiveContainer width="100%" height="100%">
             <BarChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" vertical={false} />
-              <XAxis dataKey="name" tick={{ fontSize: 9 }} interval={0} angle={-45} textAnchor="end" height={48} />
-              <YAxis domain={[0, 100]} unit="%" tick={{ fontSize: 11 }} width={36} />
-              <Tooltip formatter={(v: number) => [`${v}%`, "Düzgün faiz"]} labelFormatter={(_, p) => `Sual ${p?.[0]?.payload?.full}`} />
-              <ReferenceLine y={50} stroke="#94a3b8" strokeDasharray="4 4" />
-              <Bar dataKey="p" radius={[3, 3, 0, 0]}>
+              <CartesianGrid stroke="#f2f2f7" vertical={false} />
+              <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fontSize: 9, fill: "#86868b" }} interval={0} angle={-45} textAnchor="end" height={48} />
+              <YAxis domain={[0, 100]} unit="%" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: "#86868b" }} width={36} />
+              <Tooltip cursor={{ fill: "#f2f2f7" }} formatter={(v: number) => [`${v}%`, "Düzgün faiz"]} labelFormatter={(_, p) => `Sual ${p?.[0]?.payload?.full}`} />
+              <ReferenceLine y={50} stroke="#c7c7cc" strokeDasharray="4 4" />
+              <Bar dataKey="p" radius={[4, 4, 0, 0]}>
                 {chartData.map((row, i) => (
-                  <Cell key={i} fill={row.p >= 75 ? "#059669" : row.p >= 45 ? "#0284c7" : "#d97706"} />
+                  <Cell key={i} fill={row.p >= 75 ? "#34c759" : row.p >= 45 ? "#007aff" : "#ff9500"} />
                 ))}
               </Bar>
             </BarChart>
@@ -314,32 +318,32 @@ function ItemsTab({ items }: { items: ReportExamDetail["item_analysis"]["items"]
         </div>
       </div>
 
-      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
         <div className="overflow-x-auto">
-          <table className="min-w-full text-sm">
-            <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
-              <tr>
-                <th className="px-4 py-3">Sual</th>
-                <th className="px-4 py-3">Düzgün</th>
-                <th className="px-4 py-3">Cəhd</th>
-                <th className="px-4 py-3">p-value</th>
-                <th className="px-4 py-3">Səviyyə</th>
-                <th className="px-4 py-3">Açar</th>
+          <table className="min-w-full text-[15px]">
+            <thead className="text-left text-[13px] font-medium text-[#6e6e73]">
+              <tr className="border-y border-[#f2f2f7]">
+                <th className="px-5 py-2.5 font-medium">Sual</th>
+                <th className="px-5 py-2.5 font-medium">Düzgün</th>
+                <th className="px-5 py-2.5 font-medium">Cəhd</th>
+                <th className="px-5 py-2.5 font-medium">p-value</th>
+                <th className="px-5 py-2.5 font-medium">Səviyyə</th>
+                <th className="px-5 py-2.5 font-medium">Açar</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody>
               {items.map((it) => {
                 const diff = difficultyLabel(it.difficulty_p);
                 return (
-                  <tr key={it.question_number} className="hover:bg-slate-50/80">
-                    <td className="px-4 py-2.5 font-medium tabular-nums">{it.question_number}</td>
-                    <td className="px-4 py-2.5 tabular-nums">{it.correct_count}</td>
-                    <td className="px-4 py-2.5 tabular-nums">{it.attempted_count}</td>
-                    <td className="px-4 py-2.5 tabular-nums">{(it.difficulty_p * 100).toFixed(1)}%</td>
-                    <td className="px-4 py-2.5">
-                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${diff.className}`}>{diff.label}</span>
+                  <tr key={it.question_number} className="border-b border-[#f2f2f7] last:border-0">
+                    <td className="px-5 py-3 font-medium tabular-nums text-[#1d1d1f]">{it.question_number}</td>
+                    <td className="px-5 py-3 tabular-nums">{it.correct_count}</td>
+                    <td className="px-5 py-3 tabular-nums">{it.attempted_count}</td>
+                    <td className="px-5 py-3 tabular-nums">{(it.difficulty_p * 100).toFixed(1)}%</td>
+                    <td className="px-5 py-3">
+                      <span className={`rounded-full px-2 py-0.5 text-[12px] font-medium ${diff.className}`}>{diff.label}</span>
                     </td>
-                    <td className="px-4 py-2.5 font-mono text-slate-700">{it.correct_answer ?? "—"}</td>
+                    <td className="px-5 py-3 font-mono text-[13px] text-[#6e6e73]">{it.correct_answer ?? "—"}</td>
                   </tr>
                 );
               })}
@@ -354,49 +358,49 @@ function ItemsTab({ items }: { items: ReportExamDetail["item_analysis"]["items"]
 function RankingTab({ rows }: { rows: ReportExamDetail["leaderboard"] }) {
   if (!rows.length) {
     return (
-      <p className="rounded-xl border bg-white p-6 text-center text-sm text-slate-500">
+      <p className="rounded-[20px] bg-white px-6 py-10 text-center text-[15px] text-[#6e6e73] shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
         Reyting üçün şagird kodu təyin olunmuş skanlar lazımdır.
       </p>
     );
   }
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
       <div className="overflow-x-auto">
-        <table className="min-w-full text-sm">
-          <thead className="bg-slate-50 text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
-            <tr>
-              <th className="px-4 py-3">Yer</th>
-              <th className="px-4 py-3">Şagird</th>
-              <th className="px-4 py-3">Kod</th>
-              <th className="px-4 py-3">Bal</th>
-              <th className="px-4 py-3">Faiz</th>
+        <table className="min-w-full text-[15px]">
+          <thead className="text-left text-[13px] font-medium text-[#6e6e73]">
+            <tr className="border-y border-[#f2f2f7]">
+              <th className="px-5 py-2.5 font-medium">Yer</th>
+              <th className="px-5 py-2.5 font-medium">Şagird</th>
+              <th className="px-5 py-2.5 font-medium">Kod</th>
+              <th className="px-5 py-2.5 font-medium">Bal</th>
+              <th className="px-5 py-2.5 font-medium">Faiz</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-100">
+          <tbody>
             {rows.map((r) => (
-              <tr key={r.student_id} className="hover:bg-slate-50/80">
-                <td className="px-4 py-2.5">
+              <tr key={r.student_id} className="border-b border-[#f2f2f7] last:border-0">
+                <td className="px-5 py-3">
                   <span
-                    className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+                    className={`inline-flex h-7 w-7 items-center justify-center rounded-full text-[12px] font-semibold ${
                       r.rank === 1
-                        ? "bg-amber-100 text-amber-900"
+                        ? "bg-[#fff3cd] text-[#9a6700]"
                         : r.rank === 2
-                          ? "bg-slate-200 text-slate-800"
+                          ? "bg-[#e8e8ed] text-[#1d1d1f]"
                           : r.rank === 3
-                            ? "bg-orange-100 text-orange-900"
-                            : "bg-slate-100 text-slate-600"
+                            ? "bg-[#ffe8d1] text-[#c93400]"
+                            : "bg-[#f2f2f7] text-[#6e6e73]"
                     }`}
                   >
                     {r.rank}
                   </span>
                 </td>
-                <td className="px-4 py-2.5 font-medium text-slate-900">{r.student_full_name ?? "—"}</td>
-                <td className="px-4 py-2.5 font-mono text-slate-600">{r.student_number ?? "—"}</td>
-                <td className="px-4 py-2.5 tabular-nums">
+                <td className="px-5 py-3 font-medium text-[#1d1d1f]">{r.student_full_name ?? "—"}</td>
+                <td className="px-5 py-3 font-mono text-[13px] text-[#6e6e73]">{r.student_number ?? "—"}</td>
+                <td className="px-5 py-3 tabular-nums">
                   {formatScore(r.score)} / {formatScore(r.max_score)}
                 </td>
-                <td className="px-4 py-2.5 font-semibold tabular-nums text-indigo-700">{formatPercent(r.percent)}</td>
+                <td className="px-5 py-3 font-semibold tabular-nums text-[#007aff]">{formatPercent(r.percent)}</td>
               </tr>
             ))}
           </tbody>

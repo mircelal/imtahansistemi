@@ -57,6 +57,7 @@ class StudentExamListItem(BaseModel):
     list_price_amount: float
     list_price_currency: str
     exam_category: str
+    duration_minutes: int | None = None
     min_ticket_price: float | None = None
     tickets_available: int = 0
     latitude: float | None = None
@@ -161,7 +162,8 @@ async def list_student_exams(
         if life not in ("scheduled", "live"):
             continue
         tickets = await _active_tickets_for_exam(db, exam.id)
-        if not tickets and not (exam.resale_enabled or exam.list_price_amount > 0):
+        is_online = (exam.delivery_mode or "").lower() in ("online", "hybrid")
+        if not tickets and not (exam.resale_enabled or exam.list_price_amount > 0 or is_online):
             continue
         prices = [float(t.price_amount) for t in tickets] if tickets else None
         reg = regions.get(exam.region_id) if exam.region_id else None
@@ -193,6 +195,7 @@ async def list_student_exams(
                 list_price_amount=float(exam.list_price_amount or 0),
                 list_price_currency=exam.list_price_currency or "AZN",
                 exam_category=exam.exam_category,
+                duration_minutes=exam.duration_minutes,
                 min_ticket_price=min(prices) if prices else (
                     float(exam.list_price_amount) if exam.list_price_amount else None
                 ),
@@ -260,6 +263,7 @@ async def get_student_exam(
         list_price_amount=float(exam.list_price_amount or 0),
         list_price_currency=exam.list_price_currency or "AZN",
         exam_category=exam.exam_category,
+        duration_minutes=exam.duration_minutes,
         min_ticket_price=min(prices) if prices else None,
         tickets_available=len(tickets),
         tickets=ticket_outs,

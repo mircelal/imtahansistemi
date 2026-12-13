@@ -3,28 +3,33 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.database import get_db
 from app.deps import get_current_user, require_admin
 from app.models.entities import Course, CourseOperator, Student, User, UserRole
+from app.schemas.auth import TokenResponse, UserOut
 from app.schemas.courses import (
     AdminStudentCreate,
+    AdminStudentUpdate,
     StudentAssignCourse,
     StudentListPageOut,
     StudentLoginCreate,
     StudentOut,
+    StudentPasswordReset,
     StudentsSummaryOut,
 )
 from app.schemas.student_portal import StudentProfileOut
 from app.security import create_impersonation_token, hash_password
-from app.services.student_codes import allocate_platform_student_number
 from app.services.fin_identity import synthetic_email_for_fin
+from app.services.storage import StorageService
+from app.services.student_codes import allocate_platform_student_number
 from app.services.student_profile import build_student_profile
 from app.services.students_list import StudentListParams, query_students_page, query_students_summary
-from app.schemas.auth import TokenResponse, UserOut
-from sqlalchemy.exc import IntegrityError
 
 router = APIRouter(prefix="/api/admin/students", tags=["admin-students"])
 logger = logging.getLogger(__name__)
@@ -127,12 +132,7 @@ async def admin_list_students(
     return await query_students_page(db, params)
 
 
-@router.get("/{student_id}/profile", response_model=StudentProfileOut)
-async def admin_get_student_profile(
-    student_id: int,
-    db: AsyncSession = Depends(get_db),
-    user: User = Depends(get_current_user),
-):
+async def _require_student_access(student_id: int, user: User, db: AsyncSession) -> Student:
     st = await db.get(Student, student_id)
     if st is None:
         raise HTTPException(status_code=404, detail="Şagird tapılmadı")
@@ -143,7 +143,207 @@ async def admin_get_student_profile(
         from app.deps import ensure_course_access
 
         await ensure_course_access(st.course_id, user, db)
-    return await build_student_profile(db, st)
+    return st
+
+
+@router.get("/{student_id}/profile", response_model=StudentProfileOut)
+async def admin_get_student_profile(
+    student_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    st = await _require_student_access(student_id, user, db)
+    login = await db.scalar(select(User).where(User.linked_student_id == student_id))
+    return await build_student_profile(db, st, account_user=login)
+
+
+@router.patch("/{student_id}", response_model=StudentProfileOut)
+async def admin_update_student(
+    student_id: int,
+    payload: AdminStudentUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Şagird + Flutter kabinet profilini (User) birlikdə redaktə et."""
+    st = await _require_student_access(student_id, user, db)
+    if user.role != UserRole.ADMIN and user.role not in {UserRole.MANAGER, UserRole.OPERATOR}:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    # Kurs yazma hüququ — kurslu şagirdlər üçün write
+    if st.course_id is not None and user.role != UserRole.ADMIN:
+        from app.deps import ensure_course_write
+
+        await ensure_course_write(st.course_id, user, db)
+
+    data = payload.model_dump(exclude_unset=True)
+    if not data:
+        raise HTTPException(status_code=400, detail="Yenilənəcək sahə yoxdur")
+
+    login = await db.scalar(select(User).where(User.linked_student_id == student_id))
+
+    if "full_name" in data and data["full_name"] is not None:
+        name = str(data["full_name"]).strip()
+        st.full_name = name
+        if login is not None:
+            login.full_name = name
+
+    if "student_number" in data and data["student_number"] is not None:
+        st.student_number = data["student_number"]
+
+    if "course_id" in data and data["course_id"] is not None:
+        if user.role != UserRole.ADMIN:
+            raise HTTPException(status_code=403, detail="Kurs dəyişmək yalnız admin üçündür")
+        course = await db.get(Course, data["course_id"])
+        if course is None:
+            raise HTTPException(status_code=404, detail="Kurs tapılmadı")
+        conflict = await db.scalar(
+            select(Student.id).where(
+                Student.course_id == data["course_id"],
+                Student.student_number == st.student_number,
+                Student.id != st.id,
+            )
+        )
+        if conflict is not None:
+            raise HTTPException(status_code=400, detail="Bu kursda eyni kod artıq var")
+        st.course_id = data["course_id"]
+
+    # Kabinet yoxdursa: yalnız e-poçt/FIN + şifrə ilə yaradıla bilər
+    if login is None:
+        email = data.get("email")
+        password = data.get("password")
+        fin = data.get("fin_code")
+        if password and (email or fin):
+            if fin:
+                exists_fin = await db.scalar(select(User.id).where(User.fin_code == fin))
+                if exists_fin:
+                    raise HTTPException(status_code=400, detail="Bu FIN artıq qeydiyyatdadır")
+            email_s = str(email) if email else synthetic_email_for_fin(fin or "")
+            exists = await db.scalar(select(User).where(User.email == email_s))
+            if exists:
+                raise HTTPException(status_code=400, detail="Bu e-poçt artıq qeydiyyatdadır")
+            login = User(
+                email=email_s,
+                full_name=st.full_name,
+                password_hash=hash_password(str(password)),
+                role=UserRole.STUDENT,
+                linked_student_id=st.id,
+                fin_code=fin,
+                phone=(str(data["phone"]).strip() if data.get("phone") else None) or None,
+                bio=(str(data["bio"]).strip() if data.get("bio") else None) or None,
+                school_name=(str(data["school_name"]).strip() if data.get("school_name") else None) or None,
+                grade_label=(str(data["grade_label"]).strip() if data.get("grade_label") else None) or None,
+                preferred_region_id=data.get("preferred_region_id"),
+                preferred_area_id=data.get("preferred_area_id"),
+            )
+            db.add(login)
+            await db.flush()
+            data.pop("password", None)
+            data.pop("email", None)
+
+    if login is not None:
+        if "email" in data and data["email"] is not None:
+            new_email = str(data["email"]).strip().lower()
+            taken = await db.scalar(
+                select(User.id).where(User.email == new_email, User.id != login.id)
+            )
+            if taken:
+                raise HTTPException(status_code=400, detail="Bu e-poçt artıq qeydiyyatdadır")
+            login.email = new_email
+        if "fin_code" in data:
+            fin = data["fin_code"]
+            if fin:
+                taken_fin = await db.scalar(
+                    select(User.id).where(User.fin_code == fin, User.id != login.id)
+                )
+                if taken_fin:
+                    raise HTTPException(status_code=400, detail="Bu FIN artıq qeydiyyatdadır")
+            login.fin_code = fin
+        if "phone" in data:
+            login.phone = (str(data["phone"]).strip() if data["phone"] else "") or None
+        if "bio" in data:
+            login.bio = (str(data["bio"]).strip() if data["bio"] else "") or None
+        if "school_name" in data:
+            login.school_name = (str(data["school_name"]).strip() if data["school_name"] else "") or None
+        if "grade_label" in data:
+            login.grade_label = (str(data["grade_label"]).strip() if data["grade_label"] else "") or None
+        if "preferred_region_id" in data:
+            login.preferred_region_id = data["preferred_region_id"]
+            if data["preferred_region_id"] is None:
+                login.preferred_area_id = None
+        if "preferred_area_id" in data:
+            login.preferred_area_id = data["preferred_area_id"]
+        if "password" in data and data["password"]:
+            login.password_hash = hash_password(str(data["password"]))
+
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail="Yeniləmə uğursuz — kod, FIN və ya e-poçt təkrarlanır") from exc
+
+    await db.refresh(st)
+    if login is not None:
+        await db.refresh(login)
+    return await build_student_profile(db, st, account_user=login)
+
+
+@router.get("/{student_id}/avatar")
+async def admin_student_avatar(
+    student_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _require_student_access(student_id, user, db)
+    login = await db.scalar(select(User).where(User.linked_student_id == student_id))
+    if login is None or not login.avatar_object_key:
+        raise HTTPException(status_code=404, detail="Avatar yoxdur")
+    storage = StorageService()
+    settings = get_settings()
+    try:
+        data = storage.get_bytes(settings.minio_bucket_uploads, login.avatar_object_key)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail="Avatar tapılmadı") from exc
+    key = login.avatar_object_key
+    ct = "image/jpeg"
+    if key.endswith(".png"):
+        ct = "image/png"
+    elif key.endswith(".webp"):
+        ct = "image/webp"
+    return Response(content=data, media_type=ct)
+
+
+@router.post("/{student_id}/reset-password")
+async def admin_reset_student_password(
+    student_id: int,
+    payload: StudentPasswordReset,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    st = await _require_student_access(student_id, user, db)
+    if st.course_id is not None and user.role != UserRole.ADMIN:
+        from app.deps import ensure_course_write
+
+        await ensure_course_write(st.course_id, user, db)
+    login = await db.scalar(select(User).where(User.linked_student_id == student_id))
+    if login is None:
+        raise HTTPException(status_code=404, detail="Kabinet hesabı yoxdur")
+    login.password_hash = hash_password(payload.password)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.delete("/{student_id}/login")
+async def admin_delete_student_login(
+    student_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    await _require_student_access(student_id, user, db)
+    login = await db.scalar(select(User).where(User.linked_student_id == student_id))
+    if login is None:
+        raise HTTPException(status_code=404, detail="Kabinet hesabı yoxdur")
+    await db.delete(login)
+    await db.commit()
+    return {"ok": True}
 
 
 @router.post("", response_model=StudentOut)

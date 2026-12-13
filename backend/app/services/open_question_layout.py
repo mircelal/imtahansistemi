@@ -20,8 +20,13 @@ from typing import Any
 
 from app.services.bank_question_options import (
     GRID_IN_ALPHABET_DIGITS,
+    GRID_IN_ALPHABET_DIGITS_DOT,
     GRID_IN_ALPHABET_DIGITS_LETTERS_AZ,
     grid_in_bubble_values,
+)
+
+_OPEN_GRID_ALPHABETS = frozenset(
+    {GRID_IN_ALPHABET_DIGITS, GRID_IN_ALPHABET_DIGITS_DOT, GRID_IN_ALPHABET_DIGITS_LETTERS_AZ}
 )
 from app.services.dim_sheet_layout import L_BASE, PX_PER_MM, content_left_mm, mm_to_px
 
@@ -32,6 +37,18 @@ GRID_IN_COL_GAP_MM = 1.8
 GRID_IN_HANDWRITE_H_MM = 5.5
 GRID_IN_LABEL_H_MM = 4.5
 GRID_IN_PAD_MM = 1.5
+
+# «Bəndli sual» (choice_group): bir sual nömrəsi, N bənd (1..N), hər bənddə A/B/… şaquli balonlar.
+# DİM nümunəsi: solda sual nömrəsi, yuxarıda 1 2 3 4 başlığı, altda hər sütunda A, B.
+# Ölçülər DİM 9-cu sinif kartından (A3 PDF vektor ölçməsi) götürülüb:
+#   hüceyrə 4.275 mm kvadrat; nömrə xanası = 2 hüceyrə eni × (1 + variant sayı) hüceyrə hündürlüyü;
+#   başlıq sətri = 1 hüceyrə (1 2 3 4); hər variant sətri = 1 hüceyrə; balon Ø 3.7 mm, hüceyrə mərkəzində.
+#   4 bənd × 2 variant → 25.65 × 12.83 mm.
+CHOICE_GROUP_CELL_MM = 4.275
+CHOICE_GROUP_BUBBLE_D_MM = 3.7
+CHOICE_GROUP_LABEL_CELLS = 2
+CHOICE_GROUP_BLANK = "-"
+CHOICE_LETTERS = "ABCDE"
 
 
 def mm_to_px_f(v: float) -> float:
@@ -49,7 +66,7 @@ def resolve_open_blocks(cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
         if not isinstance(row, dict):
             continue
         kind = str(row.get("kind") or "").strip().lower()
-        if kind not in ("grid_in", "essay"):
+        if kind not in ("grid_in", "essay", "choice_group"):
             continue
         try:
             qn = int(row.get("question_number") or row.get("q") or 0)
@@ -77,11 +94,37 @@ def resolve_open_blocks(cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
                 length = 3
             length = max(1, min(12, length))
             alphabet = str(row.get("alphabet") or GRID_IN_ALPHABET_DIGITS).strip().lower()
-            if alphabet not in (GRID_IN_ALPHABET_DIGITS, GRID_IN_ALPHABET_DIGITS_LETTERS_AZ):
+            if alphabet not in _OPEN_GRID_ALPHABETS:
                 alphabet = GRID_IN_ALPHABET_DIGITS
             block["answer_length"] = length
             block["alphabet"] = alphabet
             block["bubble_values"] = grid_in_bubble_values(alphabet)
+        elif kind == "choice_group":
+            try:
+                parts = int(row.get("answer_length") or row.get("parts") or 4)
+            except (TypeError, ValueError):
+                parts = 4
+            try:
+                choices = int(row.get("choices") or 2)
+            except (TypeError, ValueError):
+                choices = 2
+            parts = max(1, min(12, parts))
+            choices = max(2, min(len(CHOICE_LETTERS), choices))
+            try:
+                cell = float(row.get("cell_mm") or CHOICE_GROUP_CELL_MM)
+            except (TypeError, ValueError):
+                cell = CHOICE_GROUP_CELL_MM
+            try:
+                bub_d = float(row.get("bubble_d_mm") or CHOICE_GROUP_BUBBLE_D_MM)
+            except (TypeError, ValueError):
+                bub_d = CHOICE_GROUP_BUBBLE_D_MM
+            cell = max(3.0, min(8.0, cell))
+            bub_d = max(2.0, min(cell - 0.3, bub_d))
+            block["answer_length"] = parts
+            block["choices"] = choices
+            block["cell_mm"] = round(cell, 4)
+            block["bubble_d_mm"] = round(bub_d, 4)
+            block["bubble_values"] = list(CHOICE_LETTERS[:choices])
         else:
             try:
                 box_w = float(row.get("box_w_mm") or 55.0)
@@ -89,9 +132,14 @@ def resolve_open_blocks(cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
                 max_lines = int(row.get("max_lines") or 8)
             except (TypeError, ValueError):
                 box_w, box_h, max_lines = 55.0, 45.0, 8
+            try:
+                max_words = int(row.get("max_words") or 0)
+            except (TypeError, ValueError):
+                max_words = 0
             block["box_w_mm"] = max(20.0, min(200.0, box_w))
             block["box_h_mm"] = max(15.0, min(250.0, box_h))
             block["max_lines"] = max(1, min(40, max_lines))
+            block["max_words"] = max(0, min(5000, max_words))
         out.append(block)
     return out
 
@@ -109,6 +157,22 @@ def grid_in_block_size_mm(block: dict[str, Any]) -> tuple[float, float]:
     return w, h
 
 
+def choice_group_block_size_mm(block: dict[str, Any]) -> tuple[float, float]:
+    """(width, height) mm — bəndli sual (nömrə xanası + bənd sütunları)."""
+    parts = int(block.get("answer_length") or 4)
+    choices = int(block.get("choices") or 2)
+    u = float(block.get("cell_mm") or CHOICE_GROUP_CELL_MM)
+    return (CHOICE_GROUP_LABEL_CELLS + parts) * u, (1 + choices) * u
+
+
+def choice_group_bubble_center_mm(block: dict[str, Any], part: int, choice: int) -> tuple[float, float]:
+    """Bənd `part` (0-based) və variant `choice` (0-based) balonunun mərkəzi (mm, səhifə yuxarısından)."""
+    u = float(block.get("cell_mm") or CHOICE_GROUP_CELL_MM)
+    cx = float(block["x_mm"]) + (CHOICE_GROUP_LABEL_CELLS + part + 0.5) * u
+    cy = float(block["y_mm"]) + (1 + choice + 0.5) * u
+    return cx, cy
+
+
 def essay_block_size_mm(block: dict[str, Any]) -> tuple[float, float]:
     return float(block.get("box_w_mm") or 55.0), float(block.get("box_h_mm") or 45.0)
 
@@ -124,6 +188,7 @@ def build_open_omr_field_blocks(
     y_shift_mm: float = 0.0,
     page_filter: int | None = None,
     panel_filter: int | None = None,
+    bubble_box_mm: float | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """
     Grid-in üçün OMR fieldBlocks.
@@ -138,11 +203,34 @@ def build_open_omr_field_blocks(
     pitch = dd + GRID_IN_COL_GAP_MM
 
     for block in resolve_open_blocks(cfg):
-        if block["kind"] != "grid_in":
+        if block["kind"] not in ("grid_in", "choice_group"):
             continue
         if page_filter is not None and int(block.get("page") or 1) != page_filter:
             continue
         if panel_filter is not None and int(block.get("panel") or 1) != panel_filter:
+            continue
+
+        if block["kind"] == "choice_group":
+            qn = int(block["question_number"])
+            letters = list(block.get("bubble_values") or list(CHOICE_LETTERS[:2]))
+            labels = [f"q{qn}_d{j + 1}" for j in range(int(block["answer_length"]))]
+            # OMR balon mərkəzi = origin + bubbleDimensions/2 → origin ümumi (şablon) balon ölçüsünə
+            # görə hesablanır; piksel yuvarlaqlaşdırması yoxdur (mm → px float), sətir addımı dəqiqdir.
+            cg_box = float(bubble_box_mm or block.get("bubble_d_mm") or CHOICE_GROUP_BUBBLE_D_MM)
+            cg_pitch = float(block.get("cell_mm") or CHOICE_GROUP_CELL_MM)
+            for j, lab in enumerate(labels):
+                cx, cy = choice_group_bubble_center_mm(block, j, 0)
+                ox_j, oy_j = _center_to_origin_tl(cx, cy + y_shift_mm, cg_box)
+                field_blocks[f"CHOICE_{qn}_c{j}_{fb_i}"] = {
+                    "bubbleValues": letters,
+                    "direction": "vertical",
+                    "fieldLabels": [lab],
+                    "origin": [round(mm_to_px_f(ox_j), 2), round(mm_to_px_f(oy_j), 2)],
+                    "bubblesGap": round(mm_to_px_f(cg_pitch), 3),
+                    "labelsGap": 0,
+                }
+            out_cols.extend(labels)
+            fb_i += 1
             continue
 
         qn = int(block["question_number"])
@@ -159,6 +247,7 @@ def build_open_omr_field_blocks(
         if values == list("0123456789"):
             field_blocks[f"GRIDIN_{qn}_{fb_i}"] = {
                 "fieldType": "QTYPE_INT",
+                "direction": "vertical",
                 "fieldLabels": labels,
                 "origin": [mm_to_px(ox_mm), mm_to_px(oy_mm)],
                 "bubblesGap": mm_to_px(dvg),
@@ -195,12 +284,15 @@ def compose_grid_in_from_detected(
     blocks = resolve_open_blocks(cfg) if cfg else []
     grid_qnums: set[int] = set()
     lengths: dict[int, int] = {}
+    choice_qnums: set[int] = set()
     if blocks:
         for b in blocks:
-            if b["kind"] == "grid_in":
+            if b["kind"] in ("grid_in", "choice_group"):
                 qn = int(b["question_number"])
                 grid_qnums.add(qn)
                 lengths[qn] = int(b.get("answer_length") or 3)
+                if b["kind"] == "choice_group":
+                    choice_qnums.add(qn)
     else:
         # Config yoxdursa — `qN_dK` açarlarından təxmin et
         import re
@@ -217,6 +309,9 @@ def compose_grid_in_from_detected(
         chars: list[str] = []
         for j in range(1, n + 1):
             v = str(det.get(f"q{qn}_d{j}") or det.get(f"Q{qn}_d{j}") or "").strip().upper()
+            if qn in choice_qnums and len(v) != 1:
+                # Bəndli sual: boş və ya çoxlu qaralama mövqeyi qorunsun (A-BA), cavab səhv sayılsın
+                v = CHOICE_GROUP_BLANK
             chars.append(v)
         joined = "".join(chars)
         # Trailing empty columns silinməsin — leading blanks saxlanılır (DİM 042)
@@ -303,6 +398,7 @@ def open_blocks_from_questions(
             bw, bh = grid_in_block_size_mm(blk)
         else:
             max_lines = int(opts.get("max_lines") or 8)
+            max_words = int(opts.get("max_words") or 0)
             bh = max(30.0, min(120.0, 8.0 + max_lines * 5.5))
             bw = 60.0
             blk = {
@@ -313,6 +409,7 @@ def open_blocks_from_questions(
                 "box_w_mm": bw,
                 "box_h_mm": bh,
                 "max_lines": max_lines,
+                "max_words": max_words,
                 "page": 1,
                 "panel": 1,
             }

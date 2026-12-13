@@ -20,6 +20,7 @@ export function statusAz(status: string) {
     manual_review: "Manual yoxlama",
     error: "Xəta",
     pending: "Gözləyir",
+    pending_grading: "Yoxlanır",
     confirmed: "Təsdiqlənib",
     cancelled: "Ləğv edilib"
   };

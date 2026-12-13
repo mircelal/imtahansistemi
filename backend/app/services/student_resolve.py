@@ -146,9 +146,13 @@ def resolve_student_id_from_scan(
     exam: Any,
     answers: dict[str, Any],
     template_config: dict[str, Any] | None,
+    *,
+    billing_course_id: int | None = None,
 ) -> tuple[int | None, str | None]:
     """
     Sinxron SQLAlchemy sessiyası ilə şagird ID və ya (None, səbəb_kodu).
+    Platform imtahanda: billing_course_id (skanı edən kurs) daxilində axtarılır;
+    unikal uyğunluq yoxdursa MANUAL_REVIEW.
     """
     from app.models.entities import Student
 
@@ -158,14 +162,33 @@ def resolve_student_id_from_scan(
     code = extract_student_code_from_detected(answers, tc)
     if code is None:
         return None, "student_code_incomplete"
-    if exam.course_id is None:
-        return None, "exam_has_no_course"
-    st = db.scalar(
-        select(Student).where(Student.course_id == exam.course_id, Student.student_number == code)
+    if exam.course_id is not None:
+        st = db.scalar(
+            select(Student).where(Student.course_id == exam.course_id, Student.student_number == code)
+        )
+        if st is None:
+            return None, "student_not_found"
+        return int(st.id), None
+
+    # Platform exam
+    if billing_course_id is not None:
+        st = db.scalar(
+            select(Student).where(
+                Student.course_id == billing_course_id, Student.student_number == code
+            )
+        )
+        if st is None:
+            return None, "student_not_found"
+        return int(st.id), None
+
+    matches = list(
+        db.scalars(select(Student).where(Student.student_number == code).limit(5)).all()
     )
-    if st is None:
+    if len(matches) == 1:
+        return int(matches[0].id), None
+    if len(matches) == 0:
         return None, "student_not_found"
-    return int(st.id), None
+    return None, "student_ambiguous_courses"
 
 
 async def async_resolve_student_id_from_scan(
@@ -173,6 +196,8 @@ async def async_resolve_student_id_from_scan(
     exam: Any,
     answers: dict[str, Any],
     template_config: dict[str, Any] | None,
+    *,
+    billing_course_id: int | None = None,
 ) -> tuple[int | None, str | None]:
     from app.models.entities import Student
 
@@ -182,14 +207,32 @@ async def async_resolve_student_id_from_scan(
     code = extract_student_code_from_detected(answers, tc)
     if code is None:
         return None, "student_code_incomplete"
-    if exam.course_id is None:
-        return None, "exam_has_no_course"
-    st = await db.scalar(
-        select(Student).where(Student.course_id == exam.course_id, Student.student_number == code)
+    if exam.course_id is not None:
+        st = await db.scalar(
+            select(Student).where(Student.course_id == exam.course_id, Student.student_number == code)
+        )
+        if st is None:
+            return None, "student_not_found"
+        return int(st.id), None
+
+    if billing_course_id is not None:
+        st = await db.scalar(
+            select(Student).where(
+                Student.course_id == billing_course_id, Student.student_number == code
+            )
+        )
+        if st is None:
+            return None, "student_not_found"
+        return int(st.id), None
+
+    matches = list(
+        (await db.scalars(select(Student).where(Student.student_number == code).limit(5))).all()
     )
-    if st is None:
+    if len(matches) == 1:
+        return int(matches[0].id), None
+    if len(matches) == 0:
         return None, "student_not_found"
-    return int(st.id), None
+    return None, "student_ambiguous_courses"
 
 
 def template_expects_student_code(template_config: dict[str, Any] | None) -> bool:

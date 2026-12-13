@@ -15,7 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.celery_worker import celery_app
 from app.config import get_settings
 from app.database import get_db
-from app.deps import ensure_exam_access, ensure_exam_write, ensure_scan_session_access, get_current_user
+from app.deps import (
+    ensure_course_access,
+    ensure_exam_access,
+    ensure_scan_session_access,
+    get_current_user,
+)
 from app.models.entities import (
     AnswerKey,
     AnswerSheetTemplate,
@@ -46,9 +51,18 @@ from app.schemas.scans import (
     ScanSessionEnsure,
     ScanSessionOut,
 )
+from app.services.course_caps import (
+    assert_course_can_check_exam,
+    resolve_billing_course_for_user_exam,
+)
+from app.services.course_wallet import assert_course_wallet_sufficient_for_scan
 from app.services.exam_readiness import assert_exam_ready_for_scan
 from app.services.scan_qr import detect_exam_id_from_uploads, read_qr_from_image_bytes, qr_meta_from_service_response
-from app.services.scan_reading_payload import build_scan_reading_dict, compose_card_identity
+from app.services.scan_reading_payload import (
+    build_scan_reading_dict,
+    compose_card_identity,
+    select_answer_keys_for_scan,
+)
 from app.services.scan_scoring import (
     essay_question_numbers_from_questions,
     merge_corrected_mcqs,
@@ -149,40 +163,78 @@ async def _ensure_session_for_exam(
       əks halda emal köhnə ScanResult sətirlərini silər.
     """
     exam = await ensure_exam_access(exam_id, operator, db)
+    await assert_course_can_check_exam(db, operator, exam)
 
     if not force_new:
-        existing = await db.scalar(
-            select(ScanSession)
-            .where(
-                ScanSession.exam_id == exam_id,
-                ScanSession.operator_id == operator.id,
-                ScanSession.status.in_((SessionStatus.PENDING, SessionStatus.PROCESSING)),
-            )
-            .order_by(ScanSession.id.desc())
-            .limit(1)
+        open_rows = list(
+            (
+                await db.scalars(
+                    select(ScanSession)
+                    .where(
+                        ScanSession.exam_id == exam_id,
+                        ScanSession.operator_id == operator.id,
+                        ScanSession.status.in_((SessionStatus.PENDING, SessionStatus.PROCESSING)),
+                    )
+                    .order_by(ScanSession.id.desc())
+                )
+            ).all()
         )
-        if existing is not None:
-            return existing, exam
+        # Emalda olan və ya artıq faylı olan açıq partiya — davam et.
+        for existing in open_rows:
+            if existing.status == SessionStatus.PROCESSING or (existing.total_images or 0) > 0:
+                return existing, exam
+
+        # Boş PENDING (0 fayl) köhnə «Yeni partiya» cəhdlərindən qalıb — tarixçəni
+        # bağla ki, son bitmiş yoxlama açılsın / təzə partiya yaradılsın.
+        for orphan in open_rows:
+            if orphan.status == SessionStatus.PENDING and (orphan.total_images or 0) == 0:
+                orphan.status = SessionStatus.DONE
+                db.add(orphan)
+        if open_rows:
+            await db.commit()
 
         if not for_upload:
-            # Son bitmiş/xətalı partiya — nəticə varsa onu aç (tarixçə itməsin)
-            latest_any = await db.scalar(
-                select(ScanSession)
-                .where(
-                    ScanSession.exam_id == exam_id,
-                    ScanSession.operator_id == operator.id,
-                )
-                .order_by(ScanSession.id.desc())
-                .limit(1)
+            # Son məzmunlu partiya (fayl və ya nəticə) — boş DONE-ları atla
+            recent = list(
+                (
+                    await db.scalars(
+                        select(ScanSession)
+                        .where(
+                            ScanSession.exam_id == exam_id,
+                            ScanSession.operator_id == operator.id,
+                        )
+                        .order_by(ScanSession.id.desc())
+                        .limit(30)
+                    )
+                ).all()
             )
-            if latest_any is not None:
+            for cand in recent:
+                if (cand.total_images or 0) > 0:
+                    return cand, exam
                 has_results = await db.scalar(
                     select(func.count())
                     .select_from(ScanResult)
-                    .where(ScanResult.session_id == latest_any.id)
+                    .where(ScanResult.session_id == cand.id)
                 )
-                if int(has_results or 0) > 0 or (latest_any.total_images or 0) > 0:
-                    return latest_any, exam
+                if int(has_results or 0) > 0:
+                    return cand, exam
+
+    # force_new / heç bir məzmunlu partiya yoxdur: boş PENDING-ləri bağla
+    orphans = list(
+        (
+            await db.scalars(
+                select(ScanSession).where(
+                    ScanSession.exam_id == exam_id,
+                    ScanSession.operator_id == operator.id,
+                    ScanSession.status == SessionStatus.PENDING,
+                    ScanSession.total_images == 0,
+                )
+            )
+        ).all()
+    )
+    for orphan in orphans:
+        orphan.status = SessionStatus.DONE
+        db.add(orphan)
 
     row = ScanSession(
         exam_id=exam_id,
@@ -201,11 +253,18 @@ async def _upload_bodies_to_session(
     file_bodies: list[tuple[str, bytes]],
     *,
     auto_process: bool,
+    billing_user: User | None = None,
 ) -> int:
     exam = await db.get(Exam, sess_row.exam_id)
     if exam is None:
         raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
     await assert_exam_ready_for_scan(db, exam)
+    billing_course_id = exam.course_id
+    if billing_user is not None:
+        billing_course_id = await resolve_billing_course_for_user_exam(db, billing_user, exam)
+    await assert_course_wallet_sufficient_for_scan(
+        db, exam, len(file_bodies), billing_course_id=billing_course_id
+    )
     if sess_row.status == SessionStatus.PROCESSING:
         mark_scan_session_reprocess_pending(sess_row.id)
     storage = StorageService()
@@ -290,6 +349,27 @@ def _load_scan_image(storage: StorageService, bucket: str, image_path: str) -> t
 router = APIRouter(prefix="/api/scans", tags=["scans"])
 
 
+async def ensure_scan_result_edit_access(
+    result: ScanResult, user: User, db: AsyncSession
+) -> None:
+    """Admin / skan sessiyası icazəsi / şagirdin kurs heyəti (manual düzəliş). Şagird yox."""
+    if user.role == UserRole.STUDENT:
+        raise HTTPException(status_code=403, detail="Nəticəni düzəltmək icazəsi yoxdur")
+    if user.role == UserRole.ADMIN:
+        return
+    try:
+        await ensure_scan_session_access(result.session_id, user, db)
+        return
+    except HTTPException:
+        pass
+    if result.student_id is None:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    student = await db.get(Student, result.student_id)
+    if student is None or student.course_id is None:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    await ensure_course_access(student.course_id, user, db)
+
+
 @router.post("/sessions", response_model=ScanSessionOut)
 async def create_session(
     payload: ScanSessionCreate,
@@ -298,8 +378,12 @@ async def create_session(
 ):
     if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
         raise HTTPException(status_code=403, detail="Yetkiniz yoxdur")
-    exam = await ensure_exam_write(payload.exam_id, user, db)
+    exam = await ensure_exam_access(payload.exam_id, user, db)
+    await assert_course_can_check_exam(db, user, exam)
     await assert_exam_ready_for_scan(db, exam)
+    billing_course_id = await resolve_billing_course_for_user_exam(db, user, exam)
+    # En azı 1 kart üçün balans (faktiki debit yükləmə/emal zamanı)
+    await assert_course_wallet_sufficient_for_scan(db, exam, 1, billing_course_id=billing_course_id)
     operator = await db.get(User, payload.operator_id)
     if operator is None:
         raise HTTPException(status_code=400, detail="Operator user not found")
@@ -405,7 +489,9 @@ async def quick_upload_scans(
     sess_row, exam = await _ensure_session_for_exam(
         db, exam_id, user, for_upload=True, force_new=False
     )
-    uploaded = await _upload_bodies_to_session(db, sess_row, file_bodies, auto_process=auto_process)
+    uploaded = await _upload_bodies_to_session(
+        db, sess_row, file_bodies, auto_process=auto_process, billing_user=user
+    )
 
     return ScanQuickUploadOut(
         session=_session_out(sess_row, exam, user),
@@ -451,6 +537,7 @@ async def list_sessions(
     elif user.role == UserRole.STUDENT:
         return []
     if exam_id is not None:
+        await ensure_exam_access(exam_id, user, db)
         query = query.where(ScanSession.exam_id == exam_id)
     result = await db.execute(query)
     return [_session_out(s, e, o) for s, e, o in result.all()]
@@ -501,7 +588,9 @@ async def upload_images(
         _validate_upload_content(fname, body)
         file_bodies.append((fname, body))
 
-    uploaded = await _upload_bodies_to_session(db, sess_row, file_bodies, auto_process=auto_process)
+    uploaded = await _upload_bodies_to_session(
+        db, sess_row, file_bodies, auto_process=auto_process, billing_user=user
+    )
     return {"session_id": session_id, "uploaded": uploaded, "queued": auto_process}
 
 
@@ -616,6 +705,8 @@ async def get_result_image(
     if row is None:
         raise HTTPException(status_code=404, detail="Skan nəticəsi tapılmadı")
     await ensure_scan_session_access(row.session_id, user, db)
+    if not (row.image_path or "").strip():
+        raise HTTPException(status_code=404, detail="Skan şəkli artıq saxlanılmır")
     storage = StorageService()
     try:
         body, media = _load_scan_image(storage, settings.minio_bucket_uploads, row.image_path)
@@ -637,18 +728,35 @@ async def get_result(result_id: int, db: AsyncSession = Depends(get_db), user: U
 
 
 
-async def _essay_score_kwargs(db: AsyncSession, exam_id: int, result_id: int | None = None):
+async def _essay_score_kwargs(
+    db: AsyncSession,
+    exam_id: int,
+    result_id: int | None = None,
+    template_config: dict[str, Any] | None = None,
+):
+    from app.services.essay_ai_grading import grade_is_final
+    from app.services.scan_scoring import essay_question_numbers_for_scan
+
     q_rows = list(
         (await db.scalars(select(Question).where(Question.exam_id == exam_id).order_by(Question.order_index))).all()
     )
-    essay_qnums = essay_question_numbers_from_questions(q_rows)
+    essay_qnums = essay_question_numbers_for_scan(q_rows, template_config)
     essay_max = {int(q.order_index): float(q.points or 1.0) for q in q_rows if int(q.order_index) in essay_qnums}
-    essay_grades = {}
+    keys = list(
+        (await db.scalars(select(AnswerKey).where(AnswerKey.exam_id == exam_id))).all()
+    )
+    for k in keys:
+        qn = int(k.question_number)
+        if qn in essay_qnums and qn not in essay_max:
+            essay_max[qn] = float(k.points or 1.0)
+    essay_grades: dict[int, float] = {}
     if result_id is not None:
         grades = list(
             (await db.scalars(select(EssayGrade).where(EssayGrade.scan_result_id == result_id))).all()
         )
-        essay_grades = {int(g.question_number): float(g.awarded_points) for g in grades}
+        essay_grades = {
+            int(g.question_number): float(g.awarded_points) for g in grades if grade_is_final(g)
+        }
     return dict(
         essay_question_numbers=essay_qnums,
         essay_max_points=essay_max,
@@ -729,6 +837,7 @@ async def export_session_reading_json(
                 )
             ).all()
         )
+        keys_for_row, _, _ = select_answer_keys_for_scan(exam, keys, r.detected_answers or {})
         out_list.append(
             build_scan_reading_dict(
                 result=r,
@@ -736,7 +845,7 @@ async def export_session_reading_json(
                 exam=exam,
                 template_config=tc,
                 qr_raw_hint=None,
-                answer_keys=keys,
+                answer_keys=keys_for_row,
             )
         )
     body = json.dumps(out_list, ensure_ascii=False, indent=2).encode("utf-8")
@@ -757,7 +866,7 @@ async def save_correction(
     row = await db.get(ScanResult, result_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Skan nəticəsi tapılmadı")
-    await ensure_scan_session_access(row.session_id, user, db)
+    await ensure_scan_result_edit_access(row, user, db)
 
     session = await db.get(ScanSession, row.session_id)
     if session is None:
@@ -791,8 +900,11 @@ async def save_correction(
             sheet_key = sk if isinstance(sk, dict) else None
 
     essay_kw = await _essay_score_kwargs(db, exam.id, result_id)
+    keys_for_score, scored_variant, variant_err = select_answer_keys_for_scan(exam, keys, merged)
+    if scored_variant:
+        merged["__booklet_variant__"] = scored_variant
     score_v, max_v, breakdown = score_exam(
-        merged, keys, exam, sheet_answer_key=sheet_key, **essay_kw
+        merged, keys_for_score, exam, sheet_answer_key=sheet_key, **essay_kw
     )
     if max_v <= 0 and row.max_score is not None:
         max_v = float(row.max_score)
@@ -811,14 +923,13 @@ async def save_correction(
             card = compose_card_identity(merged)
             code = card.get("student_code") or ""
             if st_reason == "student_code_incomplete":
-                hint = "Şagird kodu kartda tam doldurulmayıb"
+                hint = "İş nömrəsi kartda tam doldurulmayıb"
             elif code:
                 hint = (
-                    f"Kart kodu {code} kursda qeydiyyatda deyil — nəticə kartdakı məlumatlarla saxlanılıb. "
-                    "Lazım olsa şagird təyin edin."
+                    f"İş nömrəsi {code} bu kursda qeydiyyatda deyil — nəticə kartdakı məlumatlarla saxlanılıb."
                 )
             else:
-                hint = "Bu kursda həmin 6 rəqəmli kodlu şagird yoxdur"
+                hint = "İş nömrəsi kartda oxunmayıb"
             prev = row.error_message or ""
             row.error_message = f"{prev}; {hint}" if prev and hint not in prev else (prev or hint)
         else:
@@ -826,6 +937,13 @@ async def save_correction(
     else:
         row.status = ResultStatus.OK
         row.error_message = None
+
+    if variant_err:
+        row.status = ResultStatus.MANUAL_REVIEW
+        prev = row.error_message or ""
+        row.error_message = (
+            f"{prev}; {variant_err}" if prev and variant_err not in prev else (prev or variant_err)
+        )
 
     db.add(
         ManualCorrection(
@@ -860,18 +978,67 @@ async def save_essay_grade(
     exam = await db.get(Exam, session.exam_id)
     if exam is None:
         raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+    from app.services.essay_grading import assert_grading_unlocked
+
+    assert_grading_unlocked(exam)
 
     qn = int(payload.question_number)
     q_row = await db.scalar(
         select(Question).where(Question.exam_id == exam.id, Question.order_index == qn)
     )
-    if q_row is None:
-        raise HTTPException(status_code=404, detail=f"Sual {qn} tapılmadı")
-    qt_raw = (q_row.qtype.value if hasattr(q_row.qtype, "value") else str(q_row.qtype)).lower()
-    if qt_raw != "essay" and str(getattr(q_row.qtype, "name", "")).upper() != "ESSAY":
-        raise HTTPException(status_code=400, detail=f"Sual {qn} essay tipi deyil")
+    from app.models.entities import AnswerSheetStock
+    from app.services.scan_scoring import essay_question_numbers_for_scan
 
-    max_pts = float(q_row.points or 1.0)
+    tpl_cfg: dict | None = None
+    stock_id = getattr(exam, "stock_sheet_id", None)
+    if stock_id:
+        st = await db.get(AnswerSheetStock, int(stock_id))
+        if st and isinstance(st.template_config, dict):
+            tpl_cfg = dict(st.template_config)
+    if tpl_cfg is None:
+        su = (row.detected_answers or {}).get("__sheet_uuid__") if isinstance(row.detected_answers, dict) else None
+        if su:
+            sheet = await db.scalar(
+                select(AnswerSheetTemplate).where(
+                    AnswerSheetTemplate.exam_id == exam.id,
+                    AnswerSheetTemplate.sheet_uuid == str(su),
+                    AnswerSheetTemplate.is_draft.is_(False),
+                )
+            )
+            if sheet and isinstance(sheet.template_config, dict):
+                tpl_cfg = dict(sheet.template_config)
+        if tpl_cfg is None and getattr(exam, "answer_sheet_preset_id", None):
+            from app.models.entities import AnswerSheetLayoutPreset
+
+            pr = await db.get(AnswerSheetLayoutPreset, int(exam.answer_sheet_preset_id))
+            if pr and isinstance(pr.template_config, dict):
+                tpl_cfg = dict(pr.template_config)
+
+    q_rows_probe = list(
+        (await db.scalars(select(Question).where(Question.exam_id == exam.id).order_by(Question.order_index))).all()
+    )
+    essay_allowed = essay_question_numbers_for_scan(q_rows_probe, tpl_cfg)
+    crops = row.essay_crops if isinstance(row.essay_crops, dict) else {}
+    has_crop = str(qn) in crops and bool(crops.get(str(qn)))
+
+    is_essay_q = False
+    if q_row is not None:
+        qt_raw = (q_row.qtype.value if hasattr(q_row.qtype, "value") else str(q_row.qtype)).lower()
+        is_essay_q = qt_raw == "essay" or str(getattr(q_row.qtype, "name", "")).upper() == "ESSAY"
+    if not is_essay_q and qn not in essay_allowed and not has_crop:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Sual {qn} açıq/esse yoxlaması üçün uyğun deyil (sual, open_blocks və ya crop lazımdır)",
+        )
+
+    ak = await db.scalar(
+        select(AnswerKey).where(AnswerKey.exam_id == exam.id, AnswerKey.question_number == qn).limit(1)
+    )
+    max_pts = float(
+        (q_row.points if q_row is not None else None)
+        or (ak.points if ak is not None else None)
+        or 1.0
+    )
     awarded = float(payload.awarded_points)
     if awarded < 0 or awarded > max_pts + 1e-6:
         raise HTTPException(status_code=400, detail=f"Bal 0–{max_pts} aralığında olmalıdır")
@@ -888,12 +1055,12 @@ async def save_essay_grade(
         existing.notes = payload.notes
         existing.graded_by = user.id
         existing.graded_at = datetime.utcnow()
-        existing.question_id = q_row.id
+        existing.question_id = q_row.id if q_row is not None else existing.question_id
         grade = existing
     else:
         grade = EssayGrade(
             scan_result_id=result_id,
-            question_id=q_row.id,
+            question_id=q_row.id if q_row is not None else None,
             question_number=qn,
             awarded_points=awarded,
             max_points=max_pts,
@@ -903,52 +1070,21 @@ async def save_essay_grade(
         )
         db.add(grade)
 
-    # Yenidən hesabla
-    keys = list(
-        (
-            await db.scalars(
-                select(AnswerKey).where(AnswerKey.exam_id == exam.id).order_by(AnswerKey.question_number)
-            )
-        ).all()
-    )
-    all_grades = list(
-        (await db.scalars(select(EssayGrade).where(EssayGrade.scan_result_id == result_id))).all()
-    )
-    # Flush so new grade is visible
     await db.flush()
-    all_grades = list(
-        (await db.scalars(select(EssayGrade).where(EssayGrade.scan_result_id == result_id))).all()
-    )
-    grade_map = {int(g.question_number): float(g.awarded_points) for g in all_grades}
-    grade_map[qn] = awarded
-    q_rows = list(
-        (await db.scalars(select(Question).where(Question.exam_id == exam.id).order_by(Question.order_index))).all()
-    )
-    essay_qnums = essay_question_numbers_from_questions(q_rows)
-    essay_max = {int(q.order_index): float(q.points or 1.0) for q in q_rows if int(q.order_index) in essay_qnums}
+    from app.services.essay_ai_grading import refresh_scan_score_after_essay_ai
 
-    score_v, max_v, breakdown = score_exam(
-        row.detected_answers or {},
-        keys,
-        exam,
-        essay_grades=grade_map,
-        essay_question_numbers=essay_qnums,
-        essay_max_points=essay_max,
-        question_types=question_types_from_questions(q_rows),
-    )
-    row.score = score_v
-    row.max_score = max_v
-    row.score_breakdown = breakdown
-    pending = int((breakdown or {}).get("pending_manual_count") or 0)
-    if pending == 0 and row.status == ResultStatus.MANUAL_REVIEW:
-        if row.student_id is not None:
-            row.status = ResultStatus.OK
-            row.error_message = None
-    elif pending > 0:
-        row.status = ResultStatus.MANUAL_REVIEW
+    await refresh_scan_score_after_essay_ai(db, row, int(exam.id))
+    became_ok = row.status == ResultStatus.OK
 
     await db.commit()
     await db.refresh(grade)
+    if became_ok and row.student_id is not None:
+        try:
+            from app.services.notify import enqueue_result_ready
+
+            enqueue_result_ready(row.id)
+        except Exception:  # noqa: BLE001
+            pass
     return EssayGradeOut(
         id=grade.id,
         scan_result_id=grade.scan_result_id,
@@ -958,6 +1094,11 @@ async def save_essay_grade(
         notes=grade.notes,
         graded_by=grade.graded_by,
         graded_at=grade.graded_at,
+        ai_status=grade.ai_status,
+        ai_confidence=grade.ai_confidence,
+        ai_reason=grade.ai_reason,
+        ai_suggested_points=grade.ai_suggested_points,
+        ai_ocr_text=grade.ai_ocr_text,
     )
 
 
@@ -990,6 +1131,11 @@ async def list_essay_grades(
             notes=g.notes,
             graded_by=g.graded_by,
             graded_at=g.graded_at,
+            ai_status=g.ai_status,
+            ai_confidence=g.ai_confidence,
+            ai_reason=g.ai_reason,
+            ai_suggested_points=g.ai_suggested_points,
+            ai_ocr_text=g.ai_ocr_text,
         )
         for g in grades
     ]
@@ -1027,7 +1173,7 @@ async def assign_student_to_result(
     row = await db.get(ScanResult, result_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Skan nəticəsi tapılmadı")
-    await ensure_scan_session_access(row.session_id, user, db)
+    await ensure_scan_result_edit_access(row, user, db)
 
     session = await db.get(ScanSession, row.session_id)
     if session is None:
@@ -1080,8 +1226,11 @@ async def assign_student_to_result(
             sheet_key = sk if isinstance(sk, dict) else None
 
     essay_kw = await _essay_score_kwargs(db, exam.id, row.id)
+    keys_for_score, scored_variant, variant_err = select_answer_keys_for_scan(exam, keys, merged)
+    if scored_variant:
+        merged["__booklet_variant__"] = scored_variant
     score_v, max_v, breakdown = score_exam(
-        merged, keys, exam, sheet_answer_key=sheet_key, **essay_kw
+        merged, keys_for_score, exam, sheet_answer_key=sheet_key, **essay_kw
     )
     if max_v <= 0 and row.max_score is not None:
         max_v = float(row.max_score)
@@ -1110,6 +1259,12 @@ async def assign_student_to_result(
     if dup_count > 0:
         row.status = ResultStatus.MANUAL_REVIEW
         row.error_message = dup_msg
+    if variant_err:
+        row.status = ResultStatus.MANUAL_REVIEW
+        prev = row.error_message or ""
+        row.error_message = (
+            f"{prev}; {variant_err}" if prev and variant_err not in prev else (prev or variant_err)
+        )
     await db.commit()
     await db.refresh(row)
 

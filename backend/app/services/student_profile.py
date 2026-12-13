@@ -30,6 +30,8 @@ from app.schemas.student_portal import (
     StudentSubjectBriefOut,
     StudentSummaryOut,
 )
+from app.services.essay_grading import essay_results_released_db
+from app.services.ticket_event import ticket_sitting
 from app.services.student_analytics import (
     _cohort_percents_by_exam,
     _extract_subject_rows,
@@ -90,17 +92,19 @@ async def build_student_profile(
     for r, _sess, ex in rows:
         distinct_exams.add(ex.id)
         scope = scope_label(ex, scope_names)
-        pct = percent_for_result(r)
-        exam_cohort_percents = [p for _, p in cohort.get(ex.id, [])]
+        released = await essay_results_released_db(db, ex)
+        pct = percent_for_result(r) if released else None
+        exam_cohort_percents = [p for _, p in cohort.get(ex.id, [])] if released else []
 
         if pct is not None:
             percents.append(pct)
             if r.processed_at:
                 graded_times.append(r.processed_at)
 
-        rank, percentile = rank_for_exam_attempt(pct, exam_cohort_percents)
-        avg = cohort_avg.get(ex.id)
+        rank, percentile = rank_for_exam_attempt(pct, exam_cohort_percents) if released else (None, None)
+        avg = cohort_avg.get(ex.id) if released else None
         vs_avg = round(pct - avg, 2) if pct is not None and avg is not None else None
+        row_status = r.status.value if released else "pending_grading"
 
         results_out.append(
             StudentResultRowOut(
@@ -108,12 +112,12 @@ async def build_student_profile(
                 exam_id=ex.id,
                 exam_title=ex.title,
                 exam_scope_label=scope,
-                score=r.score,
-                max_score=r.max_score,
+                score=r.score if released else None,
+                max_score=r.max_score if released else None,
                 percent=pct,
-                status=r.status.value,
+                status=row_status,
                 processed_at=r.processed_at,
-                subjects=_subject_briefs(r, ex),
+                subjects=_subject_briefs(r, ex) if released else [],
                 rank_in_exam=rank,
                 percentile_in_exam=percentile,
                 vs_exam_average=vs_avg,
@@ -142,7 +146,7 @@ async def build_student_profile(
         if bucket["latest_processed_at"] is None:
             bucket["latest_percent"] = pct
             bucket["latest_processed_at"] = r.processed_at
-            bucket["latest_subjects"] = _subject_briefs(r, ex)
+            bucket["latest_subjects"] = _subject_briefs(r, ex) if released else []
 
         exam_attempts_chrono.setdefault(ex.id, []).append((r, pct))
 
@@ -256,13 +260,10 @@ async def build_student_profile(
         seen_course_names.add(home_course.name)
     for order, ticket, exam, course in reg_rows:
         reg_exam_id = exam.id if exam else ticket.exam_id
-        venue_label = None
-        city = None
-        scheduled_at = None
-        if exam:
-            venue_label = exam.venue
-            city = exam.city
-            scheduled_at = exam.scheduled_at
+        sitting_at, sitting_venue, sitting_city = ticket_sitting(ticket, exam)
+        venue_label = sitting_venue
+        city = sitting_city
+        scheduled_at = sitting_at
         qr = None
         if order.status.value == "confirmed":
             qr = f"IMT|{order.id}|{student.id}|{reg_exam_id or 0}|{student.student_number}"
@@ -330,6 +331,7 @@ async def build_student_exam_detail(
         return None
 
     _, _, exam = rows[0]
+    released = await essay_results_released_db(db, exam)
     scope_names: dict[int, str] = {}
     if exam.course_id:
         course = await db.get(Course, exam.course_id)
@@ -347,19 +349,19 @@ async def build_student_exam_detail(
     chrono: list[tuple[ScanResult, float | None]] = []
 
     for r, _s, _ex in rows:
-        pct = percent_for_result(r)
+        pct = percent_for_result(r) if released else None
         chrono.append((r, pct))
         if pct is not None:
             percents.append(pct)
         attempts.append(
             StudentExamAttemptOut(
                 scan_result_id=r.id,
-                score=r.score,
-                max_score=r.max_score,
+                score=r.score if released else None,
+                max_score=r.max_score if released else None,
                 percent=pct,
-                status=r.status.value,
+                status=r.status.value if released else "pending_grading",
                 processed_at=r.processed_at,
-                subjects=_subject_briefs(r, exam),
+                subjects=_subject_briefs(r, exam) if released else [],
             )
         )
 
@@ -368,7 +370,7 @@ async def build_student_exam_detail(
     latest_pct = chrono[-1][1] if chrono else None
     best_pct = max(percents) if percents else None
     improvement = round(latest_pct - first_pct, 2) if first_pct is not None and latest_pct is not None else None
-    rank, percentile = rank_for_exam_attempt(best_pct, cohort_percents)
+    rank, percentile = rank_for_exam_attempt(best_pct, cohort_percents) if released else (None, None)
 
     return StudentExamDetailOut(
         exam_id=exam_id,
@@ -379,10 +381,10 @@ async def build_student_exam_detail(
         latest_percent=latest_pct,
         first_percent=first_pct,
         improvement_delta=improvement,
-        cohort_average_percent=cohort_avg,
-        cohort_median_percent=cohort_med,
+        cohort_average_percent=cohort_avg if released else None,
+        cohort_median_percent=cohort_med if released else None,
         rank=rank,
-        total_participants=len(cohort_percents),
+        total_participants=len(cohort_percents) if released else 0,
         percentile=percentile,
         attempts=attempts,
     )

@@ -160,6 +160,15 @@ def content_left_mm() -> float:
     return L_BASE["margin"] + TIMING_TRACK_MM
 
 
+# Şəxsiyyət sahələrinin ən sol mövqeyi (mm). Timing zolağı ~6.7 mm-də bitir; universal kartlar
+# blokları x=14-dən başladır. Frontend `IDENTITY_LEFT_MIN_MM` ilə eyni olmalıdır.
+IDENTITY_LEFT_MIN_MM = 14.0
+
+
+def identity_left_min_mm() -> float:
+    return IDENTITY_LEFT_MIN_MM
+
+
 def fiducial_corner_center_from_edge_mm() -> float:
     """Üst/sol künc fiducial mərkəzi: kənardan inset + R (mm)."""
     return float(L_BASE.get("fiducial_edge_inset_mm", 0.7)) + float(L_BASE.get("fiducial_outer_r_mm", 3.0))
@@ -240,6 +249,16 @@ def freeform_mcq_grid_top_anchor_mm(
     return min(max(float(min_gt), rv), float(max_gt))
 
 
+def first_page_mcq_min_top_mm(cfg: dict[str, Any], id_h_mm: float) -> float:
+    """
+    Şəxsiyyət zonası ilə eyni səhifədəki MCQ bölmələrinin icazə verilən ən yuxarı mövqeyi (mm).
+    Pin edilmiş `mcq_sections[*].top_mm` bundan yuxarı düşə bilməz (şəxsiyyət blokunun üstünə düşməsin).
+    """
+    if cfg.get("layout_mode") == "freeform":
+        return float(freeform_mcq_grid_top_anchor_mm({}, id_h_mm, cfg))
+    return float(identity_zone_top_mm() + float(id_h_mm) + float(L_BASE["sep_v"]))
+
+
 def mcq_content_bottom_mm(
     cfg: dict[str, Any],
     pw_mm: float,
@@ -268,7 +287,7 @@ def mcq_content_bottom_mm(
     else:
         two_page = answer_sheet_two_page_required(cfg, pw_mm, ph_mm)
 
-    def _grid_bottom(gt_anchor: float, left_anchor: float) -> float:
+    def _grid_bottom(gt_anchor: float, left_anchor: float, min_top_mm: float | None = None) -> float:
         from app.services.mcq_sections import (
             mcq_blocks_content_bottom_mm,
             mcq_sections_use_stacked,
@@ -277,7 +296,7 @@ def mcq_content_bottom_mm(
 
         if mcq_sections_use_stacked(cfg):
             bl, _, _, _, _, _, nc_f = prepare_mcq_grid_blocks(
-                pw_mm, ph_mm, cfg, gt_anchor, left_anchor,
+                pw_mm, ph_mm, cfg, gt_anchor, left_anchor, min_top_mm=min_top_mm,
             )
             bottom = mcq_blocks_content_bottom_mm(bl, nc=nc_f, options=options)
             return max(float(gt_anchor), bottom)
@@ -330,7 +349,13 @@ def mcq_content_bottom_mm(
     else:
         gt = identity_zone_top_mm() + id_h + float(lb["sep_v"])
         la = content_left_mm()
-    return _grid_bottom(gt, la)
+    return _grid_bottom(gt, la, first_page_mcq_min_top_mm(cfg, id_h))
+
+
+def is_a4_duplex(cfg: dict[str, Any] | None) -> bool:
+    """A4 iki üzlü çap — həmişə 2 səhifəlik PDF (ön + arxa)."""
+    fmt = str((cfg or {}).get("sheet_format") or "").strip().lower()
+    return fmt in ("a4_duplex", "a4_two_sided", "a4_duplex_print")
 
 
 def answer_sheet_two_page_required(cfg: dict[str, Any], pw_mm: float, ph_mm: float) -> bool:
@@ -338,8 +363,14 @@ def answer_sheet_two_page_required(cfg: dict[str, Any], pw_mm: float, ph_mm: flo
     MCQ-lər bir səhifədə yerləşmirsə və ya bir səhifəlik çəkilən şəbəkənin altı
     təhlükəsiz zonadan aşağı düşürsə — PDF/OMR üçün ikinci səhifə lazımdır
     («Tək səhifə» seçimi səhv olsa belə).
+    A4 iki üzlü rejimdə həmişə True.
     """
     cfg = cfg or {}
+    if is_a4_duplex(cfg) or cfg.get("two_page_layout") is True:
+        return True
+    if cfg.get("two_page_layout") is False and cfg.get("mcq_sections"):
+        # Açıq-aşkar tək vərəq + bölmələr öz mövqeyi ilə verilib (universal kart).
+        return False
     q_count = max(1, int(cfg.get("question_count", 50)))
     cols = max(1, min(6, int(cfg.get("columns_count", 2))))
     cfg_h = dict(cfg)
@@ -636,6 +667,10 @@ def letter_row_first_bubble_x_mm(
 def mcq_options_horizontal(cfg: dict[str, Any] | None) -> bool:
     """True = köhnə üfüqi variant (A–E bir sətirdə); False = DIM tipli şaquli sütun."""
     cfg = cfg or {}
+    # Fənn bölmələri (mcq_sections) həmişə DİM tipli şaquli zolaqdır — dizayner kanvası da belədir;
+    # yoxsa PDF kanvasdan fərqli («Köhnə» üfüqi) çıxardı.
+    if cfg.get("mcq_sections"):
+        return False
     return str(cfg.get("mcq_options_layout", "vertical")).lower() == "horizontal"
 
 
@@ -644,7 +679,8 @@ def mcq_tower_strip_gap_mm(cfg: dict[str, Any]) -> float:
     lb = L_BASE
     d = lb.get("mcq_tower_strip_gap_mm", 3.35)
     h = float(cfg.get("mcq_hgap_mm", d))
-    return max(2.25, min(12.0, h))
+    lo = 0.3 if cfg.get("mcq_tight_strips") else 2.25
+    return max(lo, min(12.0, h))
 
 
 def tower_num_label_box_width_mm(strip_pitch_mm: float, num_cell_mm: float) -> float:
@@ -771,7 +807,8 @@ def compute_mcquestion_tower_rows(
         avail_w = max(10.0, pw_mm - 2 * lb["margin"])
         left = lb["margin"]
 
-    hg = max(2.25, min(12.0, float(hg_strip)))
+    hg_lo = 0.3 if cfg.get("mcq_tight_strips") else 2.25
+    hg = max(hg_lo, min(12.0, float(hg_strip)))
     band_gap = float(cfg.get("mcq_tower_band_gap_mm", 0.95))
     pad_below_num = float(cfg.get("mcq_num_to_bubbles_pad_mm", 0.48))
     strip_pitch = max(num_cell, bubble_d) + hg

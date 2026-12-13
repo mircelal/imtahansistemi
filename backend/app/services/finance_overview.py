@@ -2,18 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Course, CourseWallet, ExamTicket, TicketOrder, TicketOrderStatus
-from app.services.course_wallet import cents_to_amount, course_revenue_stats
+from app.models.entities import Course, Exam, ExamTicket, TicketOrder, TicketOrderStatus
+from app.services.course_wallet import course_revenue_stats
+from app.services.ticket_split import snapshot_or_live
 
 
 async def build_admin_finance_overview(db: AsyncSession) -> dict:
     courses = list((await db.scalars(select(Course).order_by(Course.name))).all())
-    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
 
     pending_orders = int(
         await db.scalar(
@@ -26,14 +24,12 @@ async def build_admin_finance_overview(db: AsyncSession) -> dict:
 
     course_rows: list[dict] = []
     total_wallet = 0.0
-    total_revenue = 0.0
     revenue_today = 0.0
     tickets_sold = 0
 
     for c in courses:
         rev = await course_revenue_stats(db, c.id)
         total_wallet += rev["wallet_balance"]
-        total_revenue += rev["revenue_total"]
         revenue_today += rev["revenue_today"]
         tickets_sold += rev["tickets_sold_total"]
         course_rows.append(
@@ -49,11 +45,28 @@ async def build_admin_finance_overview(db: AsyncSession) -> dict:
 
     course_rows.sort(key=lambda x: -x["revenue_total"])
 
+    plat = 0.0
+    course_share = 0.0
+    confirmed = (
+        await db.execute(
+            select(TicketOrder, ExamTicket, Exam)
+            .join(ExamTicket, ExamTicket.id == TicketOrder.ticket_id)
+            .outerjoin(Exam, Exam.id == ExamTicket.exam_id)
+            .where(TicketOrder.status == TicketOrderStatus.CONFIRMED)
+        )
+    ).all()
+    for order, ticket, exam in confirmed:
+        split = snapshot_or_live(order, ticket, exam)
+        plat += split.platform_amount
+        course_share += split.course_amount
+
     return {
         "total_wallet_balance": round(total_wallet, 2),
-        "total_revenue": round(total_revenue, 2),
+        "total_revenue": round(plat + course_share, 2),
         "revenue_today": round(revenue_today, 2),
         "tickets_sold_total": tickets_sold,
         "pending_orders": pending_orders,
+        "platform_revenue": round(plat, 2),
+        "course_revenue": round(course_share, 2),
         "courses": course_rows,
     }

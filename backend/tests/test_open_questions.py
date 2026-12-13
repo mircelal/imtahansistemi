@@ -26,10 +26,28 @@ def test_normalize_grid_in_options():
     assert opts["correct_key"] == "042"
 
 
+def test_best_model_answer_prefers_the_long_text():
+    from app.services.essay_ai_grading import best_model_answer
+
+    short = "Mətndə hadisə belə başa düşülür və müəllif"  # 64-ə yaxın prefiks
+    long = short + " bunu qəhrəmanın seçimi ilə bağlayır, çünki o, qorxuya baxmayaraq qalır."
+    assert best_model_answer(short, [long]) == long
+    assert best_model_answer("-", "—", "") == ""
+    assert best_model_answer([long], short[:64]) == long
+
+
 def test_normalize_essay_options():
-    opts = normalize_bank_options(QuestionType.ESSAY, {"max_lines": 10, "rubric": "Həll addımları"})
+    opts = normalize_bank_options(
+        QuestionType.ESSAY,
+        {"max_lines": 10, "max_words": 120, "rubric": "Həll addımları", "model_answer": "nümunə"},
+    )
     assert opts["max_lines"] == 10
+    assert opts["max_words"] == 120
+    assert opts["model_answer"] == "nümunə"
     assert "rubric" in opts
+    defaults = normalize_bank_options(QuestionType.ESSAY, None)
+    assert defaults["max_words"] == 0
+    assert defaults["max_lines"] == 8
 
 
 def test_compose_grid_in_from_detected():

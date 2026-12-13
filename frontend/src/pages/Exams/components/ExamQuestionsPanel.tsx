@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { examSecondaryBtn } from "./examUiTokens";
 
-export type QuestionAddMode = "bank" | "csv" | "docx" | "manual";
+export type QuestionAddMode = "bank" | "csv" | "docx" | "manual" | "ai";
 
 type Props = {
   mode: QuestionAddMode;
@@ -13,15 +13,19 @@ type Props = {
   csvPanel: ReactNode;
   docxPanel: ReactNode;
   manualPanel: ReactNode;
+  aiPanel?: ReactNode;
   listPanel: ReactNode;
+  /** Fənn / şəxsiyyət (əlavə) */
+  onOpenAdvancedKart?: () => void;
 };
 
-const modes: { id: QuestionAddMode; label: string; desc: string }[] = [
-  { id: "bank", label: "Sual bazası", desc: "Toplu seçib əlavə et" },
-  { id: "docx", label: "Word", desc: ".docx fayldan idxal" },
-  { id: "csv", label: "CSV", desc: "Excel-dən idxal" },
-  { id: "manual", label: "Tək sual", desc: "Əl ilə yaz" },
-];
+const modeMeta: Record<QuestionAddMode, { label: string; desc: string; accent?: boolean }> = {
+  ai: { label: "AI ilə sual yarat", desc: "Prompt, PDF və ya foto", accent: true },
+  bank: { label: "Sual bazası", desc: "Toplu seçib əlavə et" },
+  docx: { label: "Word", desc: ".docx fayldan idxal" },
+  csv: { label: "CSV", desc: "Excel-dən idxal" },
+  manual: { label: "Tək sual", desc: "Əl ilə yaz" },
+};
 
 export default function ExamQuestionsPanel({
   mode,
@@ -33,7 +37,9 @@ export default function ExamQuestionsPanel({
   csvPanel,
   docxPanel,
   manualPanel,
+  aiPanel,
   listPanel,
+  onOpenAdvancedKart,
 }: Props) {
   const pct =
     plannedQuestionCount > 0
@@ -41,7 +47,10 @@ export default function ExamQuestionsPanel({
       : 0;
   const complete = registeredQuestionCount >= plannedQuestionCount && plannedQuestionCount > 0;
 
-  const visibleModes = canUseBank ? modes : modes.filter((m) => m.id !== "bank");
+  const modes = useMemo((): QuestionAddMode[] => {
+    if (canUseBank) return ["ai", "bank", "docx", "csv", "manual"];
+    return ["docx", "csv", "manual"];
+  }, [canUseBank]);
 
   return (
     <div className="space-y-5">
@@ -72,29 +81,64 @@ export default function ExamQuestionsPanel({
         </div>
       </div>
 
-      <nav
-        aria-label="Sual əlavə üsulu"
-        className="flex gap-1 overflow-x-auto rounded-xl bg-slate-100/90 p-1 ring-1 ring-slate-200/60"
-      >
-        {visibleModes.map((m) => (
-          <button
-            key={m.id}
-            type="button"
-            onClick={() => onModeChange(m.id)}
-            className={`min-w-0 flex-1 rounded-lg px-3 py-2.5 text-left transition ${
-              mode === m.id ? "bg-white shadow-sm ring-1 ring-slate-200/80" : "hover:bg-white/60"
-            }`}
-          >
-            <span className="block text-[13px] font-semibold text-slate-900">{m.label}</span>
-            <span className="block text-[11px] text-slate-500">{m.desc}</span>
-          </button>
-        ))}
-      </nav>
+      <div className="space-y-2">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Sualı necə əlavə edirsiniz?</p>
+          <p className="mt-0.5 text-[12px] text-slate-500">
+            {canUseBank
+              ? "Ən rahat yol: AI ilə sual yarat. Word, baza və əl ilə yazma da eyni yerdədir."
+              : "Word, CSV və ya əl ilə sual əlavə edin."}
+          </p>
+        </div>
+        <nav
+          aria-label="Sual əlavə üsulları"
+          className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          {modes.map((id) => {
+            const meta = modeMeta[id];
+            const active = mode === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => onModeChange(id)}
+                className={`rounded-xl px-3.5 py-3 text-left transition ring-1 ${
+                  active
+                    ? meta.accent
+                      ? "bg-[#fff5fa] shadow-sm ring-[#c0176a]/45"
+                      : "bg-white shadow-sm ring-sky-300"
+                    : "bg-slate-50 ring-slate-200 hover:bg-white hover:ring-slate-300"
+                }`}
+              >
+                <span
+                  className={`block text-[13px] font-semibold ${
+                    active && meta.accent ? "text-[#a31259]" : "text-slate-900"
+                  }`}
+                >
+                  {meta.label}
+                </span>
+                <span className="block text-[11px] text-slate-500">{meta.desc}</span>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
 
+      {mode === "ai" && canUseBank ? aiPanel : null}
       {mode === "bank" && canUseBank ? bankPanel : null}
       {mode === "docx" ? docxPanel : null}
       {mode === "csv" ? csvPanel : null}
       {mode === "manual" ? manualPanel : null}
+
+      {onOpenAdvancedKart ? (
+        <button
+          type="button"
+          className="text-[12px] font-medium text-slate-500 hover:text-slate-800"
+          onClick={onOpenAdvancedKart}
+        >
+          Əlavə: fənn və şəxsiyyət sahələri →
+        </button>
+      ) : null}
 
       <div className="space-y-2">
         <h3 className="text-sm font-semibold text-slate-900">İmtahandakı suallar</h3>
@@ -192,7 +236,7 @@ function FileImportZone({
         {showFormat ? "Formatı gizlət" : "Fayl formatı (kömək)"}
       </button>
       {showFormat ? (
-        <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">{formatHelp}</div>
+        <div className="rounded-xl border border-slate-200 bg-white p-3 text-xs text-slate-600">{formatHelp}</div>
       ) : null}
     </div>
   );

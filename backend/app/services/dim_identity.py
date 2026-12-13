@@ -521,6 +521,7 @@ def build_identity_omr_field_blocks(cfg: dict[str, Any]) -> tuple[dict[str, Any]
                     ox_mm, oy_mm = _center_to_origin_tl(col0_cx, cy0, dd)
                     field_blocks[f"ID_{gid}_{fb_i}"] = {
                         "fieldType": "QTYPE_INT",
+                        "direction": "vertical",
                         "fieldLabels": wlabels,
                         "origin": [mm_to_px(ox_mm), mm_to_px(oy_mm)],
                         "bubblesGap": mm_to_px(dvg),
@@ -626,6 +627,7 @@ def build_identity_omr_field_blocks(cfg: dict[str, Any]) -> tuple[dict[str, Any]
             ox_mm, oy_mm = _center_to_origin_tl(col0_cx, cy0, dd)
             field_blocks[f"DIG_{gid}_{fb_i}"] = {
                 "fieldType": "QTYPE_INT",
+                "direction": "vertical",
                 "fieldLabels": wlabels,
                 "origin": [mm_to_px(ox_mm), mm_to_px(oy_mm)],
                 "bubblesGap": mm_to_px(dvg),

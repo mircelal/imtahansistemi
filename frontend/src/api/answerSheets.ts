@@ -1,5 +1,6 @@
 import { isAxiosError } from "axios";
 
+import { assertPdfBlob, triggerPdfDownload } from "../utils/pdfBlob";
 import { api } from "./client";
 
 export type GenerateAnswerSheetResponse = {
@@ -116,15 +117,11 @@ export async function downloadAnswerSheetPdf(examId: number, sheetUuid?: string 
     ? `/api/answer-sheets/exam/${examId}/download-by-sheet/${sheetUuid}`
     : `/api/answer-sheets/${examId}/download`;
   const res = await api.get(path, { responseType: "blob" });
-  const blob = new Blob([res.data], { type: "application/pdf" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = sheetUuid ? `cavab-karti-${examId}-${sheetUuid.slice(0, 8)}.pdf` : `cavab-karti-${examId}.pdf`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  const blob = await assertPdfBlob(res.data as Blob, "Cavab kartı PDF yüklənmədi");
+  const name = sheetUuid
+    ? `cavab-karti-${examId}-${sheetUuid.slice(0, 8)}.pdf`
+    : `cavab-karti-${examId}.pdf`;
+  triggerPdfDownload(blob, name);
 }
 
 export async function listExamSheetTemplates(examId: number) {
@@ -159,6 +156,23 @@ export async function previewAnswerSheetPng(
     publishable,
     layoutWarnings,
   };
+}
+
+export type AnswerSheetAiDesign = {
+  summary: string;
+  warnings: string[];
+  template_config: Record<string, unknown>;
+};
+
+export async function designAnswerSheetWithAi(body: {
+  prompt: string;
+  current?: Record<string, unknown>;
+  exam_hint?: string;
+}) {
+  const { data } = await api.post<AnswerSheetAiDesign>("/api/answer-sheets/ai-design", body, {
+    timeout: 300000,
+  });
+  return data;
 }
 
 export async function auditAnswerSheetLayout(

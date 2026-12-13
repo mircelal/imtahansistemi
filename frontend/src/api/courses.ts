@@ -1,5 +1,8 @@
 import { api } from "./client";
 
+export type BookletMode = "named" | "anonymous";
+export type BookletSection = "az" | "rus";
+
 export type Course = {
   id: number;
   name: string;
@@ -8,6 +11,16 @@ export type Course = {
   has_logo?: boolean;
   created_at: string;
   is_active: boolean;
+  can_create_own_exams?: boolean;
+  can_check_answers?: boolean;
+  can_design_sheets?: boolean;
+  scan_price_cents?: number | null;
+  booklet_mode?: BookletMode;
+  booklet_unit_price?: number;
+  address?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  map_url?: string | null;
 };
 
 export async function listCourses() {
@@ -31,7 +44,11 @@ export type CourseDashboardStats = {
   wallet_currency: string;
   revenue_total: number;
   revenue_today: number;
+  platform_owed_total?: number;
+  platform_owed_today?: number;
   tickets_sold_total: number;
+  scan_price_per_sheet?: number;
+  estimated_sheets_remaining?: number | null;
 };
 
 export type CourseDashboardExamBrief = {
@@ -60,6 +77,9 @@ export type CourseDashboardPlatformExam = {
   course_ticket_id: number | null;
   list_price_amount: number;
   list_price_currency: string;
+  resale_enabled?: boolean;
+  can_check?: boolean;
+  grant_scan_price_cents?: number | null;
 };
 
 export type CourseDashboardTicketBrief = {
@@ -85,6 +105,16 @@ export type CourseDashboard = {
   manager_id: number;
   manager_name: string | null;
   is_active: boolean;
+  can_create_own_exams?: boolean;
+  can_check_answers?: boolean;
+  can_design_sheets?: boolean;
+  scan_price_cents?: number | null;
+  booklet_mode?: BookletMode;
+  booklet_unit_price?: number;
+  address?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  map_url?: string | null;
   stats: CourseDashboardStats;
   exams_own: CourseDashboardExamBrief[];
   exams_platform_open: CourseDashboardPlatformExam[];
@@ -101,8 +131,206 @@ export async function listPlatformExams(courseId: number) {
   return data;
 }
 
-export async function createCourse(payload: { name: string; description?: string; manager_id: number; is_active: boolean }) {
+export async function createCourse(payload: {
+  name: string;
+  description?: string;
+  manager_id: number;
+  is_active: boolean;
+  can_create_own_exams?: boolean;
+  can_check_answers?: boolean;
+  can_design_sheets?: boolean;
+  scan_price_cents?: number | null;
+}) {
   const { data } = await api.post<Course>("/api/courses/", payload);
+  return data;
+}
+
+export type CourseSetupPayload = {
+  name: string;
+  description?: string;
+  is_active?: boolean;
+  can_create_own_exams?: boolean;
+  can_check_answers?: boolean;
+  can_design_sheets?: boolean;
+  scan_price_cents?: number | null;
+  booklet_mode?: BookletMode;
+  booklet_unit_price?: number;
+  address?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  map_url?: string | null;
+  initial_wallet_amount?: number | null;
+  manager_mode: "new" | "existing" | "self";
+  manager_user_id?: number;
+  manager?: {
+    full_name: string;
+    email: string;
+    password: string;
+    phone?: string;
+  };
+};
+
+export type CourseSetup = Course & {
+  manager_email: string | null;
+  manager_name: string | null;
+  manager_created: boolean;
+};
+
+export async function setupCourse(payload: CourseSetupPayload) {
+  const { data } = await api.post<CourseSetup>("/api/courses/setup", payload);
+  return data;
+}
+
+export async function updateCourse(
+  courseId: number,
+  payload: {
+    name?: string;
+    description?: string | null;
+    manager_id?: number;
+    is_active?: boolean;
+    can_create_own_exams?: boolean;
+    can_check_answers?: boolean;
+    can_design_sheets?: boolean;
+    scan_price_cents?: number | null;
+    booklet_mode?: BookletMode;
+    booklet_unit_price?: number;
+    address?: string | null;
+    phone?: string | null;
+    email?: string | null;
+    map_url?: string | null;
+  }
+) {
+  const { data } = await api.put<Course>(`/api/courses/${courseId}`, payload);
+  return data;
+}
+
+export type CourseBookletEntry = {
+  id: number;
+  course_id: number;
+  mode: BookletMode;
+  grade_level: number;
+  language_section: BookletSection;
+  exam_type_slug: string;
+  block_code: string | null;
+  display_name: string | null;
+  first_name: string | null;
+  last_name: string | null;
+  father_name: string | null;
+  fin_code: string | null;
+  unit_price: number;
+  created_at: string;
+  created_by_id: number | null;
+};
+
+export type CourseBookletEntryCreate = {
+  grade_level: number;
+  language_section: BookletSection;
+  exam_type_slug: string;
+  block_code?: string | null;
+  display_name?: string | null;
+  first_name?: string | null;
+  last_name?: string | null;
+  father_name?: string | null;
+  fin_code?: string | null;
+};
+
+export type CourseBookletSummaryCell = {
+  language_section: BookletSection;
+  grade_level: number;
+  exam_type_slug: string;
+  block_code: string | null;
+  count: number;
+};
+
+export type CourseBookletSummary = {
+  course_id: number;
+  booklet_mode: BookletMode;
+  booklet_unit_price: number;
+  total: number;
+  cells: CourseBookletSummaryCell[];
+};
+
+export async function listBookletEntries(
+  courseId: number,
+  params?: { grade?: number; section?: BookletSection }
+) {
+  const { data } = await api.get<CourseBookletEntry[]>(`/api/courses/${courseId}/booklet-entries`, {
+    params,
+  });
+  return data;
+}
+
+export async function createBookletEntry(courseId: number, payload: CourseBookletEntryCreate) {
+  const { data } = await api.post<CourseBookletEntry>(
+    `/api/courses/${courseId}/booklet-entries`,
+    payload
+  );
+  return data;
+}
+
+export async function getBookletSummary(courseId: number) {
+  const { data } = await api.get<CourseBookletSummary>(
+    `/api/courses/${courseId}/booklet-entries/summary`
+  );
+  return data;
+}
+
+export async function downloadBookletCoversPdf(
+  courseId: number,
+  params?: { grade?: number; section?: BookletSection }
+) {
+  const res = await api.get(`/api/courses/${courseId}/booklet-covers.pdf`, {
+    params,
+    responseType: "blob",
+  });
+  const blob = new Blob([res.data], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  const parts = [`kitabca-uzluk-kurs-${courseId}`];
+  if (params?.grade != null) parts.push(`sinif-${params.grade}`);
+  if (params?.section) parts.push(params.section);
+  a.download = `${parts.join("-")}.pdf`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export type CourseSheetAssignment = {
+  id: number;
+  course_id: number;
+  preset_id: number | null;
+  preset_name: string | null;
+  stock_id: number | null;
+  stock_name: string | null;
+  exam_id: number | null;
+  exam_title: string | null;
+  note: string | null;
+  created_at: string | null;
+};
+
+export type CourseStudentResult = {
+  result_id: number;
+  session_id: number;
+  exam_id: number;
+  exam_title: string;
+  exam_is_platform: boolean;
+  student_id: number | null;
+  student_number: string | null;
+  student_name: string | null;
+  score: number | null;
+  status: string;
+  created_at: string | null;
+};
+
+export async function listCourseSheetAssignments(courseId: number) {
+  const { data } = await api.get<CourseSheetAssignment[]>(`/api/courses/${courseId}/sheet-assignments`);
+  return data;
+}
+
+export async function listCourseStudentResults(courseId: number, examId?: number) {
+  const { data } = await api.get<CourseStudentResult[]>(`/api/courses/${courseId}/student-results`, {
+    params: examId != null ? { exam_id: examId } : undefined,
+  });
   return data;
 }
 
@@ -125,6 +353,8 @@ export type Student = {
   course_id: number;
   student_number: string;
   full_name: string;
+  grade_level?: number | null;
+  language_section?: string | null;
   created_at: string;
   login_user_id?: number | null;
   login_email?: string | null;
@@ -164,7 +394,15 @@ export async function listStudents(courseId: number) {
   return items;
 }
 
-export async function createStudent(courseId: number, payload: { student_number: string; full_name: string }) {
+export async function createStudent(
+  courseId: number,
+  payload: {
+    student_number: string;
+    full_name: string;
+    grade_level?: number | null;
+    language_section?: string | null;
+  },
+) {
   const { data } = await api.post<Student>(`/api/courses/${courseId}/students`, payload);
   return data;
 }
@@ -194,9 +432,43 @@ export type CourseOperatorMember = {
   full_name: string;
 };
 
+export type CourseStaffMember = {
+  user_id: number;
+  email: string;
+  full_name: string;
+  phone?: string | null;
+  role: string;
+  kind: "manager" | "operator";
+};
+
 export async function listCourseOperators(courseId: number) {
   const { data } = await api.get<CourseOperatorMember[]>(`/api/courses/${courseId}/operators`);
   return data;
+}
+
+export async function listCourseStaff(courseId: number) {
+  const { data } = await api.get<CourseStaffMember[]>(`/api/courses/${courseId}/staff`);
+  return data;
+}
+
+export async function updateCourseStaff(
+  courseId: number,
+  staffUserId: number,
+  payload: { full_name?: string; email?: string; phone?: string | null }
+) {
+  const { data } = await api.put<CourseStaffMember>(
+    `/api/courses/${courseId}/staff/${staffUserId}`,
+    payload
+  );
+  return data;
+}
+
+export async function resetCourseStaffPassword(
+  courseId: number,
+  staffUserId: number,
+  password: string
+) {
+  await api.post(`/api/courses/${courseId}/staff/${staffUserId}/reset-password`, { password });
 }
 
 export async function attachCourseOperator(courseId: number, operator_user_id: number) {

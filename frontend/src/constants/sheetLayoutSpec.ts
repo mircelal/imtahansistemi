@@ -14,6 +14,8 @@ export const LAYOUT_SIDE_MARGIN_MM = 12.0;
 export const LAYOUT_TIMING_TRACK_MM = 7.0;
 /** Məzmunun təhlükəsiz sol sərhədi (mm) — dim_sheet_layout.content_left_mm */
 export const LAYOUT_CONTENT_LEFT_MM = LAYOUT_SIDE_MARGIN_MM + LAYOUT_TIMING_TRACK_MM;
+/** Şəxsiyyət sahələrinin ən sol mövqeyi (mm) — backend dim_sheet_layout.IDENTITY_LEFT_MIN_MM */
+export const IDENTITY_LEFT_MIN_MM = 14;
 /** Şaquli stack (dizayner «stack») üçün sahələr arası boşluq — backend MIN_IDENTITY_STACK_GAP_MM */
 export const IDENTITY_STACK_GAP_MM = 2.6;
 export const MCQ_IDENTITY_SEP_MM = 1.5;
@@ -76,8 +78,17 @@ const PAPER_CHECKLIST_LINE: Record<string, string> = {
   A3L: "Kağız: A3 üfüqi (420×297 mm); ofis printerdə «Borderless» söndürün.",
 };
 
-export function printChecklistForPaper(paperKey?: string): string[] {
+export function printChecklistForPaper(paperKey?: string, sheetFormat?: string): string[] {
   const key = (paperKey ?? "A4").toUpperCase();
   const paperLine = PAPER_CHECKLIST_LINE[key] ?? `Kağız: ${key} (şablona uyğun).`;
-  return PRINT_CHECKLIST_AZ.map((line) => (line.startsWith("Kağız:") ? paperLine : line));
+  const lines = PRINT_CHECKLIST_AZ.map((line) => (line.startsWith("Kağız:") ? paperLine : line));
+  const fmt = String(sheetFormat || "").toLowerCase();
+  if (fmt === "a4_duplex" || fmt === "a4_two_sided" || fmt === "a4_duplex_print") {
+    lines.splice(
+      2,
+      0,
+      "İki üzlü çap: printerdə Duplex / iki tərəfli / long-edge (uzun kənar çevirmə) seçin.",
+    );
+  }
+  return lines;
 }

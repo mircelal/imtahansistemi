@@ -10,14 +10,23 @@ export function formatExamDt(iso: string | null | undefined) {
 
 export const COURSE_PANEL_TABS = [
   { id: "overview", label: "Xülasə" },
+  { id: "sales", label: "Satışlar" },
   { id: "exams", label: "İmtahanlar" },
-  { id: "tickets", label: "Biletlər" },
-  { id: "finance", label: "Qazanc" },
   { id: "students", label: "Şagirdlər" },
-  { id: "operators", label: "Operatorlar" }
 ] as const;
 
-export type CoursePanelTabId = (typeof COURSE_PANEL_TABS)[number]["id"];
+export const COURSE_PANEL_MORE_TABS = [
+  { id: "booklet", label: "Kitabça" },
+  { id: "sheets", label: "Kartlar" },
+  { id: "results", label: "Nəticələr" },
+  { id: "finance", label: "Maliyyə" },
+  { id: "operators", label: "İstifadəçilər" },
+] as const;
+
+export type CoursePanelTabId =
+  | (typeof COURSE_PANEL_TABS)[number]["id"]
+  | (typeof COURSE_PANEL_MORE_TABS)[number]["id"]
+  | "tickets";
 
 export function saleStatusLabel(status: string | undefined) {
   switch (status) {
@@ -49,8 +58,52 @@ export function saleStatusVariant(status: string | undefined): "success" | "warn
   }
 }
 
+export function orderStatusLabel(status: string | undefined) {
+  if (status === "pending") return "Gözləyir";
+  if (status === "confirmed") return "Təsdiqlənib";
+  if (status === "cancelled") return "Ləğv";
+  return "—";
+}
+
 export function scopeLabel(scope: string | null | undefined) {
-  if (scope === "platform") return "Ümumi";
+  if (scope === "platform") return "Platform";
   if (scope === "course") return "Kurs";
   return "—";
+}
+
+export function lifecycleOf(e: { scheduled_at?: string | null; ends_at?: string | null; is_active?: boolean }) {
+  if (e.is_active === false) return "draft";
+  const now = Date.now();
+  const start = e.scheduled_at ? new Date(e.scheduled_at).getTime() : null;
+  const end = e.ends_at ? new Date(e.ends_at).getTime() : null;
+  if (end != null && end < now) return "ended";
+  if (start != null && start > now) return "scheduled";
+  if (start != null || end != null) return "live";
+  return "draft";
+}
+
+export function lifecycleLabel(life: string) {
+  switch (life) {
+    case "live":
+      return "Keçirilir";
+    case "scheduled":
+      return "Planlaşdırılıb";
+    case "ended":
+      return "Bitib";
+    default:
+      return "Tarixsiz";
+  }
+}
+
+export function kassaSittingLine(exam: {
+  event_starts_at?: string | null;
+  scheduled_at?: string | null;
+  event_city?: string | null;
+  city?: string | null;
+  event_venue?: string | null;
+  venue?: string | null;
+}) {
+  const when = formatExamDt(exam.event_starts_at ?? exam.scheduled_at);
+  const place = [exam.event_city ?? exam.city, exam.event_venue ?? exam.venue].filter(Boolean).join(" · ");
+  return [when, place].filter(Boolean).join(" · ");
 }

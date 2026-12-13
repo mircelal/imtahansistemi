@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   Bar,
@@ -9,7 +10,11 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { listCourses } from "../../api/courses";
 import { getExamDashboard } from "../../api/exams";
+import { useAuthStore } from "../../store/authStore";
+import { KassaSaleDialog } from "../CoursePanel/tabs/CourseKassaPanel";
+import ExamGradersPanel from "../../components/ExamGradersPanel";
 import PageHeader from "../../components/ui/PageHeader";
 import { formatDateTime } from "../../utils/dateFormat";
 
@@ -41,6 +46,14 @@ function Kpi({ label, value, hint }: { label: string; value: string; hint?: stri
 export default function ExamDashboardPage() {
   const { examId: raw } = useParams();
   const examId = Number(raw);
+  const role = useAuthStore((s) => s.user?.role);
+  const canSell = role === "admin" || role === "manager" || role === "operator";
+  const [sellOpen, setSellOpen] = useState(false);
+  const coursesQ = useQuery({
+    queryKey: ["courses"],
+    queryFn: listCourses,
+    enabled: canSell,
+  });
   const q = useQuery({
     queryKey: ["exam-dashboard", examId],
     queryFn: () => getExamDashboard(examId),
@@ -53,6 +66,8 @@ export default function ExamDashboardPage() {
   }
 
   const d = q.data;
+  const sellCourseId = d?.course_id ?? coursesQ.data?.[0]?.id ?? null;
+  const sellable = canSell && sellCourseId != null && d != null && d.lifecycle_status !== "ended";
   const hist =
     d?.summary.percent_histogram?.map((b, i) => ({
       name: `${b.from.toFixed(0)}%`,
@@ -67,11 +82,32 @@ export default function ExamDashboardPage() {
         subtitle="İştirak, nəticələr və yoxlama vəziyyəti — rəsmi imtahan paneli"
         action={
           <div className="flex flex-wrap gap-2">
+            {sellable ? (
+              <button
+                type="button"
+                onClick={() => setSellOpen(true)}
+                className="rounded-lg bg-[#007aff] px-3 py-2 text-sm font-semibold text-white hover:bg-[#0066d6]"
+              >
+                Bilet sat
+              </button>
+            ) : null}
             <Link
               to={`/exams/yarat?exam=${examId}`}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-50"
             >
               Quruluş
+            </Link>
+            <Link
+              to={`/yoxlama/${examId}`}
+              className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm font-medium text-teal-900 hover:bg-teal-100"
+            >
+              Açıq sual yoxlaması
+            </Link>
+            <Link
+              to={`/exams/${examId}/online`}
+              className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900 hover:bg-emerald-100"
+            >
+              Onlayn cəhdlər
             </Link>
             <Link
               to={`/scan?exam=${examId}`}
@@ -88,6 +124,10 @@ export default function ExamDashboardPage() {
           </div>
         }
       />
+
+      {sellOpen && sellCourseId != null ? (
+        <KassaSaleDialog courseId={sellCourseId} examId={examId} onClose={() => setSellOpen(false)} />
+      ) : null}
 
       {q.isLoading && (
         <div className="animate-pulse space-y-3">
@@ -166,6 +206,8 @@ export default function ExamDashboardPage() {
               hint={`OK ${d.ops.ok_sheets} · xəta ${d.ops.error_sheets} · şagirtsiz ${d.ops.unresolved_sheets}`}
             />
           </div>
+
+          <ExamGradersPanel examId={examId} />
 
           {d.insights.length > 0 && (
             <div className="grid gap-2 md:grid-cols-2">

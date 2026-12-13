@@ -7,34 +7,53 @@ import AdminRoute from "../AdminRoute";
 import CourseStaffRoute from "../CourseStaffRoute";
 import StaffRoute from "../StaffRoute";
 import StudentRoute from "../StudentRoute";
+import TeacherRoute from "../TeacherRoute";
 import { SIDEBAR_STORAGE_KEY } from "../../design/tokens";
 import { useAuthStore } from "../../store/authStore";
 import LoginPage from "../../pages/Login";
 import DashboardPage from "../../pages/Dashboard";
 import CoursesPage from "../../pages/Courses";
+import CourseCreatePage from "../../pages/Courses/CourseCreatePage";
 import CoursePanelPage from "../../pages/CoursePanel";
 import ExamsPage from "../../pages/Exams";
 import ExamDashboardPage from "../../pages/ExamDashboard";
+import OnlineExamAttemptsPage from "../../pages/OnlineExamAttempts";
 import StudentsPage from "../../pages/Students";
 import AnswerSheetDesignerPage from "../../pages/AnswerSheetDesigner";
 import ScanPanelPage from "../../pages/ScanPanel";
 import ReportsPage from "../../pages/Reports";
 import QuestionBankPage from "../../pages/QuestionBank";
+import QuestionFormPage from "../../pages/QuestionBank/QuestionFormPage";
 import ExamScoringProfilesPage from "../../pages/ExamScoringProfiles";
 import AdminUsersPage from "../../pages/AdminUsers";
 import AdminSettingsPage from "../../pages/AdminSettings";
 import AdminTicketSalesPage from "../../pages/AdminTicketSales";
 import AdminFinancePage from "../../pages/AdminFinance";
+import AdminContentPage from "../../pages/AdminContent";
+import AdminNotificationsPage from "../../pages/AdminNotifications";
 import StudentProfilePage from "../../pages/StudentProfile";
 import StudentExamDetailPage from "../../pages/Student/StudentExamDetailPage";
+import StudentAttemptReviewPage from "../../pages/Student/StudentAttemptReviewPage";
+import StudentBonusesPage from "../../pages/Student/StudentBonusesPage";
+import AdminBonusesPage from "../../pages/AdminBonuses";
+import TeacherGradingQueuePage from "../../pages/TeacherGrading/QueuePage";
+import TeacherGradingExamPage from "../../pages/TeacherGrading/ExamPage";
+import TeacherGradingItemPage from "../../pages/TeacherGrading/ItemPage";
 import PublicTicketCheckoutPage from "../../pages/PublicTicketCheckout";
 import MockPaymentPage from "../../pages/MockPayment";
+import PaymentReturnPage from "../../pages/PaymentReturn";
+import CorporateSitePage from "../../pages/CorporateSite";
+import PrivacyPage from "../../pages/Privacy";
 import AuthBootScreen from "../AuthBootScreen";
 import MobileHeader from "./MobileHeader";
 import Sidebar from "./Sidebar";
 
 function isPublicPath(pathname: string): boolean {
-  return pathname.startsWith("/biletle/") || pathname.startsWith("/payments/mock/");
+  return (
+    pathname.startsWith("/biletle/") ||
+    pathname.startsWith("/payments/mock/") ||
+    pathname.startsWith("/payments/return")
+  );
 }
 
 export default function AppShell() {
@@ -73,6 +92,21 @@ export default function AppShell() {
   const authBooting = Boolean(token && !user);
   const location = useLocation();
   const isDesignerRoute = location.pathname.startsWith("/designer");
+  const isWizardRoute = /\/exams\/yarat\/?$/.test(location.pathname);
+  const lockMainScroll = isDesignerRoute;
+
+  useEffect(() => {
+    if (!isWizardRoute) return;
+    const html = document.documentElement;
+    const prevHtml = html.style.overflow;
+    const prevBody = document.body.style.overflow;
+    html.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    return () => {
+      html.style.overflow = prevHtml;
+      document.body.style.overflow = prevBody;
+    };
+  }, [isWizardRoute]);
   const publicCheckout = isPublicPath(location.pathname);
 
   const handleLogout = () => {
@@ -85,6 +119,7 @@ export default function AppShell() {
       <Routes>
         <Route path="/biletle/:ticketId" element={<PublicTicketCheckoutPage />} />
         <Route path="/payments/mock/:publicId" element={<MockPaymentPage />} />
+        <Route path="/payments/return" element={<PaymentReturnPage />} />
       </Routes>
     );
   }
@@ -92,13 +127,23 @@ export default function AppShell() {
   if (!token) {
     return (
       <Routes>
-        <Route path="*" element={<LoginPage />} />
+        <Route path="/" element={<CorporateSitePage />} />
+        <Route path="/gizlilik" element={<PrivacyPage />} />
+        <Route path="/neticeler" element={<Navigate to="/#neticeler" replace />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     );
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-surface md:h-screen md:max-h-screen md:flex-row md:overflow-hidden print:h-auto print:max-h-none print:overflow-visible">
+    <div
+      className={`flex bg-surface print:h-auto print:max-h-none print:overflow-visible ${
+        isWizardRoute
+          ? "h-dvh max-h-dvh flex-col overflow-hidden md:flex-row"
+          : "min-h-screen flex-col md:h-screen md:max-h-screen md:flex-row md:overflow-hidden"
+      }`}
+    >
       <MobileHeader
         systemName={systemName}
         hasLogo={hasLogo}
@@ -133,15 +178,49 @@ export default function AppShell() {
         className={`app-main flex min-h-0 flex-1 flex-col ${
           isDesignerRoute
             ? "overflow-hidden p-0"
-            : "overflow-y-auto p-4 sm:p-6 lg:p-8 xl:px-10 print:overflow-visible print:bg-white print:p-4"
+            : isWizardRoute
+              ? "overflow-y-auto p-3 sm:p-5 lg:px-8 lg:py-5 print:overflow-visible print:bg-white print:p-4"
+              : "overflow-y-auto p-4 sm:p-6 lg:p-8 xl:px-10 print:overflow-visible print:bg-white print:p-4"
         }`}
       >
         {authBooting ? (
           <AuthBootScreen />
         ) : (
-        <div className={isDesignerRoute ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "contents"}>
+        <div className={lockMainScroll ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "contents"}>
         <Routes>
           <Route path="/" element={<DashboardPage />} />
+          <Route
+            path="/yoxlama"
+            element={
+              <TeacherRoute>
+                <TeacherGradingQueuePage />
+              </TeacherRoute>
+            }
+          />
+          <Route
+            path="/yoxlama/yekun"
+            element={
+              <TeacherRoute>
+                <TeacherGradingQueuePage done />
+              </TeacherRoute>
+            }
+          />
+          <Route
+            path="/yoxlama/:examId"
+            element={
+              <TeacherRoute>
+                <TeacherGradingExamPage />
+              </TeacherRoute>
+            }
+          />
+          <Route
+            path="/yoxlama/:examId/cavab/:itemId"
+            element={
+              <TeacherRoute>
+                <TeacherGradingItemPage />
+              </TeacherRoute>
+            }
+          />
           <Route
             path="/profil"
             element={
@@ -158,13 +237,37 @@ export default function AppShell() {
               </StudentRoute>
             }
           />
-          <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/profil/imtahan/:examId/cehd/:scanResultId"
+            element={
+              <StudentRoute>
+                <StudentAttemptReviewPage />
+              </StudentRoute>
+            }
+          />
+          <Route
+            path="/bonuslar"
+            element={
+              <StudentRoute>
+                <StudentBonusesPage />
+              </StudentRoute>
+            }
+          />
+          <Route path="/login" element={<Navigate to="/" replace />} />
           <Route
             path="/courses"
             element={
               <CourseStaffRoute>
                 <CoursesPage />
               </CourseStaffRoute>
+            }
+          />
+          <Route
+            path="/courses/new"
+            element={
+              <AdminRoute>
+                <CourseCreatePage />
+              </AdminRoute>
             }
           />
           <Route
@@ -208,19 +311,43 @@ export default function AppShell() {
             }
           />
           <Route
-            path="/question-bank"
+            path="/exams/:examId/online"
             element={
               <StaffRoute>
-                <QuestionBankPage />
+                <OnlineExamAttemptsPage />
               </StaffRoute>
+            }
+          />
+          <Route
+            path="/question-bank"
+            element={
+              <AdminRoute>
+                <QuestionBankPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/question-bank/new"
+            element={
+              <AdminRoute>
+                <QuestionFormPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/question-bank/:bankId"
+            element={
+              <AdminRoute>
+                <QuestionFormPage />
+              </AdminRoute>
             }
           />
           <Route
             path="/scoring-profiles"
             element={
-              <StaffRoute>
+              <AdminRoute>
                 <ExamScoringProfilesPage />
-              </StaffRoute>
+              </AdminRoute>
             }
           />
           <Route
@@ -253,6 +380,30 @@ export default function AppShell() {
             element={
               <AdminRoute>
                 <AdminUsersPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/content"
+            element={
+              <AdminRoute>
+                <AdminContentPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/notifications"
+            element={
+              <AdminRoute>
+                <AdminNotificationsPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/bonuses"
+            element={
+              <AdminRoute>
+                <AdminBonusesPage />
               </AdminRoute>
             }
           />

@@ -26,13 +26,22 @@ export type NavGroup = {
   items: NavItem[];
 };
 
+export const teacherNavGroups: NavGroup[] = [
+  {
+    id: "main",
+    label: "Müəllim paneli",
+    items: [{ to: "/yoxlama", label: "Yoxlama", icon: <IconDoc className="shrink-0" /> }]
+  }
+];
+
 export const studentNavGroups: NavGroup[] = [
   {
     id: "main",
     label: "Şagird kabineti",
     items: [
       { to: "/", end: true, label: "Kabinet", icon: <IconHome className="shrink-0" /> },
-      { to: "/profil", label: "Profil və inkişaf", icon: <IconProfile className="shrink-0" /> }
+      { to: "/profil", label: "Profil və inkişaf", icon: <IconProfile className="shrink-0" /> },
+      { to: "/bonuslar", label: "Bonuslar", icon: <IconBook className="shrink-0" /> }
     ]
   }
 ];
@@ -62,28 +71,49 @@ export const staffScoringProfilesItem: NavItem = {
   icon: <IconSliders className="shrink-0" />,
 };
 
+export const staffEssayGradingItem: NavItem = {
+  to: "/yoxlama",
+  label: "Açıq sual yoxlaması",
+  icon: <IconDoc className="shrink-0" />
+};
+
 export const adminNavItems: NavItem[] = [
   { to: "/admin/users", label: "İstifadəçilər", icon: <IconUsers className="shrink-0" /> },
+  { to: "/admin/content", label: "Xəbərlər və elanlar", icon: <IconDoc className="shrink-0" /> },
+  { to: "/admin/notifications", label: "Push bildirişlər", icon: <IconDoc className="shrink-0" /> },
+  { to: "/admin/bonuses", label: "Bonuslar", icon: <IconBook className="shrink-0" /> },
   { to: "/admin/finance", label: "Maliyyə", icon: <IconChart className="shrink-0" /> },
   { to: "/admin/ticket-sales", label: "Bilet satışları", icon: <IconDoc className="shrink-0" /> },
   { to: "/admin/settings", label: "Sistem ayarları", icon: <IconSliders className="shrink-0" /> }
 ];
 
 export function getStaffNavGroups(role: string | undefined): NavGroup[] {
+  const tools =
+    role === "operator"
+      ? staffToolsNavItems.map((item) =>
+          item.to === "/reports"
+            ? { ...item, to: "/courses", label: "Nəticələr" }
+            : item
+        )
+      : [...staffToolsNavItems];
+
   const groups: NavGroup[] = [
     { id: "main", label: "Ana Bölmələr", items: staffMainNavItems },
-    { id: "tools", label: "Alətlər", items: [...staffToolsNavItems] }
+    { id: "tools", label: "Alətlər", items: tools }
   ];
 
-  if (role === "admin" || role === "manager") {
+  // Sual bazası və Hesablama yalnız platform (admin) — kurs heyətinə aid deyil
+  if (role === "admin") {
     groups[1] = {
       ...groups[1]!,
-      items: [...groups[1]!.items, staffQuestionBankItem, staffScoringProfilesItem]
+      items: [...groups[1]!.items, staffQuestionBankItem, staffScoringProfilesItem, staffEssayGradingItem],
     };
-  }
-
-  if (role === "admin") {
     groups.push({ id: "admin", label: "Admin Paneli", items: adminNavItems });
+  } else if (role === "manager") {
+    groups[1] = {
+      ...groups[1]!,
+      items: [...groups[1]!.items, staffEssayGradingItem],
+    };
   }
 
   return groups;
@@ -91,5 +121,6 @@ export function getStaffNavGroups(role: string | undefined): NavGroup[] {
 
 export function getNavGroupsForRole(role: string | undefined): NavGroup[] {
   if (role === "student") return studentNavGroups;
+  if (role === "teacher") return teacherNavGroups;
   return getStaffNavGroups(role);
 }

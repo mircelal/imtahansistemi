@@ -4,6 +4,7 @@ from typing import Any
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.deps import ensure_exam_access, ensure_exam_content_write, ensure_exam_write, get_current_user
-from app.models.entities import AnswerSheetTemplate, Exam, User
+from app.models.entities import AnswerSheetTemplate, Exam, User, UserRole
 from app.schemas.answer_sheets import (
     AnswerSheetAuditResponse,
     AnswerSheetDraftRequest,
@@ -49,7 +50,15 @@ settings = get_settings()
 
 def _prepare_answer_sheet_config(cfg: dict[str, Any], grading_config: dict[str, Any] | None = None) -> dict[str, Any]:
     """Freeform şablonlarda istifadəçi mövqelərini saxla; fənn qruplarını imtahandan doldur."""
-    out = enrich_mcq_sections_from_grading(dict(cfg), grading_config)
+    from app.services.answer_sheet_stock import apply_exam_header_branding
+    from app.services.mcq_sections import exclude_open_questions_from_mcq_sections
+    from app.services.subject_order import align_open_blocks_to_kinds, apply_order_to_sheet_config
+
+    out = apply_order_to_sheet_config(dict(cfg), grading_config)
+    out = align_open_blocks_to_kinds(out, grading_config)
+    out = enrich_mcq_sections_from_grading(out, grading_config)
+    out = exclude_open_questions_from_mcq_sections(out)
+    out = apply_exam_header_branding(out, grading_config)
     preserve = out.get("layout_mode") == "freeform"
     return apply_layout_publish_guards(out, preserve_identity_positions=preserve)
 
@@ -58,6 +67,14 @@ def _strip_header_logo(cfg: dict) -> dict:
     out = dict(cfg)
     out.pop("header_logo_bytes", None)
     return out
+
+
+def _assert_not_stock_exam(exam_row: Exam) -> None:
+    if getattr(exam_row, "stock_sheet_id", None):
+        raise HTTPException(
+            status_code=400,
+            detail="Bu imtahan stok kart istifadə edir — xüsusi cavab kartı PDF-i yaradıla bilməz. Stok kartı endirin və ya stok bağlantısını silin.",
+        )
 
 
 @router.post("/generate", response_model=AnswerSheetGenerateResponse)
@@ -77,6 +94,7 @@ async def generate_answer_sheet(
     )
     if exam_row is None:
         raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+    _assert_not_stock_exam(exam_row)
     await assert_answer_key_complete(db, exam_row)
     cfg = merge_student_identity_into_config(dict(merged))
     if exam_row:
@@ -200,6 +218,7 @@ async def save_answer_sheet_draft(
     )
     if exam_row is None:
         raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+    _assert_not_stock_exam(exam_row)
     await assert_answer_key_complete(db, exam_row)
     cfg = merge_student_identity_into_config(dict(merged))
     if exam_row:
@@ -250,6 +269,7 @@ async def finalize_answer_sheet_draft(
     exam_row = await db.get(Exam, exam_id)
     if exam_row is None:
         raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+    _assert_not_stock_exam(exam_row)
     await assert_answer_key_complete(db, exam_row)
     if exam_row:
         lb, _ = await load_header_logo_bytes_for_exam(db, exam_row)
@@ -584,3 +604,23 @@ async def grade_mcq_csv(
     total_b = sum(r.blank for r in out_rows)
     summary = f"{len(out_rows)} sətir; ümumi düzgün {total_c}, səhv {total_w}, boş {total_b}"
     return GradeMcqCsvResponse(rows=out_rows, summary=summary)
+
+
+class AnswerSheetAiDesignIn(BaseModel):
+    prompt: str = Field(min_length=1, max_length=4000)
+    current: dict[str, Any] | None = None
+    exam_hint: str | None = Field(default=None, max_length=500)
+
+
+@router.post("/ai-design")
+async def ai_design_answer_sheet(
+    payload: AnswerSheetAiDesignIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """İstifadəçi mətnindən Sonnet ilə cavab kartı dizaynı. Kartı saxlamır."""
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.TEACHER):
+        raise HTTPException(status_code=403, detail="Forbidden")
+    from app.services.answer_sheet_ai_design import design_answer_sheet
+
+    return await design_answer_sheet(db, payload.prompt, payload.current, payload.exam_hint)

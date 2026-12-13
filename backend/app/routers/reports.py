@@ -6,8 +6,6 @@ from statistics import mean, pstdev
 import openpyxl
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
-from reportlab.lib.pagesizes import A4
-from reportlab.pdfgen import canvas
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +14,7 @@ from app.deps import ensure_exam_access, ensure_course_access, get_current_user
 from app.models.entities import AnswerKey, Exam, ResultStatus, ScanResult, ScanSession, Student, User, UserRole
 from app.schemas.reports import ReportExamDetailOut, ReportOverviewOut
 from app.services.report_analytics import build_exam_report_detail, build_reports_overview
+from app.services.report_pdf import build_exam_report_pdf
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
@@ -84,9 +83,15 @@ async def _build_summary(db: AsyncSession, exam_id: int) -> dict:
     }
 
 
-async def _build_item_analysis(db: AsyncSession, exam_id: int) -> dict:
+async def _build_item_analysis(
+    db: AsyncSession, exam_id: int, *, include_correct_answer: bool = True
+) -> dict:
     keys = (
-        await db.scalars(select(AnswerKey).where(AnswerKey.exam_id == exam_id).order_by(AnswerKey.question_number))
+        await db.scalars(
+            select(AnswerKey)
+            .where(AnswerKey.exam_id == exam_id, AnswerKey.variant == "A")
+            .order_by(AnswerKey.question_number)
+        )
     ).all()
     sessions = (await db.scalars(select(ScanSession.id).where(ScanSession.exam_id == exam_id))).all()
     results: list[ScanResult] = []
@@ -108,15 +113,15 @@ async def _build_item_analysis(db: AsyncSession, exam_id: int) -> dict:
             if ans and ans == ca:
                 correct += 1
         p = (correct / attempted) if attempted else 0.0
-        items.append(
-            {
-                "question_number": k.question_number,
-                "correct_count": correct,
-                "attempted_count": attempted,
-                "difficulty_p": round(p, 4),
-                "correct_answer": k.correct_answer,
-            }
-        )
+        item = {
+            "question_number": k.question_number,
+            "correct_count": correct,
+            "attempted_count": attempted,
+            "difficulty_p": round(p, 4),
+        }
+        if include_correct_answer:
+            item["correct_answer"] = k.correct_answer
+        items.append(item)
     return {"exam_id": exam_id, "items": items}
 
 
@@ -147,7 +152,10 @@ async def item_analysis(
     exam_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
 ):
     await ensure_exam_access(exam_id, user, db)
-    return await _build_item_analysis(db, exam_id)
+    # Operator cavab açarını görməməli (GET /answer-key ilə eyni siyasət)
+    return await _build_item_analysis(
+        db, exam_id, include_correct_answer=user.role != UserRole.OPERATOR
+    )
 
 
 @router.get("/students/{student_id}/history")
@@ -235,47 +243,21 @@ async def export_excel(
 async def export_pdf(
     exam_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
 ):
-    await ensure_exam_access(exam_id, user, db)
-    exam = await db.get(Exam, exam_id)
-    if exam is None:
-        raise HTTPException(status_code=404, detail="Exam not found")
+    exam = await ensure_exam_access(exam_id, user, db)
+    detail = await build_exam_report_detail(db, exam)
+    include_key = user.role != UserRole.OPERATOR
+    if not include_key:
+        items = (detail.get("item_analysis") or {}).get("items") or []
+        for it in items:
+            it.pop("correct_answer", None)
 
-    summary = await _build_summary(db, exam_id)
-    items = await _build_item_analysis(db, exam_id)
-
-    buffer = BytesIO()
-    c = canvas.Canvas(buffer, pagesize=A4)
-    width, height = A4
-    y = height - 40
-    c.setFont("Helvetica-Bold", 14)
-    c.drawString(40, y, f"İmtahan hesabatı: {exam.title}")
-    y -= 28
-    c.setFont("Helvetica", 10)
-    c.drawString(40, y, f"İştirak: {summary.get('participation', 0)} | Orta: {summary.get('average', 0):.2f}")
-    y -= 16
-    c.drawString(
-        40,
-        y,
-        f"Min: {summary.get('minimum', 0):.2f} | Max: {summary.get('maximum', 0):.2f} | Std: {summary.get('std_dev', 0):.2f}",
-    )
-    y -= 28
-    c.setFont("Helvetica-Bold", 11)
-    c.drawString(40, y, "Sual analizi (ilk 25)")
-    y -= 16
-    c.setFont("Helvetica", 8)
-    for it in items["items"][:25]:
-        if y < 60:
-            c.showPage()
-            y = height - 40
-            c.setFont("Helvetica", 8)
-        line = f"Sual {it['question_number']}: düzgün {it['correct_count']}/{it['attempted_count']}  p={it['difficulty_p']}"
-        c.drawString(40, y, line)
-        y -= 12
-    c.save()
-    buffer.seek(0)
+    pdf_bytes = build_exam_report_pdf(detail, include_correct_answer=include_key)
     filename = f"imtahan-{exam_id}-hesabat.pdf"
     return StreamingResponse(
-        buffer,
+        BytesIO(pdf_bytes),
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
     )

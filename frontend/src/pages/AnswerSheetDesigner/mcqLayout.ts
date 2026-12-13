@@ -9,10 +9,11 @@ import {
   SAFE_CONTENT_INSET_MM,
 } from "../../constants/sheetLayoutSpec";
 import type { McqSection, SheetConfig } from "./hooks/useSheetConfig";
-import type { LayoutField } from "./layoutBlockModel";
+import type { LayoutField, McqMatchInfo } from "./layoutBlockModel";
 import {
   estimateFreeformIdentityHeightMm,
   identityFieldsBottomMm,
+  minMcqGridTopAnchorMm,
   resolveMcqGridTopAnchorMm,
 } from "./layoutBlockModel";
 
@@ -94,12 +95,15 @@ export function paperDimensionsMm(paper: SheetConfig["paper_size"]): { w: number
 }
 
 export function mcqOptionsHorizontal(cfg: SheetConfig): boolean {
+  // Fənn bölmələri həmişə DİM tipli şaquli zolaqdır (backend mcq_options_horizontal ilə eyni)
+  if ((cfg.mcq_sections?.length ?? 0) > 0) return false;
   return String(cfg.mcq_options_layout ?? "vertical").toLowerCase() === "horizontal";
 }
 
 export function mcqTowerStripGapMm(cfg: SheetConfig): number {
   const raw = cfg.mcq_hgap_mm ?? L.mcq_tower_strip_gap;
-  return Math.max(2.25, Math.min(12.0, Number.isFinite(raw) ? raw : L.mcq_tower_strip_gap));
+  const minGap = cfg.mcq_tight_strips ? 0.3 : 2.25;
+  return Math.max(minGap, Math.min(12.0, Number.isFinite(raw) ? raw : L.mcq_tower_strip_gap));
 }
 
 function towerNumCellMm(bd: number, cfg: SheetConfig): number {
@@ -200,7 +204,7 @@ export function computeMcquestionTowerRows(
     availW = Math.max(10, pwMm - 2 * L.margin);
     left = L.margin;
   }
-  const hg = Math.max(2.25, Math.min(12.0, hgStrip));
+  const hg = Math.max(cfg.mcq_tight_strips ? 0.3 : 2.25, Math.min(12.0, hgStrip));
   const bandGap = cfg.mcq_tower_band_gap_mm ?? 0.95;
   const padBelowNum = cfg.mcq_num_to_bubbles_pad_mm ?? 0.48;
   const stripPitch = Math.max(numCell, bubbleD) + hg;
@@ -495,11 +499,20 @@ export function resolveMcqSections(cfg: SheetConfig): McqSection[] {
 /** Çoxbölməli və ya başlıqlı fənn blokları — PDF/OMR/audit ilə eyni qayda. */
 export function mcqSectionsUseStacked(cfg: SheetConfig): boolean {
   const secs = resolveMcqSections(cfg);
-  return secs.length > 1 || secs.some((s) => String(s.title ?? "").trim().length > 0);
+  if (secs.length > 1 || secs.some((s) => String(s.title ?? "").trim().length > 0)) return true;
+  // Tək bölmə, amma 1..question_count-u əhatə etmir (qalan nömrələr açıq/esse) və ya mövqe verilib.
+  if (Array.isArray(cfg.mcq_sections) && cfg.mcq_sections.length > 0) {
+    const s = secs[0];
+    const qCount = Math.max(1, cfg.question_count);
+    if (s.from_q !== 1 || s.to_q !== qCount) return true;
+    if (s.top_mm != null || s.left_mm != null) return true;
+  }
+  return false;
 }
 
 /** Fənn başlıqları olduqda ümumi CAVABLAR zolağını gizlət (təkrar başlıq olmasın). */
 export function shouldShowMcqGridLabel(cfg: SheetConfig): boolean {
+  if (cfg.mcq_grid_label_hidden) return false;
   if (!mcqSectionsUseStacked(cfg)) return true;
   return !resolveMcqSections(cfg).some((s) => String(s.title ?? "").trim().length > 0);
 }
@@ -510,12 +523,19 @@ function sectionAnchorMm(
   gtAnchor: number,
   leftAnchor: number,
   stackTopMm: number,
+  minTopMm?: number,
 ): { topMm: number; leftMm: number } {
   const topRaw = sec.top_mm;
   const leftRaw = sec.left_mm;
-  const topMm =
+  const pinnedTop =
     topRaw != null && Number.isFinite(topRaw)
-      ? topRaw
+      ? minTopMm != null && Number.isFinite(minTopMm)
+        ? Math.max(topRaw, minTopMm) // şəxsiyyət zonasının üstünə düşməsin (backend ilə eyni)
+        : topRaw
+      : null;
+  const topMm =
+    pinnedTop != null
+      ? pinnedTop
       : sectionIndex === 0
         ? gtAnchor
         : stackTopMm;
@@ -577,6 +597,7 @@ function computeStackedMcqBlocks(
   phMm: number,
   gtAnchor: number,
   leftAnchor: number,
+  minTopMm?: number,
 ): { blocks: McqBlock[]; gt: number; gb: number; bd: number; vg: number; hg: number; nc: number } {
   const sections = resolveMcqSections(cfg);
   const optN = cfg.options_per_question;
@@ -597,7 +618,9 @@ function computeStackedMcqBlocks(
     if (n <= 0) continue;
     const cols = sec.columns_count ?? defaultCols;
     const title = String(sec.title ?? "").trim();
-    const { topMm: secTop, leftMm: secLeft } = sectionAnchorMm(sec, si, gtAnchor, leftAnchor, gtCursor);
+    const { topMm: secTop, leftMm: secLeft } = sectionAnchorMm(
+      sec, si, gtAnchor, leftAnchor, gtCursor, minTopMm,
+    );
     let blockGt = secTop;
 
     if (title) {
@@ -647,7 +670,7 @@ function computeStackedMcqBlocks(
         const per = b.qs.length;
         secBottom = Math.max(secBottom, b.fby + (per - 1) * vgSec + bdSec / 2);
       }
-      gtCursor = secBottom + MCQ_SECTION_GAP_MM;
+      if (secBottom > gtCursor) gtCursor = secBottom + MCQ_SECTION_GAP_MM;
     }
   }
 
@@ -668,7 +691,7 @@ export function buildMcqSectionsFromGrading(
       if (s && typeof s === "object") {
         const r = s as Record<string, unknown>;
         const code = String(r.code ?? "").trim();
-        if (code) names.set(code, String(r.name ?? code).trim() || code);
+        if (code) names.set(code, String(r.title ?? r.name ?? code).trim() || code);
       }
     }
   }
@@ -809,15 +832,39 @@ function boundsFromTowerRows(
   };
 }
 
+/**
+ * Şəxsiyyət sahələrinin hündürlüyü MCQ balon diametrinə bağlıdır (identity_match_mcq_bubbles),
+ * balon diametri isə şəbəkənin başlanğıc nöqtəsindən asılıdır → 2-3 keçidlə sabitləşdiririk.
+ * Beləliklə şəbəkə real (sinxronlaşmış) sahə alt kənarından başlayır, sahələrin üstünə düşmür.
+ */
 export function computeMcqRegionForFreeform(
   cfg: SheetConfig,
   fields: LayoutField[],
   mcqTopMm: number,
   mcqLeftMm: number,
 ): McqRegionBounds {
+  let region = computeMcqRegionForFreeformPass(cfg, fields, mcqTopMm, mcqLeftMm);
+  for (let i = 0; i < 3; i++) {
+    const match: McqMatchInfo = { bdMcq: region.bubbleDMm, isTower: region.mcqLayout === "towers" };
+    const next = computeMcqRegionForFreeformPass(cfg, fields, mcqTopMm, mcqLeftMm, match);
+    const stable =
+      Math.abs(next.bubbleDMm - region.bubbleDMm) < 0.005 && Math.abs(next.gtMm - region.gtMm) < 0.05;
+    region = next;
+    if (stable) break;
+  }
+  return region;
+}
+
+function computeMcqRegionForFreeformPass(
+  cfg: SheetConfig,
+  fields: LayoutField[],
+  mcqTopMm: number,
+  mcqLeftMm: number,
+  mcqMatch?: McqMatchInfo,
+): McqRegionBounds {
   const { w: pwMm, h: phMm } = paperDimensionsMm(cfg.paper_size);
   const qCount = Math.max(1, cfg.question_count);
-  const gtAnchor = resolveMcqGridTopAnchorMm(mcqTopMm, fields, cfg);
+  const gtAnchor = resolveMcqGridTopAnchorMm(mcqTopMm, fields, cfg, mcqMatch);
   const leftAnchor = Number.isFinite(mcqLeftMm) ? mcqLeftMm : contentLeftMm();
   const optN = cfg.options_per_question;
 
@@ -827,6 +874,7 @@ export function computeMcqRegionForFreeform(
   if (useStacked) {
     const { blocks, gt, gb, bd, vg, hg, nc } = computeStackedMcqBlocks(
       cfg, pwMm, phMm, gtAnchor, leftAnchor,
+      minMcqGridTopAnchorMm(fields, cfg, mcqMatch),
     );
     if (nc > 0) {
       const region = boundsFromTowerRows(
@@ -1040,6 +1088,10 @@ export function answerSheetTwoPageRequired(
   mcqLeftMm?: number,
   mcqTopMm = 0,
 ): boolean {
+  const fmt = String(cfg.sheet_format || "").toLowerCase();
+  if (fmt === "a4_duplex" || fmt === "a4_two_sided" || fmt === "a4_duplex_print") return true;
+  if (cfg.two_page_layout === true) return true;
+  if (cfg.two_page_layout === false && cfg.mcq_sections?.length) return false;
   const { w: pwMm, h: phMm } = paperDimensionsMm(cfg.paper_size);
   const cols = Math.max(1, Math.min(6, cfg.columns_count));
   const qCount = Math.max(1, cfg.question_count);

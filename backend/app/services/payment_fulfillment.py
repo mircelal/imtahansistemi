@@ -4,10 +4,20 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Exam, ExamTicket, PaymentIntent, TicketOrder, TicketOrderStatus
+from app.models.entities import (
+    Exam,
+    ExamTicket,
+    OnlineEnrollmentStatus,
+    OnlineExamEnrollment,
+    PaymentIntent,
+    TicketOrder,
+    TicketOrderStatus,
+)
 from app.services.course_wallet import amount_to_cents, credit_ticket_sale, credit_wallet_topup
+from app.services.ticket_split import apply_split_snapshot
 from app.services.ticket_helpers import (
     confirmed_count_for_ticket,
     ensure_platform_seat_quota,
@@ -81,14 +91,39 @@ async def fulfill_intent(
                 order.student_id = sid
 
         line_total = float(ticket.price_amount) * order.quantity
+        split = apply_split_snapshot(order, ticket, exam)
         await credit_ticket_sale(
             db,
             course_id=ticket.course_id,
             order_id=order.id,
-            amount_cents=amount_to_cents(line_total),
+            amount_cents=amount_to_cents(split.course_amount),
             created_by=created_by,
             note=f"Online bilet: {ticket.title} × {order.quantity}",
         )
+        try:
+            from app.services.notify import enqueue_ticket_confirmed
+
+            enqueue_ticket_confirmed(order.id)
+        except Exception:  # noqa: BLE001
+            pass
+        return intent
+
+    if intent.purpose == "online_exam":
+        meta = intent.meta or {}
+        enr_id = meta.get("enrollment_id")
+        enrollment = None
+        if enr_id is not None:
+            enrollment = await db.get(OnlineExamEnrollment, int(enr_id))
+        if enrollment is None and intent.id:
+            enrollment = await db.scalar(
+                select(OnlineExamEnrollment).where(OnlineExamEnrollment.payment_intent_id == intent.id)
+            )
+        if enrollment is None:
+            raise ValueError("Online imtahan qeydiyyatı tapılmadı")
+        if enrollment.status != OnlineEnrollmentStatus.CONFIRMED:
+            enrollment.status = OnlineEnrollmentStatus.CONFIRMED
+            enrollment.confirmed_at = now
+            enrollment.payment_intent_id = intent.id
         return intent
 
     raise ValueError(f"Naməlum purpose: {intent.purpose}")

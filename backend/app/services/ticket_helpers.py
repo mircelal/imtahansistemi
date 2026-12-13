@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import Exam, ExamTicket, Student, TicketOrder, TicketOrderStatus
 from app.schemas.tickets import ExamTicketOut
+from app.services.ticket_split import exam_list_price
 
 
 def compute_sale_status(
@@ -35,6 +36,11 @@ def exam_scope(exam: Exam | None) -> str | None:
     return "platform" if exam.course_id is None else "course"
 
 
+def exam_has_ended(exam: Exam, *, now: datetime | None = None) -> bool:
+    now = now or datetime.utcnow()
+    return bool(exam.ends_at and exam.ends_at < now)
+
+
 async def confirmed_count_for_ticket(db: AsyncSession, ticket_id: int) -> int:
     n = await db.scalar(
         select(func.coalesce(func.sum(TicketOrder.quantity), 0)).where(
@@ -46,18 +52,34 @@ async def confirmed_count_for_ticket(db: AsyncSession, ticket_id: int) -> int:
 
 
 async def platform_exam_confirmed_total(db: AsyncSession, exam_id: int) -> int:
-    ticket_ids = (
-        await db.scalars(select(ExamTicket.id).where(ExamTicket.exam_id == exam_id))
-    ).all()
-    if not ticket_ids:
-        return 0
-    n = await db.scalar(
-        select(func.coalesce(func.sum(TicketOrder.quantity), 0)).where(
-            TicketOrder.ticket_id.in_(ticket_ids),
-            TicketOrder.status == TicketOrderStatus.CONFIRMED,
+    totals = await platform_exam_confirmed_totals(db, [exam_id])
+    return int(totals.get(exam_id, 0))
+
+
+async def platform_exam_confirmed_totals(db: AsyncSession, exam_ids: list[int]) -> dict[int, int]:
+    """Bir neçə platform imtahanı üçün təsdiqlənmiş bilet sayı (batch)."""
+    ids = [int(i) for i in exam_ids if i is not None]
+    if not ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(ExamTicket.exam_id, func.coalesce(func.sum(TicketOrder.quantity), 0))
+            .select_from(ExamTicket)
+            .outerjoin(
+                TicketOrder,
+                (TicketOrder.ticket_id == ExamTicket.id)
+                & (TicketOrder.status == TicketOrderStatus.CONFIRMED),
+            )
+            .where(ExamTicket.exam_id.in_(ids))
+            .group_by(ExamTicket.exam_id)
         )
-    )
-    return int(n or 0)
+    ).all()
+    out = {int(eid): 0 for eid in ids}
+    for eid, total in rows:
+        if eid is None:
+            continue
+        out[int(eid)] = int(total or 0)
+    return out
 
 
 async def ensure_platform_seat_quota(
@@ -89,6 +111,8 @@ async def enrich_ticket(
             "sale_status": compute_sale_status(ticket, confirmed),
             "exam_title": exam.title if exam else None,
             "exam_scope": exam_scope(exam),
+            "list_price_amount": exam_list_price(exam),
+            "checkout_url": f"/biletle/{ticket.id}",
         }
     )
 
@@ -127,6 +151,8 @@ async def enrich_tickets(db: AsyncSession, tickets: list[ExamTicket]) -> list[Ex
                     "sale_status": compute_sale_status(t, confirmed),
                     "exam_title": exam.title if exam else None,
                     "exam_scope": exam_scope(exam),
+                    "list_price_amount": exam_list_price(exam),
+                    "checkout_url": f"/biletle/{t.id}",
                 }
             )
         )

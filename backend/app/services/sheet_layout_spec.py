@@ -50,21 +50,28 @@ def reference_layout_table() -> dict[str, Any]:
     }
 
 
-def print_checklist(paper_key: str | None = None) -> list[str]:
+def print_checklist(paper_key: str | None = None, sheet_format: str | None = None) -> list[str]:
     base = list(PRINT_CHECKLIST_AZ)
-    if not paper_key:
-        return base
-    key = str(paper_key).strip().upper()
-    paper_line = {
-        "A4": "Kağız: A4 (210×297 mm).",
-        "A4L": "Kağız: A4 üfüqi (297×210 mm).",
-        "A3": "Kağız: A3 (297×420 mm).",
-        "A3L": "Kağız: A3 üfüqi (420×297 mm).",
-    }.get(key, f"Kağız: {key} (şablona uyğun).")
     out: list[str] = []
-    for line in base:
-        if line.startswith("Kağız:"):
-            out.append(paper_line)
-        else:
-            out.append(line)
+    if paper_key:
+        key = str(paper_key).strip().upper()
+        paper_line = {
+            "A4": "Kağız: A4 (210×297 mm).",
+            "A4L": "Kağız: A4 üfüqi (297×210 mm).",
+            "A3": "Kağız: A3 (297×420 mm).",
+            "A3L": "Kağız: A3 üfüqi (420×297 mm).",
+        }.get(key, f"Kağız: {key} (şablona uyğun).")
+        for line in base:
+            if line.startswith("Kağız:"):
+                out.append(paper_line)
+            else:
+                out.append(line)
+    else:
+        out = list(base)
+    fmt = str(sheet_format or "").strip().lower()
+    if fmt in ("a4_duplex", "a4_two_sided", "a4_duplex_print"):
+        out.insert(
+            2,
+            "İki üzlü çap: printerdə Duplex / iki tərəfli / long-edge (uzun kənar çevirmə) seçin.",
+        )
     return out
