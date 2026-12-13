@@ -72,7 +72,7 @@ from app.services.dim_exam_preset import (
     apply_policy_answer_key_points,
     points_map_from_grading_policy,
 )
-from app.services.exam_score_rules import get_rule, manual_grading_policy, resolve_score_rule
+from app.services.exam_score_rules import all_rules, get_rule, manual_grading_policy, resolve_score_rule
 from app.services.exam_scoring_profiles import (
     apply_scoring_profile_to_grading_config,
     canonical_formula_config,
@@ -238,6 +238,22 @@ def _validate_online_rules(
                 status_code=400,
                 detail=f"Sual hovuzu ({ps}) sual sayından ({qc}) böyük ola bilməz",
             )
+
+
+@router.get("/score-rules")
+async def list_score_rules(user: User = Depends(get_current_user)):
+    """Sinif / DİM hesablama kodları — UI siyahısı. Sərbəst mətn qəbul olunmur."""
+    del user
+    return [
+        {
+            "slug": r.slug,
+            "name": r.name,
+            "category": r.category,
+            "grades": list(r.grades),
+            "question_count": r.question_count,
+        }
+        for r in all_rules()
+    ]
 
 
 @router.get("/", response_model=list[ExamListRowOut])
@@ -501,7 +517,14 @@ async def create_exam(
         data["grading_policy"] = dim["grading_policy"]
     requested_slug = str(payload.score_rule_slug or "").strip()
     if requested_slug and get_rule(requested_slug) is None:
-        raise HTTPException(status_code=400, detail=f"Naməlum hesablama qaydası: {requested_slug}")
+        known = ", ".join(r.slug for r in all_rules())
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Hesablama kodu tanınmır: «{requested_slug}». "
+                f"Siyahıdan seçin. Mövcud kodlar: {known}"
+            ),
+        )
     rule = resolve_score_rule(
         score_rule_slug=requested_slug or None,
         exam_category=str(data.get("exam_category") or ""),
