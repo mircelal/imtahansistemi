@@ -1,0 +1,17 @@
+name: Live deploy
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: live-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, imtahansistemi]
+    timeout-minutes: 90
+    steps:
+      - name: Pull master and rebuild live Docker stack
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "C:\laragon\www\imtahansistemi\scripts\live-deploy.ps1"
