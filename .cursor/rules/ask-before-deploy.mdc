@@ -1,0 +1,22 @@
+---
+description: Kod göndərməzdən və canlı deploy etməzdən əvvəl istifadəçidən soruş
+alwaysApply: true
+---
+
+# Göndərməzdən əvvəl soruş
+
+Kod dəyişəndən sonra commit, `master`-ə push və Mircəlalın kompüterinə canlı deploy özbaşına edilmir.
+
+İş bitəndə dayandır və bir cümlə ilə soruş:
+
+«Kodu Mircəlalın kompüterinə göndərim?»
+
+Yalnız açıq razılıqdan sonra:
+
+1. Yalnız aid faylları commit et.
+2. `git push origin master` et.
+3. `gh workflow run live-deploy.yml --ref master` işə sal, bitənə qədər gözlə və health-i yoxla.
+
+Razılıq sayılan sözlər: göndər, deploy et, push et, bəli, hə. Sualın özü razılıq deyil.
+
+`.env`, açarlar və Cloudflare konfiqi commit olunmur. `docker compose down -v` və volume silinməsi edilmir.
