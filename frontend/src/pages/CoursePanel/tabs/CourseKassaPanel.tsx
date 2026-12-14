@@ -37,6 +37,17 @@ function errDetail(e: unknown, fallback: string): string {
   if (typeof e === "object" && e && "response" in e) {
     const d = (e as { response?: { data?: { detail?: unknown } } }).response?.data?.detail;
     if (typeof d === "string") return d;
+    if (Array.isArray(d)) {
+      const msg = d
+        .map((item) => {
+          if (typeof item === "string") return item;
+          if (item && typeof item === "object" && "msg" in item) return String((item as { msg?: unknown }).msg ?? "");
+          return "";
+        })
+        .filter(Boolean)
+        .join(" ");
+      if (msg) return msg.replace(/^Value error,\s*/i, "");
+    }
   }
   return fallback;
 }
@@ -365,28 +376,21 @@ function KassaPosSheet({
           setLookupError(null);
           if (row.found) {
             const name = splitPersonName(row.full_name ?? "");
-            setFirstName(name.first);
-            setLastName(name.last);
-            setGradeLevel(row.grade_level != null ? String(row.grade_level) : "");
-            setSection(row.language_section === "az" || row.language_section === "rus" ? row.language_section : "");
-            setForeignLanguage(
-              row.foreign_language === "ingilis" ||
-                row.foreign_language === "alman" ||
-                row.foreign_language === "fransiz" ||
-                row.foreign_language === "rus"
-                ? row.foreign_language
-                : ""
+            setFirstName((cur) => cur.trim() || name.first);
+            setLastName((cur) => cur.trim() || name.last);
+            setGradeLevel((cur) => cur || (row.grade_level != null ? String(row.grade_level) : ""));
+            setSection(
+              (cur) =>
+                cur || (row.language_section === "az" || row.language_section === "rus" ? row.language_section : "")
             );
-            setPhone(row.phone ?? "");
-            setEmail(row.email ?? "");
-          } else {
-            setFirstName("");
-            setLastName("");
-            setGradeLevel("");
-            setSection("");
-            setForeignLanguage("");
-            setPhone("");
-            setEmail("");
+            const lang = row.foreign_language;
+            setForeignLanguage(
+              (cur) =>
+                cur ||
+                (lang === "ingilis" || lang === "alman" || lang === "fransiz" || lang === "rus" ? lang : "")
+            );
+            setPhone((cur) => cur || row.phone || "");
+            setEmail((cur) => cur || row.email || "");
           }
         })
         .catch((e) => {
@@ -406,7 +410,22 @@ function KassaPosSheet({
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!finReady || looking || !lookup || priceTooLow) return;
+    if (!finReady) {
+      setFormError(`FIN 7 simvol olmalıdır. İndi ${finNorm.length} yazılıb.`);
+      return;
+    }
+    if (looking) {
+      setFormError("FIN yoxlanılır, bir az gözləyin.");
+      return;
+    }
+    if (!lookup) {
+      setFormError(lookupError || "FIN yoxlanılmadı. Kodu yenidən yazın.");
+      return;
+    }
+    if (priceTooLow) {
+      setFormError("Müştəridən alınan məbləğ rəsmi qiymətdən aşağı ola bilməz.");
+      return;
+    }
     const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
     if (!firstName.trim() || !lastName.trim()) {
       setFormError("Ad və soyad yazın");
@@ -442,8 +461,8 @@ function KassaPosSheet({
         language_section: section,
         foreign_language: foreignLanguage,
         sale_exam_type: examType,
-        sale_block: examType === "blok" ? (block as "1" | "2" | "3" | "4") : null,
-        sale_subblock: subblock === "informatika" || subblock === "cografiya" ? subblock : null,
+        sale_block: examType === "blok" ? (block as "1" | "2" | "3" | "4") : undefined,
+        sale_subblock: subblock === "informatika" || subblock === "cografiya" ? subblock : undefined,
         buyer_phone: phone.trim() || undefined,
         buyer_email: email.trim() || undefined,
         price_amount: Number.isFinite(retail) ? retail : undefined
@@ -472,21 +491,8 @@ function KassaPosSheet({
 
   const markup = Number.isFinite(retail) ? retail - listPrice : 0;
   const gradeChoices = gradesForSaleType(examType);
-  const gradeOk = gradeChoices.includes(Number(gradeLevel));
-  const blockOk = examType !== "blok" || BLOCK_OPTIONS.some((o) => o.value === blockChoice);
-  const canSubmit =
-    finReady &&
-    !looking &&
-    lookup != null &&
-    !priceTooLow &&
-    !busy &&
-    firstName.trim().length > 0 &&
-    lastName.trim().length > 0 &&
-    gradeOk &&
-    section !== "" &&
-    foreignLanguage !== "" &&
-    examType !== "" &&
-    blockOk;
+  const finHint = finNorm.length > 0 && finNorm.length < 7 ? `FIN 7 simvol olmalıdır. İndi ${finNorm.length} yazılıb.` : "";
+  const canSubmit = !busy && !looking;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" onClick={onClose}>
@@ -578,6 +584,7 @@ function KassaPosSheet({
                 onChange={(e) => setFin(e.target.value.replace(/[^A-Za-z0-9]/g, "").slice(0, 7))}
               />
             </label>
+            {finHint ? <p className="text-[13px] text-[#ff3b30]">{finHint}</p> : null}
             {looking ? <p className="text-[13px] text-[#6e6e73]">Axtarılır…</p> : null}
             {lookupError ? <p className="text-[13px] text-[#ff3b30]">{lookupError}</p> : null}
             <div className="grid grid-cols-2 gap-3">
