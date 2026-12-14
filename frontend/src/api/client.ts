@@ -34,7 +34,7 @@ api.interceptors.response.use(
       localStorage.removeItem("auth_token");
       localStorage.removeItem("auth_user");
       const path = window.location.pathname || "";
-      if (path !== "/login" && !path.startsWith("/biletle") && !path.startsWith("/public")) {
+      if (path !== "/login" && !path.startsWith("/biletle") && !path.startsWith("/bilet/") && !path.startsWith("/public")) {
         const next = encodeURIComponent(path + window.location.search);
         window.location.assign(`/login?next=${next}`);
       }

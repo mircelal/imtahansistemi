@@ -115,6 +115,20 @@ export function IconTicket({ className, size }: IconProps) {
   );
 }
 
+export function IconQr({ className, size }: IconProps) {
+  return (
+    <IconBase className={className} size={size}>
+      <path
+        d="M4 4h6v6H4V4zM14 4h6v6h-6V4zM4 14h6v6H4v-6z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path d="M14 14h2v2h-2v-2zM18 14h2v2h-2v-2zM14 18h2v2h-2v-2zM18 18h2v2h-2v-2z" fill="currentColor" />
+    </IconBase>
+  );
+}
+
 export function IconStudent({ className, size }: IconProps) {
   return (
     <IconBase className={className} size={size}>

@@ -21,6 +21,7 @@ import OnlineExamAttemptsPage from "../../pages/OnlineExamAttempts";
 import StudentsPage from "../../pages/Students";
 import AnswerSheetDesignerPage from "../../pages/AnswerSheetDesigner";
 import ScanPanelPage from "../../pages/ScanPanel";
+import TicketCheckPage from "../../pages/TicketCheck";
 import ReportsPage from "../../pages/Reports";
 import QuestionBankPage from "../../pages/QuestionBank";
 import QuestionFormPage from "../../pages/QuestionBank/QuestionFormPage";
@@ -39,6 +40,7 @@ import AdminBonusesPage from "../../pages/AdminBonuses";
 import TeacherGradingQueuePage from "../../pages/TeacherGrading/QueuePage";
 import TeacherGradingExamPage from "../../pages/TeacherGrading/ExamPage";
 import TeacherGradingItemPage from "../../pages/TeacherGrading/ItemPage";
+import AdmitTicketPage from "../../pages/AdmitTicket";
 import PublicTicketCheckoutPage from "../../pages/PublicTicketCheckout";
 import MockPaymentPage from "../../pages/MockPayment";
 import PaymentReturnPage from "../../pages/PaymentReturn";
@@ -51,6 +53,7 @@ import Sidebar from "./Sidebar";
 function isPublicPath(pathname: string): boolean {
   return (
     pathname.startsWith("/biletle/") ||
+    pathname.startsWith("/bilet/") ||
     pathname.startsWith("/payments/mock/") ||
     pathname.startsWith("/payments/return")
   );
@@ -118,6 +121,7 @@ export default function AppShell() {
     return (
       <Routes>
         <Route path="/biletle/:ticketId" element={<PublicTicketCheckoutPage />} />
+        <Route path="/bilet/:token" element={<AdmitTicketPage />} />
         <Route path="/payments/mock/:publicId" element={<MockPaymentPage />} />
         <Route path="/payments/return" element={<PaymentReturnPage />} />
       </Routes>
@@ -131,6 +135,7 @@ export default function AppShell() {
         <Route path="/gizlilik" element={<PrivacyPage />} />
         <Route path="/neticeler" element={<Navigate to="/#neticeler" replace />} />
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/bilet/:token" element={<AdmitTicketPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     );
@@ -364,6 +369,14 @@ export default function AppShell() {
             element={
               <CourseStaffRoute>
                 <ScanPanelPage />
+              </CourseStaffRoute>
+            }
+          />
+          <Route
+            path="/bilet-yoxla"
+            element={
+              <CourseStaffRoute>
+                <TicketCheckPage />
               </CourseStaffRoute>
             }
           />

@@ -1,5 +1,5 @@
 import { useForm } from "react-hook-form";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { useState } from "react";
@@ -57,6 +57,10 @@ export default function LoginPage() {
   const systemName = brandingQuery.data?.system_name ?? "OMR imtahan sistemi";
   const hasLogo = brandingQuery.data?.has_logo ?? false;
 
+  const [searchParams] = useSearchParams();
+  const nextPath = searchParams.get("next");
+  const afterLogin = nextPath && nextPath.startsWith("/bilet/") && !nextPath.startsWith("//") ? nextPath : "/";
+
   const loginMutation = useMutation({
     mutationFn: async (values: LoginForm) => {
       const raw = (values.email || values.fin_code || "").trim();
@@ -70,7 +74,7 @@ export default function LoginPage() {
       const user = await me();
       setUser(user);
     },
-    onSuccess: () => navigate("/")
+    onSuccess: () => navigate(afterLogin)
   });
 
   const registerMutation = useMutation({

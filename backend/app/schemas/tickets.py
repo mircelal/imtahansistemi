@@ -190,6 +190,27 @@ class TicketOrderOut(ORMModel):
     platform_amount: float | None = None
     course_amount: float | None = None
     currency: str | None = None
+    admit_token: str | None = None
+    admit_url: str | None = None
+
+
+class AdmitTicketOut(BaseModel):
+    order_id: int
+    course_name: str
+    course_address: str | None = None
+    course_phone: str | None = None
+    student_name: str
+    fin_code: str | None = None
+    grade_label: str | None = None
+    section_label: str | None = None
+    foreign_language_label: str | None = None
+    exam_type_label: str | None = None
+    block_label: str | None = None
+    subblock_label: str | None = None
+    exam_title: str | None = None
+    sitting: str | None = None
+    checked_in: bool = False
+    status: str
 
 
 class StudentFinLookupOut(BaseModel):

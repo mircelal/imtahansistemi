@@ -512,20 +512,38 @@ function KassaPosSheet({
         </div>
 
         {lastSale ? (
-          <div className="flex flex-col items-center px-2 py-6 text-center">
-            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#34c759] text-[32px] text-white" aria-hidden>
-              ✓
-            </div>
-            <h4 className="mt-4 text-[22px] font-semibold text-[#1d1d1f]">Bilet satıldı</h4>
-            <p className="mt-1 text-[17px] text-[#1d1d1f]">{lastSale.name}</p>
-            <p className="mt-1 text-[15px] text-[#6e6e73]">
-              {lastSale.grade}-ci sinif · FIN {lastSale.fin}
-            </p>
-            <p className="mt-3 text-[15px] text-[#6e6e73]">{exam.title}</p>
-            <p className="mt-1 text-[20px] font-semibold tabular-nums text-[#1d1d1f]">
-              {money(Number(lastSale.order.unit_price_amount ?? retail), lastSale.order.currency ?? exam.currency)}
-            </p>
-            <p className="mt-1 text-[13px] text-[#6e6e73]">Sifariş #{lastSale.order.id}</p>
+          <div className="flex flex-col items-center px-1 py-2 text-center">
+            <h4 className="text-[22px] font-semibold text-[#1d1d1f]">Bilet satıldı</h4>
+            <p className="mt-1 text-[13px] text-[#6e6e73]">Şagird bu bileti imtahana gətirir.</p>
+            {lastSale.order.admit_token ? (
+              <>
+                <img
+                  src={`/api/public/admit/${lastSale.order.admit_token}/card.jpg`}
+                  alt="İmtahan bileti"
+                  className="mt-4 w-full rounded-[16px] border border-[#f2f2f7]"
+                />
+                <div className="mt-3 grid w-full grid-cols-2 gap-2">
+                  <a
+                    href={`/api/public/admit/${lastSale.order.admit_token}/card.pdf`}
+                    download
+                    className={`${secondaryBtn} w-full`}
+                  >
+                    PDF
+                  </a>
+                  <a
+                    href={`/api/public/admit/${lastSale.order.admit_token}/card.jpg`}
+                    download
+                    className={`${secondaryBtn} w-full`}
+                  >
+                    JPG
+                  </a>
+                </div>
+              </>
+            ) : (
+              <p className="mt-3 text-[15px] text-[#6e6e73]">
+                {lastSale.name} · {lastSale.grade}-ci sinif · FIN {lastSale.fin}
+              </p>
+            )}
             <button
               type="button"
               className={`${primaryBtn} mt-6 w-full`}

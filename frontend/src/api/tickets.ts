@@ -42,6 +42,8 @@ export type TicketOrder = {
   platform_amount?: number | null;
   course_amount?: number | null;
   currency?: string | null;
+  admit_token?: string | null;
+  admit_url?: string | null;
 };
 
 export type StudentFinLookup = {

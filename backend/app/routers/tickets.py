@@ -2,7 +2,7 @@ from datetime import datetime
 from io import BytesIO
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -21,6 +21,7 @@ from app.models.entities import (
 )
 from app.schemas.courses import CourseExamGrantOut, CourseExamGrantSet
 from app.schemas.tickets import (
+    AdmitTicketOut,
     ExamCoursePriceOut,
     ExamCoursePriceSet,
     ExamTicketCreate,
@@ -416,7 +417,12 @@ async def sell_course_kassa_ticket(
         enqueue_ticket_confirmed(order.id)
     except Exception:  # noqa: BLE001
         pass
-    return TicketOrderOut.model_validate(order)
+    from app.services.admit_card import admit_page_url, admit_token
+
+    out = TicketOrderOut.model_validate(order)
+    out.admit_token = admit_token(order.id)
+    out.admit_url = admit_page_url(order.id)
+    return out
 
 
 @router.get("/exams/{exam_id}/course-prices", response_model=list[ExamCoursePriceOut])
@@ -982,3 +988,99 @@ async def cancel_order(
     await db.commit()
     await db.refresh(order)
     return TicketOrderOut.model_validate(order)
+
+
+def _admit_out(card) -> AdmitTicketOut:
+    return AdmitTicketOut(
+        order_id=card.order_id,
+        course_name=card.course_name,
+        course_address=card.course_address,
+        course_phone=card.course_phone,
+        student_name=card.student_name,
+        fin_code=card.fin_code,
+        grade_label=card.grade_label,
+        section_label=card.section_label,
+        foreign_language_label=card.foreign_language_label,
+        exam_type_label=card.exam_type_label,
+        block_label=card.block_label,
+        subblock_label=card.subblock_label,
+        exam_title=card.exam_title,
+        sitting=card.sitting,
+        checked_in=card.checked_in,
+        status=card.status,
+    )
+
+
+async def _card_or_404(db: AsyncSession, token: str):
+    from app.services.admit_card import load_admit_card, parse_admit_token
+
+    try:
+        order_id = parse_admit_token(token)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    try:
+        return await load_admit_card(db, order_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@public_router.get("/admit/{token}", response_model=AdmitTicketOut)
+async def public_admit_ticket(token: str, db: AsyncSession = Depends(get_db)):
+    return _admit_out(await _card_or_404(db, token))
+
+
+@public_router.get("/admit/{token}/card.jpg")
+async def public_admit_jpeg(token: str, db: AsyncSession = Depends(get_db)):
+    from app.services.admit_card import render_admit_jpeg
+
+    card = await _card_or_404(db, token)
+    return Response(
+        content=render_admit_jpeg(card),
+        media_type="image/jpeg",
+        headers={"Content-Disposition": f'inline; filename="bilet-{card.order_id}.jpg"'},
+    )
+
+
+@public_router.get("/admit/{token}/card.pdf")
+async def public_admit_pdf(token: str, db: AsyncSession = Depends(get_db)):
+    from app.services.admit_card import render_admit_pdf
+
+    card = await _card_or_404(db, token)
+    return Response(
+        content=render_admit_pdf(card),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="bilet-{card.order_id}.pdf"'},
+    )
+
+
+@public_router.post("/admit/{token}/check-in", response_model=AdmitTicketOut)
+async def public_admit_check_in(
+    token: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from datetime import datetime
+
+    from app.services.admit_card import load_admit_card, parse_admit_token
+
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR):
+        raise HTTPException(status_code=403, detail="Bileti yalnız qəbul işçisi təsdiqləyə bilər")
+    try:
+        order_id = parse_admit_token(token)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    order = await db.get(TicketOrder, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Bilet tapılmadı")
+    ticket = await db.get(ExamTicket, order.ticket_id)
+    if ticket is None:
+        raise HTTPException(status_code=404, detail="Bilet tapılmadı")
+    await ensure_course_access(ticket.course_id, user, db)
+    if order.status != TicketOrderStatus.CONFIRMED:
+        raise HTTPException(status_code=409, detail="Bilet təsdiqlənmiş satış deyil. Giriş rədd edildi.")
+    if order.checked_in_at is not None:
+        raise HTTPException(status_code=409, detail="Bu bilet artıq bir dəfə təsdiqlənib. Təkrar göstəriş rədd edildi.")
+    order.checked_in_at = datetime.utcnow()
+    order.checked_in_by_id = user.id
+    await db.commit()
+    return _admit_out(await load_admit_card(db, order_id))
