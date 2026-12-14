@@ -24,6 +24,9 @@ export type AdminTicketOrder = {
   language_section?: string | null;
   exam_category?: string | null;
   foreign_language?: string | null;
+  sale_exam_type?: string | null;
+  sale_block?: string | null;
+  sale_subblock?: string | null;
   created_at: string;
   platform_amount?: number;
   course_amount?: number;

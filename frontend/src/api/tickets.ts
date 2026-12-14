@@ -57,6 +57,7 @@ export type StudentFinLookup = {
   course_name?: string | null;
   grade_level?: number | null;
   language_section?: string | null;
+  foreign_language?: string | null;
 };
 
 export type SellingCourse = {
@@ -233,6 +234,9 @@ export type CourseSale = {
   exam_title: string | null;
   exam_category?: string | null;
   foreign_language?: string | null;
+  sale_exam_type?: string | null;
+  sale_block?: string | null;
+  sale_subblock?: string | null;
   status: string;
   unit_price_amount: number | null;
   platform_amount?: number | null;
@@ -328,6 +332,11 @@ export async function sellKassaTicket(
     grade_level?: number | null;
     notes?: string;
     price_amount?: number | null;
+    language_section?: "az" | "rus";
+    foreign_language?: "ingilis" | "alman" | "fransiz" | "rus";
+    sale_exam_type?: "sinif_1_8" | "monitorinq_4" | "monitorinq_6" | "buraxilis" | "blok";
+    sale_block?: "1" | "2" | "3" | "4" | null;
+    sale_subblock?: "informatika" | "cografiya" | null;
   }
 ) {
   const { data } = await api.post<TicketOrder>(`/api/courses/${courseId}/kassa/sell`, payload);

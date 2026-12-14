@@ -224,11 +224,14 @@ def _course_sale_row(order: TicketOrder, exam: Exam | None, student: Student | N
         buyer_name=order.buyer_name,
         fin_code=account.fin_code if account else None,
         grade_level=sale_grade_level(student, exam),
-        language_section=sale_language_section(student, exam),
+        language_section=order.language_section or sale_language_section(student, exam),
         exam_id=exam.id if exam else None,
         exam_title=exam.title if exam else None,
         exam_category=exam.exam_category if exam else None,
-        foreign_language=detect_foreign_language(exam),
+        foreign_language=order.foreign_language or detect_foreign_language(exam),
+        sale_exam_type=order.sale_exam_type,
+        sale_block=order.sale_block,
+        sale_subblock=order.sale_subblock,
         status=order.status.value if hasattr(order.status, "value") else str(order.status),
         unit_price_amount=order.unit_price_amount,
         platform_amount=order.platform_amount,
@@ -399,6 +402,11 @@ async def sell_course_kassa_ticket(
         notes=payload.notes,
         cashier=user,
         grade_level=payload.grade_level,
+        language_section=payload.language_section,
+        foreign_language=payload.foreign_language,
+        sale_exam_type=payload.sale_exam_type,
+        sale_block=payload.sale_block,
+        sale_subblock=payload.sale_subblock,
     )
     await db.commit()
     await db.refresh(order)

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.models.entities import TicketOrderStatus
 from app.schemas.common import ORMModel
@@ -110,6 +110,9 @@ class AdminTicketOrderOut(ORMModel):
     language_section: str | None = None
     exam_category: str | None = None
     foreign_language: str | None = None
+    sale_exam_type: str | None = None
+    sale_block: str | None = None
+    sale_subblock: str | None = None
     created_at: datetime
     platform_amount: float = 0
     course_amount: float = 0
@@ -202,6 +205,7 @@ class StudentFinLookupOut(BaseModel):
     course_name: str | None = None
     grade_level: int | None = None
     language_section: str | None = None
+    foreign_language: str | None = None
 
 
 class InPersonTicketSaleCreate(BaseModel):
@@ -298,6 +302,9 @@ class CourseSaleOut(BaseModel):
     exam_title: str | None = None
     exam_category: str | None = None
     foreign_language: str | None = None
+    sale_exam_type: str | None = None
+    sale_block: str | None = None
+    sale_subblock: str | None = None
     status: str
     unit_price_amount: float | None = None
     platform_amount: float | None = None
@@ -339,3 +346,29 @@ class AdminCourseSalesOverviewItem(BaseModel):
 class KassaSaleCreate(InPersonTicketSaleCreate):
     exam_id: int
     price_amount: float | None = Field(default=None, ge=0)
+    language_section: str = Field(pattern="^(az|rus)$")
+    foreign_language: str = Field(pattern="^(ingilis|alman|fransiz|rus)$")
+    sale_exam_type: str = Field(pattern="^(sinif_1_8|monitorinq_4|monitorinq_6|buraxilis|blok)$")
+    sale_block: str | None = Field(default=None, pattern="^(1|2|3|4)$")
+    sale_subblock: str | None = Field(default=None, pattern="^(informatika|cografiya)$")
+
+    @model_validator(mode="after")
+    def sale_profile_ok(self):
+        grade = self.grade_level
+        if grade is None:
+            raise ValueError("Sinif seçin")
+        if self.sale_exam_type == "sinif_1_8" and not 1 <= grade <= 8:
+            raise ValueError("1–8 sinif imtahanı üçün sinif 1–8 olmalıdır")
+        if self.sale_exam_type == "blok":
+            if grade not in (8, 9, 10, 11):
+                raise ValueError("Blok imtahanı 8, 9, 10 və 11-ci siniflər üçündür")
+            if self.sale_block not in ("1", "2", "3", "4"):
+                raise ValueError("Blok seçin")
+            if self.sale_subblock == "informatika" and self.sale_block != "1":
+                raise ValueError("İnformatika yalnız 1-ci blokdadır")
+            if self.sale_subblock == "cografiya" and self.sale_block != "3":
+                raise ValueError("Coğrafiya yalnız 3-cü blokdadır")
+        else:
+            self.sale_block = None
+            self.sale_subblock = None
+        return self

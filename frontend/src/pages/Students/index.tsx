@@ -8,6 +8,7 @@ import { EXAM_TYPE_LABELS_FALLBACK, examTypeLabelsMap, listExamTypes } from "../
 import type { StudentListRow } from "../../api/studentsAdmin";
 import { createAdminStudent, getAdminStudentProfile } from "../../api/studentsAdmin";
 import { listCourseSales, type CourseSale } from "../../api/tickets";
+import { SALE_EXAM_OPTIONS, formatSaleExamType, foreignLanguageLabel } from "../../components/tickets/saleProfile";
 import StudentDetailDrawer from "../../components/students/StudentDetailDrawer";
 import StudentsAddPanel from "../../components/students/StudentsAddPanel";
 import StudentsFilters, { type StudentsFilterState } from "../../components/students/StudentsFilters";
@@ -21,6 +22,9 @@ type SoldStudentRow = {
   name: string;
   fin: string | null;
   examCategory: string | null;
+  saleExamType: string | null;
+  saleBlock: string | null;
+  saleSubblock: string | null;
   grade: number | null;
   foreignLanguage: string | null;
   section: string | null;
@@ -29,7 +33,7 @@ type SoldStudentRow = {
 
 function gradeText(n: number | null | undefined) {
   if (n == null) return "—";
-  const suffix: Record<number, string> = { 3: "cü", 4: "cü", 9: "cu", 10: "cu" };
+  const suffix: Record<number, string> = { 3: "cü", 4: "cü", 6: "cı", 9: "cu", 10: "cu" };
   return `${n}-${suffix[n] ?? "ci"} sinif`;
 }
 
@@ -39,6 +43,16 @@ function sectionText(code: string | null | undefined) {
   return "—";
 }
 
+function examTypeText(
+  row: Pick<SoldStudentRow, "saleExamType" | "saleBlock" | "saleSubblock" | "examCategory">,
+  labels: Record<string, string>
+) {
+  return (
+    formatSaleExamType(row.saleExamType, row.saleBlock, row.saleSubblock) ||
+    (row.examCategory ? labels[row.examCategory] || row.examCategory : "—")
+  );
+}
+
 function fromCourseSale(row: CourseSale): SoldStudentRow {
   return {
     id: row.id,
@@ -46,6 +60,9 @@ function fromCourseSale(row: CourseSale): SoldStudentRow {
     name: row.buyer_name,
     fin: row.fin_code,
     examCategory: row.exam_category ?? null,
+    saleExamType: row.sale_exam_type ?? null,
+    saleBlock: row.sale_block ?? null,
+    saleSubblock: row.sale_subblock ?? null,
     grade: row.grade_level,
     foreignLanguage: row.foreign_language ?? null,
     section: row.language_section ?? null,
@@ -60,6 +77,9 @@ function fromAdminOrder(row: AdminTicketOrder): SoldStudentRow {
     name: row.buyer_name,
     fin: row.fin_code ?? null,
     examCategory: row.exam_category ?? null,
+    saleExamType: row.sale_exam_type ?? null,
+    saleBlock: row.sale_block ?? null,
+    saleSubblock: row.sale_subblock ?? null,
     grade: row.grade_level ?? null,
     foreignLanguage: row.foreign_language ?? null,
     section: row.language_section ?? null,
@@ -123,10 +143,14 @@ export default function StudentsPage() {
   });
   const typeLabels = useMemo(() => examTypeLabelsMap(examTypesQ.data), [examTypesQ.data]);
   const examTypeOptions = useMemo(() => {
-    if (examTypesQ.data?.length) {
-      return examTypesQ.data.map((t) => ({ slug: t.slug, label: t.label }));
-    }
-    return Object.entries(EXAM_TYPE_LABELS_FALLBACK).map(([slug, label]) => ({ slug, label }));
+    const fromApi = examTypesQ.data?.length
+      ? examTypesQ.data.map((t) => ({ slug: t.slug, label: t.label }))
+      : Object.entries(EXAM_TYPE_LABELS_FALLBACK).map(([slug, label]) => ({ slug, label }));
+    const extras = SALE_EXAM_OPTIONS.filter((o) => !fromApi.some((t) => t.slug === o.value)).map((o) => ({
+      slug: o.value,
+      label: o.label,
+    }));
+    return [...extras, ...fromApi];
   }, [examTypesQ.data]);
 
   const salesParams = useMemo(
@@ -265,9 +289,9 @@ export default function StudentsPage() {
       [
         r.name,
         r.fin ?? "",
-        r.examCategory ? typeLabels[r.examCategory] || r.examCategory : "",
+        examTypeText(r, typeLabels) === "—" ? "" : examTypeText(r, typeLabels),
         r.grade ?? "",
-        r.foreignLanguage ?? "",
+        foreignLanguageLabel(r.foreignLanguage) || r.foreignLanguage || "",
         sectionText(r.section) === "—" ? "" : sectionText(r.section),
         r.courseName ?? "",
       ]
@@ -461,10 +485,12 @@ export default function StudentsPage() {
                         {r.fin || "—"}
                       </td>
                       <td className="px-5 py-3 text-[#1d1d1f]">
-                        {r.examCategory ? typeLabels[r.examCategory] || r.examCategory : "—"}
+                        {examTypeText(r, typeLabels)}
                       </td>
                       <td className="whitespace-nowrap px-5 py-3 text-[#1d1d1f]">{gradeText(r.grade)}</td>
-                      <td className="px-5 py-3 text-[#1d1d1f]">{r.foreignLanguage || "—"}</td>
+                      <td className="px-5 py-3 text-[#1d1d1f]">
+                        {foreignLanguageLabel(r.foreignLanguage) || r.foreignLanguage || "—"}
+                      </td>
                       <td className="px-5 py-3 text-[#1d1d1f]">{sectionText(r.section)}</td>
                       {allCourses ? (
                         <td className="px-5 py-3 text-[13px] text-[#6e6e73]">{r.courseName || "—"}</td>

@@ -757,6 +757,8 @@ class Student(Base):
     grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     # az | rus
     language_section: Mapped[str | None] = mapped_column(String(8), nullable=True, index=True)
+    # ingilis | alman | fransiz | rus
+    foreign_language: Mapped[str | None] = mapped_column(String(16), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
@@ -809,6 +811,11 @@ class TicketOrder(Base):
     platform_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
     course_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
     currency: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    language_section: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    foreign_language: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    sale_exam_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    sale_block: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    sale_subblock: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
 class PaymentIntent(Base):

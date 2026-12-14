@@ -92,15 +92,25 @@ def apply_sold_student_filters(
         q = q.where(func.coalesce(Student.grade_level, Exam.grade_level) == grade_level)
     if language_section:
         q = q.where(
-            func.lower(func.coalesce(Student.language_section, Exam.language_section))
+            func.lower(
+                func.coalesce(TicketOrder.language_section, Student.language_section, Exam.language_section)
+            )
             == language_section.strip().lower()
         )
     if exam_category and exam_category.strip():
-        q = q.where(func.lower(Exam.exam_category) == exam_category.strip().lower())
-    needle = _FOREIGN_NEEDLES.get((foreign_language or "").strip().lower())
+        cat = exam_category.strip().lower()
+        q = q.where(
+            or_(
+                func.lower(Exam.exam_category) == cat,
+                func.lower(TicketOrder.sale_exam_type) == cat,
+            )
+        )
+    lang_key = (foreign_language or "").strip().lower()
+    needle = _FOREIGN_NEEDLES.get(lang_key)
     if needle:
         q = q.where(
             or_(
+                TicketOrder.foreign_language == lang_key,
                 Exam.title.ilike(needle),
                 Exam.description.ilike(needle),
                 cast(Exam.grading_config, String).ilike(needle),

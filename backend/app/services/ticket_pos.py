@@ -269,6 +269,7 @@ def build_lookup_out(
         course_name=course.name if course else None,
         grade_level=student.grade_level if student else None,
         language_section=student.language_section if student else None,
+        foreign_language=student.foreign_language if student else None,
     )
 
 
@@ -335,6 +336,21 @@ async def _student_in_course_by_number(
     )
 
 
+def _stamp_student_profile(
+    student: Student,
+    *,
+    grade_level: int | None,
+    language_section: str | None,
+    foreign_language: str | None,
+) -> None:
+    if grade_level is not None:
+        student.grade_level = grade_level
+    if language_section:
+        student.language_section = language_section
+    if foreign_language:
+        student.foreign_language = foreign_language
+
+
 async def ensure_student_for_fin_sale(
     db: AsyncSession,
     *,
@@ -345,6 +361,8 @@ async def ensure_student_for_fin_sale(
     buyer_email: str | None,
     student_number: str | None,
     grade_level: int | None = None,
+    language_section: str | None = None,
+    foreign_language: str | None = None,
 ) -> tuple[Student, User]:
     account = await db.scalar(
         select(User).where(func.upper(User.fin_code) == fin, User.deleted_at.is_(None))
@@ -370,8 +388,12 @@ async def ensure_student_for_fin_sale(
                 if typed:
                     existing.full_name = typed
                     account.full_name = typed
-                if grade_level is not None:
-                    existing.grade_level = grade_level
+                _stamp_student_profile(
+                    existing,
+                    grade_level=grade_level,
+                    language_section=language_section,
+                    foreign_language=foreign_language,
+                )
                 return existing, account
             name = (full_name or account.full_name or "").strip()
             if not name:
@@ -385,6 +407,8 @@ async def ensure_student_for_fin_sale(
                 student_number=code,
                 full_name=name,
                 grade_level=grade_level,
+                language_section=language_section,
+                foreign_language=foreign_language,
             )
             db.add(student)
             await db.flush()
@@ -396,8 +420,12 @@ async def ensure_student_for_fin_sale(
             if typed:
                 student.full_name = typed
                 account.full_name = typed
-            if grade_level is not None:
-                student.grade_level = grade_level
+            _stamp_student_profile(
+                student,
+                grade_level=grade_level,
+                language_section=language_section,
+                foreign_language=foreign_language,
+            )
         if buyer_phone and not account.phone:
             account.phone = buyer_phone.strip() or None
         return student, account
@@ -419,8 +447,12 @@ async def ensure_student_for_fin_sale(
             typed = name
             existing.full_name = typed
             linked.full_name = typed
-            if grade_level is not None:
-                existing.grade_level = grade_level
+            _stamp_student_profile(
+                existing,
+                grade_level=grade_level,
+                language_section=language_section,
+                foreign_language=foreign_language,
+            )
             if buyer_phone and not linked.phone:
                 linked.phone = buyer_phone.strip() or None
             return existing, linked
@@ -429,8 +461,12 @@ async def ensure_student_for_fin_sale(
         if exists_email:
             raise HTTPException(status_code=400, detail="Bu e-poçt artıq qeydiyyatdadır")
         existing.full_name = name
-        if grade_level is not None:
-            existing.grade_level = grade_level
+        _stamp_student_profile(
+            existing,
+            grade_level=grade_level,
+            language_section=language_section,
+            foreign_language=foreign_language,
+        )
         account = User(
             email=email,
             full_name=name,
@@ -452,6 +488,8 @@ async def ensure_student_for_fin_sale(
         student_number=code,
         full_name=name,
         grade_level=grade_level,
+        language_section=language_section,
+        foreign_language=foreign_language,
     )
     db.add(student)
     await db.flush()
@@ -485,6 +523,11 @@ async def create_in_person_order(
     notes: str | None,
     cashier: User,
     grade_level: int | None = None,
+    language_section: str | None = None,
+    foreign_language: str | None = None,
+    sale_exam_type: str | None = None,
+    sale_block: str | None = None,
+    sale_subblock: str | None = None,
 ) -> TicketOrder:
     try:
         fin = normalize_fin(fin_code)
@@ -512,6 +555,8 @@ async def create_in_person_order(
         buyer_email=buyer_email,
         student_number=student_number,
         grade_level=grade_level,
+        language_section=language_section,
+        foreign_language=foreign_language,
     )
     await _assert_no_duplicate_sale(db, ticket=ticket, student_id=student.id)
 
@@ -528,6 +573,11 @@ async def create_in_person_order(
         payment_method=IN_PERSON_PAYMENT_METHOD,
         cashier_name=cashier.full_name,
         created_at=now,
+        language_section=language_section,
+        foreign_language=foreign_language,
+        sale_exam_type=sale_exam_type,
+        sale_block=sale_block,
+        sale_subblock=sale_subblock,
     )
     db.add(order)
     await db.flush()

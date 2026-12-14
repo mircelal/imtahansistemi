@@ -13,6 +13,16 @@ import Badge from "../../../components/ui/Badge";
 import EmptyState from "../../../components/ui/EmptyState";
 import { hig } from "../../../design/tokens";
 import { useAuthStore } from "../../../store/authStore";
+import {
+  BLOCK_OPTIONS,
+  FOREIGN_LANGUAGE_OPTIONS,
+  SALE_EXAM_OPTIONS,
+  SECTION_OPTIONS,
+  gradeOptionLabel,
+  gradesForSaleType,
+  splitPersonName,
+  type SaleExamType,
+} from "../../../components/tickets/saleProfile";
 import { formatExamDt, scopeLabel } from "../coursePanelUtils";
 
 const FIN_RE = /^[A-Za-z0-9]{7}$/;
@@ -296,8 +306,13 @@ function KassaPosSheet({
   const [lookup, setLookup] = useState<StudentFinLookup | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [looking, setLooking] = useState(false);
-  const [fullName, setFullName] = useState("");
+  const [firstName, setFirstName] = useState("");
+  const [lastName, setLastName] = useState("");
   const [gradeLevel, setGradeLevel] = useState("");
+  const [section, setSection] = useState<"" | "az" | "rus">("");
+  const [foreignLanguage, setForeignLanguage] = useState<"" | "ingilis" | "alman" | "fransiz" | "rus">("");
+  const [examType, setExamType] = useState<"" | SaleExamType>("");
+  const [blockChoice, setBlockChoice] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [price, setPrice] = useState(String(exam.retail_price_amount));
@@ -349,13 +364,27 @@ function KassaPosSheet({
           setLookup(row);
           setLookupError(null);
           if (row.found) {
-            setFullName(row.full_name ?? "");
+            const name = splitPersonName(row.full_name ?? "");
+            setFirstName(name.first);
+            setLastName(name.last);
             setGradeLevel(row.grade_level != null ? String(row.grade_level) : "");
+            setSection(row.language_section === "az" || row.language_section === "rus" ? row.language_section : "");
+            setForeignLanguage(
+              row.foreign_language === "ingilis" ||
+                row.foreign_language === "alman" ||
+                row.foreign_language === "fransiz" ||
+                row.foreign_language === "rus"
+                ? row.foreign_language
+                : ""
+            );
             setPhone(row.phone ?? "");
             setEmail(row.email ?? "");
           } else {
-            setFullName("");
+            setFirstName("");
+            setLastName("");
             setGradeLevel("");
+            setSection("");
+            setForeignLanguage("");
             setPhone("");
             setEmail("");
           }
@@ -378,13 +407,28 @@ function KassaPosSheet({
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (!finReady || looking || !lookup || priceTooLow) return;
-    if (!fullName.trim()) {
-      setFormError("Ad soyad yazın");
+    const fullName = `${firstName.trim()} ${lastName.trim()}`.trim();
+    if (!firstName.trim() || !lastName.trim()) {
+      setFormError("Ad və soyad yazın");
       return;
     }
     const grade = Number(gradeLevel);
-    if (!Number.isInteger(grade) || grade < 1 || grade > 11) {
-      setFormError("Sinifi seçin");
+    const allowedGrades = gradesForSaleType(examType);
+    if (!examType || !Number.isInteger(grade) || !allowedGrades.includes(grade)) {
+      setFormError("İmtahan növünü və sinifi seçin");
+      return;
+    }
+    if (!section) {
+      setFormError("Bölməni seçin");
+      return;
+    }
+    if (!foreignLanguage) {
+      setFormError("Xarici dili seçin");
+      return;
+    }
+    const [block, subblock] = examType === "blok" ? blockChoice.split("|") : ["", ""];
+    if (examType === "blok" && !BLOCK_OPTIONS.some((o) => o.value === blockChoice)) {
+      setFormError("Blok seçin");
       return;
     }
     setBusy(true);
@@ -393,18 +437,28 @@ function KassaPosSheet({
       const order = await sellKassaTicket(courseId, {
         exam_id: exam.exam_id,
         fin_code: finNorm,
-        full_name: fullName.trim(),
+        full_name: fullName,
         grade_level: grade,
+        language_section: section,
+        foreign_language: foreignLanguage,
+        sale_exam_type: examType,
+        sale_block: examType === "blok" ? (block as "1" | "2" | "3" | "4") : null,
+        sale_subblock: subblock === "informatika" || subblock === "cografiya" ? subblock : null,
         buyer_phone: phone.trim() || undefined,
         buyer_email: email.trim() || undefined,
         price_amount: Number.isFinite(retail) ? retail : undefined
       });
-      setLastSale({ order, fin: finNorm, name: fullName.trim(), grade: gradeLevel });
+      setLastSale({ order, fin: finNorm, name: fullName, grade: gradeLevel });
       await qc.invalidateQueries({ queryKey: ["course-sales", courseId] });
       setFin("");
       setLookup(null);
-      setFullName("");
+      setFirstName("");
+      setLastName("");
       setGradeLevel("");
+      setSection("");
+      setForeignLanguage("");
+      setExamType("");
+      setBlockChoice("");
       setPhone("");
       setEmail("");
       await onSold();
@@ -417,9 +471,22 @@ function KassaPosSheet({
   }
 
   const markup = Number.isFinite(retail) ? retail - listPrice : 0;
-  const gradeOk = Number(gradeLevel) >= 1 && Number(gradeLevel) <= 11;
+  const gradeChoices = gradesForSaleType(examType);
+  const gradeOk = gradeChoices.includes(Number(gradeLevel));
+  const blockOk = examType !== "blok" || BLOCK_OPTIONS.some((o) => o.value === blockChoice);
   const canSubmit =
-    finReady && !looking && lookup != null && !priceTooLow && !busy && fullName.trim().length > 0 && gradeOk;
+    finReady &&
+    !looking &&
+    lookup != null &&
+    !priceTooLow &&
+    !busy &&
+    firstName.trim().length > 0 &&
+    lastName.trim().length > 0 &&
+    gradeOk &&
+    section !== "" &&
+    foreignLanguage !== "" &&
+    examType !== "" &&
+    blockOk;
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4" onClick={onClose}>
@@ -513,34 +580,122 @@ function KassaPosSheet({
             </label>
             {looking ? <p className="text-[13px] text-[#6e6e73]">Axtarılır…</p> : null}
             {lookupError ? <p className="text-[13px] text-[#ff3b30]">{lookupError}</p> : null}
+            <div className="grid grid-cols-2 gap-3">
+              <label>
+                <span className={hig.kicker}>Ad</span>
+                <input
+                  className={`${fieldClass} mt-1`}
+                  value={firstName}
+                  required
+                  autoComplete="given-name"
+                  placeholder="Ad"
+                  onChange={(e) => setFirstName(e.target.value)}
+                />
+              </label>
+              <label>
+                <span className={hig.kicker}>Soyad</span>
+                <input
+                  className={`${fieldClass} mt-1`}
+                  value={lastName}
+                  required
+                  autoComplete="family-name"
+                  placeholder="Soyad"
+                  onChange={(e) => setLastName(e.target.value)}
+                />
+              </label>
+            </div>
             <label>
-              <span className={hig.kicker}>Ad soyad</span>
-              <input
-                className={`${fieldClass} mt-1`}
-                value={fullName}
-                required
-                autoComplete="name"
-                placeholder="Şagirdin adı və soyadı"
-                onChange={(e) => setFullName(e.target.value)}
-              />
-            </label>
-            <label>
-              <span className={hig.kicker}>Sinif</span>
+              <span className={hig.kicker}>İmtahan növü</span>
               <select
                 className={`${fieldClass} mt-1`}
-                value={gradeLevel}
+                value={examType}
                 required
-                onChange={(e) => setGradeLevel(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value as "" | SaleExamType;
+                  setExamType(next);
+                  const allowed = gradesForSaleType(next);
+                  if (gradeLevel && !allowed.includes(Number(gradeLevel))) setGradeLevel("");
+                  if (next !== "blok") setBlockChoice("");
+                }}
               >
-                <option value="">Sinif seçin</option>
-                {Array.from({ length: 11 }, (_, i) => i + 1).map((n) => (
-                  <option key={n} value={n}>
-                    {n}
-                    {[3, 4].includes(n) ? "-cü" : [6, 7, 8, 9, 10].includes(n) ? "-cı" : "-ci"} sinif
+                <option value="">İmtahan növü seçin</option>
+                {SALE_EXAM_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
                   </option>
                 ))}
               </select>
             </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label>
+                <span className={hig.kicker}>Sinif</span>
+                <select
+                  className={`${fieldClass} mt-1`}
+                  value={gradeLevel}
+                  required
+                  onChange={(e) => setGradeLevel(e.target.value)}
+                >
+                  <option value="">Sinif seçin</option>
+                  {gradeChoices.map((n) => (
+                    <option key={n} value={n}>
+                      {gradeOptionLabel(n)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span className={hig.kicker}>Bölmə</span>
+                <select
+                  className={`${fieldClass} mt-1`}
+                  value={section}
+                  required
+                  onChange={(e) => setSection(e.target.value as "" | "az" | "rus")}
+                >
+                  <option value="">Bölmə seçin</option>
+                  {SECTION_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label>
+              <span className={hig.kicker}>Xarici dil</span>
+              <select
+                className={`${fieldClass} mt-1`}
+                value={foreignLanguage}
+                required
+                onChange={(e) =>
+                  setForeignLanguage(e.target.value as "" | "ingilis" | "alman" | "fransiz" | "rus")
+                }
+              >
+                <option value="">Xarici dil seçin</option>
+                {FOREIGN_LANGUAGE_OPTIONS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {examType === "blok" ? (
+              <label>
+                <span className={hig.kicker}>Blok</span>
+                <select
+                  className={`${fieldClass} mt-1`}
+                  value={blockChoice}
+                  required
+                  onChange={(e) => setBlockChoice(e.target.value)}
+                >
+                  <option value="">Blok seçin</option>
+                  {BLOCK_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             {finReady && lookup && !looking && registered ? (
               <p className="rounded-[12px] bg-[#34c759]/12 px-3 py-2 text-[13px] text-[#1d1d1f]">
                 Bu FIN artıq qeydiyyatdadır
