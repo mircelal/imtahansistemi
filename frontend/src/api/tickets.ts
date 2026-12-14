@@ -224,12 +224,15 @@ export type KassaExam = {
 
 export type CourseSale = {
   id: number;
+  student_id?: number | null;
   buyer_name: string;
   fin_code: string | null;
   grade_level: number | null;
   language_section?: string | null;
   exam_id?: number | null;
   exam_title: string | null;
+  exam_category?: string | null;
+  foreign_language?: string | null;
   status: string;
   unit_price_amount: number | null;
   platform_amount?: number | null;
@@ -260,6 +263,8 @@ export type CourseSalesListParams = {
   exam_id?: number;
   grade_level?: number;
   language_section?: "az" | "rus";
+  exam_category?: string;
+  foreign_language?: "ingilis" | "alman" | "fransiz" | "rus";
   search?: string;
   status?: string;
   limit?: number;

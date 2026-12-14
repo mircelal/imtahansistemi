@@ -22,6 +22,8 @@ export type AdminTicketOrder = {
   fin_code?: string | null;
   grade_level?: number | null;
   language_section?: string | null;
+  exam_category?: string | null;
+  foreign_language?: string | null;
   created_at: string;
   platform_amount?: number;
   course_amount?: number;
@@ -73,6 +75,8 @@ export type AdminTicketOrdersParams = {
   date_to?: string;
   grade_level?: number;
   language_section?: "az" | "rus";
+  exam_category?: string;
+  foreign_language?: "ingilis" | "alman" | "fransiz" | "rus";
   search?: string;
   limit?: number;
   offset?: number;

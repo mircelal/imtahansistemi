@@ -17,7 +17,13 @@ from app.schemas.tickets import (
     TicketOrderCoversRequest,
 )
 from app.services.ticket_booklet_covers import generate_ticket_order_covers_pdf, load_cover_orders
-from app.services.ticket_helpers import platform_exam_confirmed_total
+from app.services.ticket_helpers import (
+    apply_sold_student_filters,
+    detect_foreign_language,
+    platform_exam_confirmed_total,
+    sale_grade_level,
+    sale_language_section,
+)
 from app.services.ticket_split import snapshot_or_live
 
 router = APIRouter(prefix="/api/admin/ticket-orders", tags=["admin-ticket-orders"])
@@ -31,6 +37,8 @@ def _order_query(
     date_to: datetime | None,
     grade_level: int | None = None,
     language_section: str | None = None,
+    exam_category: str | None = None,
+    foreign_language: str | None = None,
     search: str | None = None,
 ):
     q = (
@@ -59,10 +67,13 @@ def _order_query(
         q = q.where(TicketOrder.created_at >= date_from)
     if date_to is not None:
         q = q.where(TicketOrder.created_at <= date_to)
-    if grade_level is not None:
-        q = q.where(Student.grade_level == grade_level)
-    if language_section:
-        q = q.where(func.lower(Student.language_section) == language_section.strip().lower())
+    q = apply_sold_student_filters(
+        q,
+        grade_level=grade_level,
+        language_section=language_section,
+        exam_category=exam_category,
+        foreign_language=foreign_language,
+    )
     if search and search.strip():
         needle = f"%{search.strip()}%"
         q = q.where(
@@ -105,8 +116,10 @@ def _row_to_out(
         notes=order.notes,
         student_id=order.student_id,
         fin_code=account.fin_code if account else None,
-        grade_level=student.grade_level if student else None,
-        language_section=student.language_section if student else None,
+        grade_level=sale_grade_level(student, exam),
+        language_section=sale_language_section(student, exam),
+        exam_category=exam.exam_category if exam else None,
+        foreign_language=detect_foreign_language(exam),
         created_at=order.created_at,
         platform_amount=split.platform_amount,
         course_amount=split.course_amount,
@@ -123,6 +136,8 @@ async def list_admin_ticket_orders(
     date_to: datetime | None = None,
     grade_level: int | None = Query(default=None, ge=1, le=11),
     language_section: str | None = Query(default=None, pattern="^(az|rus)$"),
+    exam_category: str | None = Query(default=None, max_length=32),
+    foreign_language: str | None = Query(default=None, pattern="^(ingilis|alman|fransiz|rus)$"),
     search: str | None = Query(default=None, max_length=120),
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0),
@@ -137,6 +152,8 @@ async def list_admin_ticket_orders(
         date_to,
         grade_level=grade_level,
         language_section=language_section,
+        exam_category=exam_category,
+        foreign_language=foreign_language,
         search=search,
     ).limit(limit).offset(offset)
     rows = (await db.execute(q)).all()

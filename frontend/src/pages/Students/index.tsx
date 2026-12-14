@@ -2,27 +2,69 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useSearchParams } from "react-router-dom";
+import { listAdminTicketOrders, type AdminTicketOrder } from "../../api/adminTicketOrders";
 import { listCourses } from "../../api/courses";
+import { EXAM_TYPE_LABELS_FALLBACK, examTypeLabelsMap, listExamTypes } from "../../api/examTypes";
 import type { StudentListRow } from "../../api/studentsAdmin";
-import {
-  createAdminStudent,
-  getAdminStudentProfile,
-  getAdminStudentsSummary,
-  getCourseStudentsSummary,
-  listAdminStudents,
-  listCourseStudentsPaginated
-} from "../../api/studentsAdmin";
+import { createAdminStudent, getAdminStudentProfile } from "../../api/studentsAdmin";
+import { listCourseSales, type CourseSale } from "../../api/tickets";
 import StudentDetailDrawer from "../../components/students/StudentDetailDrawer";
 import StudentsAddPanel from "../../components/students/StudentsAddPanel";
 import StudentsFilters, { type StudentsFilterState } from "../../components/students/StudentsFilters";
-import StudentsStats from "../../components/students/StudentsStats";
 import EmptyState from "../../components/ui/EmptyState";
 import PageHeader from "../../components/ui/PageHeader";
 import { useAuthStore } from "../../store/authStore";
-import { formatDate } from "../../utils/dateFormat";
 
-function formatDt(iso: string | null | undefined) {
-  return formatDate(iso);
+type SoldStudentRow = {
+  id: number;
+  studentId: number | null;
+  name: string;
+  fin: string | null;
+  examCategory: string | null;
+  grade: number | null;
+  foreignLanguage: string | null;
+  section: string | null;
+  courseName: string | null;
+};
+
+function gradeText(n: number | null | undefined) {
+  if (n == null) return "—";
+  const suffix: Record<number, string> = { 3: "cü", 4: "cü", 9: "cu", 10: "cu" };
+  return `${n}-${suffix[n] ?? "ci"} sinif`;
+}
+
+function sectionText(code: string | null | undefined) {
+  if (code === "az") return "Azərbaycan";
+  if (code === "rus") return "Rus";
+  return "—";
+}
+
+function fromCourseSale(row: CourseSale): SoldStudentRow {
+  return {
+    id: row.id,
+    studentId: row.student_id ?? null,
+    name: row.buyer_name,
+    fin: row.fin_code,
+    examCategory: row.exam_category ?? null,
+    grade: row.grade_level,
+    foreignLanguage: row.foreign_language ?? null,
+    section: row.language_section ?? null,
+    courseName: null,
+  };
+}
+
+function fromAdminOrder(row: AdminTicketOrder): SoldStudentRow {
+  return {
+    id: row.id,
+    studentId: row.student_id,
+    name: row.buyer_name,
+    fin: row.fin_code ?? null,
+    examCategory: row.exam_category ?? null,
+    grade: row.grade_level ?? null,
+    foreignLanguage: row.foreign_language ?? null,
+    section: row.language_section ?? null,
+    courseName: row.course_name,
+  };
 }
 
 export default function StudentsPage() {
@@ -51,7 +93,11 @@ export default function StudentsPage() {
     hasLogin: "",
     sort: "full_name",
     order: "asc",
-    pageSize: 50
+    pageSize: 50,
+    examCategory: "",
+    gradeLevel: "",
+    foreignLanguage: "",
+    section: "",
   });
 
   useEffect(() => {
@@ -68,68 +114,63 @@ export default function StudentsPage() {
     });
   }, [initialCourse, isAdmin]);
 
-  const listParams = useMemo(
+  const canList = isAdmin || (filters.courseId !== "" && Number(filters.courseId) > 0);
+  const allCourses = isAdmin && filters.courseId === "";
+
+  const examTypesQ = useQuery({
+    queryKey: ["exam-types"],
+    queryFn: () => listExamTypes({ active_only: true }),
+  });
+  const typeLabels = useMemo(() => examTypeLabelsMap(examTypesQ.data), [examTypesQ.data]);
+  const examTypeOptions = useMemo(() => {
+    if (examTypesQ.data?.length) {
+      return examTypesQ.data.map((t) => ({ slug: t.slug, label: t.label }));
+    }
+    return Object.entries(EXAM_TYPE_LABELS_FALLBACK).map(([slug, label]) => ({ slug, label }));
+  }, [examTypesQ.data]);
+
+  const salesParams = useMemo(
     () => ({
+      status: "confirmed" as const,
       search: debouncedSearch || undefined,
-      has_login: filters.hasLogin === "yes" ? true : filters.hasLogin === "no" ? false : undefined,
-      sort: filters.sort,
-      order: filters.order,
-      limit: filters.pageSize,
-      offset: page * filters.pageSize,
-      course_id: filters.courseId === "" ? undefined : Number(filters.courseId)
+      grade_level: filters.gradeLevel === "" ? undefined : filters.gradeLevel,
+      language_section: filters.section || undefined,
+      exam_category: filters.examCategory || undefined,
+      foreign_language: filters.foreignLanguage || undefined,
+      limit: 500,
+      offset: 0,
     }),
-    [
-      debouncedSearch,
-      filters.hasLogin,
-      filters.sort,
-      filters.order,
-      filters.pageSize,
-      filters.courseId,
-      page
-    ]
+    [debouncedSearch, filters.gradeLevel, filters.section, filters.examCategory, filters.foreignLanguage]
   );
 
-  const canList = isAdmin || (filters.courseId !== "" && Number(filters.courseId) > 0);
-
-  const listQ = useQuery({
-    queryKey: ["students-list", listParams, isAdmin],
-    queryFn: () => {
-      if (isAdmin && filters.courseId === "") {
-        return listAdminStudents(listParams);
+  const salesQ = useQuery({
+    queryKey: ["sold-students", salesParams, filters.courseId, isAdmin],
+    queryFn: async () => {
+      if (allCourses) {
+        const rows = await listAdminTicketOrders(salesParams);
+        return rows.map(fromAdminOrder);
       }
-      const cid = Number(filters.courseId);
-      return listCourseStudentsPaginated(cid, listParams);
+      const rows = await listCourseSales(Number(filters.courseId), salesParams);
+      return rows.map(fromCourseSale);
     },
     enabled: canList,
-    placeholderData: keepPreviousData
-  });
-
-  const summaryQ = useQuery({
-    queryKey: ["students-summary", filters.courseId, isAdmin],
-    queryFn: () => {
-      if (isAdmin && filters.courseId === "") {
-        return getAdminStudentsSummary();
-      }
-      return getCourseStudentsSummary(Number(filters.courseId));
-    },
-    enabled: canList,
-    placeholderData: keepPreviousData
+    placeholderData: keepPreviousData,
   });
 
   useEffect(() => {
     setPage(0);
-  }, [filters.courseId, debouncedSearch, filters.hasLogin, filters.sort, filters.order, filters.pageSize]);
-
-  useEffect(() => {
-    const sid = Number(searchParams.get("student"));
-    if (!sid || !listQ.data?.items.length || selected?.id === sid) return;
-    const cidRaw = searchParams.get("course");
-    const cid = cidRaw ? Number(cidRaw) : NaN;
-    const row = listQ.data.items.find(
-      (r) => r.id === sid && (!Number.isFinite(cid) || cid <= 0 || r.course_id === cid)
-    );
-    if (row) setSelected(row);
-  }, [searchParams, listQ.data, selected?.id]);
+  }, [
+    filters.courseId,
+    debouncedSearch,
+    filters.hasLogin,
+    filters.sort,
+    filters.order,
+    filters.pageSize,
+    filters.examCategory,
+    filters.gradeLevel,
+    filters.foreignLanguage,
+    filters.section,
+  ]);
 
   const deepLinkStudentId = Number(searchParams.get("student"));
   const deepLinkQ = useQuery({
@@ -140,8 +181,8 @@ export default function StudentsPage() {
 
   useEffect(() => {
     if (!deepLinkQ.data || selected) return;
-    const already = listQ.data?.items.some((r) => r.id === deepLinkQ.data!.student.id);
-    if (already) return;
+    const sid = Number(searchParams.get("student"));
+    if (!sid || deepLinkQ.data.student.id !== sid) return;
     const p = deepLinkQ.data;
     setSelected({
       id: p.student.id,
@@ -164,7 +205,7 @@ export default function StudentsPage() {
       next.set("course", String(p.student.course_id));
       setSearchParams(next, { replace: true });
     }
-  }, [deepLinkQ.data, selected, listQ.data, searchParams, setSearchParams, isAdmin]);
+  }, [deepLinkQ.data, selected, searchParams, setSearchParams, isAdmin]);
 
   const qc = useQueryClient();
   const adminForm = useForm<{
@@ -193,8 +234,7 @@ export default function StudentsPage() {
       }),
     onSuccess: async () => {
       adminForm.reset();
-      await qc.invalidateQueries({ queryKey: ["students-list"] });
-      await qc.invalidateQueries({ queryKey: ["students-summary"] });
+      await qc.invalidateQueries({ queryKey: ["sold-students"] });
     },
   });
 
@@ -213,19 +253,23 @@ export default function StudentsPage() {
     });
   };
 
+  const soldRows = salesQ.data ?? [];
+  const pageRows = soldRows.slice(page * filters.pageSize, (page + 1) * filters.pageSize);
+  const uniqueStudents = new Set(
+    soldRows.map((r) => (r.studentId != null ? `id:${r.studentId}` : r.fin ? `fin:${r.fin}` : `name:${r.name}`))
+  ).size;
+
   const exportCsv = () => {
-    const rows = listQ.data?.items ?? [];
-    const header = ["Kod", "Ad", "FIN", "Kurs", "Kabinet", "İmtahan", "Son faiz", "Son tarix"];
-    const lines = rows.map((r) =>
+    const header = ["Ad", "FIN", "İmtahan növü", "Sinif", "Xarici dil", "Bölmə", "Kurs"];
+    const lines = soldRows.map((r) =>
       [
-        r.student_number,
-        r.full_name,
-        r.fin_code ?? "",
-        r.course_name,
-        r.login_email ?? "",
-        r.exam_count,
-        r.last_percent ?? "",
-        r.last_graded_at ?? ""
+        r.name,
+        r.fin ?? "",
+        r.examCategory ? typeLabels[r.examCategory] || r.examCategory : "",
+        r.grade ?? "",
+        r.foreignLanguage ?? "",
+        sectionText(r.section) === "—" ? "" : sectionText(r.section),
+        r.courseName ?? "",
       ]
         .map((c) => `"${String(c).replace(/"/g, '""')}"`)
         .join(",")
@@ -234,12 +278,12 @@ export default function StudentsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = "shagirdler.csv";
+    a.download = "bilet-satilmis-shagirdler.csv";
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const total = listQ.data?.total ?? 0;
+  const total = soldRows.length;
   const totalPages = Math.max(1, Math.ceil(total / filters.pageSize));
   const addCourseId = filters.courseId === "" ? courses[0]?.id : Number(filters.courseId);
   const inputCls =
@@ -249,7 +293,7 @@ export default function StudentsPage() {
     <div className="page-container-wide space-y-6">
       <PageHeader
         title="Şagirdlər"
-        subtitle="Axtarın, əlavə edin, nəticəyə baxın."
+        subtitle="Bilet almış şagirdlər."
         action={
           <div className="flex flex-wrap gap-2">
             <button
@@ -262,7 +306,7 @@ export default function StudentsPage() {
             <button
               type="button"
               onClick={exportCsv}
-              disabled={!listQ.data?.items.length}
+              disabled={!soldRows.length}
               className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde] disabled:opacity-40"
             >
               CSV
@@ -271,13 +315,34 @@ export default function StudentsPage() {
         }
       />
 
-      <StudentsFilters courses={courses} isAdmin={isAdmin} filters={filters} onChange={onFilterChange} />
+      <StudentsFilters
+        courses={courses}
+        isAdmin={isAdmin}
+        filters={filters}
+        examTypeOptions={examTypeOptions}
+        onChange={onFilterChange}
+      />
 
-      <StudentsStats summary={summaryQ.data} loading={summaryQ.isLoading} />
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {[
+          ["Satılmış bilet", salesQ.isLoading ? "…" : total],
+          ["Fərqli şagird", salesQ.isLoading ? "…" : uniqueStudents],
+          [
+            "İmtahan növü",
+            filters.examCategory ? typeLabels[filters.examCategory] || filters.examCategory : "Hamısı",
+          ],
+          ["Sinif", filters.gradeLevel === "" ? "Hamısı" : gradeText(filters.gradeLevel)],
+        ].map(([label, value]) => (
+          <div key={label} className="rounded-[20px] bg-white px-4 py-3 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+            <p className="text-[13px] text-[#6e6e73]">{label}</p>
+            <p className="mt-1 text-xl font-semibold tracking-tight text-[#1d1d1f]">{value}</p>
+          </div>
+        ))}
+      </div>
 
       <div ref={addSectionRef}>
         {addCourseId && filters.courseId !== "" ? (
-          <StudentsAddPanel courseId={addCourseId} onSuccess={() => listQ.refetch()} />
+          <StudentsAddPanel courseId={addCourseId} onSuccess={() => void salesQ.refetch()} />
         ) : isAdmin && filters.courseId === "" ? (
           <section className="rounded-[20px] bg-white p-5 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
             <h2 className="text-[17px] font-semibold text-[#1d1d1f]">Kurssuz şagird yarat</h2>
@@ -358,9 +423,9 @@ export default function StudentsPage() {
         />
       ) : null}
 
-      {listQ.isLoading && !listQ.data ? (
+      {salesQ.isLoading && !salesQ.data ? (
         <p className="text-[15px] text-[#6e6e73]">Siyahı yüklənir…</p>
-      ) : listQ.isError ? (
+      ) : salesQ.isError ? (
         <p className="text-[15px] text-[#d70015]">Siyahı yüklənmədi.</p>
       ) : !canList ? null : (
         <section className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
@@ -368,73 +433,57 @@ export default function StudentsPage() {
             <table className="min-w-full text-left text-[15px]">
               <thead className="text-[13px] font-medium text-[#6e6e73]">
                 <tr className="border-y border-[#f2f2f7]">
-                  <th className="px-5 py-2.5 font-medium">Kod</th>
                   <th className="px-5 py-2.5 font-medium">Ad</th>
                   <th className="px-5 py-2.5 font-medium">FIN</th>
-                  {isAdmin && filters.courseId === "" ? <th className="px-5 py-2.5 font-medium">Kurs</th> : null}
-                  <th className="px-5 py-2.5 font-medium">Kabinet</th>
-                  <th className="px-5 py-2.5 font-medium">İmtahan</th>
-                  <th className="px-5 py-2.5 font-medium">Son faiz</th>
-                  <th className="px-5 py-2.5 font-medium">Son tarix</th>
+                  <th className="px-5 py-2.5 font-medium">İmtahan növü</th>
+                  <th className="px-5 py-2.5 font-medium">Sinif</th>
+                  <th className="px-5 py-2.5 font-medium">Xarici dil</th>
+                  <th className="px-5 py-2.5 font-medium">Bölmə</th>
+                  {allCourses ? <th className="px-5 py-2.5 font-medium">Kurs</th> : null}
                   <th className="px-5 py-2.5 font-medium" />
                 </tr>
               </thead>
               <tbody>
-                {(listQ.data?.items ?? []).length === 0 ? (
+                {pageRows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={isAdmin && filters.courseId === "" ? 9 : 8}
+                      colSpan={allCourses ? 8 : 7}
                       className="px-5 py-12 text-center text-[15px] text-[#6e6e73]"
                     >
-                      Filtrə uyğun şagird tapılmadı.
+                      Bu filtrə uyğun satılmış bilet tapılmadı.
                     </td>
                   </tr>
                 ) : (
-                  listQ.data!.items.map((r) => (
-                    <tr
-                      key={r.id}
-                      className={`border-b border-[#f2f2f7] last:border-0 hover:bg-[#f2f2f7]/70 ${
-                        selected?.id === r.id ? "bg-[#007aff]/5" : ""
-                      }`}
-                    >
-                      <td className="whitespace-nowrap px-5 py-3 font-mono text-[13px] font-semibold text-[#1d1d1f]">
-                        {r.student_number}
-                      </td>
-                      <td className="px-5 py-3 font-medium text-[#1d1d1f]">{r.full_name}</td>
+                  pageRows.map((r) => (
+                    <tr key={r.id} className="border-b border-[#f2f2f7] last:border-0 hover:bg-[#f2f2f7]/70">
+                      <td className="px-5 py-3 font-medium text-[#1d1d1f]">{r.name}</td>
                       <td className="whitespace-nowrap px-5 py-3 font-mono text-[13px] text-[#6e6e73]">
-                        {r.fin_code || "—"}
+                        {r.fin || "—"}
                       </td>
-                      {isAdmin && filters.courseId === "" ? (
-                        <td className="px-5 py-3 text-[13px] text-[#6e6e73]">
-                          {r.course_name || "Kurs təyin olunmayıb"}
-                        </td>
+                      <td className="px-5 py-3 text-[#1d1d1f]">
+                        {r.examCategory ? typeLabels[r.examCategory] || r.examCategory : "—"}
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-3 text-[#1d1d1f]">{gradeText(r.grade)}</td>
+                      <td className="px-5 py-3 text-[#1d1d1f]">{r.foreignLanguage || "—"}</td>
+                      <td className="px-5 py-3 text-[#1d1d1f]">{sectionText(r.section)}</td>
+                      {allCourses ? (
+                        <td className="px-5 py-3 text-[13px] text-[#6e6e73]">{r.courseName || "—"}</td>
                       ) : null}
-                      <td className="px-5 py-3">
-                        {r.has_login ? (
-                          <span className="inline-flex rounded-full bg-[#e8f8ee] px-2 py-0.5 text-[12px] font-medium text-[#248a3d]">
-                            {r.login_email}
-                          </span>
-                        ) : (
-                          <span className="inline-flex rounded-full bg-[#e8e8ed] px-2 py-0.5 text-[12px] font-medium text-[#6e6e73]">
-                            Yoxdur
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-5 py-3 tabular-nums text-[#1d1d1f]">{r.exam_count}</td>
-                      <td className="px-5 py-3 tabular-nums text-[#1d1d1f]">
-                        {r.last_percent != null ? `${r.last_percent}%` : "—"}
-                      </td>
-                      <td className="whitespace-nowrap px-5 py-3 text-[13px] text-[#86868b]">
-                        {formatDt(r.last_graded_at)}
-                      </td>
                       <td className="px-5 py-3 text-right">
-                        <button
-                          type="button"
-                          className="text-[15px] font-medium text-[#007aff]"
-                          onClick={() => setSelected(r)}
-                        >
-                          Bax
-                        </button>
+                        {r.studentId ? (
+                          <button
+                            type="button"
+                            className="text-[15px] font-medium text-[#007aff]"
+                            onClick={() => {
+                              const next = new URLSearchParams(searchParams);
+                              next.set("student", String(r.studentId));
+                              setSearchParams(next, { replace: true });
+                              setSelected(null);
+                            }}
+                          >
+                            Bax
+                          </button>
+                        ) : null}
                       </td>
                     </tr>
                   ))
@@ -478,8 +527,7 @@ export default function StudentsPage() {
             setSearchParams(searchParams, { replace: true });
           }}
           onUpdated={() => {
-            void listQ.refetch();
-            void summaryQ.refetch();
+            void salesQ.refetch();
           }}
         />
       ) : null}

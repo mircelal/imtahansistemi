@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import Exam, ExamTicket, Student, TicketOrder, TicketOrderStatus
@@ -28,6 +28,85 @@ def compute_sale_status(
     if not ticket.is_active:
         return "ended"
     return "active"
+
+
+_FOREIGN_LANGS = (
+    ("ingilis", "İngilis"),
+    ("alman", "Alman"),
+    ("frans", "Fransız"),
+    ("rus dili", "Rus"),
+)
+
+
+def detect_foreign_language(exam: Exam | None) -> str | None:
+    """İmtahan başlığı və ya fənn siyahısından şagirdin xarici dilini çıxarır."""
+    if exam is None:
+        return None
+    parts = [exam.title or "", exam.description or ""]
+    subjects = (exam.grading_config or {}).get("subjects") or []
+    if isinstance(subjects, list):
+        for subject in subjects:
+            if isinstance(subject, dict):
+                parts.append(str(subject.get("title") or ""))
+                parts.append(str(subject.get("code") or ""))
+    blob = " ".join(parts).lower()
+    for needle, label in _FOREIGN_LANGS:
+        if needle in blob:
+            return label
+    return None
+
+
+def sale_grade_level(student: Student | None, exam: Exam | None) -> int | None:
+    if student is not None and student.grade_level is not None:
+        return student.grade_level
+    if exam is not None:
+        return exam.grade_level
+    return None
+
+
+def sale_language_section(student: Student | None, exam: Exam | None) -> str | None:
+    if student is not None and student.language_section:
+        return student.language_section
+    if exam is not None and exam.language_section:
+        return exam.language_section
+    return None
+
+
+_FOREIGN_NEEDLES = {
+    "ingilis": "%ingilis%",
+    "alman": "%alman%",
+    "fransiz": "%frans%",
+    "rus": "%rus dili%",
+}
+
+
+def apply_sold_student_filters(
+    q,
+    *,
+    grade_level: int | None = None,
+    language_section: str | None = None,
+    exam_category: str | None = None,
+    foreign_language: str | None = None,
+):
+    if grade_level is not None:
+        q = q.where(func.coalesce(Student.grade_level, Exam.grade_level) == grade_level)
+    if language_section:
+        q = q.where(
+            func.lower(func.coalesce(Student.language_section, Exam.language_section))
+            == language_section.strip().lower()
+        )
+    if exam_category and exam_category.strip():
+        q = q.where(func.lower(Exam.exam_category) == exam_category.strip().lower())
+    needle = _FOREIGN_NEEDLES.get((foreign_language or "").strip().lower())
+    if needle:
+        q = q.where(
+            or_(
+                Exam.title.ilike(needle),
+                Exam.description.ilike(needle),
+                cast(Exam.grading_config, String).ilike(needle),
+            )
+        )
+    return q
 
 
 def exam_scope(exam: Exam | None) -> str | None:

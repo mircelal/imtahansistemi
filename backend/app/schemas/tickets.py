@@ -108,6 +108,8 @@ class AdminTicketOrderOut(ORMModel):
     fin_code: str | None = None
     grade_level: int | None = None
     language_section: str | None = None
+    exam_category: str | None = None
+    foreign_language: str | None = None
     created_at: datetime
     platform_amount: float = 0
     course_amount: float = 0
@@ -287,12 +289,15 @@ class KassaEnsureIn(BaseModel):
 
 class CourseSaleOut(BaseModel):
     id: int
+    student_id: int | None = None
     buyer_name: str
     fin_code: str | None = None
     grade_level: int | None = None
     language_section: str | None = None
     exam_id: int | None = None
     exam_title: str | None = None
+    exam_category: str | None = None
+    foreign_language: str | None = None
     status: str
     unit_price_amount: float | None = None
     platform_amount: float | None = None

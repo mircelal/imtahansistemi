@@ -3,7 +3,7 @@ from io import BytesIO
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -45,11 +45,15 @@ from app.services.ticket_booklet_covers import generate_ticket_order_covers_pdf,
 from app.services.course_wallet import amount_to_cents, credit_ticket_sale, refund_ticket_sale
 from app.services.datetime_utils import as_utc_naive
 from app.services.ticket_helpers import (
+    apply_sold_student_filters,
     confirmed_count_for_ticket,
+    detect_foreign_language,
     enrich_ticket,
     enrich_tickets,
     ensure_platform_seat_quota,
     resolve_student_for_order,
+    sale_grade_level,
+    sale_language_section,
 )
 from app.services.ticket_pos import (
     create_in_person_order,
@@ -173,6 +177,8 @@ def _course_sales_query(
     exam_id: int | None = None,
     grade_level: int | None = None,
     language_section: str | None = None,
+    exam_category: str | None = None,
+    foreign_language: str | None = None,
     search: str | None = None,
 ):
     q = (
@@ -192,10 +198,13 @@ def _course_sales_query(
         q = q.where(TicketOrder.created_at <= date_to)
     if exam_id is not None:
         q = q.where(ExamTicket.exam_id == exam_id)
-    if grade_level is not None:
-        q = q.where(Student.grade_level == grade_level)
-    if language_section:
-        q = q.where(func.lower(Student.language_section) == language_section.strip().lower())
+    q = apply_sold_student_filters(
+        q,
+        grade_level=grade_level,
+        language_section=language_section,
+        exam_category=exam_category,
+        foreign_language=foreign_language,
+    )
     if search and search.strip():
         needle = f"%{search.strip()}%"
         q = q.where(
@@ -211,12 +220,15 @@ def _course_sales_query(
 def _course_sale_row(order: TicketOrder, exam: Exam | None, student: Student | None, account: User | None) -> CourseSaleOut:
     return CourseSaleOut(
         id=order.id,
+        student_id=order.student_id,
         buyer_name=order.buyer_name,
         fin_code=account.fin_code if account else None,
-        grade_level=student.grade_level if student else None,
-        language_section=student.language_section if student else None,
+        grade_level=sale_grade_level(student, exam),
+        language_section=sale_language_section(student, exam),
         exam_id=exam.id if exam else None,
         exam_title=exam.title if exam else None,
+        exam_category=exam.exam_category if exam else None,
+        foreign_language=detect_foreign_language(exam),
         status=order.status.value if hasattr(order.status, "value") else str(order.status),
         unit_price_amount=order.unit_price_amount,
         platform_amount=order.platform_amount,
@@ -236,6 +248,8 @@ async def list_course_sales(
     exam_id: int | None = None,
     grade_level: int | None = Query(default=None, ge=1, le=11),
     language_section: str | None = Query(default=None, pattern="^(az|rus)$"),
+    exam_category: str | None = Query(default=None, max_length=32),
+    foreign_language: str | None = Query(default=None, pattern="^(ingilis|alman|fransiz|rus)$"),
     search: str | None = Query(default=None, max_length=120),
     status: TicketOrderStatus | None = None,
     limit: int = Query(default=100, ge=1, le=500),
@@ -255,6 +269,8 @@ async def list_course_sales(
                 exam_id=exam_id,
                 grade_level=grade_level,
                 language_section=language_section,
+                exam_category=exam_category,
+                foreign_language=foreign_language,
                 search=search,
             )
             .limit(limit)
