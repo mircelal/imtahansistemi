@@ -119,7 +119,6 @@ export default function DashboardPage() {
   return (
     <StaffDashboard
       data={dashboardQuery.data}
-      systemName={systemName}
       userName={user?.full_name ?? "İstifadəçi"}
       userRole={user?.role ?? "operator"}
     />

@@ -9,14 +9,13 @@ import { Area, AreaChart, ResponsiveContainer, Tooltip } from "recharts";
 import type { DashboardQuickAction, PlatformDashboard } from "../../../api/dashboard";
 import { hig } from "../../../design/tokens";
 import PageHeader from "../../../components/ui/PageHeader";
-import { formatDt, formatShortDate, roleLabel, sessionStatusLabel } from "../dashboardFormat";
+import { formatDt, formatShortDate, sessionStatusLabel } from "../dashboardFormat";
 import DashboardKpiRadial from "./DashboardKpiRadial";
 
 type DashTab = "baxis" | "satish";
 
 type Props = {
   data: PlatformDashboard;
-  systemName: string;
   userName: string;
   userRole: string;
 };
@@ -50,7 +49,7 @@ function formatCompact(n: number) {
   return n.toLocaleString("az-AZ");
 }
 
-export default function StaffDashboard({ data, systemName, userName, userRole }: Props) {
+export default function StaffDashboard({ data, userName, userRole }: Props) {
   const role = useAuthStore((s) => s.user?.role);
   const canSell = role === "admin" || role === "manager" || role === "operator";
   const [params, setParams] = useSearchParams();
@@ -160,11 +159,7 @@ export default function StaffDashboard({ data, systemName, userName, userRole }:
     <div className="page-container space-y-6 pb-8">
       <PageHeader
         title="İdarə paneli"
-        subtitle={
-          <>
-            Salam, {userName}. {systemName} — {roleLabel(userRole)}.
-          </>
-        }
+        subtitle={`Salam, ${userName}.`}
         action={
           <div className="flex flex-wrap gap-2">
             <Link
