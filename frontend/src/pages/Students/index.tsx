@@ -1,16 +1,14 @@
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { listAdminTicketOrders, type AdminTicketOrder } from "../../api/adminTicketOrders";
 import { listCourses } from "../../api/courses";
 import { EXAM_TYPE_LABELS_FALLBACK, examTypeLabelsMap, listExamTypes } from "../../api/examTypes";
 import type { StudentListRow } from "../../api/studentsAdmin";
-import { createAdminStudent, getAdminStudentProfile } from "../../api/studentsAdmin";
+import { getAdminStudentProfile } from "../../api/studentsAdmin";
 import { listCourseSales, type CourseSale } from "../../api/tickets";
 import { SALE_EXAM_OPTIONS, formatSaleExamType, foreignLanguageLabel } from "../../components/tickets/saleProfile";
 import StudentDetailDrawer from "../../components/students/StudentDetailDrawer";
-import StudentsAddPanel from "../../components/students/StudentsAddPanel";
 import StudentsFilters, { type StudentsFilterState } from "../../components/students/StudentsFilters";
 import EmptyState from "../../components/ui/EmptyState";
 import PageHeader from "../../components/ui/PageHeader";
@@ -94,7 +92,6 @@ export default function StudentsPage() {
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<StudentListRow | null>(null);
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const addSectionRef = useRef<HTMLDivElement>(null);
 
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
   const courses = coursesQ.data ?? [];
@@ -231,37 +228,6 @@ export default function StudentsPage() {
     }
   }, [deepLinkQ.data, selected, searchParams, setSearchParams, isAdmin]);
 
-  const qc = useQueryClient();
-  const adminForm = useForm<{
-    full_name: string;
-    student_number: string;
-    fin_code: string;
-    email: string;
-    password: string;
-  }>({
-    defaultValues: { full_name: "", student_number: "", fin_code: "", email: "", password: "" },
-  });
-  const adminCreateMut = useMutation({
-    mutationFn: (v: {
-      full_name: string;
-      student_number: string;
-      fin_code: string;
-      email: string;
-      password: string;
-    }) =>
-      createAdminStudent({
-        full_name: v.full_name.trim(),
-        student_number: v.student_number.trim() || undefined,
-        fin_code: v.fin_code.trim().toUpperCase() || undefined,
-        email: v.email.trim() || undefined,
-        password: v.password || undefined,
-      }),
-    onSuccess: async () => {
-      adminForm.reset();
-      await qc.invalidateQueries({ queryKey: ["sold-students"] });
-    },
-  });
-
   const onFilterChange = (next: Partial<StudentsFilterState>) => {
     setFilters((f) => {
       const merged = { ...f, ...next };
@@ -309,9 +275,6 @@ export default function StudentsPage() {
 
   const total = soldRows.length;
   const totalPages = Math.max(1, Math.ceil(total / filters.pageSize));
-  const addCourseId = filters.courseId === "" ? courses[0]?.id : Number(filters.courseId);
-  const inputCls =
-    "min-h-11 rounded-[12px] border-0 bg-[#e8e8ed] px-3.5 text-[15px] text-[#1d1d1f] outline-none placeholder:text-[#8e8e93] focus:bg-white focus:ring-4 focus:ring-[#007aff]/20";
 
   return (
     <div className="page-container-wide space-y-6">
@@ -319,23 +282,14 @@ export default function StudentsPage() {
         title="Şagirdlər"
         subtitle="Bilet almış şagirdlər."
         action={
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => addSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
-              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
-            >
-              Əlavə et
-            </button>
-            <button
-              type="button"
-              onClick={exportCsv}
-              disabled={!soldRows.length}
-              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde] disabled:opacity-40"
-            >
-              CSV
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={exportCsv}
+            disabled={!soldRows.length}
+            className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde] disabled:opacity-40"
+          >
+            CSV
+          </button>
         }
       />
 
@@ -362,77 +316,6 @@ export default function StudentsPage() {
             <p className="mt-1 text-xl font-semibold tracking-tight text-[#1d1d1f]">{value}</p>
           </div>
         ))}
-      </div>
-
-      <div ref={addSectionRef}>
-        {addCourseId && filters.courseId !== "" ? (
-          <StudentsAddPanel courseId={addCourseId} onSuccess={() => void salesQ.refetch()} />
-        ) : isAdmin && filters.courseId === "" ? (
-          <section className="rounded-[20px] bg-white p-5 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
-            <h2 className="text-[17px] font-semibold text-[#1d1d1f]">Kurssuz şagird yarat</h2>
-            <p className="mt-0.5 text-[13px] text-[#6e6e73]">
-              Kurs məcburi deyil. FIN və ya e-poçt + şifrə versəniz kabinet açılır.
-            </p>
-            <form
-              className="mt-4 space-y-3"
-              onSubmit={adminForm.handleSubmit((v) => adminCreateMut.mutate(v))}
-            >
-              <div className="flex flex-wrap items-end gap-2">
-                <input
-                  className={`min-w-[160px] flex-1 ${inputCls}`}
-                  placeholder="Ad Soyad"
-                  {...adminForm.register("full_name", { required: true })}
-                />
-                <button
-                  type="submit"
-                  disabled={adminCreateMut.isPending}
-                  className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6] disabled:opacity-40"
-                >
-                  Yarat
-                </button>
-              </div>
-              <details className="group">
-                <summary className="flex cursor-pointer list-none items-center justify-between text-[13px] font-medium text-[#6e6e73] [&::-webkit-details-marker]:hidden">
-                  Əlavə sahələr
-                  <span className="text-[#8e8e93] transition group-open:rotate-90">›</span>
-                </summary>
-                <div className="mt-3 flex flex-wrap items-end gap-2">
-                  <input
-                    className={`w-28 font-mono uppercase ${inputCls}`}
-                    placeholder="FIN"
-                    maxLength={7}
-                    {...adminForm.register("fin_code")}
-                  />
-                  <input
-                    className={`w-28 font-mono ${inputCls}`}
-                    placeholder="OMR kod"
-                    maxLength={6}
-                    {...adminForm.register("student_number")}
-                  />
-                  <input
-                    type="email"
-                    className={`min-w-[140px] flex-1 ${inputCls}`}
-                    placeholder="E-poçt (opsional)"
-                    {...adminForm.register("email")}
-                  />
-                  <input
-                    type="password"
-                    className={`w-36 ${inputCls}`}
-                    placeholder="Şifrə"
-                    {...adminForm.register("password")}
-                  />
-                </div>
-              </details>
-            </form>
-            {adminCreateMut.isError ? (
-              <p className="mt-2 text-[13px] text-[#d70015]">Yaradılmadı — kod və ya e-poçt təkrarlanır.</p>
-            ) : null}
-          </section>
-        ) : (
-          <p className="rounded-[20px] bg-white px-5 py-4 text-[15px] text-[#6e6e73] shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
-            Yeni şagird əlavə etmək üçün kurs seçin.
-          </p>
-        )}
       </div>
 
       {!canList && !coursesQ.isLoading ? (
