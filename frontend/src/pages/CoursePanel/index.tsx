@@ -16,6 +16,7 @@ import OperatorsTab from "./tabs/OperatorsTab";
 import OverviewTab from "./tabs/OverviewTab";
 import ResultsTab from "./tabs/ResultsTab";
 import SalesTab from "./tabs/SalesTab";
+import { TicketManagePanel } from "./tabs/TicketsTab";
 import SheetsTab from "./tabs/SheetsTab";
 import StudentsTab from "./tabs/StudentsTab";
 import FinanceTab from "./tabs/FinanceTab";
@@ -59,9 +60,9 @@ export default function CoursePanelPage() {
       const next = new URLSearchParams(prev);
       if (tab === "overview") next.delete("tab");
       else next.set("tab", tab);
-      if ((tab === "sales" || tab === "tickets") && examId != null && Number.isFinite(examId)) {
+      if ((tab === "sales" || tab === "tickets" || tab === "bilets") && examId != null && Number.isFinite(examId)) {
         next.set("exam", String(examId));
-      } else if (tab !== "sales") {
+      } else if (tab !== "sales" && tab !== "bilets") {
         next.delete("exam");
       }
       return next;
@@ -161,6 +162,13 @@ export default function CoursePanelPage() {
           )}
           {activeTab === "tickets" && (
             <SalesTab courseId={courseId} preselectExamId={preselectExamId} initialView="kassa" />
+          )}
+          {activeTab === "bilets" && (
+            <TicketManagePanel
+              courseId={courseId}
+              canWrite={canWriteBooklet}
+              highlightExamId={preselectExamId}
+            />
           )}
           {activeTab === "sales" && (
             <SalesTab courseId={courseId} preselectExamId={preselectExamId} initialView="siyahi" />

@@ -11,6 +11,7 @@ export function formatExamDt(iso: string | null | undefined) {
 export const COURSE_PANEL_TABS = [
   { id: "overview", label: "Xülasə" },
   { id: "tickets", label: "Bilet satışı" },
+  { id: "bilets", label: "Biletlər" },
   { id: "sales", label: "Satışlar" },
   { id: "exams", label: "İmtahanlar" },
   { id: "students", label: "Şagirdlər" },
