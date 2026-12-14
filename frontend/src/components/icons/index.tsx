@@ -101,6 +101,20 @@ export function IconUsers({ className, size }: IconProps) {
   );
 }
 
+export function IconTicket({ className, size }: IconProps) {
+  return (
+    <IconBase className={className} size={size}>
+      <path
+        d="M4 8.5A2.5 2.5 0 016.5 6h11A2.5 2.5 0 0120 8.5V10a2 2 0 000 4v1.5a2.5 2.5 0 01-2.5 2.5h-11A2.5 2.5 0 014 15.5V14a2 2 0 000-4V8.5z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <path d="M12 8v8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeDasharray="2 2" />
+    </IconBase>
+  );
+}
+
 export function IconStudent({ className, size }: IconProps) {
   return (
     <IconBase className={className} size={size}>

@@ -10,6 +10,7 @@ import {
   IconScan,
   IconSliders,
   IconStudent,
+  IconTicket,
   IconUsers
 } from "../icons";
 
@@ -50,6 +51,7 @@ export const staffMainNavItems: NavItem[] = [
   { to: "/", end: true, label: "İdarə paneli", icon: <IconHome className="shrink-0" /> },
   { to: "/courses", label: "Kurslar", icon: <IconBook className="shrink-0" /> },
   { to: "/students", label: "Şagirdlər", icon: <IconStudent className="shrink-0" /> },
+  { to: "/?tab=satish", label: "Bilet sat", icon: <IconTicket className="shrink-0" /> },
   { to: "/exams", label: "İmtahanlar", icon: <IconDoc className="shrink-0" /> }
 ];
 

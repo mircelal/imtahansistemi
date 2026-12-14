@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
+import type { NavItem } from "./navConfig";
 import {
   IconChevronSidebar,
   IconLogout
@@ -20,6 +21,13 @@ type SidebarProps = {
   sidebarWidthPx: number;
   menuOpen: boolean;
 };
+
+function navItemActive(item: NavItem, pathname: string, search: string, routeActive: boolean) {
+  const selling = pathname === "/" && new URLSearchParams(search).get("tab") === "satish";
+  if (item.to.includes("tab=satish")) return selling;
+  if (item.end && item.to === "/") return pathname === "/" && !selling;
+  return routeActive;
+}
 
 function navLinkClass({ isActive }: { isActive: boolean }) {
   const base =
@@ -54,6 +62,7 @@ export default function Sidebar({
   menuOpen
 }: SidebarProps) {
   const navGroups = getNavGroupsForRole(user?.role);
+  const { pathname, search } = useLocation();
 
   return (
     <aside
@@ -111,13 +120,17 @@ export default function Sidebar({
                     key={item.to}
                     to={item.to}
                     end={item.end}
-                    className={({ isActive }) => `${navLinkClass({ isActive })} ${collapsed ? "justify-center px-2" : ""}`}
+                    className={({ isActive }) =>
+                      `${navLinkClass({ isActive: navItemActive(item, pathname, search, isActive) })} ${collapsed ? "justify-center px-2" : ""}`
+                    }
                     title={collapsed ? item.label : undefined}
                     onClick={onNavClick}
                   >
-                    {({ isActive }) => (
+                    {({ isActive }) => {
+                      const active = navItemActive(item, pathname, search, isActive);
+                      return (
                       <>
-                        <span className={`shrink-0 ${isActive ? "text-brand" : "text-[#86868b]"}`}>{item.icon}</span>
+                        <span className={`shrink-0 ${active ? "text-brand" : "text-[#86868b]"}`}>{item.icon}</span>
                         {!collapsed ? <span className="truncate">{item.label}</span> : null}
                         {collapsed ? (
                           <span className="pointer-events-none absolute left-full z-50 ml-2 hidden whitespace-nowrap rounded-lg bg-[#2c2c2e] px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-lg ring-1 ring-white/10 transition-opacity group-hover/nav:opacity-100 md:group-hover/nav:block">
@@ -125,7 +138,8 @@ export default function Sidebar({
                           </span>
                         ) : null}
                       </>
-                    )}
+                      );
+                    }}
                   </NavLink>
                 ))}
               </div>
