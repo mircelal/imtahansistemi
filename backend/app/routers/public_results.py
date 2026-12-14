@@ -47,10 +47,18 @@ async def lookup_results(payload: PublicResultLookupIn, db: AsyncSession = Depen
     if payload.student_number and student.student_number != payload.student_number:
         raise HTTPException(status_code=404, detail="FIN koduna uyğun nəticə tapılmadı")
 
-    student_ids = {student.id}
+    student_ids = {int(student.id)}
+    # Eyni kod başqa kursda başqa şagird ola bilər — yalnız bu kurs (və ya kurssuz) daxilində genişlət.
     if student.student_number:
+        scope = (
+            Student.course_id == student.course_id
+            if student.course_id is not None
+            else Student.course_id.is_(None)
+        )
         extra = (
-            await db.scalars(select(Student.id).where(Student.student_number == student.student_number))
+            await db.scalars(
+                select(Student.id).where(Student.student_number == student.student_number, scope)
+            )
         ).all()
         student_ids.update(int(i) for i in extra)
 

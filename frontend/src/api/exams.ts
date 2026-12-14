@@ -634,3 +634,16 @@ export async function getExamDashboard(examId: number) {
   const { data } = await api.get<ExamDashboard>(`/api/exams/${examId}/dashboard`);
   return data;
 }
+
+export type ScoreRuleOption = {
+  slug: string;
+  name: string;
+  category: string;
+  grades: number[];
+  question_count: number;
+};
+
+export async function listScoreRules() {
+  const { data } = await api.get<ScoreRuleOption[]>("/api/exams/score-rules");
+  return data;
+}

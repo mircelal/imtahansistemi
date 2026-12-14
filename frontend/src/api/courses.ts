@@ -397,7 +397,7 @@ export async function listStudents(courseId: number) {
 export async function createStudent(
   courseId: number,
   payload: {
-    student_number: string;
+    student_number?: string | null;
     full_name: string;
     grade_level?: number | null;
     language_section?: string | null;

@@ -25,6 +25,7 @@ import { TicketManagePanel } from "./TicketsTab";
 type Props = {
   courseId: number;
   preselectExamId?: number;
+  initialView?: SalesView;
 };
 
 type SalesView = "siyahi" | "kassa" | "tenzimle";
@@ -85,7 +86,7 @@ function downloadCsv(rows: CourseSale[]) {
 const selectClass =
   "min-h-11 w-full rounded-[12px] border-0 bg-[#e8e8ed] px-3 text-[15px] text-[#1d1d1f] outline-none focus:ring-2 focus:ring-[#007aff]/30";
 
-export default function SalesTab({ courseId, preselectExamId }: Props) {
+export default function SalesTab({ courseId, preselectExamId, initialView }: Props) {
   const user = useAuthStore((s) => s.user);
   const canWrite = Boolean(
     user && (user.role === "admin" || user.role === "manager" || user.role === "operator")
@@ -96,7 +97,7 @@ export default function SalesTab({ courseId, preselectExamId }: Props) {
     setParams((prev) => applyPeriodToSearchParams(prev, next), { replace: true });
   };
   const apiDates = periodToApiParams(period);
-  const [view, setView] = useState<SalesView>(preselectExamId ? "kassa" : "siyahi");
+  const [view, setView] = useState<SalesView>(initialView ?? (preselectExamId ? "kassa" : "siyahi"));
   const [q, setQ] = useState("");
   const [examId, setExamId] = useState<number | "">(preselectExamId ?? "");
   const [grade, setGrade] = useState<number | "">("");

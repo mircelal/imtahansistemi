@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { UseFormRegister, UseFormSetValue, UseFormWatch } from "react-hook-form";
 import type { Course } from "../../../api/courses";
+import { listScoreRules } from "../../../api/exams";
 import { listExamScoringProfiles } from "../../../api/examScoringProfiles";
 import { examTypeLabelsMap, listExamTypes } from "../../../api/examTypes";
 import type { AnswerSheetPresetOut } from "../../../api/sheetPresets";
@@ -167,6 +168,7 @@ export default function ExamCreateForm({
   const endsAt = watch("ends_at");
   const examCategory = watch("exam_category") || "custom";
   const scoringProfileId = watch("scoring_profile_id");
+  const scoreRuleSlug = watch("score_rule_slug") || "";
   const deliveryMode = watch("delivery_mode") || "in_person";
   const isOnline = deliveryMode === "online" || deliveryMode === "hybrid";
   const scheduleKind = watch("schedule_kind") || "fixed";
@@ -185,6 +187,11 @@ export default function ExamCreateForm({
   );
 
   // Bütün aktiv profillər — Sərbəst/Blok/Sinif-də DİM builtin-lər də görünməlidir
+  const scoreRulesQuery = useQuery({
+    queryKey: ["exam-score-rules"],
+    queryFn: listScoreRules,
+  });
+  const scoreRules = scoreRulesQuery.data ?? [];
   const profilesQuery = useQuery({
     queryKey: ["exam-scoring-profiles", "active"],
     queryFn: () => listExamScoringProfiles({ active_only: true }),
@@ -591,7 +598,7 @@ export default function ExamCreateForm({
             </label>
           ) : null}
 
-          {createIntent === "questions" ? (
+          {isAdmin && createIntent === "questions" ? (
             <div className="rounded-[14px] border border-[#c0176a]/20 bg-[#fff5fa] px-3.5 py-3">
               <p className="text-[11px] font-semibold uppercase tracking-wide text-[#c0176a]">AI ilə sual</p>
               <p className="mt-0.5 text-[14px] font-semibold text-[#1d1d1f]">Aşağıda «AI ilə yarat»ı açın</p>
@@ -624,6 +631,7 @@ export default function ExamCreateForm({
             </div>
           ) : null}
 
+          {isAdmin ? (
           <ExamCreateBookletPanel
             key={String(scoringProfileId || "none")}
             profileSubjects={(selectedProfile?.formula_config.subjects ?? [])
@@ -687,6 +695,7 @@ export default function ExamCreateForm({
               onBookletPackChange?.(pack);
             }}
           />
+          ) : null}
 
           {examCategory === "qebul" ? (
             <div className="rounded-[14px] bg-[#f2f2f7]/80 px-3.5 py-3 ring-1 ring-slate-200/70">
@@ -1038,6 +1047,35 @@ export default function ExamCreateForm({
                 </span>
               ) : null}
             </label>
+            <label className={examLabel}>
+              Hesablama kodu
+              <select
+                className={examInput}
+                value={scoreRules.some((r) => r.slug === scoreRuleSlug) ? scoreRuleSlug : ""}
+                onChange={(e) => {
+                  const slug = e.target.value;
+                  setValue("score_rule_slug", slug);
+                  if (slug) setValue("manual_scoring", false);
+                }}
+              >
+                <option value="">Əl ilə / kodsuz</option>
+                {scoreRules.map((r) => (
+                  <option key={r.slug} value={r.slug}>
+                    {r.name} ({r.slug})
+                    {r.grades.length ? ` · ${r.grades.join(", ")}-ci sinif` : ""}
+                  </option>
+                ))}
+              </select>
+              {scoreRuleSlug && !scoreRules.some((r) => r.slug === scoreRuleSlug) ? (
+                <span className="mt-1 block text-[12px] font-normal text-red-600">
+                  «{scoreRuleSlug}» tanınmır. Siyahıdan seçin.
+                </span>
+              ) : (
+                <span className="mt-1 block text-[12px] font-normal text-[#8e8e93]">
+                  Sinif və DİM cədvəli yalnız bu kodlarla açılır.
+                </span>
+              )}
+            </label>
           </div>
 
           <div>
@@ -1046,8 +1084,12 @@ export default function ExamCreateForm({
               {(
                 [
                   { value: "in_person" as const, title: "Əyani" },
-                  { value: "online" as const, title: "Onlayn" },
-                  { value: "hybrid" as const, title: "Hibrid" },
+                  ...(isAdmin
+                    ? ([
+                        { value: "online" as const, title: "Onlayn" },
+                        { value: "hybrid" as const, title: "Hibrid" },
+                      ] as const)
+                    : []),
                 ] as const
               ).map((opt) => (
                 <button
@@ -1060,7 +1102,6 @@ export default function ExamCreateForm({
                 </button>
               ))}
             </div>
-            <input type="hidden" {...register("delivery_mode")} />
           </div>
 
           {isOnline ? (

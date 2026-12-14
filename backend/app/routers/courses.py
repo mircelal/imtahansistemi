@@ -88,6 +88,7 @@ from app.services.course_wallet import (
     resolve_scan_price_cents_for_course,
 )
 from app.services.storage import StorageService
+from app.services.student_codes import allocate_course_student_number
 from app.services.student_profile import build_student_profile
 from app.services.students_list import StudentListParams, query_students_page, query_students_summary
 
@@ -1065,15 +1066,22 @@ async def add_student(
     user: User = Depends(get_current_user),
 ):
     await ensure_course_write(course_id, user, db)
+    number = payload.student_number
+    if not number:
+        try:
+            number = await allocate_course_student_number(db, course_id)
+        except RuntimeError as exc:
+            raise HTTPException(status_code=500, detail="Şagird kodu yaradıla bilmədi") from exc
     # Kurssuz eyni kodlu şagird varsa — kursa yaz
     orphan = await db.scalar(
         select(Student).where(
             Student.course_id.is_(None),
-            Student.student_number == payload.student_number,
+            Student.student_number == number,
         )
     )
     if orphan is not None:
         orphan.course_id = course_id
+        orphan.student_number = number
         if payload.full_name.strip():
             orphan.full_name = payload.full_name.strip()
         if payload.grade_level is not None:
@@ -1093,7 +1101,7 @@ async def add_student(
 
     entity = Student(
         course_id=course_id,
-        student_number=payload.student_number,
+        student_number=number,
         full_name=payload.full_name,
         grade_level=payload.grade_level,
         language_section=payload.language_section,

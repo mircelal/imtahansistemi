@@ -46,9 +46,16 @@ def test_acquire_lock_blocks_second_caller():
 
 
 def test_process_session_returns_early_when_locked():
+    """Kilid tutulanda stale yoxlaması DB-yə düşür — Postgres olmadan mock sessiya."""
+    mock_db = MagicMock()
+    mock_db.get.return_value = None
+    cm = MagicMock()
+    cm.__enter__.return_value = mock_db
+    cm.__exit__.return_value = False
     with patch("app.worker.scan_tasks.acquire_scan_session_lock", return_value=None):
-        with patch("app.worker.scan_tasks.mark_scan_session_reprocess_pending") as mark:
-            out = process_scan_session.run(42)
+        with patch("app.worker.scan_tasks.SyncSessionLocal", return_value=cm):
+            with patch("app.worker.scan_tasks.mark_scan_session_reprocess_pending") as mark:
+                out = process_scan_session.run(42)
     assert out.get("error") == "session already processing"
     assert out.get("session_id") == 42
     assert out.get("requeue") is True
@@ -127,10 +134,19 @@ def test_reapply_corrections_restores_manual_rows():
             {"corrected_answers": {"Q1": "C"}, "corrected_by": 7},
         ]
     }
-    session = SimpleNamespace(exam_id=2)
-    exam = SimpleNamespace(id=2, question_count=1, options_per_question=4, columns_count=1)
+    session = SimpleNamespace(exam_id=2, operator_id=None)
+    exam = SimpleNamespace(
+        id=2,
+        course_id=None,
+        question_count=1,
+        options_per_question=4,
+        columns_count=1,
+        grading_config={},
+    )
+    question = SimpleNamespace(order_index=1, points=1.0, qtype="mcq", exam_id=2)
     result_row = SimpleNamespace(
         id=100,
+        session_id=1,
         image_path="other/path.jpg",
         detected_answers={"Q1": "A", "__sheet_uuid__": "img-uuid"},
         score=0.0,
@@ -143,15 +159,17 @@ def test_reapply_corrections_restores_manual_rows():
     mock_db = MagicMock()
     mock_db.get.side_effect = lambda model, pk: session if pk == 1 else exam
 
-    call_idx = {"n": 0}
-
     def _scalars_side_effect(stmt):
         mock_result = MagicMock()
-        call_idx["n"] += 1
-        if call_idx["n"] == 1:
+        text = str(stmt).lower()
+        if "essay_grades" in text:
             mock_result.all.return_value = []
-        else:
+        elif "scan_results" in text:
             mock_result.all.return_value = [result_row]
+        elif "questions." in text or "from questions" in text:
+            mock_result.all.return_value = [question]
+        else:
+            mock_result.all.return_value = []
         return mock_result
 
     mock_db.scalars.side_effect = _scalars_side_effect

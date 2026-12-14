@@ -25,6 +25,7 @@ from app.models.entities import (
     AnswerKey,
     AnswerSheetTemplate,
     Course,
+    CourseExamGrant,
     CourseOperator,
     EssayGrade,
     Exam,
@@ -385,8 +386,37 @@ async def create_session(
     # En azı 1 kart üçün balans (faktiki debit yükləmə/emal zamanı)
     await assert_course_wallet_sufficient_for_scan(db, exam, 1, billing_course_id=billing_course_id)
     operator = await db.get(User, payload.operator_id)
-    if operator is None:
+    if operator is None or operator.deleted_at is not None:
         raise HTTPException(status_code=400, detail="Operator user not found")
+    if user.role != UserRole.ADMIN:
+        if exam.course_id is None:
+            if payload.operator_id != user.id:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Platform imtahanında skan operatoru yalnız siz ola bilərsiniz",
+                )
+        else:
+            same_course = operator.id == user.id or (
+                operator.role == UserRole.MANAGER
+                and await db.scalar(
+                    select(Course.id).where(
+                        Course.id == exam.course_id, Course.manager_id == operator.id
+                    )
+                )
+            ) or (
+                operator.role == UserRole.OPERATOR
+                and await db.scalar(
+                    select(CourseOperator.course_id).where(
+                        CourseOperator.course_id == exam.course_id,
+                        CourseOperator.operator_user_id == operator.id,
+                    )
+                )
+            )
+            if not same_course:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Operator bu kursun heyətindən olmalıdır",
+                )
     row = ScanSession(
         exam_id=payload.exam_id,
         operator_id=payload.operator_id,
@@ -521,19 +551,28 @@ async def list_sessions(
     )
     if user.role == UserRole.MANAGER:
         managed_course_ids = select(Course.id).where(Course.manager_id == user.id)
+        granted = select(CourseExamGrant.exam_id).where(
+            CourseExamGrant.course_id.in_(managed_course_ids),
+            CourseExamGrant.can_check.is_(True),
+        )
         exam_ids = select(Exam.id).where(
             or_(
                 Exam.course_id.in_(managed_course_ids),
                 (Exam.course_id.is_(None)) & (Exam.created_by_id == user.id),
+                Exam.id.in_(granted),
             )
         )
         query = query.where(ScanSession.exam_id.in_(exam_ids))
     elif user.role == UserRole.OPERATOR:
         assigned_courses = select(CourseOperator.course_id).where(CourseOperator.operator_user_id == user.id)
-        exam_ids_for_course = select(Exam.id).where(Exam.course_id.in_(assigned_courses))
-        query = query.where(
-            or_(ScanSession.operator_id == user.id, ScanSession.exam_id.in_(exam_ids_for_course))
+        granted = select(CourseExamGrant.exam_id).where(
+            CourseExamGrant.course_id.in_(assigned_courses),
+            CourseExamGrant.can_check.is_(True),
         )
+        exam_ids_for_course = select(Exam.id).where(
+            or_(Exam.course_id.in_(assigned_courses), Exam.id.in_(granted))
+        )
+        query = query.where(ScanSession.exam_id.in_(exam_ids_for_course))
     elif user.role == UserRole.STUDENT:
         return []
     if exam_id is not None:

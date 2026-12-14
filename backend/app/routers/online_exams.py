@@ -759,12 +759,18 @@ async def submit_attempt(
 admin_router = APIRouter(prefix="/api/admin/online-exams", tags=["online-exams-admin"])
 
 
+def _require_online_admin(user: User) -> None:
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Onlayn imtahan yalnız administrator üçündür")
+
+
 @admin_router.post("/{exam_id}/publish-results", response_model=dict)
 async def publish_results(
     exam_id: int,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
 ):
+    _require_online_admin(user)
     exam = await ensure_exam_write(exam_id, user, db)
     if not is_online_exam(exam):
         raise HTTPException(status_code=400, detail="Bu imtahan onlayn rejimdə deyil")
@@ -783,6 +789,7 @@ async def list_attempts(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    _require_online_admin(user)
     await ensure_exam_access(exam_id, user, db)
     rows = (
         await db.scalars(
@@ -830,6 +837,7 @@ async def get_attempt_admin(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    _require_online_admin(user)
     attempt = await db.get(ExamAttempt, attempt_id)
     if attempt is None:
         raise HTTPException(status_code=404, detail="Cəhd tapılmadı")
@@ -907,6 +915,7 @@ async def grade_essay(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_roles(UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
 ):
+    _require_online_admin(user)
     attempt = await db.get(ExamAttempt, attempt_id)
     if attempt is None:
         raise HTTPException(status_code=404, detail="Cəhd tapılmadı")

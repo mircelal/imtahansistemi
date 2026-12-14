@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { useState } from "react";
+import axios from "axios";
 import { createStudent, uploadStudentsBulk } from "../../api/courses";
 
 type StudentForm = {
@@ -18,6 +19,15 @@ type Props = {
 const inputCls =
   "min-h-11 rounded-[12px] border-0 bg-[#e8e8ed] px-3.5 text-[15px] text-[#1d1d1f] outline-none placeholder:text-[#8e8e93] focus:bg-white focus:ring-4 focus:ring-[#007aff]/20";
 
+function apiErr(e: unknown, fallback: string): string {
+  if (axios.isAxiosError(e)) {
+    const d = e.response?.data as { detail?: string | { msg?: string }[] } | undefined;
+    if (typeof d?.detail === "string") return d.detail;
+    if (Array.isArray(d?.detail) && d.detail[0]?.msg) return d.detail[0].msg;
+  }
+  return fallback;
+}
+
 export default function StudentsAddPanel({ courseId, onSuccess }: Props) {
   const qc = useQueryClient();
   const form = useForm<StudentForm>({
@@ -27,24 +37,32 @@ export default function StudentsAddPanel({ courseId, onSuccess }: Props) {
   const [err, setErr] = useState<string | null>(null);
 
   const addMut = useMutation({
-    mutationFn: (v: StudentForm) =>
-      createStudent(courseId, {
-        student_number: v.student_number.trim(),
-        full_name: v.full_name.trim(),
+    mutationFn: (v: StudentForm) => {
+      const name = v.full_name.trim();
+      if (!name) throw new Error("Ad və soyad yazın");
+      const code = v.student_number.trim();
+      if (code && !/^\d{6}$/.test(code)) {
+        throw new Error("OMR kodu boş qala bilər və ya tam 6 rəqəm olmalıdır");
+      }
+      return createStudent(courseId, {
+        student_number: code || null,
+        full_name: name,
         grade_level: v.grade_level ? Number(v.grade_level) : null,
         language_section: v.language_section || null,
-      }),
-    onSuccess: async () => {
+      });
+    },
+    onSuccess: async (created) => {
       form.reset();
       setErr(null);
-      setMsg("Şagird əlavə olundu.");
+      setMsg(`Şagird əlavə olundu. OMR kodu: ${created.student_number}`);
       await qc.invalidateQueries({ queryKey: ["students-list"] });
       await qc.invalidateQueries({ queryKey: ["students-summary"] });
+      await qc.invalidateQueries({ queryKey: ["course-students", courseId] });
       onSuccess?.();
     },
-    onError: () => {
+    onError: (e) => {
       setMsg(null);
-      setErr("Əlavə olunmadı — kod təkrarlanması və ya format xətası.");
+      setErr(e instanceof Error && !axios.isAxiosError(e) ? e.message : apiErr(e, "Əlavə olunmadı"));
     },
   });
 
@@ -66,7 +84,9 @@ export default function StudentsAddPanel({ courseId, onSuccess }: Props) {
   return (
     <section className="rounded-[20px] bg-white p-5 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
       <h2 className="text-[17px] font-semibold text-[#1d1d1f]">Yeni qeydiyyat</h2>
-      <p className="mt-0.5 text-[13px] text-[#6e6e73]">6 rəqəmli OMR kodu və ad kifayətdir.</p>
+      <p className="mt-0.5 text-[13px] text-[#6e6e73]">
+        Ad kifayətdir. OMR kodunu boş buraxsanız sistem 6 rəqəmli kod verir.
+      </p>
       <form
         className="mt-4 space-y-3"
         onSubmit={form.handleSubmit((v) => addMut.mutate(v))}
@@ -74,16 +94,16 @@ export default function StudentsAddPanel({ courseId, onSuccess }: Props) {
         <div className="flex flex-wrap items-end gap-2">
           <input
             className={`w-28 font-mono ${inputCls}`}
-            placeholder="123456"
+            placeholder="OMR kod (boş ola bilər)"
             maxLength={6}
             aria-label="OMR kod"
-            {...form.register("student_number", { required: true })}
+            {...form.register("student_number")}
           />
           <input
             className={`min-w-[160px] flex-1 ${inputCls}`}
             placeholder="Ad Soyad"
             aria-label="Ad Soyad"
-            {...form.register("full_name", { required: true })}
+            {...form.register("full_name", { required: "Ad və soyad yazın" })}
           />
           <button
             type="submit"
@@ -132,6 +152,9 @@ export default function StudentsAddPanel({ courseId, onSuccess }: Props) {
           </p>
         </details>
       </form>
+      {form.formState.errors.full_name?.message ? (
+        <p className="mt-2 text-[13px] text-[#d70015]">{form.formState.errors.full_name.message}</p>
+      ) : null}
       {msg ? <p className="mt-2 text-[13px] text-[#248a3d]">{msg}</p> : null}
       {err ? <p className="mt-2 text-[13px] text-[#d70015]">{err}</p> : null}
     </section>

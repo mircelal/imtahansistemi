@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.deps import ensure_course_write, get_current_user, require_admin
-from app.models.entities import Exam, ExamTicket, PaymentIntent, TicketOrder, TicketOrderStatus, User, UserRole
+from app.models.entities import Course, Exam, ExamTicket, PaymentIntent, TicketOrder, TicketOrderStatus, User, UserRole
 from app.payments.registry import get_active_driver, get_driver, list_driver_names
 from app.payments.settings_store import (
     epoint_is_configured,
@@ -202,11 +202,20 @@ async def wallet_topup(
     return await _start_checkout(db, intent, return_url=return_url, cancel_url=cancel_url)
 
 
+async def _reject_inactive_course(db: AsyncSession, course_id: int | None) -> None:
+    if course_id is None:
+        return
+    course = await db.get(Course, course_id)
+    if course is None or not course.is_active:
+        raise HTTPException(status_code=400, detail="Bu kurs hazırda aktiv deyil")
+
+
 @router.get("/api/public/tickets/{ticket_id}", response_model=ExamTicketOut)
 async def public_get_ticket(ticket_id: int, db: AsyncSession = Depends(get_db)):
     ticket = await db.get(ExamTicket, ticket_id)
     if ticket is None or not ticket.is_active:
         raise HTTPException(status_code=404, detail="Bilet tapılmadı")
+    await _reject_inactive_course(db, ticket.course_id)
     now = datetime.utcnow()
     if ticket.starts_at and ticket.starts_at > now:
         raise HTTPException(status_code=400, detail="Bilet hələ satışda deyil")
@@ -225,6 +234,7 @@ async def public_ticket_checkout(
     ticket = await db.get(ExamTicket, ticket_id)
     if ticket is None or not ticket.is_active:
         raise HTTPException(status_code=404, detail="Bilet tapılmadı")
+    await _reject_inactive_course(db, ticket.course_id)
     now = datetime.utcnow()
     if ticket.starts_at and ticket.starts_at > now:
         raise HTTPException(status_code=400, detail="Bilet hələ satışda deyil")

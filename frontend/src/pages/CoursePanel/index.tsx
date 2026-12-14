@@ -34,12 +34,10 @@ export default function CoursePanelPage() {
 
   const tabParam = params.get("tab") as CoursePanelTabId | null;
   const rawTab: CoursePanelTabId =
-    tabParam === "tickets"
-      ? "sales"
-      : tabParam &&
-          ([...COURSE_PANEL_TABS, ...COURSE_PANEL_MORE_TABS] as { id: string }[]).some((t) => t.id === tabParam)
-        ? tabParam
-        : "overview";
+    tabParam &&
+    ([...COURSE_PANEL_TABS, ...COURSE_PANEL_MORE_TABS] as { id: string }[]).some((t) => t.id === tabParam)
+      ? tabParam
+      : "overview";
   const activeTab = rawTab;
   const examRaw = params.get("exam");
   const examNum = examRaw != null ? Number(examRaw) : NaN;
@@ -161,8 +159,11 @@ export default function CoursePanelPage() {
               onGoSalesList={() => setTab("sales")}
             />
           )}
-          {(activeTab === "sales" || activeTab === "tickets") && (
-            <SalesTab courseId={courseId} preselectExamId={preselectExamId} />
+          {activeTab === "tickets" && (
+            <SalesTab courseId={courseId} preselectExamId={preselectExamId} initialView="kassa" />
+          )}
+          {activeTab === "sales" && (
+            <SalesTab courseId={courseId} preselectExamId={preselectExamId} initialView="siyahi" />
           )}
           {activeTab === "exams" && (
             <ExamsTab
