@@ -4,7 +4,7 @@ from io import StringIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,10 +25,13 @@ from app.models.entities import (
     CourseOperator,
     CourseSheetAssignment,
     Exam,
+    ExamSession,
+    ExamTicket,
     ExamType,
     ScanResult,
     ScanSession,
     Student,
+    TicketOrder,
     User,
     UserRole,
     WalletTransaction,
@@ -910,8 +913,27 @@ async def delete_course(course_id: int, db: AsyncSession = Depends(get_db), user
     if user.role == UserRole.OPERATOR:
         raise HTTPException(status_code=403, detail="Kursu yalnız administrator və ya menecer silə bilər")
     row = await ensure_course_write(course_id, user, db)
-    await db.delete(row)
-    await db.commit()
+
+    # FK-lər CASCADE deyil — əvvəl asılı sətirləri aç/sil
+    ticket_ids = list(
+        (await db.scalars(select(ExamTicket.id).where(ExamTicket.course_id == course_id))).all()
+    )
+    if ticket_ids:
+        await db.execute(delete(TicketOrder).where(TicketOrder.ticket_id.in_(ticket_ids)))
+        await db.execute(delete(ExamTicket).where(ExamTicket.id.in_(ticket_ids)))
+    await db.execute(update(Student).where(Student.course_id == course_id).values(course_id=None))
+    await db.execute(update(Exam).where(Exam.course_id == course_id).values(course_id=None))
+    await db.execute(update(ExamSession).where(ExamSession.course_id == course_id).values(course_id=None))
+
+    try:
+        await db.delete(row)
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Kurs silinə bilmədi — əlaqəli qeydlər qalıb. Əvvəl bilet/şagird bağlantılarını yoxlayın.",
+        ) from exc
     return {"message": "Deleted"}
 
 
@@ -1010,12 +1032,15 @@ async def delete_student(
         raise HTTPException(status_code=404, detail="Şagird tapılmadı")
     login_user = await db.scalar(select(User).where(User.linked_student_id == student_id))
     if login_user is not None:
-        raise HTTPException(
-            status_code=409,
-            detail="Əvvəlcə kabinet hesabını silin, sonra şagird qeydiyyatını silə bilərsiniz",
-        )
-    await db.delete(st)
-    await db.commit()
+        login_user.linked_student_id = None
+        await db.delete(login_user)
+    await db.execute(update(ScanResult).where(ScanResult.student_id == student_id).values(student_id=None))
+    try:
+        await db.delete(st)
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=409, detail="Şagird silinə bilmədi — əlaqəli qeydlər qalıb.") from exc
     return {"ok": True}
 
 

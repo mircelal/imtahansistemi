@@ -1,10 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listCourses } from "../../../api/courses";
 import { KassaSaleDialog } from "../../CoursePanel/tabs/CourseKassaPanel";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { listExamSessions, type ExamSession } from "../../../api/examSessions";
-import { listExams, type Exam } from "../../../api/exams";
+import { deleteExam, listExams, type Exam } from "../../../api/exams";
 import { useAuthStore } from "../../../store/authStore";
 import PageHeader from "../../../components/ui/PageHeader";
 import { formatDate, formatDateTime } from "../../../utils/dateFormat";
@@ -172,6 +172,8 @@ function ExamRow({
   nested,
   canEdit = true,
   onSell,
+  selected,
+  onToggleSelect,
 }: {
   exam: Exam;
   title: string;
@@ -181,6 +183,8 @@ function ExamRow({
   nested?: boolean;
   canEdit?: boolean;
   onSell?: () => void;
+  selected?: boolean;
+  onToggleSelect?: () => void;
 }) {
   const ready = examOperationalReady(e);
   const life = examLifecycle(e);
@@ -188,7 +192,7 @@ function ExamRow({
     <div
       className={`group flex cursor-pointer items-center gap-3 px-4 py-3 transition hover:bg-[#f5f5f7] focus-visible:bg-[#f5f5f7] focus-visible:outline-none ${
         nested ? "pl-5 sm:pl-6" : ""
-      }`}
+      } ${selected ? "bg-[#007aff]/5" : ""}`}
       onClick={onOpen}
       role="button"
       tabIndex={0}
@@ -200,6 +204,19 @@ function ExamRow({
         }
       }}
     >
+      {canEdit && onToggleSelect ? (
+        <input
+          type="checkbox"
+          className="h-5 w-5 shrink-0 accent-[#007aff]"
+          checked={Boolean(selected)}
+          onClick={(ev) => ev.stopPropagation()}
+          onChange={(ev) => {
+            ev.stopPropagation();
+            onToggleSelect();
+          }}
+          aria-label={`${title} seç`}
+        />
+      ) : null}
       <ReadyDot ready={ready} />
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -230,6 +247,8 @@ function SessionCard({
   openExam,
   mayEditExam,
   onSell,
+  selectedIds,
+  onToggleSelect,
 }: {
   session: ExamSession;
   kids: Exam[];
@@ -242,6 +261,8 @@ function SessionCard({
   openExam: (exam: Exam, sessionId?: number | null) => void;
   mayEditExam: (exam: Exam) => boolean;
   onSell?: (exam: Exam) => void;
+  selectedIds: Set<number>;
+  onToggleSelect: (id: number) => void;
 }) {
   const life = sessionLifecycle(s);
   const total = s.children_count;
@@ -316,6 +337,8 @@ function SessionCard({
                 onOpen={() => openExam(e, s.id)}
                 canEdit={mayEditExam(e)}
                 onSell={onSell ? () => onSell(e) : undefined}
+                selected={selectedIds.has(e.id)}
+                onToggleSelect={mayEditExam(e) ? () => onToggleSelect(e.id) : undefined}
               />
             ))
           )}
@@ -330,14 +353,62 @@ function SessionCard({
 export default function ExamListPage() {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const [sell, setSell] = useState<{ courseId: number; examId: number } | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const canSellRole = user?.role === "admin" || user?.role === "manager" || user?.role === "operator";
   const coursesQ = useQuery({
     queryKey: ["courses"],
     queryFn: listCourses,
     enabled: canSellRole,
   });
+
+  const toggleSelect = useCallback((id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const deleteMut = useMutation({
+    mutationFn: async (ids: number[]) => {
+      const errors: string[] = [];
+      for (const id of ids) {
+        try {
+          await deleteExam(id);
+        } catch (err) {
+          const detail =
+            typeof err === "object" &&
+            err &&
+            "response" in err &&
+            typeof (err as { response?: { data?: { detail?: unknown } } }).response?.data?.detail === "string"
+              ? (err as { response: { data: { detail: string } } }).response.data.detail
+              : "silinmədi";
+          errors.push(`#${id}: ${detail}`);
+        }
+      }
+      if (errors.length) throw new Error(errors.join("\n"));
+    },
+    onSuccess: async () => {
+      setSelectedIds(new Set());
+      await queryClient.invalidateQueries({ queryKey: ["exams"] });
+      await queryClient.invalidateQueries({ queryKey: ["exam-sessions"] });
+    },
+    onError: (err: unknown) => {
+      window.alert(err instanceof Error ? err.message : "İmtahanlar silinmədi");
+      void queryClient.invalidateQueries({ queryKey: ["exams"] });
+      void queryClient.invalidateQueries({ queryKey: ["exam-sessions"] });
+    },
+  });
+
+  const confirmBulkDelete = () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (window.confirm(`${ids.length} imtahan silinsin?`)) deleteMut.mutate(ids);
+  };
 
   const examOpenParam = params.get("exam");
   useEffect(() => {
@@ -752,6 +823,27 @@ export default function ExamListPage() {
         )}
       </div>
 
+      {selectedIds.size > 0 ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-[#f2f2f7] px-4 py-3">
+          <span className="text-[14px] text-[#1d1d1f]">{selectedIds.size} imtahan seçildi</span>
+          <button
+            type="button"
+            className="text-[13px] font-medium text-[#007aff]"
+            onClick={() => setSelectedIds(new Set())}
+          >
+            Seçimi sil
+          </button>
+          <button
+            type="button"
+            className="ml-auto inline-flex min-h-10 items-center justify-center rounded-[10px] bg-[#ff3b30] px-3 text-[14px] font-semibold text-white disabled:opacity-40"
+            disabled={deleteMut.isPending}
+            onClick={confirmBulkDelete}
+          >
+            {deleteMut.isPending ? "Silinir…" : "Seçilənləri sil"}
+          </button>
+        </div>
+      ) : null}
+
       {listBusy && (
         <div className="space-y-3" aria-busy>
           {[0, 1, 2].map((i) => (
@@ -834,6 +926,8 @@ export default function ExamListPage() {
               openExam={openExam}
               mayEditExam={mayEditExam}
               onSell={startSell}
+              selectedIds={selectedIds}
+              onToggleSelect={toggleSelect}
             />
           ))}
           <MoreButton
@@ -852,6 +946,7 @@ export default function ExamListPage() {
               const badge =
                 e.grade_level != null ? `${e.grade_level}-ci sinif${langLabel(e.language_section) ? ` · ${langLabel(e.language_section)}` : ""}` : null;
               const price = e.list_price_amount != null && Number(e.list_price_amount) > 0 ? `${e.list_price_amount} AZN` : null;
+              const editable = mayEditExam(e);
               return (
                 <ExamRow
                   key={e.id}
@@ -868,8 +963,10 @@ export default function ExamListPage() {
                     .filter(Boolean)
                     .join(" · ")}
                   onOpen={() => openExam(e)}
-                  canEdit={mayEditExam(e)}
+                  canEdit={editable}
                   onSell={() => startSell(e)}
+                  selected={selectedIds.has(e.id)}
+                  onToggleSelect={editable ? () => toggleSelect(e.id) : undefined}
                 />
               );
             })}

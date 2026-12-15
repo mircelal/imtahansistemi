@@ -76,63 +76,71 @@ function StatusPill({ active }: { active: boolean }) {
 function CourseCard({
   course,
   stats,
-  canDelete,
-  onDelete,
-  busy,
+  canSelect,
+  selected,
+  onToggle,
 }: {
   course: Course;
   stats?: CourseSalesStats;
-  canDelete: boolean;
-  onDelete: () => void;
-  busy: boolean;
+  canSelect: boolean;
+  selected: boolean;
+  onToggle: () => void;
 }) {
   return (
-    <article className={`${hig.card} group overflow-hidden transition hover:shadow-[0_4px_20px_rgb(0_0_0/0.06)]`}>
-      <Link to={`/courses/${course.id}`} className="block p-5">
-        <div className="flex items-start gap-3.5">
-          <CourseAvatar course={course} />
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="truncate text-[17px] font-semibold tracking-tight text-[#1d1d1f] group-hover:text-[#007aff]">
-                {course.name}
-              </h3>
-              <StatusPill active={course.is_active} />
+    <article
+      className={`${hig.card} group overflow-hidden transition hover:shadow-[0_4px_20px_rgb(0_0_0/0.06)] ${
+        selected ? "ring-2 ring-[#007aff]/40" : ""
+      }`}
+    >
+      <div className="flex items-start gap-2 p-5 pb-0">
+        {canSelect ? (
+          <input
+            type="checkbox"
+            className="mt-1 h-5 w-5 shrink-0 accent-[#007aff]"
+            checked={selected}
+            onChange={onToggle}
+            aria-label={`${course.name} seç`}
+          />
+        ) : null}
+        <Link to={`/courses/${course.id}`} className="min-w-0 flex-1 pb-5">
+          <div className="flex items-start gap-3.5">
+            <CourseAvatar course={course} />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="truncate text-[17px] font-semibold tracking-tight text-[#1d1d1f] group-hover:text-[#007aff]">
+                  {course.name}
+                </h3>
+                <StatusPill active={course.is_active} />
+              </div>
+              {stats?.last_sale_at ? (
+                <p className="mt-1 text-[13px] text-[#6e6e73]">Son satış {formatDateTime(stats.last_sale_at)}</p>
+              ) : (
+                <p className="mt-1 text-[13px] text-[#aeaeb2]">Bu dövrdə satış yoxdur</p>
+              )}
             </div>
-            {stats?.last_sale_at ? (
-              <p className="mt-1 text-[13px] text-[#6e6e73]">Son satış {formatDateTime(stats.last_sale_at)}</p>
-            ) : (
-              <p className="mt-1 text-[13px] text-[#aeaeb2]">Bu dövrdə satış yoxdur</p>
-            )}
           </div>
-        </div>
-        <div className="mt-5 grid grid-cols-3 gap-2 rounded-[12px] bg-[#f2f2f7]/80 px-3 py-3">
-          <div>
-            <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#86868b]">Şagird</p>
-            <p className="mt-0.5 text-[18px] font-semibold tabular-nums text-[#1d1d1f]">
-              {stats ? stats.students : "—"}
-            </p>
+          <div className="mt-5 grid grid-cols-3 gap-2 rounded-[12px] bg-[#f2f2f7]/80 px-3 py-3">
+            <div>
+              <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#86868b]">Şagird</p>
+              <p className="mt-0.5 text-[18px] font-semibold tabular-nums text-[#1d1d1f]">
+                {stats ? stats.students : "—"}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#86868b]">Bilet</p>
+              <p className="mt-0.5 text-[18px] font-semibold tabular-nums text-[#1d1d1f]">
+                {stats ? stats.tickets : "—"}
+              </p>
+            </div>
+            <div>
+              <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#86868b]">Gəlir</p>
+              <p className="mt-0.5 text-[15px] font-semibold tabular-nums text-[#1d1d1f]">
+                {stats ? money(stats.revenue) : "—"}
+              </p>
+            </div>
           </div>
-          <div>
-            <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#86868b]">Bilet</p>
-            <p className="mt-0.5 text-[18px] font-semibold tabular-nums text-[#1d1d1f]">
-              {stats ? stats.tickets : "—"}
-            </p>
-          </div>
-          <div>
-            <p className="text-[11px] font-medium uppercase tracking-[0.04em] text-[#86868b]">Gəlir</p>
-            <p className="mt-0.5 text-[15px] font-semibold tabular-nums text-[#1d1d1f]">
-              {stats ? money(stats.revenue) : "—"}
-            </p>
-          </div>
-        </div>
-      </Link>
-      {canDelete ? (
-        <div className="border-t border-[rgb(60_60_67/0.08)] px-5 py-3">
-          <button type="button" className="text-[13px] font-medium text-[#ff3b30]" disabled={busy} onClick={onDelete}>
-            Sil
-          </button>
-        </div>
-      ) : null}
+        </Link>
+      </div>
     </article>
   );
 }
@@ -144,6 +152,7 @@ export default function CoursesPage() {
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all");
   const [sortBySales, setSortBySales] = useState(true);
   const [view, setView] = useState<ViewMode>(readViewMode);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const [params, setParams] = useSearchParams();
   const period = periodFromSearchParams(params);
   const setPeriod = (next: SalesPeriodRange) => {
@@ -238,16 +247,67 @@ export default function CoursesPage() {
     return list;
   }, [coursesQuery.data, search, statusFilter, sortBySales, statsByCourse]);
 
+  const toggleOne = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allFilteredSelected =
+    filtered.length > 0 && filtered.every((c) => selectedIds.has(c.id));
+
+  const toggleAllFiltered = () => {
+    setSelectedIds((prev) => {
+      if (filtered.length > 0 && filtered.every((c) => prev.has(c.id))) {
+        const next = new Set(prev);
+        filtered.forEach((c) => next.delete(c.id));
+        return next;
+      }
+      const next = new Set(prev);
+      filtered.forEach((c) => next.add(c.id));
+      return next;
+    });
+  };
+
   const deleteMutation = useMutation({
-    mutationFn: deleteCourse,
+    mutationFn: async (ids: number[]) => {
+      const errors: string[] = [];
+      for (const id of ids) {
+        try {
+          await deleteCourse(id);
+        } catch (err) {
+          const name = (coursesQuery.data ?? []).find((c) => c.id === id)?.name ?? `#${id}`;
+          const detail =
+            typeof err === "object" &&
+            err &&
+            "response" in err &&
+            typeof (err as { response?: { data?: { detail?: unknown } } }).response?.data?.detail === "string"
+              ? (err as { response: { data: { detail: string } } }).response.data.detail
+              : "silinmədi";
+          errors.push(`«${name}»: ${detail}`);
+        }
+      }
+      if (errors.length) throw new Error(errors.join("\n"));
+    },
     onSuccess: async () => {
+      setSelectedIds(new Set());
       await queryClient.invalidateQueries({ queryKey: ["courses"] });
       await queryClient.invalidateQueries({ queryKey: ["admin-courses-sales-overview"] });
     },
+    onError: (err: unknown) => {
+      window.alert(err instanceof Error ? err.message : "Kurslar silinmədi");
+      void queryClient.invalidateQueries({ queryKey: ["courses"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-courses-sales-overview"] });
+    },
   });
 
-  const confirmDelete = (course: Course) => {
-    if (window.confirm(`«${course.name}» silinsin?`)) deleteMutation.mutate(course.id);
+  const confirmBulkDelete = () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (window.confirm(`${ids.length} kurs silinsin?`)) deleteMutation.mutate(ids);
   };
 
   return (
@@ -307,6 +367,29 @@ export default function CoursesPage() {
         </div>
       </div>
 
+      {canManage && filtered.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-[#f2f2f7] px-4 py-3">
+          <label className="inline-flex items-center gap-2 text-[14px] text-[#1d1d1f]">
+            <input
+              type="checkbox"
+              className="h-5 w-5 accent-[#007aff]"
+              checked={allFilteredSelected}
+              onChange={toggleAllFiltered}
+            />
+            Hamısını seç
+          </label>
+          <span className="text-[13px] text-[#6e6e73]">{selectedIds.size} seçildi</span>
+          <button
+            type="button"
+            className="ml-auto inline-flex min-h-10 items-center justify-center rounded-[10px] bg-[#ff3b30] px-3 text-[14px] font-semibold text-white disabled:opacity-40"
+            disabled={selectedIds.size === 0 || deleteMutation.isPending}
+            onClick={confirmBulkDelete}
+          >
+            {deleteMutation.isPending ? "Silinir…" : "Seçilənləri sil"}
+          </button>
+        </div>
+      ) : null}
+
       {coursesQuery.isLoading ? (
         <p className="text-[15px] text-[#6e6e73]">Yüklənir…</p>
       ) : filtered.length === 0 ? (
@@ -318,9 +401,9 @@ export default function CoursesPage() {
               key={c.id}
               course={c}
               stats={statsByCourse.get(c.id)}
-              canDelete={canManage}
-              onDelete={() => confirmDelete(c)}
-              busy={deleteMutation.isPending}
+              canSelect={canManage}
+              selected={selectedIds.has(c.id)}
+              onToggle={() => toggleOne(c.id)}
             />
           ))}
         </div>
@@ -329,6 +412,7 @@ export default function CoursesPage() {
           <table className="min-w-full text-left text-[15px]">
             <thead>
               <tr className="border-b border-[#f2f2f7] text-[12px] font-medium uppercase tracking-[0.04em] text-[#86868b]">
+                {canManage ? <th className="w-12 px-5 py-3 font-medium" /> : null}
                 <th className="px-5 py-3 font-medium">Kurs</th>
                 <th className="px-5 py-3 font-medium">Status</th>
                 <th className="px-5 py-3 font-medium text-right">Şagird</th>
@@ -341,6 +425,17 @@ export default function CoursesPage() {
                 const s = statsByCourse.get(c.id);
                 return (
                   <tr key={c.id} className="border-t border-[#f2f2f7]">
+                    {canManage ? (
+                      <td className="px-5 py-3">
+                        <input
+                          type="checkbox"
+                          className="h-5 w-5 accent-[#007aff]"
+                          checked={selectedIds.has(c.id)}
+                          onChange={() => toggleOne(c.id)}
+                          aria-label={`${c.name} seç`}
+                        />
+                      </td>
+                    ) : null}
                     <td className="px-5 py-3">
                       <Link to={`/courses/${c.id}`} className="font-medium text-[#007aff]">
                         {c.name}
