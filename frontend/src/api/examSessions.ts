@@ -118,6 +118,10 @@ export async function updateExamSession(
   return data;
 }
 
+export async function deleteExamSession(sessionId: number) {
+  await api.delete(`/api/exam-sessions/${sessionId}`);
+}
+
 export async function downloadSessionAnswerKeyTemplate(sessionId: number) {
   const { data } = await api.get<Blob>(`/api/exam-sessions/${sessionId}/answer-key/template.xlsx`, {
     responseType: "blob",

@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -12,6 +12,7 @@ import { EXAM_TYPE_LABELS_FALLBACK, examTypeLabelsMap, listExamTypes } from "../
 import type { StudentListRow } from "../../api/studentsAdmin";
 import { getAdminStudentProfile } from "../../api/studentsAdmin";
 import {
+  cancelOrder,
   downloadCourseSoldCovers,
   downloadCourseSoldExcel,
   fetchCourseCoverUrl,
@@ -116,10 +117,13 @@ async function readExportError(e: unknown) {
 
 export default function StudentsPage() {
   const user = useAuthStore((s) => s.user);
+  const qc = useQueryClient();
   const isAdmin = user?.role === "admin";
+  const canDeleteSold = Boolean(user && (user.role === "admin" || user.role === "manager" || user.role === "operator"));
   const [searchParams, setSearchParams] = useSearchParams();
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<StudentListRow | null>(null);
+  const [selectedOrderIds, setSelectedOrderIds] = useState<Set<number>>(() => new Set());
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [cover, setCover] = useState<{ name: string; url: string } | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -285,6 +289,60 @@ export default function StudentsPage() {
     soldRows.map((r) => (r.studentId != null ? `id:${r.studentId}` : r.fin ? `fin:${r.fin}` : `name:${r.name}`))
   ).size;
 
+  const allPageSelected = pageRows.length > 0 && pageRows.every((r) => selectedOrderIds.has(r.id));
+
+  const toggleOrder = (id: number) => {
+    setSelectedOrderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const togglePageAll = () => {
+    setSelectedOrderIds((prev) => {
+      if (pageRows.length > 0 && pageRows.every((r) => prev.has(r.id))) {
+        const next = new Set(prev);
+        pageRows.forEach((r) => next.delete(r.id));
+        return next;
+      }
+      const next = new Set(prev);
+      pageRows.forEach((r) => next.add(r.id));
+      return next;
+    });
+  };
+
+  const deleteSoldMut = useMutation({
+    mutationFn: async (ids: number[]) => {
+      const errors: string[] = [];
+      for (const id of ids) {
+        try {
+          await cancelOrder(id);
+        } catch (err) {
+          const name = soldRows.find((r) => r.id === id)?.name ?? `#${id}`;
+          const detail =
+            typeof err === "object" &&
+            err &&
+            "response" in err &&
+            typeof (err as { response?: { data?: { detail?: unknown } } }).response?.data?.detail === "string"
+              ? (err as { response: { data: { detail: string } } }).response.data.detail
+              : "silinmədi";
+          errors.push(`«${name}»: ${detail}`);
+        }
+      }
+      if (errors.length) throw new Error(errors.join("\n"));
+    },
+    onSuccess: async () => {
+      setSelectedOrderIds(new Set());
+      await qc.invalidateQueries({ queryKey: ["sold-students"] });
+    },
+    onError: (err: unknown) => {
+      window.alert(err instanceof Error ? err.message : "Bilet alanlar silinmədi");
+      void qc.invalidateQueries({ queryKey: ["sold-students"] });
+    },
+  });
+
   const runExport = async (kind: "excel" | "pdf") => {
     if (!canList) return;
     setBusy(kind);
@@ -404,10 +462,42 @@ export default function StudentsPage() {
         <p className="text-[15px] text-[#d70015]">Siyahı yüklənmədi.</p>
       ) : !canList ? null : (
         <section className="overflow-hidden rounded-[20px] bg-white shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+          {canDeleteSold && pageRows.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-3 border-b border-[#f2f2f7] bg-[#f2f2f7]/60 px-5 py-3">
+              <label className="inline-flex items-center gap-2 text-[14px] text-[#1d1d1f]">
+                <input
+                  type="checkbox"
+                  className="h-5 w-5 accent-[#007aff]"
+                  checked={allPageSelected}
+                  onChange={togglePageAll}
+                />
+                Səhifədəkiləri seç
+              </label>
+              <span className="text-[13px] text-[#6e6e73]">{selectedOrderIds.size} seçildi</span>
+              <button
+                type="button"
+                className="ml-auto inline-flex min-h-10 items-center justify-center rounded-[10px] bg-[#ff3b30] px-3 text-[14px] font-semibold text-white disabled:opacity-40"
+                disabled={selectedOrderIds.size === 0 || deleteSoldMut.isPending}
+                onClick={() => {
+                  const n = selectedOrderIds.size;
+                  if (
+                    window.confirm(
+                      `${n} bilet alan silinsin? (sifariş ləğv olunur, təsdiqlənmişdirsə kurs payı geri qaytarılır)`
+                    )
+                  ) {
+                    deleteSoldMut.mutate(Array.from(selectedOrderIds));
+                  }
+                }}
+              >
+                {deleteSoldMut.isPending ? "Silinir…" : "Seçilənləri sil"}
+              </button>
+            </div>
+          ) : null}
           <div className="overflow-x-auto">
             <table className="min-w-full text-left text-[15px]">
               <thead className="text-[13px] font-medium text-[#6e6e73]">
                 <tr className="border-y border-[#f2f2f7]">
+                  {canDeleteSold ? <th className="w-12 px-5 py-2.5 font-medium" /> : null}
                   <th className="px-5 py-2.5 font-medium">Ad</th>
                   <th className="px-5 py-2.5 font-medium">FIN</th>
                   <th className="px-5 py-2.5 font-medium">İmtahan növü</th>
@@ -422,7 +512,7 @@ export default function StudentsPage() {
                 {pageRows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={allCourses ? 8 : 7}
+                      colSpan={(allCourses ? 8 : 7) + (canDeleteSold ? 1 : 0)}
                       className="px-5 py-12 text-center text-[15px] text-[#6e6e73]"
                     >
                       Bu filtrə uyğun satılmış bilet tapılmadı.
@@ -431,6 +521,17 @@ export default function StudentsPage() {
                 ) : (
                   pageRows.map((r) => (
                     <tr key={r.id} className="border-b border-[#f2f2f7] last:border-0 hover:bg-[#f2f2f7]/70">
+                      {canDeleteSold ? (
+                        <td className="px-5 py-3">
+                          <input
+                            type="checkbox"
+                            className="h-5 w-5 accent-[#007aff]"
+                            checked={selectedOrderIds.has(r.id)}
+                            onChange={() => toggleOrder(r.id)}
+                            aria-label={`${r.name} seç`}
+                          />
+                        </td>
+                      ) : null}
                       <td className="px-5 py-3 font-medium text-[#1d1d1f]">{r.name}</td>
                       <td className="whitespace-nowrap px-5 py-3 font-mono text-[13px] text-[#6e6e73]">
                         {r.fin || "—"}

@@ -3,7 +3,7 @@ import { listCourses } from "../../../api/courses";
 import { KassaSaleDialog } from "../../CoursePanel/tabs/CourseKassaPanel";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { listExamSessions, type ExamSession } from "../../../api/examSessions";
+import { deleteExamSession, listExamSessions, type ExamSession } from "../../../api/examSessions";
 import { deleteExam, listExams, type Exam } from "../../../api/exams";
 import { useAuthStore } from "../../../store/authStore";
 import PageHeader from "../../../components/ui/PageHeader";
@@ -246,9 +246,12 @@ function SessionCard({
   tokens,
   openExam,
   mayEditExam,
+  canSelectSession,
   onSell,
   selectedIds,
   onToggleSelect,
+  sessionSelected,
+  onToggleSessionSelect,
 }: {
   session: ExamSession;
   kids: Exam[];
@@ -260,9 +263,12 @@ function SessionCard({
   tokens: string[];
   openExam: (exam: Exam, sessionId?: number | null) => void;
   mayEditExam: (exam: Exam) => boolean;
+  canSelectSession: boolean;
   onSell?: (exam: Exam) => void;
   selectedIds: Set<number>;
   onToggleSelect: (id: number) => void;
+  sessionSelected: boolean;
+  onToggleSessionSelect: () => void;
 }) {
   const life = sessionLifecycle(s);
   const total = s.children_count;
@@ -281,44 +287,61 @@ function SessionCard({
   );
 
   return (
-    <div className="overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
-      <button
-        type="button"
-        onClick={onToggle}
-        aria-expanded={expanded}
-        className="flex w-full items-center gap-3 px-4 py-3.5 text-left transition hover:bg-[#f5f5f7]"
-      >
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            <span className="text-[16px] font-semibold leading-tight text-[#1d1d1f]">
-              <Hl text={s.title} tokens={tokens} />
-            </span>
-            <StatusPill life={life} />
-            {!s.is_active ? <span className="text-[11px] font-medium text-amber-700">Deaktiv</span> : null}
-          </div>
-          <p className="mt-0.5 truncate text-[13px] text-[#6e6e73]">
-            {[courseName, when, `#${s.id}`].filter(Boolean).join(" · ")}
-          </p>
-          <div className="mt-2 flex items-center gap-2.5">
-            <div className="h-1 w-28 overflow-hidden rounded-full bg-[#e8e8ed] sm:w-40">
-              <div
-                className={`h-full rounded-full transition-all ${pct === 100 ? "bg-emerald-500" : "bg-[#007aff]"}`}
-                style={{ width: `${pct}%` }}
-              />
-            </div>
-            <span className="text-[12px] tabular-nums text-[#6e6e73]">
-              {ready}/{total} hazır
-              {matchedOnly && kids.length > 0 ? ` · ${kids.length} uyğun` : ""}
-            </span>
-          </div>
-        </div>
-        <span
-          className={`shrink-0 text-[18px] text-[#8e8e93] transition-transform ${expanded ? "rotate-90" : ""}`}
-          aria-hidden
+    <div
+      className={`overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70 ${
+        sessionSelected ? "ring-2 ring-[#007aff]/40" : ""
+      }`}
+    >
+      <div className="flex items-stretch gap-0">
+        {canSelectSession ? (
+          <label className="flex items-center px-3" onClick={(e) => e.stopPropagation()}>
+            <input
+              type="checkbox"
+              className="h-5 w-5 accent-[#007aff]"
+              checked={sessionSelected}
+              onChange={onToggleSessionSelect}
+              aria-label={`${s.title} sessiyasını seç`}
+            />
+          </label>
+        ) : null}
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={expanded}
+          className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3.5 text-left transition hover:bg-[#f5f5f7]"
         >
-          ›
-        </span>
-      </button>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-[16px] font-semibold leading-tight text-[#1d1d1f]">
+                <Hl text={s.title} tokens={tokens} />
+              </span>
+              <StatusPill life={life} />
+              {!s.is_active ? <span className="text-[11px] font-medium text-amber-700">Deaktiv</span> : null}
+            </div>
+            <p className="mt-0.5 truncate text-[13px] text-[#6e6e73]">
+              {[courseName, when, `#${s.id}`].filter(Boolean).join(" · ")}
+            </p>
+            <div className="mt-2 flex items-center gap-2.5">
+              <div className="h-1 w-28 overflow-hidden rounded-full bg-[#e8e8ed] sm:w-40">
+                <div
+                  className={`h-full rounded-full transition-all ${pct === 100 ? "bg-emerald-500" : "bg-[#007aff]"}`}
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+              <span className="text-[12px] tabular-nums text-[#6e6e73]">
+                {ready}/{total} hazır
+                {matchedOnly && kids.length > 0 ? ` · ${kids.length} uyğun` : ""}
+              </span>
+            </div>
+          </div>
+          <span
+            className={`shrink-0 text-[18px] text-[#8e8e93] transition-transform ${expanded ? "rotate-90" : ""}`}
+            aria-hidden
+          >
+            ›
+          </span>
+        </button>
+      </div>
       {expanded && (
         <div className="divide-y divide-slate-100 border-t border-slate-100 bg-[#fbfbfd]">
           {sorted.length === 0 ? (
@@ -357,6 +380,7 @@ export default function ExamListPage() {
   const [params, setParams] = useSearchParams();
   const [sell, setSell] = useState<{ courseId: number; examId: number } | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  const [selectedSessionIds, setSelectedSessionIds] = useState<Set<number>>(() => new Set());
   const canSellRole = user?.role === "admin" || user?.role === "manager" || user?.role === "operator";
   const coursesQ = useQuery({
     queryKey: ["courses"],
@@ -373,41 +397,66 @@ export default function ExamListPage() {
     });
   }, []);
 
+  const toggleSessionSelect = useCallback((id: number) => {
+    setSelectedSessionIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const errDetail = (err: unknown) =>
+    typeof err === "object" &&
+    err &&
+    "response" in err &&
+    typeof (err as { response?: { data?: { detail?: unknown } } }).response?.data?.detail === "string"
+      ? (err as { response: { data: { detail: string } } }).response.data.detail
+      : "silinmədi";
+
   const deleteMut = useMutation({
-    mutationFn: async (ids: number[]) => {
+    mutationFn: async (payload: { examIds: number[]; sessionIds: number[] }) => {
       const errors: string[] = [];
-      for (const id of ids) {
+      for (const id of payload.sessionIds) {
+        try {
+          await deleteExamSession(id);
+        } catch (err) {
+          errors.push(`Sessiya #${id}: ${errDetail(err)}`);
+        }
+      }
+      for (const id of payload.examIds) {
         try {
           await deleteExam(id);
         } catch (err) {
-          const detail =
-            typeof err === "object" &&
-            err &&
-            "response" in err &&
-            typeof (err as { response?: { data?: { detail?: unknown } } }).response?.data?.detail === "string"
-              ? (err as { response: { data: { detail: string } } }).response.data.detail
-              : "silinmədi";
-          errors.push(`#${id}: ${detail}`);
+          errors.push(`İmtahan #${id}: ${errDetail(err)}`);
         }
       }
       if (errors.length) throw new Error(errors.join("\n"));
     },
     onSuccess: async () => {
       setSelectedIds(new Set());
+      setSelectedSessionIds(new Set());
       await queryClient.invalidateQueries({ queryKey: ["exams"] });
       await queryClient.invalidateQueries({ queryKey: ["exam-sessions"] });
     },
     onError: (err: unknown) => {
-      window.alert(err instanceof Error ? err.message : "İmtahanlar silinmədi");
+      window.alert(err instanceof Error ? err.message : "Silinmədi");
       void queryClient.invalidateQueries({ queryKey: ["exams"] });
       void queryClient.invalidateQueries({ queryKey: ["exam-sessions"] });
     },
   });
 
   const confirmBulkDelete = () => {
-    const ids = Array.from(selectedIds);
-    if (ids.length === 0) return;
-    if (window.confirm(`${ids.length} imtahan silinsin?`)) deleteMut.mutate(ids);
+    const examIds = Array.from(selectedIds);
+    const sessionIds = Array.from(selectedSessionIds);
+    if (examIds.length === 0 && sessionIds.length === 0) return;
+    const parts = [
+      sessionIds.length ? `${sessionIds.length} sessiya` : null,
+      examIds.length ? `${examIds.length} imtahan` : null,
+    ].filter(Boolean);
+    if (window.confirm(`${parts.join(" və ")} silinsin?`)) {
+      deleteMut.mutate({ examIds, sessionIds });
+    }
   };
 
   const examOpenParam = params.get("exam");
@@ -588,6 +637,8 @@ export default function ExamListPage() {
   };
 
   const mayEditExam = (exam: Exam) => user?.role === "admin" || exam.course_id != null;
+  const mayEditSession = (session: ExamSession) =>
+    user?.role === "admin" || session.course_id != null;
 
   const startSell = (exam: Exam) => {
     if (!canSellRole || !exam.is_active || exam.lifecycle_status === "ended") return;
@@ -823,13 +874,24 @@ export default function ExamListPage() {
         )}
       </div>
 
-      {selectedIds.size > 0 ? (
+      {selectedIds.size > 0 || selectedSessionIds.size > 0 ? (
         <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-[#f2f2f7] px-4 py-3">
-          <span className="text-[14px] text-[#1d1d1f]">{selectedIds.size} imtahan seçildi</span>
+          <span className="text-[14px] text-[#1d1d1f]">
+            {[
+              selectedSessionIds.size ? `${selectedSessionIds.size} sessiya` : null,
+              selectedIds.size ? `${selectedIds.size} imtahan` : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}{" "}
+            seçildi
+          </span>
           <button
             type="button"
             className="text-[13px] font-medium text-[#007aff]"
-            onClick={() => setSelectedIds(new Set())}
+            onClick={() => {
+              setSelectedIds(new Set());
+              setSelectedSessionIds(new Set());
+            }}
           >
             Seçimi sil
           </button>
@@ -925,9 +987,12 @@ export default function ExamListPage() {
               tokens={tokens}
               openExam={openExam}
               mayEditExam={mayEditExam}
+              canSelectSession={mayEditSession(s)}
               onSell={startSell}
               selectedIds={selectedIds}
               onToggleSelect={toggleSelect}
+              sessionSelected={selectedSessionIds.has(s.id)}
+              onToggleSessionSelect={() => toggleSessionSelect(s.id)}
             />
           ))}
           <MoreButton

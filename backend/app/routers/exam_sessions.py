@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -586,6 +587,38 @@ async def update_session(
         await db.scalar(select(func.count()).select_from(Exam).where(Exam.session_id == session_id)) or 0
     )
     return _session_out(session, children_count=n)
+
+
+@router.delete("/{session_id}")
+async def delete_session(
+    session_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    session = await db.get(ExamSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Sessiya tapılmadı")
+    await _ensure_session_write(session, user, db)
+
+    child_ids = list(
+        (await db.scalars(select(Exam.id).where(Exam.session_id == session_id))).all()
+    )
+    try:
+        if child_ids:
+            # answer_sheet_templates.exam_id CASCADE deyil
+            await db.execute(
+                delete(AnswerSheetTemplate).where(AnswerSheetTemplate.exam_id.in_(child_ids))
+            )
+            await db.execute(delete(Exam).where(Exam.id.in_(child_ids)))
+        await db.delete(session)
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Sessiya silinə bilmədi — əlaqəli qeydlər qalıb (bilet, skan və s.).",
+        ) from exc
+    return {"message": "Deleted"}
 
 
 @router.get("/{session_id}/answer-key/template.xlsx")
