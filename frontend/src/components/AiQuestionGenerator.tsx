@@ -331,12 +331,12 @@ export default function AiQuestionGenerator({
                   setDimBlockId("");
                 }}
               >
-                <option value="">Sərbəst (DİM yox)</option>
                 {dimModels.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.short_title} — {m.total_items} tapşırıq
+                    {m.short_title}
                   </option>
                 ))}
+                <option value="">Sərbəst imtahan</option>
               </select>
             </label>
             <label className="text-sm font-medium text-slate-700">

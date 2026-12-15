@@ -11,6 +11,7 @@ bir dəfəyə generasiya olunmur — fənn bloku + tip seçilir.
 
 from __future__ import annotations
 
+import copy
 from typing import Any, Literal
 
 from fastapi import HTTPException
@@ -46,7 +47,7 @@ DIM_MODELS: dict[str, dict[str, Any]] = {
     "buraxilis_9_2026": {
         "id": "buraxilis_9_2026",
         "title": "9-cu sinif buraxılış (2026)",
-        "short_title": "Buraxılış 9",
+        "short_title": "9-buraxılış",
         "year": 2026,
         "level": "9",
         "total_items": 81,
@@ -207,7 +208,7 @@ DIM_MODELS: dict[str, dict[str, Any]] = {
     "buraxilis_11_2026": {
         "id": "buraxilis_11_2026",
         "title": "11-ci sinif buraxılış / qəbul I (2026)",
-        "short_title": "Buraxılış 11",
+        "short_title": "11-buraxılış",
         "year": 2026,
         "level": "11",
         "total_items": 85,
@@ -375,10 +376,147 @@ DIM_MODELS: dict[str, dict[str, Any]] = {
 }
 
 
+def _grade10_from_11() -> dict[str, Any]:
+    model = copy.deepcopy(DIM_MODELS["buraxilis_11_2026"])
+    model["id"] = "buraxilis_10_2026"
+    model["title"] = "10-cu sinif buraxılış (2026)"
+    model["short_title"] = "10-buraxılış"
+    model["level"] = "10"
+    model["source_note"] = "10-cu sinif buraxılış modeli"
+    model["global_rules"] = str(model["global_rules"]).replace("11-ci sinif", "10-cu sinif")
+    for subject in model["subjects"]:
+        for block in subject["blocks"]:
+            block["prompt_hint"] = str(block["prompt_hint"]).replace("11-ci sinif", "10-cu sinif")
+    return model
+
+
+def _monitor_model(grade: int) -> dict[str, Any]:
+    label = f"{grade}-monitorinq"
+    level = f"{grade}-cü sinif" if grade == 4 else f"{grade}-cı sinif"
+    hint = f"{level} monitorinq səviyyəsi. Qapalı: 5 variant (A–E). Səhv cavab bal azaltmır."
+    return {
+        "id": f"monitorinq_{grade}",
+        "title": f"{level} monitorinq",
+        "short_title": label,
+        "year": 2026,
+        "level": str(grade),
+        "total_items": 40,
+        "duration_minutes": 90,
+        "max_score": 100,
+        "negative_marking": False,
+        "closed_options": DIM_CLOSED_OPTIONS,
+        "source_note": f"{level} monitorinq imtahanı",
+        "global_rules": (
+            f"{level} monitorinq üslubu: aydın, qısa tapşırıq; bir doğru cavab. {hint} Dil: Azərbaycan (latın)."
+        ),
+        "subjects": [
+            {
+                "id": "tedris_dili",
+                "title": "Azərbaycan dili",
+                "item_count": 20,
+                "max_score": 50,
+                "blocks": [
+                    _block(
+                        id="qapali",
+                        title="Qapalı tip",
+                        count=20,
+                        item_kind="qapali",
+                        qtype="mcq",
+                        prompt_hint=f"{level} Azərbaycan dili: oxu, qrammatika, leksika. {hint}",
+                    )
+                ],
+            },
+            {
+                "id": "riyaziyyat",
+                "title": "Riyaziyyat",
+                "item_count": 20,
+                "max_score": 50,
+                "blocks": [
+                    _block(
+                        id="qapali",
+                        title="Qapalı tip",
+                        count=20,
+                        item_kind="qapali",
+                        qtype="mcq",
+                        prompt_hint=f"{level} riyaziyyatı. Lazım gələrsə SVG. {hint}",
+                    )
+                ],
+            },
+        ],
+    }
+
+
+def _blok_subject(sid: str, title: str, hint: str) -> dict[str, Any]:
+    return {
+        "id": sid,
+        "title": title,
+        "item_count": 30,
+        "max_score": 100,
+        "blocks": [
+            _block(
+                id="qapali",
+                title="Qapalı tip",
+                count=22,
+                item_kind="qapali",
+                qtype="mcq",
+                prompt_hint=hint + " Qapalı: 5 variant (A–E).",
+            ),
+            _block(
+                id="yazili",
+                title="Açıq tip",
+                count=8,
+                item_kind="yazili",
+                qtype="essay",
+                prompt_hint=hint + " Açıq yazılı həll; rubric və nümunə cavab.",
+            ),
+        ],
+    }
+
+
+DIM_MODELS["buraxilis_10_2026"] = _grade10_from_11()
+DIM_MODELS["blok"] = {
+    "id": "blok",
+    "title": "Blok imtahanı",
+    "short_title": "BLOK",
+    "year": 2026,
+    "level": "blok",
+    "total_items": 90,
+    "duration_minutes": 180,
+    "max_score": 400,
+    "negative_marking": False,
+    "closed_options": DIM_CLOSED_OPTIONS,
+    "source_note": "Blok imtahanı — 1–4-cü bloklar",
+    "global_rules": (
+        "Blok imtahanı üslubu. Qapalı tiplərdə 5 variant (A–E). "
+        "Səviyyə: 8–11-ci sinif. Dil: Azərbaycan (latın)."
+    ),
+    "subjects": [
+        _blok_subject("blok_1", "1-ci blok", "1-ci blok: riyaziyyat, fizika, kimya."),
+        _blok_subject("blok_1_informatika", "1-ci blok — İnformatika", "1-ci blok, informatika istiqaməti."),
+        _blok_subject("blok_2", "2-ci blok", "2-ci blok: riyaziyyat, coğrafiya, tarix."),
+        _blok_subject("blok_3", "3-cü blok", "3-cü blok: Azərbaycan dili, tarix, ədəbiyyat."),
+        _blok_subject("blok_3_cografiya", "3-cü blok — Coğrafiya", "3-cü blok, coğrafiya istiqaməti."),
+        _blok_subject("blok_4", "4-cü blok", "4-cü blok fənləri."),
+    ],
+}
+DIM_MODELS["monitorinq_4"] = _monitor_model(4)
+DIM_MODELS["monitorinq_6"] = _monitor_model(6)
+
+_PUBLIC_MODEL_ORDER = (
+    "buraxilis_9_2026",
+    "buraxilis_10_2026",
+    "buraxilis_11_2026",
+    "blok",
+    "monitorinq_4",
+    "monitorinq_6",
+)
+
+
 def list_dim_models() -> list[dict[str, Any]]:
     """UI üçün yüngül kataloq."""
     out: list[dict[str, Any]] = []
-    for m in DIM_MODELS.values():
+    for mid in _PUBLIC_MODEL_ORDER:
+        m = DIM_MODELS[mid]
         subjects = []
         for s in m["subjects"]:
             subjects.append(
