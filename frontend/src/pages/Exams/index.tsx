@@ -76,6 +76,13 @@ import {
   getExamSession,
   importSessionAnswerKeyExcel,
 } from "../../api/examSessions";
+import {
+  SESSION_EXAM_KIND_LABEL,
+  childPillLabel,
+  groupChildrenByKind,
+  kindForExam,
+  kindIsStructured,
+} from "./sessionExamKinds";
 import { listExamScoringProfiles } from "../../api/examScoringProfiles";
 import ExamListPage from "./components/ExamListPage";
 import ExamSessionCreateForm from "./components/ExamSessionCreateForm";
@@ -1885,42 +1892,77 @@ function ExamsWizardPage() {
             <p className="font-semibold">
               Sessiya: {sessionQuery.data?.title ?? `№${sessionIdForBanner}`}
             </p>
-            <p className="mt-0.5 text-[12px] text-indigo-800/90">
-              Sinif imtahanı
-              {examQuery.data.grade_level != null
-                ? ` · ${examQuery.data.grade_level}-ci sinif (${
-                    examQuery.data.language_section === "rus" ? "Rus" : "Azərbaycan"
-                  })`
-                : ""}
-              — öz sualları, cavab açarı və DİM kartı.
-            </p>
-            {(sessionQuery.data?.children?.length ?? 0) > 1 ? (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {sessionQuery.data!.children.map((ch) => (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${
-                      ch.id === examId
-                        ? "bg-indigo-700 text-white"
-                        : "bg-white text-indigo-800 ring-1 ring-indigo-200 hover:bg-indigo-100"
-                    }`}
-                    onClick={() => {
-                      setGradingLoadedForExamId(null);
-                      setSearchParams({
-                        exam: String(ch.id),
-                        wizardStep: "1",
-                        session: String(sessionIdForBanner),
-                      });
-                    }}
-                  >
-                    {ch.grade_level != null
-                      ? `${ch.grade_level}-${ch.language_section === "rus" ? "Rus" : "Az"}`
-                      : `#${ch.id}`}
-                  </button>
-                ))}
-              </div>
-            ) : null}
+            {(() => {
+              const groups = groupChildrenByKind(sessionQuery.data?.children ?? []);
+              const active = examQuery.data;
+              const activeKind = active ? kindForExam(active) : null;
+              const structured = activeKind ? kindIsStructured(activeKind) : false;
+              const kindGroup = groups.find((g) => g.kind === activeKind);
+              return (
+                <>
+                  <p className="mt-0.5 text-[12px] text-indigo-800/90">
+                    {activeKind ? SESSION_EXAM_KIND_LABEL[activeKind] : "Sessiya"}
+                    {structured
+                      ? " — format və cavab açarı növə uyğun hazırlanır."
+                      : " — imtahan və cavabları sərbəst redaktə edin."}
+                  </p>
+                  {groups.length > 0 ? (
+                    <div className="mt-2 space-y-2">
+                      <div className="flex flex-wrap gap-1.5">
+                        {groups.map(({ kind, items }) => (
+                          <button
+                            key={kind}
+                            type="button"
+                            className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                              kind === activeKind
+                                ? "bg-indigo-700 text-white"
+                                : "bg-white text-indigo-800 ring-1 ring-indigo-200 hover:bg-indigo-100"
+                            }`}
+                            onClick={() => {
+                              const first = items[0];
+                              if (!first) return;
+                              setGradingLoadedForExamId(null);
+                              setSearchParams({
+                                exam: String(first.id),
+                                wizardStep: "1",
+                                session: String(sessionIdForBanner),
+                              });
+                            }}
+                          >
+                            {SESSION_EXAM_KIND_LABEL[kind]}
+                          </button>
+                        ))}
+                      </div>
+                      {kindGroup && kindGroup.items.length > 1 ? (
+                        <div className="flex flex-wrap gap-1.5">
+                          {kindGroup.items.map((ch) => (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${
+                                ch.id === examId
+                                  ? "bg-indigo-600 text-white"
+                                  : "bg-indigo-50 text-indigo-900 ring-1 ring-indigo-100 hover:bg-indigo-100"
+                              }`}
+                              onClick={() => {
+                                setGradingLoadedForExamId(null);
+                                setSearchParams({
+                                  exam: String(ch.id),
+                                  wizardStep: "1",
+                                  session: String(sessionIdForBanner),
+                                });
+                              }}
+                            >
+                              {childPillLabel(ch)}
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </>
+              );
+            })()}
           </div>
         ) : null}
         <div className="flex flex-wrap items-end justify-between gap-3">
