@@ -5,7 +5,6 @@ import {
   IconChart,
   IconDoc,
   IconHome,
-  IconLayout,
   IconProfile,
   IconQr,
   IconScan,
@@ -57,7 +56,6 @@ export const staffMainNavItems: NavItem[] = [
 ];
 
 export const staffToolsNavItems: NavItem[] = [
-  { to: "/designer", label: "Cavab vərəqi", icon: <IconLayout className="shrink-0" /> },
   { to: "/scan", label: "Skan", icon: <IconScan className="shrink-0" /> },
   { to: "/reports", label: "Nəticələr", icon: <IconChart className="shrink-0" /> },
   { to: "/bilet-yoxla", label: "Bilet yoxla", icon: <IconQr className="shrink-0" /> }

@@ -2,7 +2,7 @@ from datetime import datetime
 from io import BytesIO
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -161,6 +161,119 @@ async def list_admin_ticket_orders(
     ).limit(limit).offset(offset)
     rows = (await db.execute(q)).all()
     return [_row_to_out(o, t, e, c, s, u) for o, t, e, c, s, u in rows]
+
+
+async def _admin_cards(
+    db: AsyncSession,
+    *,
+    course_id: int | None,
+    exam_id: int | None,
+    status: TicketOrderStatus | None,
+    date_from: datetime | None,
+    date_to: datetime | None,
+    grade_level: int | None,
+    language_section: str | None,
+    exam_category: str | None,
+    foreign_language: str | None,
+    search: str | None,
+):
+    from app.services.admit_card import card_from_joined
+
+    rows = (
+        await db.execute(
+            _order_query(
+                course_id,
+                exam_id,
+                status,
+                date_from,
+                date_to,
+                grade_level=grade_level,
+                language_section=language_section,
+                exam_category=exam_category,
+                foreign_language=foreign_language,
+                search=search,
+            ).limit(5000)
+        )
+    ).all()
+    return [card_from_joined(order, ticket, exam, course, student, account) for order, ticket, exam, course, student, account in rows]
+
+
+@router.get("/export.xlsx")
+async def admin_sales_excel(
+    course_id: int | None = None,
+    exam_id: int | None = None,
+    status: TicketOrderStatus | None = TicketOrderStatus.CONFIRMED,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    grade_level: int | None = Query(default=None, ge=1, le=11),
+    language_section: str | None = Query(default=None, pattern="^(az|rus)$"),
+    exam_category: str | None = Query(default=None, max_length=32),
+    foreign_language: str | None = Query(default=None, pattern="^(ingilis|alman|fransiz|rus)$"),
+    search: str | None = Query(default=None, max_length=120),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    from app.services.exam_booklet_face import sales_excel
+
+    cards = await _admin_cards(
+        db,
+        course_id=course_id,
+        exam_id=exam_id,
+        status=status,
+        date_from=date_from,
+        date_to=date_to,
+        grade_level=grade_level,
+        language_section=language_section,
+        exam_category=exam_category,
+        foreign_language=foreign_language,
+        search=search,
+    )
+    if not cards:
+        raise HTTPException(status_code=404, detail="Bu filtrə uyğun bilet tapılmadı")
+    return Response(
+        content=sales_excel(cards),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="bilet-alanlar.xlsx"'},
+    )
+
+
+@router.get("/covers.pdf")
+async def admin_sales_covers(
+    course_id: int | None = None,
+    exam_id: int | None = None,
+    status: TicketOrderStatus | None = TicketOrderStatus.CONFIRMED,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    grade_level: int | None = Query(default=None, ge=1, le=11),
+    language_section: str | None = Query(default=None, pattern="^(az|rus)$"),
+    exam_category: str | None = Query(default=None, max_length=32),
+    foreign_language: str | None = Query(default=None, pattern="^(ingilis|alman|fransiz|rus)$"),
+    search: str | None = Query(default=None, max_length=120),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    from app.services.exam_booklet_face import render_covers_pdf
+
+    cards = await _admin_cards(
+        db,
+        course_id=course_id,
+        exam_id=exam_id,
+        status=status,
+        date_from=date_from,
+        date_to=date_to,
+        grade_level=grade_level,
+        language_section=language_section,
+        exam_category=exam_category,
+        foreign_language=foreign_language,
+        search=search,
+    )
+    if not cards:
+        raise HTTPException(status_code=404, detail="Bu filtrə uyğun bilet tapılmadı")
+    return Response(
+        content=render_covers_pdf(cards),
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="kitabca-uzlukleri.pdf"'},
+    )
 
 
 @router.post("/booklet-covers.pdf")

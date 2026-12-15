@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import type { CourseDashboard } from "../../api/courses";
 import { hig } from "../../design/tokens";
+import CourseSoldExports from "./CourseSoldExports";
 
 type Props = {
   courseId: number;
@@ -48,6 +49,7 @@ export default function CoursePanelHeader({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <CourseSoldExports courseId={courseId} />
           {dashboard && !dashboard.is_active ? (
             <span className="rounded-full bg-[#e8e8ed] px-2.5 py-1 text-[12px] font-medium text-[#6e6e73]">
               Qeyri-aktiv

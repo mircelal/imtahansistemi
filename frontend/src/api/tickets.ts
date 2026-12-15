@@ -277,6 +277,35 @@ export type CourseSalesListParams = {
   offset?: number;
 };
 
+async function saveGet(url: string, params: object | undefined, filename: string, mime: string) {
+  const res = await api.get(url, { params, responseType: "blob" });
+  const blob = new Blob([res.data], { type: mime });
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = objectUrl;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(objectUrl);
+}
+
+export async function downloadCourseSoldExcel(courseId: number, params?: CourseSalesListParams) {
+  await saveGet(
+    `/api/courses/${courseId}/sales/export.xlsx`,
+    params,
+    "bilet-alanlar.xlsx",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  );
+}
+
+export async function downloadCourseSoldCovers(courseId: number, params?: CourseSalesListParams) {
+  await saveGet(`/api/courses/${courseId}/sales/covers.pdf`, params, "kitabca-uzlukleri.pdf", "application/pdf");
+}
+
+export async function fetchCourseCoverUrl(courseId: number, orderId: number) {
+  const res = await api.get(`/api/courses/${courseId}/sales/${orderId}/cover.jpg`, { responseType: "blob" });
+  return URL.createObjectURL(res.data);
+}
+
 export async function listCourseSales(courseId: number, params?: CourseSalesListParams) {
   const { data } = await api.get<CourseSale[]>(`/api/courses/${courseId}/sales`, { params });
   return data;

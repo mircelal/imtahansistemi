@@ -284,6 +284,135 @@ async def list_course_sales(
     return [_course_sale_row(order, exam, student, account) for order, _t, exam, student, account in rows]
 
 
+async def _confirmed_sale_cards(
+    db: AsyncSession,
+    course_id: int,
+    *,
+    date_from: datetime | None,
+    date_to: datetime | None,
+    exam_id: int | None,
+    grade_level: int | None,
+    language_section: str | None,
+    exam_category: str | None,
+    foreign_language: str | None,
+    search: str | None,
+    status: TicketOrderStatus | None,
+):
+    from app.services.admit_card import card_from_joined
+
+    course = await db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Kurs tapılmadı")
+    rows = (
+        await db.execute(
+            _course_sales_query(
+                course_id,
+                date_from,
+                date_to,
+                status=status,
+                exam_id=exam_id,
+                grade_level=grade_level,
+                language_section=language_section,
+                exam_category=exam_category,
+                foreign_language=foreign_language,
+                search=search,
+            ).limit(5000)
+        )
+    ).all()
+    return [card_from_joined(order, ticket, exam, student, course, account) for order, ticket, exam, student, account in rows]
+
+
+def _sale_export_params(
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    exam_id: int | None = None,
+    grade_level: int | None = Query(default=None, ge=1, le=11),
+    language_section: str | None = Query(default=None, pattern="^(az|rus)$"),
+    exam_category: str | None = Query(default=None, max_length=32),
+    foreign_language: str | None = Query(default=None, pattern="^(ingilis|alman|fransiz|rus)$"),
+    search: str | None = Query(default=None, max_length=120),
+    status: TicketOrderStatus | None = TicketOrderStatus.CONFIRMED,
+):
+    return {
+        "date_from": date_from,
+        "date_to": date_to,
+        "exam_id": exam_id,
+        "grade_level": grade_level,
+        "language_section": language_section,
+        "exam_category": exam_category,
+        "foreign_language": foreign_language,
+        "search": search,
+        "status": status,
+    }
+
+
+@router.get("/courses/{course_id}/sales/export.xlsx")
+async def course_sales_excel(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    params: dict = Depends(_sale_export_params),
+):
+    from app.services.exam_booklet_face import sales_excel
+
+    require_ticket_staff(user)
+    await ensure_course_access(course_id, user, db)
+    cards = await _confirmed_sale_cards(db, course_id, **params)
+    if not cards:
+        raise HTTPException(status_code=404, detail="Bu filtrə uyğun bilet tapılmadı")
+    return Response(
+        content=sales_excel(cards),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": 'attachment; filename="bilet-alanlar.xlsx"'},
+    )
+
+
+@router.get("/courses/{course_id}/sales/covers.pdf")
+async def course_sales_covers(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    params: dict = Depends(_sale_export_params),
+):
+    from app.services.exam_booklet_face import render_covers_pdf
+
+    require_ticket_staff(user)
+    await ensure_course_access(course_id, user, db)
+    cards = await _confirmed_sale_cards(db, course_id, **params)
+    if not cards:
+        raise HTTPException(status_code=404, detail="Bu filtrə uyğun bilet tapılmadı")
+    try:
+        pdf = render_covers_pdf(cards)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="kitabca-uzlukleri.pdf"'},
+    )
+
+
+@router.get("/courses/{course_id}/sales/{order_id}/cover.jpg")
+async def course_sale_cover_jpg(
+    course_id: int,
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.services.admit_card import load_admit_card
+    from app.services.exam_booklet_face import render_cover_jpeg
+
+    require_ticket_staff(user)
+    await ensure_course_access(course_id, user, db)
+    try:
+        card = await load_admit_card(db, order_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Bilet tapılmadı") from exc
+    if card.course_id != course_id:
+        raise HTTPException(status_code=404, detail="Bilet tapılmadı")
+    return Response(content=render_cover_jpeg(card), media_type="image/jpeg")
+
+
 @router.post("/courses/{course_id}/sales/booklet-covers.pdf")
 async def course_sales_booklet_covers(
     course_id: int,

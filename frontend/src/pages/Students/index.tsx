@@ -1,12 +1,23 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { listAdminTicketOrders, type AdminTicketOrder } from "../../api/adminTicketOrders";
+import {
+  downloadAdminSoldCovers,
+  downloadAdminSoldExcel,
+  listAdminTicketOrders,
+  type AdminTicketOrder,
+} from "../../api/adminTicketOrders";
 import { listCourses } from "../../api/courses";
 import { EXAM_TYPE_LABELS_FALLBACK, examTypeLabelsMap, listExamTypes } from "../../api/examTypes";
 import type { StudentListRow } from "../../api/studentsAdmin";
 import { getAdminStudentProfile } from "../../api/studentsAdmin";
-import { listCourseSales, type CourseSale } from "../../api/tickets";
+import {
+  downloadCourseSoldCovers,
+  downloadCourseSoldExcel,
+  fetchCourseCoverUrl,
+  listCourseSales,
+  type CourseSale,
+} from "../../api/tickets";
 import { SALE_EXAM_OPTIONS, formatSaleExamType, foreignLanguageLabel } from "../../components/tickets/saleProfile";
 import StudentDetailDrawer from "../../components/students/StudentDetailDrawer";
 import StudentsFilters, { type StudentsFilterState } from "../../components/students/StudentsFilters";
@@ -26,6 +37,7 @@ type SoldStudentRow = {
   grade: number | null;
   foreignLanguage: string | null;
   section: string | null;
+  courseId: number | null;
   courseName: string | null;
 };
 
@@ -51,7 +63,7 @@ function examTypeText(
   );
 }
 
-function fromCourseSale(row: CourseSale): SoldStudentRow {
+function fromCourseSale(row: CourseSale, courseId: number): SoldStudentRow {
   return {
     id: row.id,
     studentId: row.student_id ?? null,
@@ -64,6 +76,7 @@ function fromCourseSale(row: CourseSale): SoldStudentRow {
     grade: row.grade_level,
     foreignLanguage: row.foreign_language ?? null,
     section: row.language_section ?? null,
+    courseId,
     courseName: null,
   };
 }
@@ -81,8 +94,24 @@ function fromAdminOrder(row: AdminTicketOrder): SoldStudentRow {
     grade: row.grade_level ?? null,
     foreignLanguage: row.foreign_language ?? null,
     section: row.language_section ?? null,
+    courseId: row.course_id,
     courseName: row.course_name,
   };
+}
+
+async function readExportError(e: unknown) {
+  if (typeof e === "object" && e && "response" in e) {
+    const data = (e as { response?: { data?: unknown } }).response?.data;
+    if (data instanceof Blob) {
+      try {
+        const parsed = JSON.parse(await data.text()) as { detail?: unknown };
+        if (typeof parsed.detail === "string") return parsed.detail;
+      } catch {
+        /* cavab mətn deyil */
+      }
+    }
+  }
+  return "Fayl hazırlanmadı.";
 }
 
 export default function StudentsPage() {
@@ -92,6 +121,9 @@ export default function StudentsPage() {
   const [page, setPage] = useState(0);
   const [selected, setSelected] = useState<StudentListRow | null>(null);
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [cover, setCover] = useState<{ name: string; url: string } | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<"excel" | "pdf" | "cover" | null>(null);
 
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
   const courses = coursesQ.data ?? [];
@@ -150,19 +182,23 @@ export default function StudentsPage() {
     return [...extras, ...fromApi];
   }, [examTypesQ.data]);
 
-  const salesParams = useMemo(
+  const exportParams = useMemo(
     () => ({
       status: "confirmed" as const,
       search: debouncedSearch || undefined,
       grade_level: filters.gradeLevel === "" ? undefined : filters.gradeLevel,
-      language_section: filters.section || undefined,
+      language_section: (filters.section || undefined) as "az" | "rus" | undefined,
       exam_category: filters.examCategory || undefined,
-      foreign_language: filters.foreignLanguage || undefined,
-      limit: 500,
-      offset: 0,
+      foreign_language: (filters.foreignLanguage || undefined) as
+        | "ingilis"
+        | "alman"
+        | "fransiz"
+        | "rus"
+        | undefined,
     }),
     [debouncedSearch, filters.gradeLevel, filters.section, filters.examCategory, filters.foreignLanguage]
   );
+  const salesParams = useMemo(() => ({ ...exportParams, limit: 500, offset: 0 }), [exportParams]);
 
   const salesQ = useQuery({
     queryKey: ["sold-students", salesParams, filters.courseId, isAdmin],
@@ -172,7 +208,7 @@ export default function StudentsPage() {
         return rows.map(fromAdminOrder);
       }
       const rows = await listCourseSales(Number(filters.courseId), salesParams);
-      return rows.map(fromCourseSale);
+      return rows.map((row) => fromCourseSale(row, Number(filters.courseId)));
     },
     enabled: canList,
     placeholderData: keepPreviousData,
@@ -249,28 +285,48 @@ export default function StudentsPage() {
     soldRows.map((r) => (r.studentId != null ? `id:${r.studentId}` : r.fin ? `fin:${r.fin}` : `name:${r.name}`))
   ).size;
 
-  const exportCsv = () => {
-    const header = ["Ad", "FIN", "İmtahan növü", "Sinif", "Xarici dil", "Bölmə", "Kurs"];
-    const lines = soldRows.map((r) =>
-      [
-        r.name,
-        r.fin ?? "",
-        examTypeText(r, typeLabels) === "—" ? "" : examTypeText(r, typeLabels),
-        r.grade ?? "",
-        foreignLanguageLabel(r.foreignLanguage) || r.foreignLanguage || "",
-        sectionText(r.section) === "—" ? "" : sectionText(r.section),
-        r.courseName ?? "",
-      ]
-        .map((c) => `"${String(c).replace(/"/g, '""')}"`)
-        .join(",")
-    );
-    const blob = new Blob([[header.join(","), ...lines].join("\n")], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "bilet-satilmis-shagirdler.csv";
-    a.click();
-    URL.revokeObjectURL(url);
+  const runExport = async (kind: "excel" | "pdf") => {
+    if (!canList) return;
+    setBusy(kind);
+    setExportError(null);
+    try {
+      if (allCourses) {
+        if (kind === "excel") await downloadAdminSoldExcel(exportParams);
+        else await downloadAdminSoldCovers(exportParams);
+      } else {
+        const courseId = Number(filters.courseId);
+        if (kind === "excel") await downloadCourseSoldExcel(courseId, exportParams);
+        else await downloadCourseSoldCovers(courseId, exportParams);
+      }
+    } catch (e) {
+      setExportError(await readExportError(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const openCover = async (row: SoldStudentRow) => {
+    if (!row.courseId) return;
+    setBusy("cover");
+    setExportError(null);
+    try {
+      const url = await fetchCourseCoverUrl(row.courseId, row.id);
+      setCover((prev) => {
+        if (prev) URL.revokeObjectURL(prev.url);
+        return { name: row.name, url };
+      });
+    } catch (e) {
+      setExportError(await readExportError(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const closeCover = () => {
+    setCover((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url);
+      return null;
+    });
   };
 
   const total = soldRows.length;
@@ -282,16 +338,28 @@ export default function StudentsPage() {
         title="Şagirdlər"
         subtitle="Bilet almış şagirdlər."
         action={
-          <button
-            type="button"
-            onClick={exportCsv}
-            disabled={!soldRows.length}
-            className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde] disabled:opacity-40"
-          >
-            CSV
-          </button>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => void runExport("excel")}
+              disabled={!canList || busy != null}
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde] disabled:opacity-40"
+            >
+              {busy === "excel" ? "Hazırlanır…" : "Excel"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void runExport("pdf")}
+              disabled={!canList || busy != null}
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white disabled:opacity-40"
+            >
+              {busy === "pdf" ? "Hazırlanır…" : "PDF"}
+            </button>
+          </div>
         }
       />
+
+      {exportError ? <p className="text-[15px] text-[#d70015]">{exportError}</p> : null}
 
       <StudentsFilters
         courses={courses}
@@ -379,20 +447,14 @@ export default function StudentsPage() {
                         <td className="px-5 py-3 text-[13px] text-[#6e6e73]">{r.courseName || "—"}</td>
                       ) : null}
                       <td className="px-5 py-3 text-right">
-                        {r.studentId ? (
-                          <button
-                            type="button"
-                            className="text-[15px] font-medium text-[#007aff]"
-                            onClick={() => {
-                              const next = new URLSearchParams(searchParams);
-                              next.set("student", String(r.studentId));
-                              setSearchParams(next, { replace: true });
-                              setSelected(null);
-                            }}
-                          >
-                            Bax
-                          </button>
-                        ) : null}
+                        <button
+                          type="button"
+                          className="text-[15px] font-medium text-[#007aff] disabled:opacity-40"
+                          disabled={!r.courseId || busy != null}
+                          onClick={() => void openCover(r)}
+                        >
+                          Bax
+                        </button>
                       </td>
                     </tr>
                   ))
@@ -426,6 +488,27 @@ export default function StudentsPage() {
           </div>
         </section>
       )}
+
+      {cover ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={closeCover}>
+          <div
+            className="max-h-[92vh] w-full max-w-3xl overflow-auto rounded-[20px] bg-white p-4 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="text-[17px] font-semibold text-[#1d1d1f]">{cover.name} — kitabça üzlüyü</h2>
+              <button
+                type="button"
+                onClick={closeCover}
+                className="min-h-11 rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f]"
+              >
+                Bağla
+              </button>
+            </div>
+            <img src={cover.url} alt={`${cover.name} kitabça üzlüyü`} className="w-full rounded-[12px]" />
+          </div>
+        </div>
+      ) : null}
 
       {selected ? (
         <StudentDetailDrawer

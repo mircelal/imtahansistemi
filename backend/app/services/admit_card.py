@@ -22,6 +22,7 @@ from app.services.pdf_fonts import _font_paths, register_pdf_fonts
 from app.services.public_app_url import resolve_public_app_base
 from app.services.storage import StorageService
 from app.services.ticket_event import ticket_sitting
+from app.services.ticket_helpers import detect_foreign_language, sale_grade_level, sale_language_section
 
 _EXAM = {
     "sinif_1_8": "1–8 sinif",
@@ -85,6 +86,12 @@ class AdmitCard:
     checked_in: bool
     status: str
     qr_url: str
+    course_id: int
+    buyer_phone: str | None
+    buyer_email: str | None
+    price_label: str | None
+    created_label: str | None
+    ticket_title: str | None
 
     def rows(self) -> list[tuple[str, str]]:
         items = [
@@ -100,30 +107,21 @@ class AdmitCard:
         return [(k, v) for k, v in items if v]
 
 
-async def load_admit_card(db: AsyncSession, order_id: int) -> AdmitCard:
-    row = (
-        await db.execute(
-            select(TicketOrder, ExamTicket, Exam, Student, Course)
-            .join(ExamTicket, TicketOrder.ticket_id == ExamTicket.id)
-            .join(Course, ExamTicket.course_id == Course.id)
-            .outerjoin(Exam, ExamTicket.exam_id == Exam.id)
-            .outerjoin(Student, TicketOrder.student_id == Student.id)
-            .where(TicketOrder.id == order_id)
-        )
-    ).first()
-    if row is None:
-        raise LookupError("Bilet tapılmadı")
-    order, ticket, exam, student, course = row
-    account = None
-    if student is not None:
-        account = await db.scalar(select(User).where(User.linked_student_id == student.id))
+def card_from_joined(
+    order: TicketOrder,
+    ticket: ExamTicket,
+    exam: Exam | None,
+    student: Student | None,
+    course: Course,
+    account: User | None,
+) -> AdmitCard:
     fin = account.fin_code if account and account.fin_code else None
-    grade_n = student.grade_level if student and student.grade_level is not None else None
-    section = order.language_section or (student.language_section if student else None)
-    foreign = order.foreign_language or (student.foreign_language if student else None)
-    exam_type = order.sale_exam_type
-    block = _BLOCK.get(order.sale_block or "") if exam_type == "blok" else None
-    sub = _SUB.get(order.sale_subblock or "") if exam_type == "blok" else None
+    grade_n = sale_grade_level(student, exam)
+    section = order.language_section or sale_language_section(student, exam)
+    foreign = (order.foreign_language or (student.foreign_language if student else None) or "").lower()
+    exam_type = order.sale_exam_type or (exam.exam_category if exam else None)
+    block = _BLOCK.get(order.sale_block or "") if order.sale_exam_type == "blok" else None
+    sub = _SUB.get(order.sale_subblock or "") if order.sale_exam_type == "blok" else None
     sitting_at, venue, city = ticket_sitting(ticket, exam)
     sitting_bits = []
     if sitting_at:
@@ -131,18 +129,21 @@ async def load_admit_card(db: AsyncSession, order_id: int) -> AdmitCard:
     place = " · ".join(x for x in (venue, city) if x)
     if place:
         sitting_bits.append(place)
-    logo = _logo_bytes(course)
+    price = None
+    if order.unit_price_amount is not None:
+        price = f"{float(order.unit_price_amount):.2f} {order.currency or 'AZN'}"
+    created = order.created_at.strftime("%d.%m.%Y %H:%M") if order.created_at else None
     return AdmitCard(
         order_id=order.id,
         course_name=course.name,
         course_address=course.address,
         course_phone=course.phone,
-        logo=logo,
+        logo=_logo_bytes(course),
         student_name=(student.full_name if student else None) or order.buyer_name,
         fin_code=fin,
         grade_label=_grade_label(grade_n),
-        section_label=_SECTION.get((section or "").lower()),
-        foreign_language_label=_LANG.get((foreign or "").lower()),
+        section_label=_SECTION.get((section or "").lower()) or (section or None),
+        foreign_language_label=_LANG.get(foreign) or (detect_foreign_language(exam) if not foreign else foreign),
         exam_type_label=_EXAM.get(exam_type or "") or exam_type,
         block_label=block,
         subblock_label=sub,
@@ -151,7 +152,31 @@ async def load_admit_card(db: AsyncSession, order_id: int) -> AdmitCard:
         checked_in=order.checked_in_at is not None,
         status=order.status.value if hasattr(order.status, "value") else str(order.status),
         qr_url=admit_page_url(order.id),
+        course_id=course.id,
+        buyer_phone=order.buyer_phone,
+        buyer_email=order.buyer_email,
+        price_label=price,
+        created_label=created,
+        ticket_title=ticket.title,
     )
+
+
+async def load_admit_card(db: AsyncSession, order_id: int) -> AdmitCard:
+    row = (
+        await db.execute(
+            select(TicketOrder, ExamTicket, Exam, Student, Course, User)
+            .join(ExamTicket, TicketOrder.ticket_id == ExamTicket.id)
+            .join(Course, ExamTicket.course_id == Course.id)
+            .outerjoin(Exam, ExamTicket.exam_id == Exam.id)
+            .outerjoin(Student, TicketOrder.student_id == Student.id)
+            .outerjoin(User, User.linked_student_id == Student.id)
+            .where(TicketOrder.id == order_id)
+        )
+    ).first()
+    if row is None:
+        raise LookupError("Bilet tapılmadı")
+    order, ticket, exam, student, course, account = row
+    return card_from_joined(order, ticket, exam, student, course, account)
 
 
 def _logo_bytes(course: Course) -> bytes | None:

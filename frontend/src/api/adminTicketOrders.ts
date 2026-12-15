@@ -85,6 +85,30 @@ export type AdminTicketOrdersParams = {
   offset?: number;
 };
 
+export async function downloadAdminSoldExcel(params?: AdminTicketOrdersParams) {
+  const res = await api.get("/api/admin/ticket-orders/export.xlsx", { params, responseType: "blob" });
+  const blob = new Blob([res.data], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "bilet-alanlar.xlsx";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+export async function downloadAdminSoldCovers(params?: AdminTicketOrdersParams) {
+  const res = await api.get("/api/admin/ticket-orders/covers.pdf", { params, responseType: "blob" });
+  const blob = new Blob([res.data], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "kitabca-uzlukleri.pdf";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export async function listAdminTicketOrders(params?: AdminTicketOrdersParams) {
   const { data } = await api.get<AdminTicketOrder[]>("/api/admin/ticket-orders/", { params });
   return data;
