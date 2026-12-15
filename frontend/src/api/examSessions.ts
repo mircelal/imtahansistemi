@@ -6,6 +6,18 @@ export type SessionGradeSpec = {
   language_section: "az" | "rus";
   /** Per sinif×dil; yoxdursa session `question_count` default. */
   question_count?: number;
+  exam_category?: string;
+  scoring_mode?:
+    | "manual"
+    | "buraxilis"
+    | "monitorinq_iv"
+    | "monitorinq_vi"
+    | "monitorinq_4"
+    | "monitorinq_6";
+  score_rule_slug?: string | null;
+  options_per_question?: number;
+  use_dim_preset?: boolean;
+  label?: string;
 };
 
 export type ExamSession = {

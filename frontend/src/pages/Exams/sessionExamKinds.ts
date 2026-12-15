@@ -38,8 +38,9 @@ export function kindForExam(ex: Exam): SessionExamKind {
   const mode = scoringMode(ex);
 
   if (cat === "blok") return "blok";
-  if (mode === "monitorinq_4" || (cat.includes("monitorinq") && g === 4)) return "monitorinq_4";
-  if (mode === "monitorinq_6" || (cat.includes("monitorinq") && g === 6)) return "monitorinq_6";
+  if (mode === "monitorinq_4" || mode === "monitorinq_iv") return "monitorinq_4";
+  if (mode === "monitorinq_6" || mode === "monitorinq_vi") return "monitorinq_6";
+  if ((ex.title || "").includes("1-8 sərbəst")) return "serbest_1_8";
   if (cat === "buraxilis" || mode === "buraxilis") {
     if (g === 9) return "buraxilis_9";
     if (g === 10 || g === 11) return "buraxilis_10_11";

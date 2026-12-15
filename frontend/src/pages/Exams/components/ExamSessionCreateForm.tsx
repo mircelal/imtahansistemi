@@ -14,7 +14,12 @@ import {
   examSectionBody,
 } from "./examUiTokens";
 
-const LANGS = ["az", "rus"] as const;
+const LANG_OPTIONS = [
+  { id: "az" as const, label: "Azərbaycan" },
+  { id: "rus" as const, label: "Rus" },
+];
+
+type Lang = "az" | "rus";
 
 type ExamKind =
   | "buraxilis_9"
@@ -24,51 +29,161 @@ type ExamKind =
   | "monitorinq_6"
   | "serbest_1_8";
 
-const EXAM_KINDS: { id: ExamKind; label: string; grades: number[] }[] = [
-  { id: "buraxilis_9", label: "9-buraxılış", grades: [9] },
-  { id: "buraxilis_10_11", label: "10-11 buraxılış", grades: [10, 11] },
-  { id: "blok", label: "BLOK", grades: [8, 9, 10, 11] },
-  { id: "monitorinq_4", label: "4-monitorinq", grades: [4] },
-  { id: "monitorinq_6", label: "6-monitorinq", grades: [6] },
-  { id: "serbest_1_8", label: "1-8 sərbəst", grades: [1, 2, 3, 4, 5, 6, 7, 8] },
+type KindDef = {
+  id: ExamKind;
+  label: string;
+  badge: string;
+  summary: string;
+  allGrades: number[];
+  defaultQuestionCount: number;
+  defaultOptions: number;
+  examCategory: string;
+  editableStructure?: boolean;
+};
+
+const EXAM_KINDS: KindDef[] = [
+  {
+    id: "buraxilis_9",
+    label: "9-buraxılış",
+    badge: "DİM",
+    summary: "81 tapşırıq · Az 30 + Riyaz 25 + Xarici 26 · 5 variant · DİM buraxılış cədvəli avtomatik",
+    allGrades: [9],
+    defaultQuestionCount: 81,
+    defaultOptions: 5,
+    examCategory: "buraxilis",
+  },
+  {
+    id: "buraxilis_10_11",
+    label: "10-11 buraxılış",
+    badge: "DİM",
+    summary: "81 tapşırıq · Tədris dili + Riyaziyyat + Xarici dil · 5 variant · DİM buraxılış cədvəli avtomatik",
+    allGrades: [10, 11],
+    defaultQuestionCount: 81,
+    defaultOptions: 5,
+    examCategory: "buraxilis",
+  },
+  {
+    id: "blok",
+    label: "BLOK",
+    badge: "DİM",
+    summary: "90 tapşırıq · 3 fənn × 30 · 5 variant · Blok hesablama qaydası avtomatik",
+    allGrades: [8, 9, 10, 11],
+    defaultQuestionCount: 90,
+    defaultOptions: 5,
+    examCategory: "blok",
+  },
+  {
+    id: "monitorinq_4",
+    label: "4-monitorinq",
+    badge: "Monitorinq",
+    summary: "60 sual · hər düzgün 1 bal, mənfi yox · format və cədvəl avtomatik",
+    allGrades: [4],
+    defaultQuestionCount: 60,
+    defaultOptions: 4,
+    examCategory: "sinif",
+  },
+  {
+    id: "monitorinq_6",
+    label: "6-monitorinq",
+    badge: "Monitorinq",
+    summary: "60/75 sual · hər düzgün 1 bal, mənfi yox · format və cədvəl avtomatik",
+    allGrades: [6],
+    defaultQuestionCount: 60,
+    defaultOptions: 4,
+    examCategory: "sinif",
+  },
+  {
+    id: "serbest_1_8",
+    label: "1-8 sərbəst",
+    badge: "Sərbəst",
+    summary: "Sual sayı, variant və bal cədvəlini istədiyiniz kimi tənzimləyin",
+    allGrades: [1, 2, 3, 4, 5, 6, 7, 8],
+    defaultQuestionCount: 60,
+    defaultOptions: 4,
+    examCategory: "sinif",
+    editableStructure: true,
+  },
 ];
 
-function gradesForKinds(kinds: Set<ExamKind>): number[] {
-  const out = new Set<number>();
-  for (const k of EXAM_KINDS) {
-    if (kinds.has(k.id)) for (const g of k.grades) out.add(g);
-  }
-  return [...out].sort((a, b) => a - b);
+type KindConfig = {
+  grades: number[];
+  langs: Lang[];
+  questionCount: number;
+  options: number;
+  useDim: boolean;
+  monitorVariant?: "default" | "arti";
+};
+
+function defaultConfigs(): Record<ExamKind, KindConfig> {
+  return {
+    buraxilis_9: { grades: [9], langs: ["az", "rus"], questionCount: 81, options: 5, useDim: false },
+    buraxilis_10_11: { grades: [10, 11], langs: ["az", "rus"], questionCount: 81, options: 5, useDim: false },
+    blok: { grades: [8, 9, 10, 11], langs: ["az", "rus"], questionCount: 90, options: 5, useDim: false },
+    monitorinq_4: {
+      grades: [4],
+      langs: ["az", "rus"],
+      questionCount: 60,
+      options: 4,
+      useDim: false,
+      monitorVariant: "default",
+    },
+    monitorinq_6: {
+      grades: [6],
+      langs: ["az", "rus"],
+      questionCount: 60,
+      options: 4,
+      useDim: false,
+      monitorVariant: "default",
+    },
+    serbest_1_8: {
+      grades: [1, 2, 3, 4, 5, 6, 7, 8],
+      langs: ["az", "rus"],
+      questionCount: 60,
+      options: 4,
+      useDim: false,
+    },
+  };
 }
 
-function categoryForKinds(kinds: Set<ExamKind>): string {
-  if (kinds.has("blok") && kinds.size === 1) return "blok";
-  if (
-    (kinds.has("buraxilis_9") || kinds.has("buraxilis_10_11")) &&
-    !kinds.has("blok") &&
-    !kinds.has("serbest_1_8") &&
-    !kinds.has("monitorinq_4") &&
-    !kinds.has("monitorinq_6")
-  ) {
-    return "buraxilis";
+function ruleForGrade(kind: ExamKind, grade: number, cfg: KindConfig): {
+  scoring_mode: SessionGradeSpec["scoring_mode"];
+  score_rule_slug: string | null;
+  question_count: number;
+} {
+  if (kind === "buraxilis_9") {
+    return { scoring_mode: "buraxilis", score_rule_slug: "buraxilis_9", question_count: 81 };
   }
-  return "sinif";
-}
-
-function scoringForKinds(kinds: Set<ExamKind>):
-  | "manual"
-  | "buraxilis"
-  | "monitorinq_4"
-  | "monitorinq_6" {
-  if (kinds.size === 1 && kinds.has("monitorinq_4")) return "monitorinq_4";
-  if (kinds.size === 1 && kinds.has("monitorinq_6")) return "monitorinq_6";
-  if (
-    kinds.size > 0 &&
-    [...kinds].every((k) => k === "buraxilis_9" || k === "buraxilis_10_11")
-  ) {
-    return "buraxilis";
+  if (kind === "buraxilis_10_11") {
+    return {
+      scoring_mode: "buraxilis",
+      score_rule_slug: grade === 10 ? "buraxilis_10" : "buraxilis_11_format",
+      question_count: 81,
+    };
   }
-  return "manual";
+  if (kind === "blok") {
+    return { scoring_mode: "manual", score_rule_slug: "blok", question_count: 90 };
+  }
+  if (kind === "monitorinq_4") {
+    const arti = cfg.monitorVariant === "arti";
+    return {
+      scoring_mode: arti ? "monitorinq_iv" : "monitorinq_4",
+      score_rule_slug: arti ? "monitorinq_iv" : "monitorinq_4",
+      question_count: 60,
+    };
+  }
+  if (kind === "monitorinq_6") {
+    const arti = cfg.monitorVariant === "arti";
+    return {
+      scoring_mode: arti ? "monitorinq_vi" : "monitorinq_6",
+      score_rule_slug: arti ? "monitorinq_vi" : "monitorinq_6",
+      question_count: arti ? 75 : 60,
+    };
+  }
+  return {
+    scoring_mode: "manual",
+    score_rule_slug: null,
+    question_count: Math.min(200, Math.max(1, cfg.questionCount || 60)),
+  };
 }
 
 type Props = {
@@ -87,12 +202,11 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
 
   const [title, setTitle] = useState("Payız imtahanı");
   const [courseId, setCourseId] = useState<number | "">("");
-  const [questionCount, setQuestionCount] = useState(100);
   const [contentMode, setContentMode] = useState<"answer_key_only" | "questions">("answer_key_only");
-  const [useDim, setUseDim] = useState(false);
   const [listPrice, setListPrice] = useState(0);
   const [resaleEnabled, setResaleEnabled] = useState(false);
   const [kinds, setKinds] = useState<Set<ExamKind>>(new Set());
+  const [configs, setConfigs] = useState<Record<ExamKind, KindConfig>>(defaultConfigs);
   const [err, setErr] = useState<string | null>(null);
 
   const didAutoEnableResale = useRef(false);
@@ -103,18 +217,25 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
     didAutoEnableResale.current = true;
   }, [canUmumi, listPrice, resaleEnabled]);
 
-  const gradesPayload: SessionGradeSpec[] = useMemo(() => {
-    const qc = Math.min(200, Math.max(1, questionCount));
-    const out: SessionGradeSpec[] = [];
-    for (const g of gradesForKinds(kinds)) {
-      for (const lang of LANGS) {
-        out.push({ grade_level: g, language_section: lang, question_count: qc });
-      }
-    }
-    return out;
-  }, [kinds, questionCount]);
+  const updateKind = (id: ExamKind, patch: Partial<KindConfig>) => {
+    setConfigs((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
+  };
 
-  const scoringMode = scoringForKinds(kinds);
+  const toggleKindGrade = (id: ExamKind, g: number) => {
+    setConfigs((prev) => {
+      const cur = prev[id].grades;
+      const next = cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g].sort((a, b) => a - b);
+      return { ...prev, [id]: { ...prev[id], grades: next } };
+    });
+  };
+
+  const toggleKindLang = (id: ExamKind, lang: Lang) => {
+    setConfigs((prev) => {
+      const cur = prev[id].langs;
+      const next = cur.includes(lang) ? cur.filter((x) => x !== lang) : [...cur, lang];
+      return { ...prev, [id]: { ...prev[id], langs: next } };
+    });
+  };
 
   const toggleKind = (id: ExamKind) => {
     setKinds((prev) => {
@@ -125,24 +246,57 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
     });
   };
 
+  const activeKinds = useMemo(() => EXAM_KINDS.filter((k) => kinds.has(k.id)), [kinds]);
+
+  const gradesPayload: SessionGradeSpec[] = useMemo(() => {
+    const out: SessionGradeSpec[] = [];
+    for (const def of activeKinds) {
+      const cfg = configs[def.id];
+      for (const g of cfg.grades) {
+        const rule = ruleForGrade(def.id, g, cfg);
+        for (const lang of cfg.langs) {
+          out.push({
+            grade_level: g,
+            language_section: lang,
+            question_count: rule.question_count,
+            exam_category: def.examCategory,
+            scoring_mode: rule.scoring_mode,
+            score_rule_slug: rule.score_rule_slug,
+            options_per_question: cfg.options,
+            use_dim_preset: def.id === "serbest_1_8" ? cfg.useDim : false,
+            label: def.label,
+          });
+        }
+      }
+    }
+    return out;
+  }, [activeKinds, configs]);
+
+  const sessionCategory = useMemo(() => {
+    if (activeKinds.length === 1) return activeKinds[0].examCategory;
+    if (activeKinds.length > 0 && activeKinds.every((k) => k.examCategory === "buraxilis")) return "buraxilis";
+    return "sinif";
+  }, [activeKinds]);
+
   const mut = useMutation({
     mutationFn: () => {
       if (!title.trim()) throw new Error("Ad vacibdir");
-      if (kinds.size < 1) throw new Error("Ən azı bir imtahan növü seçin");
-      if (gradesPayload.length < 1) throw new Error("Seçilmiş növə uyğun sinif yoxdur");
+      if (activeKinds.length < 1) throw new Error("Ən azı bir imtahan növü seçin");
+      if (gradesPayload.length < 1) throw new Error("Seçilmiş növ üçün sinif və bölmə seçin");
       if (!canUmumi && (courseId === "" || courseId == null)) {
         throw new Error("Kurs seçin");
       }
+      const first = gradesPayload[0];
       return createExamSession({
         title: title.trim(),
         course_id: canUmumi ? null : Number(courseId),
-        exam_category: categoryForKinds(kinds),
+        exam_category: sessionCategory,
         delivery_mode: "in_person",
         grades: gradesPayload,
-        scoring_mode: scoringMode,
-        use_dim_preset: scoringMode === "manual" && useDim,
-        question_count: questionCount,
-        options_per_question: 5,
+        scoring_mode: first.scoring_mode ?? "manual",
+        use_dim_preset: Boolean(first.use_dim_preset),
+        question_count: first.question_count ?? 60,
+        options_per_question: first.options_per_question ?? 5,
         columns_count: 4,
         content_mode: contentMode,
         list_price_amount: canUmumi || isAdmin ? Number(listPrice) || 0 : undefined,
@@ -180,7 +334,7 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
       }}
     >
       <div className={examSection}>
-        <div className={`${examSectionBody} space-y-3`}>
+        <div className={`${examSectionBody} space-y-4`}>
           <label className={examLabel}>
             Ad
             <input
@@ -210,23 +364,6 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
             </label>
           ) : null}
 
-          <div className="space-y-2">
-            <label className={examLabel}>
-              Default sual sayı
-              <input
-                type="number"
-                min={1}
-                max={200}
-                className={examInput}
-                value={questionCount}
-                onChange={(e) => setQuestionCount(Math.max(1, Number(e.target.value) || 1))}
-              />
-            </label>
-            <p className="text-[12px] font-normal text-[#6e6e73]">
-              Seçilmiş bütün imtahan növlərinə eyni sual sayı tətbiq olunur.
-            </p>
-          </div>
-
           <div>
             <p className={`${examLabel} mb-1.5`}>Məzmun</p>
             <div className="flex rounded-[12px] bg-[#e8e8ed] p-1">
@@ -253,8 +390,8 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
             </div>
             <p className="mt-1.5 text-[12px] font-normal text-[#6e6e73]">
               {contentMode === "answer_key_only"
-                ? "Sual mətni lazım deyil — hər sinif üçün cavab açarını dolduracaqsınız."
-                : "Bazadan / Word / əl ilə sual əlavə edin."}
+                ? "Sual mətni lazım deyil — hər növ üçün cavab açarını dolduracaqsınız."
+                : "Bazadan / Word / PDF / əl ilə sual əlavə edin."}
             </p>
           </div>
 
@@ -263,7 +400,7 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
               <div>
                 <p className={examLabel}>İmtahan növləri</p>
                 <p className="mt-0.5 text-[12px] font-normal text-[#8e8e93]">
-                  Hər növü ayrı seçin. Seçilmiş növlərə uyğun sinif/bölmə sessiyada yaradılır.
+                  Seçdiyiniz hər növün format və ayarlama forması aşağıda avtomatik açılır.
                 </p>
               </div>
               <div className="flex flex-wrap gap-3 text-[13px]">
@@ -286,17 +423,168 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
                 return (
                   <label
                     key={k.id}
-                    className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-[12px] px-3 py-2.5 ring-1 ${
+                    className={`flex min-h-11 cursor-pointer items-center justify-between gap-3 rounded-[12px] px-3 py-2.5 ring-1 ${
                       on ? "bg-white ring-[#007aff]/40" : "bg-[#f2f2f7] ring-transparent"
                     }`}
                   >
-                    <input type="checkbox" checked={on} onChange={() => toggleKind(k.id)} />
-                    <span className="text-[15px] font-medium text-[#1d1d1f]">{k.label}</span>
+                    <span className="flex items-center gap-3">
+                      <input type="checkbox" checked={on} onChange={() => toggleKind(k.id)} />
+                      <span className="text-[15px] font-medium text-[#1d1d1f]">{k.label}</span>
+                    </span>
+                    <span className="rounded-full bg-[#e8e8ed] px-2 py-0.5 text-[11px] font-semibold text-[#6e6e73]">
+                      {k.badge}
+                    </span>
                   </label>
                 );
               })}
             </div>
           </div>
+
+          {activeKinds.length > 0 ? (
+            <div className="space-y-3">
+              {activeKinds.map((def) => {
+                const cfg = configs[def.id];
+                const countForKind = cfg.grades.length * cfg.langs.length;
+                return (
+                  <div
+                    key={def.id}
+                    className="space-y-3 rounded-[14px] bg-[#f2f2f7]/80 px-3.5 py-3 ring-1 ring-slate-200/70"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700">
+                          {def.badge} · avtomatik ayar
+                        </p>
+                        <p className="mt-0.5 text-[15px] font-semibold text-[#1d1d1f]">{def.label}</p>
+                        <p className="mt-0.5 text-[12px] text-[#6e6e73]">{def.summary}</p>
+                      </div>
+                      <span className="rounded-full bg-white px-2.5 py-1 text-[12px] font-semibold text-[#1d1d1f] ring-1 ring-slate-200">
+                        {countForKind} imtahan
+                      </span>
+                    </div>
+
+                    {def.allGrades.length > 1 ? (
+                      <div>
+                        <p className="mb-1 text-[12px] font-medium text-[#6e6e73]">Siniflər</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {def.allGrades.map((g) => {
+                            const active = cfg.grades.includes(g);
+                            return (
+                              <button
+                                key={g}
+                                type="button"
+                                onClick={() => toggleKindGrade(def.id, g)}
+                                className={`min-h-8 rounded-lg px-2.5 text-[12px] font-semibold ring-1 transition ${
+                                  active
+                                    ? "bg-[#007aff] text-white ring-[#007aff]"
+                                    : "bg-white text-[#6e6e73] ring-slate-200"
+                                }`}
+                              >
+                                {g}-ci sinif
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    <div>
+                      <p className="mb-1 text-[12px] font-medium text-[#6e6e73]">Bölmələr</p>
+                      <div className="flex flex-wrap gap-2">
+                        {LANG_OPTIONS.map((l) => {
+                          const active = cfg.langs.includes(l.id);
+                          return (
+                            <label
+                              key={l.id}
+                              className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-lg px-3 text-[13px] font-medium ring-1 ${
+                                active
+                                  ? "bg-white text-[#1d1d1f] ring-[#007aff]/40"
+                                  : "bg-[#e8e8ed]/70 text-[#6e6e73] ring-transparent"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={active}
+                                onChange={() => toggleKindLang(def.id, l.id)}
+                              />
+                              {l.label}
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {def.id === "monitorinq_4" || def.id === "monitorinq_6" ? (
+                      <div>
+                        <p className="mb-1 text-[12px] font-medium text-[#6e6e73]">Format</p>
+                        <div className="flex rounded-[10px] bg-[#e8e8ed] p-1">
+                          <button
+                            type="button"
+                            onClick={() => updateKind(def.id, { monitorVariant: "default" })}
+                            className={`flex-1 rounded-[8px] py-1.5 text-[12px] font-semibold ${
+                              cfg.monitorVariant !== "arti"
+                                ? "bg-white text-[#1d1d1f] shadow-sm"
+                                : "text-[#6e6e73]"
+                            }`}
+                          >
+                            {def.id === "monitorinq_4" ? "4 fənn × 15 (60 sual)" : "6 fənn × 10 (60 sual)"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateKind(def.id, { monitorVariant: "arti" })}
+                            className={`flex-1 rounded-[8px] py-1.5 text-[12px] font-semibold ${
+                              cfg.monitorVariant === "arti"
+                                ? "bg-white text-[#1d1d1f] shadow-sm"
+                                : "text-[#6e6e73]"
+                            }`}
+                          >
+                            {def.id === "monitorinq_4" ? "ARTİ IV (60 sual)" : "ARTİ VI (75 sual)"}
+                          </button>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {def.editableStructure ? (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="text-[12px] font-medium text-[#6e6e73]">
+                          Sual sayı
+                          <input
+                            type="number"
+                            min={1}
+                            max={200}
+                            className={`${examInput} mt-1 bg-white`}
+                            value={cfg.questionCount}
+                            onChange={(e) =>
+                              updateKind(def.id, { questionCount: Math.max(1, Number(e.target.value) || 1) })
+                            }
+                          />
+                        </label>
+                        <label className="text-[12px] font-medium text-[#6e6e73]">
+                          Variant sayı
+                          <select
+                            className={`${examInput} mt-1 bg-white`}
+                            value={cfg.options}
+                            onChange={(e) => updateKind(def.id, { options: Number(e.target.value) || 4 })}
+                          >
+                            <option value={4}>4 variant (A–D)</option>
+                            <option value={5}>5 variant (A–E)</option>
+                          </select>
+                        </label>
+                        <label className="flex min-h-9 items-center gap-2 text-[13px] text-[#1d1d1f] sm:col-span-2">
+                          <input
+                            type="checkbox"
+                            checked={cfg.useDim}
+                            onChange={(e) => updateKind(def.id, { useDim: e.target.checked })}
+                          />
+                          Sadə xal şablonu (1–20 = 1, 21–30 = 2) — istəyə bağlı
+                        </label>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
 
           {canUmumi || isAdmin ? (
             <label className={examLabel}>
@@ -322,17 +610,6 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
               <ToggleSwitch checked={resaleEnabled} onChange={setResaleEnabled} />
             </div>
           ) : null}
-
-          {scoringMode === "manual" ? (
-            <label className="flex min-h-11 items-center gap-2 text-[15px] text-[#1d1d1f]">
-              <input type="checkbox" checked={useDim} onChange={(e) => setUseDim(e.target.checked)} />
-              Sadə xal şablonu (1–20 = 1, 21–30 = 2) — istəyə bağlı
-            </label>
-          ) : (
-            <p className="text-[12px] text-[#6e6e73]">
-              Bal hesablaması seçilmiş imtahan növünə görə təyin olunur.
-            </p>
-          )}
 
           {err ? <p className="text-[13px] text-red-600">{err}</p> : null}
 

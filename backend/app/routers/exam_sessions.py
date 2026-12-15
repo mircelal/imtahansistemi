@@ -52,8 +52,9 @@ def _lang_label(section: str) -> str:
     return "Azərbaycan" if section == "az" else "Rus"
 
 
-def _child_title(session_title: str, grade: int, section: str) -> str:
-    return f"{session_title} — {grade}-ci sinif ({_lang_label(section)})"
+def _child_title(session_title: str, grade: int, section: str, label: str | None = None) -> str:
+    prefix = f"{label.strip()} · " if label and label.strip() else ""
+    return f"{session_title} — {prefix}{grade}-ci sinif ({_lang_label(section)})"
 
 
 def _session_out(row: ExamSession, *, children_count: int = 0, children_ready: int = 0) -> ExamSessionOut:
@@ -205,19 +206,6 @@ async def _build_child_exam(
     exam_category: str,
     scoring_mode: str = "manual",
 ) -> Exam:
-    exists = await db.scalar(
-        select(Exam.id).where(
-            Exam.session_id == session.id,
-            Exam.grade_level == grade.grade_level,
-            Exam.language_section == grade.language_section,
-        )
-    )
-    if exists is not None:
-        raise HTTPException(
-            status_code=400,
-            detail=f"{grade.grade_level}-ci sinif ({_lang_label(grade.language_section)}) artıq var",
-        )
-
     mode = (session.delivery_mode or "in_person").strip().lower()
     preset_id = None if mode == "online" else answer_sheet_preset_id
     await validate_exam_preset_assignment(db, course_id=session.course_id, preset_id=preset_id)
@@ -225,23 +213,26 @@ async def _build_child_exam(
 
     grading_policy: dict = {}
     grading_config: dict = {}
-    opts = options_per_question
+    opts = int(grade.options_per_question) if grade.options_per_question is not None else options_per_question
     neg = False
     neg_r = 0.0
     qc = question_count
-    mode_key = str(scoring_mode or "manual").strip().lower()
+    effective_category = (grade.exam_category or exam_category or "sinif").strip().lower()
+    mode_key = str(grade.scoring_mode or scoring_mode or "manual").strip().lower()
+    effective_dim = grade.use_dim_preset if grade.use_dim_preset is not None else use_dim_preset
     if mode_key not in SESSION_SCORING_MODES:
         raise HTTPException(
             status_code=400,
             detail="scoring_mode: manual | buraxilis | monitorinq_iv | monitorinq_vi | monitorinq_4 | monitorinq_6",
         )
     rule = None if mode in ("online", "hybrid") else resolve_score_rule(
-        exam_category=exam_category,
+        score_rule_slug=grade.score_rule_slug,
+        exam_category=effective_category,
         grade_level=grade.grade_level,
         scoring_mode=mode_key,
     )
     profile_id = None
-    child_category = exam_category
+    child_category = effective_category
     if rule is not None:
         updates = exam_updates_from_rule(rule, grading_policy={}, grading_config={})
         qc = int(updates.get("question_count") or qc)
@@ -251,10 +242,10 @@ async def _build_child_exam(
         grading_config = dict(updates.get("grading_config") or {})
         grading_policy = dict(updates.get("grading_policy") or {})
         grading_policy["session_scoring_mode"] = mode_key
-        child_category = str(updates.get("exam_category") or exam_category)
+        child_category = str(updates.get("exam_category") or effective_category)
         profile_id = await scoring_profile_id_by_slug(db, rule.slug)
         validate_grading_config(grading_config, qc)
-    elif use_dim_preset and mode_key == "manual" and mode not in ("online", "hybrid"):
+    elif effective_dim and mode_key == "manual" and mode not in ("online", "hybrid"):
         dim = apply_dim_exam_fields(
             grading_policy=grading_policy,
             question_count=qc,
@@ -276,12 +267,29 @@ async def _build_child_exam(
         cm = "questions"
 
     cat = await normalize_exam_category(db, child_category)
+    child_title = _child_title(session.title, grade.grade_level, grade.language_section, grade.label)
+    dup_q = select(Exam.id).where(Exam.session_id == session.id)
+    if grade.label and grade.label.strip():
+        dup_q = dup_q.where(Exam.title == child_title)
+    else:
+        dup_q = dup_q.where(
+            Exam.grade_level == grade.grade_level,
+            Exam.language_section == grade.language_section,
+            Exam.exam_category == cat,
+        )
+    exists = await db.scalar(dup_q)
+    if exists is not None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{child_title} artıq var",
+        )
+
     child = Exam(
         course_id=session.course_id,
         session_id=session.id,
         grade_level=grade.grade_level,
         language_section=grade.language_section,
-        title=_child_title(session.title, grade.grade_level, grade.language_section),
+        title=child_title,
         description=session.description,
         question_count=qc,
         options_per_question=opts,
@@ -379,11 +387,16 @@ async def create_session(
                 detail="Bu kursun öz imtahan yaratmaq icazəsi yoxdur",
             )
 
-    # Deduplicate grades
-    seen: set[tuple[int, str]] = set()
+    # Deduplicate grades (sinif + bölmə + növ/qayda)
+    seen: set[tuple[int, str, str, str]] = set()
     grades: list[SessionGradeSpec] = []
     for g in payload.grades:
-        key = (g.grade_level, g.language_section)
+        key = (
+            g.grade_level,
+            g.language_section,
+            (g.exam_category or "").strip().lower(),
+            (g.score_rule_slug or "").strip().lower(),
+        )
         if key in seen:
             continue
         seen.add(key)

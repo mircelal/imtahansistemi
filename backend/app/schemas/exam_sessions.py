@@ -15,6 +15,12 @@ class SessionGradeSpec(BaseModel):
     language_section: str = Field(max_length=8)
     # None → session/create default question_count istifadə olunur
     question_count: int | None = Field(default=None, ge=1, le=200)
+    exam_category: str | None = Field(default=None, max_length=32)
+    scoring_mode: str | None = Field(default=None, max_length=32)
+    score_rule_slug: str | None = Field(default=None, max_length=48)
+    options_per_question: int | None = Field(default=None, ge=2, le=5)
+    use_dim_preset: bool | None = None
+    label: str | None = Field(default=None, max_length=64)
 
     @field_validator("language_section")
     @classmethod
@@ -42,7 +48,7 @@ class ExamSessionCreate(BaseModel):
     list_price_currency: str = Field(default="AZN", max_length=8)
     resale_enabled: bool = True
     capacity_matrix: dict = Field(default_factory=dict)
-    grades: list[SessionGradeSpec] = Field(min_length=1, max_length=44)
+    grades: list[SessionGradeSpec] = Field(min_length=1, max_length=60)
     use_dim_preset: bool = True
     scoring_mode: str = Field(
         default="manual",
@@ -57,7 +63,7 @@ class ExamSessionCreate(BaseModel):
 
 
 class ExamSessionChildrenAdd(BaseModel):
-    grades: list[SessionGradeSpec] = Field(min_length=1, max_length=44)
+    grades: list[SessionGradeSpec] = Field(min_length=1, max_length=60)
     use_dim_preset: bool = True
     scoring_mode: str | None = Field(
         default=None,
