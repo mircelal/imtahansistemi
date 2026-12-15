@@ -677,3 +677,90 @@ async def import_questions_docx(
     await mark_exam_omr_templates_stale(db, exam_id)
     await db.commit()
     return QuestionImportResult(imported=imported, skipped=skipped)
+
+
+@router.post("/{exam_id}/questions/import-pdf", response_model=QuestionImportResult)
+async def import_questions_pdf(
+    exam_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    file: UploadFile = File(...),
+):
+    """PDF — nömrələnmiş suallar və A–E variantları (mətn PDF)."""
+    await ensure_exam_content_write(exam_id, user, db)
+    name = (file.filename or "").lower()
+    if not name.endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Yalnız .pdf faylı qəbul edilir")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Fayl boşdur")
+
+    from app.services.question_docx_import import parse_questions_from_pdf, parsed_to_bank_options
+
+    try:
+        parsed = parse_questions_from_pdf(raw)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"PDF oxunmadı: {exc}") from exc
+    if not parsed:
+        raise HTTPException(
+            status_code=400,
+            detail="Sual tapılmadı. Format: «1. Sual» sonra «A) …» «B) …»",
+        )
+
+    imported = 0
+    skipped = 0
+    for pq in parsed:
+        exists = await db.scalar(
+            select(Question.id).where(Question.exam_id == exam_id, Question.order_index == pq.order_index)
+        )
+        if exists is not None:
+            skipped += 1
+            continue
+        has_opts = bool(pq.option_html or pq.options)
+        qtype = QuestionType.ESSAY if pq.qtype == "essay" or not has_opts else QuestionType.MCQ
+        options = parsed_to_bank_options(pq)
+        if qtype == QuestionType.MCQ and options is None:
+            skipped += 1
+            continue
+        stem = pq.stem if pq.stem_is_html else sanitize_question_html(f"<p>{pq.stem}</p>")
+        try:
+            bank_id: int | None = None
+            meta = {"imported_from": "pdf"}
+            if _can_write_global_bank(user):
+                bank = await _insert_bank_row(
+                    db,
+                    subject_id=None,
+                    difficulty=None,
+                    qtype=qtype,
+                    stem=stem,
+                    options=options,
+                    points=1.0,
+                    metadata=meta,
+                )
+                bank_id = bank.id
+                q_stem, q_opts = bank.stem, bank.options
+            else:
+                q_stem, q_opts, meta = _prepare_question_payload(
+                    qtype=qtype, stem=stem, options=options, metadata=meta
+                )
+            db.add(
+                Question(
+                    exam_id=exam_id,
+                    bank_question_id=bank_id,
+                    order_index=pq.order_index,
+                    qtype=qtype,
+                    stem=q_stem,
+                    options=q_opts,
+                    points=1.0,
+                    metadata_json=meta,
+                )
+            )
+            imported += 1
+        except Exception:
+            skipped += 1
+            continue
+
+    await db.commit()
+    await mark_exam_omr_templates_stale(db, exam_id)
+    await db.commit()
+    return QuestionImportResult(imported=imported, skipped=skipped)

@@ -14,31 +14,61 @@ import {
   examSectionBody,
 } from "./examUiTokens";
 
-const GRADES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
-const LANGS = [
-  { id: "az" as const, label: "Azərbaycan" },
-  { id: "rus" as const, label: "Rus" },
+const LANGS = ["az", "rus"] as const;
+
+type ExamKind =
+  | "buraxilis_9"
+  | "buraxilis_10_11"
+  | "blok"
+  | "monitorinq_4"
+  | "monitorinq_6"
+  | "serbest_1_8";
+
+const EXAM_KINDS: { id: ExamKind; label: string; grades: number[] }[] = [
+  { id: "buraxilis_9", label: "9-buraxılış", grades: [9] },
+  { id: "buraxilis_10_11", label: "10-11 buraxılış", grades: [10, 11] },
+  { id: "blok", label: "BLOK", grades: [8, 9, 10, 11] },
+  { id: "monitorinq_4", label: "4-monitorinq", grades: [4] },
+  { id: "monitorinq_6", label: "6-monitorinq", grades: [6] },
+  { id: "serbest_1_8", label: "1-8 sərbəst", grades: [1, 2, 3, 4, 5, 6, 7, 8] },
 ];
 
-function sinifLabel(grade: number): string {
-  const suffix: Record<number, string> = {
-    1: "ci",
-    2: "ci",
-    3: "cü",
-    4: "cü",
-    5: "ci",
-    6: "cı",
-    7: "ci",
-    8: "ci",
-    9: "cu",
-    10: "cu",
-    11: "ci",
-  };
-  return `${grade}-${suffix[grade] ?? "ci"} sinif`;
+function gradesForKinds(kinds: Set<ExamKind>): number[] {
+  const out = new Set<number>();
+  for (const k of EXAM_KINDS) {
+    if (kinds.has(k.id)) for (const g of k.grades) out.add(g);
+  }
+  return [...out].sort((a, b) => a - b);
 }
 
-function gradeKey(g: number, lang: "az" | "rus") {
-  return `${g}:${lang}`;
+function categoryForKinds(kinds: Set<ExamKind>): string {
+  if (kinds.has("blok") && kinds.size === 1) return "blok";
+  if (
+    (kinds.has("buraxilis_9") || kinds.has("buraxilis_10_11")) &&
+    !kinds.has("blok") &&
+    !kinds.has("serbest_1_8") &&
+    !kinds.has("monitorinq_4") &&
+    !kinds.has("monitorinq_6")
+  ) {
+    return "buraxilis";
+  }
+  return "sinif";
+}
+
+function scoringForKinds(kinds: Set<ExamKind>):
+  | "manual"
+  | "buraxilis"
+  | "monitorinq_4"
+  | "monitorinq_6" {
+  if (kinds.size === 1 && kinds.has("monitorinq_4")) return "monitorinq_4";
+  if (kinds.size === 1 && kinds.has("monitorinq_6")) return "monitorinq_6";
+  if (
+    kinds.size > 0 &&
+    [...kinds].every((k) => k === "buraxilis_9" || k === "buraxilis_10_11")
+  ) {
+    return "buraxilis";
+  }
+  return "manual";
 }
 
 type Props = {
@@ -60,21 +90,9 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
   const [questionCount, setQuestionCount] = useState(100);
   const [contentMode, setContentMode] = useState<"answer_key_only" | "questions">("answer_key_only");
   const [useDim, setUseDim] = useState(false);
-  const [scoringMode, setScoringMode] = useState<
-    "manual" | "buraxilis" | "monitorinq_iv" | "monitorinq_vi" | "monitorinq_4" | "monitorinq_6"
-  >("manual");
   const [listPrice, setListPrice] = useState(0);
   const [resaleEnabled, setResaleEnabled] = useState(false);
-  const [selected, setSelected] = useState<Set<string>>(() => {
-    const s = new Set<string>();
-    for (const g of [5, 6, 7, 8, 9, 10, 11]) {
-      s.add(gradeKey(g, "az"));
-      s.add(gradeKey(g, "rus"));
-    }
-    return s;
-  });
-  /** Per seçilmiş sinif×dil sual sayı; boş/yoxdursa default `questionCount`. */
-  const [qcByKey, setQcByKey] = useState<Record<string, number>>({});
+  const [kinds, setKinds] = useState<Set<ExamKind>>(new Set());
   const [err, setErr] = useState<string | null>(null);
 
   const didAutoEnableResale = useRef(false);
@@ -86,84 +104,39 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
   }, [canUmumi, listPrice, resaleEnabled]);
 
   const gradesPayload: SessionGradeSpec[] = useMemo(() => {
+    const qc = Math.min(200, Math.max(1, questionCount));
     const out: SessionGradeSpec[] = [];
-    for (const key of selected) {
-      const [g, lang] = key.split(":");
-      const per = qcByKey[key];
-      const qc =
-        typeof per === "number" && per >= 1
-          ? Math.min(200, Math.max(1, per))
-          : Math.min(200, Math.max(1, questionCount));
-      out.push({
-        grade_level: Number(g),
-        language_section: lang as "az" | "rus",
-        question_count: qc,
-      });
-    }
-    out.sort((a, b) => a.grade_level - b.grade_level || a.language_section.localeCompare(b.language_section));
-    return out;
-  }, [selected, qcByKey, questionCount]);
-
-  const toggle = (g: number, lang: "az" | "rus") => {
-    const k = gradeKey(g, lang);
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(k)) {
-        next.delete(k);
-        setQcByKey((m) => {
-          const copy = { ...m };
-          delete copy[k];
-          return copy;
-        });
-      } else {
-        next.add(k);
-        setQcByKey((m) => ({ ...m, [k]: m[k] ?? questionCount }));
+    for (const g of gradesForKinds(kinds)) {
+      for (const lang of LANGS) {
+        out.push({ grade_level: g, language_section: lang, question_count: qc });
       }
+    }
+    return out;
+  }, [kinds, questionCount]);
+
+  const scoringMode = scoringForKinds(kinds);
+
+  const toggleKind = (id: ExamKind) => {
+    setKinds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
-  };
-
-  const selectAll = () => {
-    const s = new Set<string>();
-    const nextQc: Record<string, number> = { ...qcByKey };
-    for (const g of GRADES) {
-      for (const l of LANGS) {
-        const k = gradeKey(g, l.id);
-        s.add(k);
-        if (nextQc[k] == null) nextQc[k] = questionCount;
-      }
-    }
-    setSelected(s);
-    setQcByKey(nextQc);
-  };
-
-  const clearAll = () => {
-    setSelected(new Set());
-    setQcByKey({});
-  };
-
-  const applyQcToAll = () => {
-    const next: Record<string, number> = {};
-    for (const key of selected) next[key] = questionCount;
-    setQcByKey(next);
-  };
-
-  const setCellQc = (g: number, lang: "az" | "rus", value: number) => {
-    const k = gradeKey(g, lang);
-    setQcByKey((m) => ({ ...m, [k]: Math.min(200, Math.max(1, value || 1)) }));
   };
 
   const mut = useMutation({
     mutationFn: () => {
       if (!title.trim()) throw new Error("Ad vacibdir");
-      if (gradesPayload.length < 1) throw new Error("Ən azı bir sinif/bölmə seçin");
+      if (kinds.size < 1) throw new Error("Ən azı bir imtahan növü seçin");
+      if (gradesPayload.length < 1) throw new Error("Seçilmiş növə uyğun sinif yoxdur");
       if (!canUmumi && (courseId === "" || courseId == null)) {
         throw new Error("Kurs seçin");
       }
       return createExamSession({
         title: title.trim(),
         course_id: canUmumi ? null : Number(courseId),
-        exam_category: scoringMode === "buraxilis" ? "buraxilis" : "sinif",
+        exam_category: categoryForKinds(kinds),
         delivery_mode: "in_person",
         grades: gradesPayload,
         scoring_mode: scoringMode,
@@ -250,11 +223,8 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
               />
             </label>
             <p className="text-[12px] font-normal text-[#6e6e73]">
-              Hər sinif/dil üçün ayrıca dəyişə bilərsiniz. Aşağıdakı cədvəldə boş qalanlar bu dəyəri götürür.
+              Seçilmiş bütün imtahan növlərinə eyni sual sayı tətbiq olunur.
             </p>
-            <button type="button" className="text-[13px] font-medium text-[#007aff]" onClick={applyQcToAll}>
-              Hamısına tətbiq et ({questionCount})
-            </button>
           </div>
 
           <div>
@@ -291,69 +261,40 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className={examLabel}>Hansı siniflər buraxılır</p>
+                <p className={examLabel}>İmtahan növləri</p>
                 <p className="mt-0.5 text-[12px] font-normal text-[#8e8e93]">
-                  Variantlar — hər sinif/bölmə ayrı imtahan olur. Yer sayı bilet satışında yaranır.
+                  Hər növü ayrı seçin. Seçilmiş növlərə uyğun sinif/bölmə sessiyada yaradılır.
                 </p>
               </div>
               <div className="flex flex-wrap gap-3 text-[13px]">
-                <button type="button" className="font-medium text-[#007aff]" onClick={selectAll}>
+                <button
+                  type="button"
+                  className="font-medium text-[#007aff]"
+                  onClick={() => setKinds(new Set(EXAM_KINDS.map((k) => k.id)))}
+                >
                   Hamısı
                 </button>
-                <button type="button" className="text-[#6e6e73]" onClick={clearAll}>
+                <button type="button" className="text-[#6e6e73]" onClick={() => setKinds(new Set())}>
                   Təmizlə
                 </button>
-                <span className="text-[#8e8e93]">{gradesPayload.length}</span>
+                <span className="text-[#8e8e93]">{gradesPayload.length} imtahan</span>
               </div>
             </div>
-            <div className="overflow-x-auto">
-              <table className="min-w-full text-left text-[13px]">
-                <thead>
-                  <tr className="border-b border-slate-200 text-[#6e6e73]">
-                    <th className="py-2 pr-3 font-medium">Sinif</th>
-                    {LANGS.map((l) => (
-                      <th key={l.id} className="py-2 pr-3 font-medium">
-                        {l.label}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {GRADES.map((g) => (
-                    <tr key={g} className="border-b border-slate-100">
-                      <td className="whitespace-nowrap py-1.5 pr-3 font-medium">{sinifLabel(g)}</td>
-                      {LANGS.map((l) => {
-                        const k = gradeKey(g, l.id);
-                        const on = selected.has(k);
-                        return (
-                          <td key={l.id} className="py-1.5 pr-3">
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="checkbox"
-                                checked={on}
-                                onChange={() => toggle(g, l.id)}
-                                aria-label={`${sinifLabel(g)}, ${l.label}`}
-                              />
-                              {on ? (
-                                <input
-                                  type="number"
-                                  min={1}
-                                  max={200}
-                                  className="w-16 rounded-md border border-slate-200 px-1.5 py-0.5 text-[12px]"
-                                  value={qcByKey[k] ?? questionCount}
-                                  onChange={(e) => setCellQc(g, l.id, Number(e.target.value) || 1)}
-                                  aria-label={`${sinifLabel(g)} ${l.label} sual sayı`}
-                                  title="Sual sayı"
-                                />
-                              ) : null}
-                            </div>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {EXAM_KINDS.map((k) => {
+                const on = kinds.has(k.id);
+                return (
+                  <label
+                    key={k.id}
+                    className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-[12px] px-3 py-2.5 ring-1 ${
+                      on ? "bg-white ring-[#007aff]/40" : "bg-[#f2f2f7] ring-transparent"
+                    }`}
+                  >
+                    <input type="checkbox" checked={on} onChange={() => toggleKind(k.id)} />
+                    <span className="text-[15px] font-medium text-[#1d1d1f]">{k.label}</span>
+                  </label>
+                );
+              })}
             </div>
           </div>
 
@@ -382,52 +323,16 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
             </div>
           ) : null}
 
-          <div>
-            <p className={`${examLabel} mb-1.5`}>Bal hesablaması</p>
-            <div className="grid grid-cols-2 gap-1 rounded-[12px] bg-[#e8e8ed] p-1 sm:grid-cols-3">
-              {(
-                [
-                  ["manual", "Əl ilə"],
-                  ["buraxilis", "DİM buraxılış"],
-                  ["monitorinq_iv", "IV ARTİ"],
-                  ["monitorinq_vi", "VI ARTİ"],
-                  ["monitorinq_4", "3–4 (4 fənn)"],
-                  ["monitorinq_6", "5–8 (6 fənn)"],
-                ] as const
-              ).map(([id, label]) => (
-                <button
-                  key={id}
-                  type="button"
-                  className={`rounded-[10px] px-2 py-2 text-[13px] font-semibold transition ${
-                    scoringMode === id ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
-                  }`}
-                  onClick={() => setScoringMode(id)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <p className="mt-1.5 text-[12px] text-[#6e6e73]">
-              {scoringMode === "buraxilis"
-                ? "9, 10 və 11-ci sinifdə kart cədvəli sual sayını əvəz edir. 1–8-ci sinifdə bal əl ilə qalır."
-                : scoringMode === "monitorinq_iv"
-                  ? "ARTİ IV: 60 sual (dil+riyaz), hər düzgün 1 bal, mənfi yox (maks 60)."
-                  : scoringMode === "monitorinq_vi"
-                    ? "ARTİ VI: 75 sual (dil+təbiət+riyaz), hər düzgün 1 bal, mənfi yox (maks 75)."
-                    : scoringMode === "monitorinq_4"
-                      ? "3–4-cü sinif: 60 sual, 4 fənn × 15. Hər düzgün 1 bal (maks 60)."
-                      : scoringMode === "monitorinq_6"
-                        ? "5–8-ci sinif: 60 sual, 6 fənn × 10. Hər düzgün 1 bal (maks 60)."
-                        : "Aşağı siniflərdə avtomatik cədvəl yoxdur. İstəsəniz sadə DİM xal şablonunu aça bilərsiniz."}
-            </p>
-          </div>
-
           {scoringMode === "manual" ? (
             <label className="flex min-h-11 items-center gap-2 text-[15px] text-[#1d1d1f]">
               <input type="checkbox" checked={useDim} onChange={(e) => setUseDim(e.target.checked)} />
               Sadə xal şablonu (1–20 = 1, 21–30 = 2) — istəyə bağlı
             </label>
-          ) : null}
+          ) : (
+            <p className="text-[12px] text-[#6e6e73]">
+              Bal hesablaması seçilmiş imtahan növünə görə təyin olunur.
+            </p>
+          )}
 
           {err ? <p className="text-[13px] text-red-600">{err}</p> : null}
 

@@ -91,9 +91,8 @@ def _paragraph_texts(data: bytes) -> list[str]:
     return lines
 
 
-def parse_questions_from_docx_plain(data: bytes) -> list[ParsedDocxQuestion]:
-    """Legacy plain-text parser (python-docx)."""
-    lines = _paragraph_texts(data)
+def parse_questions_from_lines(lines: list[str]) -> list[ParsedDocxQuestion]:
+    """Nömrələnmiş sətirlərdən sual və A–E variantlarını yığır."""
     if not lines:
         return []
 
@@ -147,6 +146,25 @@ def parse_questions_from_docx_plain(data: bytes) -> list[ParsedDocxQuestion]:
         seen.add(q.order_index)
         out.append(q)
     return out
+
+
+def parse_questions_from_docx_plain(data: bytes) -> list[ParsedDocxQuestion]:
+    """Legacy plain-text parser (python-docx)."""
+    return parse_questions_from_lines(_paragraph_texts(data))
+
+
+def parse_questions_from_pdf(data: bytes) -> list[ParsedDocxQuestion]:
+    """PDF mətnindən eyni nömrəli sual formatını oxuyur."""
+    import fitz
+
+    lines: list[str] = []
+    with fitz.open(stream=data, filetype="pdf") as doc:
+        for page in doc:
+            for line in (page.get_text("text") or "").splitlines():
+                text = line.replace("\xa0", " ").strip()
+                if text:
+                    lines.append(text)
+    return parse_questions_from_lines(lines)
 
 
 def _docx_to_html_pandoc(data: bytes, media_dir: Path) -> str:
