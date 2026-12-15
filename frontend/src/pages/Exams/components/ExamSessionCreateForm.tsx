@@ -94,10 +94,10 @@ const EXAM_KINDS: KindDef[] = [
   },
   {
     id: "serbest_1_8",
-    label: "1-8 sərbəst",
+    label: "Sərbəst imtahan",
     badge: "Sərbəst",
-    summary: "Sual sayı, variant və bal cədvəlini istədiyiniz kimi tənzimləyin",
-    allGrades: [1, 2, 3, 4, 5, 6, 7, 8],
+    summary: "1–11-ci siniflər · hər sinfin sual sayını, variantı və bal cədvəlini ayrıca tənzimləyin",
+    allGrades: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
     defaultQuestionCount: 60,
     defaultOptions: 4,
     examCategory: "sinif",
@@ -109,6 +109,7 @@ type KindConfig = {
   grades: number[];
   langs: Lang[];
   questionCount: number;
+  gradeQuestionCounts?: Record<number, number>;
   options: number;
   useDim: boolean;
   monitorVariant?: "default" | "arti";
@@ -136,9 +137,10 @@ function defaultConfigs(): Record<ExamKind, KindConfig> {
       monitorVariant: "default",
     },
     serbest_1_8: {
-      grades: [1, 2, 3, 4, 5, 6, 7, 8],
+      grades: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
       langs: ["az", "rus"],
       questionCount: 60,
+      gradeQuestionCounts: {},
       options: 4,
       useDim: false,
     },
@@ -179,10 +181,11 @@ function ruleForGrade(kind: ExamKind, grade: number, cfg: KindConfig): {
       question_count: arti ? 75 : 60,
     };
   }
+  const perGrade = cfg.gradeQuestionCounts?.[grade];
   return {
     scoring_mode: "manual",
     score_rule_slug: null,
-    question_count: Math.min(200, Math.max(1, cfg.questionCount || 60)),
+    question_count: Math.min(200, Math.max(1, perGrade ?? (cfg.questionCount || 60))),
   };
 }
 
@@ -227,6 +230,19 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
       const next = cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g].sort((a, b) => a - b);
       return { ...prev, [id]: { ...prev[id], grades: next } };
     });
+  };
+
+  const setKindGradeQc = (id: ExamKind, g: number, value: number) => {
+    setConfigs((prev) => ({
+      ...prev,
+      [id]: {
+        ...prev[id],
+        gradeQuestionCounts: {
+          ...(prev[id].gradeQuestionCounts ?? {}),
+          [g]: Math.min(200, Math.max(1, value || 1)),
+        },
+      },
+    }));
   };
 
   const toggleKindLang = (id: ExamKind, lang: Lang) => {
@@ -465,23 +481,44 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
 
                     {def.allGrades.length > 1 ? (
                       <div>
-                        <p className="mb-1 text-[12px] font-medium text-[#6e6e73]">Siniflər</p>
+                        <p className="mb-1 text-[12px] font-medium text-[#6e6e73]">
+                          {def.editableStructure ? "Siniflər və sual sayı" : "Siniflər"}
+                        </p>
                         <div className="flex flex-wrap gap-1.5">
                           {def.allGrades.map((g) => {
                             const active = cfg.grades.includes(g);
+                            const gqc = cfg.gradeQuestionCounts?.[g] ?? cfg.questionCount;
                             return (
-                              <button
+                              <div
                                 key={g}
-                                type="button"
-                                onClick={() => toggleKindGrade(def.id, g)}
-                                className={`min-h-8 rounded-lg px-2.5 text-[12px] font-semibold ring-1 transition ${
+                                className={`inline-flex items-center gap-1 rounded-lg p-0.5 ring-1 transition ${
                                   active
-                                    ? "bg-[#007aff] text-white ring-[#007aff]"
-                                    : "bg-white text-[#6e6e73] ring-slate-200"
+                                    ? "bg-[#007aff]/10 ring-[#007aff]/40"
+                                    : "bg-white ring-slate-200"
                                 }`}
                               >
-                                {g}-ci sinif
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleKindGrade(def.id, g)}
+                                  className={`min-h-8 rounded-md px-2 text-[12px] font-semibold transition ${
+                                    active ? "bg-[#007aff] text-white" : "text-[#6e6e73]"
+                                  }`}
+                                >
+                                  {g}-ci sinif
+                                </button>
+                                {def.editableStructure && active ? (
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={200}
+                                    className="h-8 w-14 rounded-md border border-slate-200 bg-white px-1.5 text-center text-[12px] font-medium text-[#1d1d1f]"
+                                    value={gqc}
+                                    onChange={(e) => setKindGradeQc(def.id, g, Number(e.target.value) || 1)}
+                                    aria-label={`${g}-ci sinif sual sayı`}
+                                    title={`${g}-ci sinif sual sayı`}
+                                  />
+                                ) : null}
+                              </div>
                             );
                           })}
                         </div>
@@ -547,17 +584,26 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
                     {def.editableStructure ? (
                       <div className="grid gap-3 sm:grid-cols-2">
                         <label className="text-[12px] font-medium text-[#6e6e73]">
-                          Sual sayı
-                          <input
-                            type="number"
-                            min={1}
-                            max={200}
-                            className={`${examInput} mt-1 bg-white`}
-                            value={cfg.questionCount}
-                            onChange={(e) =>
-                              updateKind(def.id, { questionCount: Math.max(1, Number(e.target.value) || 1) })
-                            }
-                          />
+                          Ümumi sual sayı
+                          <div className="mt-1 flex gap-1.5">
+                            <input
+                              type="number"
+                              min={1}
+                              max={200}
+                              className={`${examInput} bg-white`}
+                              value={cfg.questionCount}
+                              onChange={(e) =>
+                                updateKind(def.id, { questionCount: Math.max(1, Number(e.target.value) || 1) })
+                              }
+                            />
+                            <button
+                              type="button"
+                              className="shrink-0 rounded-[10px] bg-white px-2.5 text-[12px] font-semibold text-[#007aff] ring-1 ring-slate-200"
+                              onClick={() => updateKind(def.id, { gradeQuestionCounts: {} })}
+                            >
+                              Hamısına
+                            </button>
+                          </div>
                         </label>
                         <label className="text-[12px] font-medium text-[#6e6e73]">
                           Variant sayı

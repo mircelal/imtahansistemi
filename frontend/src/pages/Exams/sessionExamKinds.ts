@@ -14,7 +14,7 @@ export const SESSION_EXAM_KIND_LABEL: Record<SessionExamKind, string> = {
   blok: "BLOK",
   monitorinq_4: "4-monitorinq",
   monitorinq_6: "6-monitorinq",
-  serbest_1_8: "1-8 sərbəst",
+  serbest_1_8: "Sərbəst imtahan",
 };
 
 const KIND_ORDER: SessionExamKind[] = [
@@ -40,7 +40,9 @@ export function kindForExam(ex: Exam): SessionExamKind {
   if (cat === "blok") return "blok";
   if (mode === "monitorinq_4" || mode === "monitorinq_iv") return "monitorinq_4";
   if (mode === "monitorinq_6" || mode === "monitorinq_vi") return "monitorinq_6";
-  if ((ex.title || "").includes("1-8 sərbəst")) return "serbest_1_8";
+  if ((ex.title || "").includes("1-8 sərbəst") || (ex.title || "").includes("Sərbəst imtahan")) {
+    return "serbest_1_8";
+  }
   if (cat === "buraxilis" || mode === "buraxilis") {
     if (g === 9) return "buraxilis_9";
     if (g === 10 || g === 11) return "buraxilis_10_11";
