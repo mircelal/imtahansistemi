@@ -87,8 +87,7 @@ export default function SalesToolPage() {
         [PLAN_KEY]: next,
       };
       return updateExamSession(Number(sessionId), {
-        capacity_matrix: matrix,
-        // köhnə rəsmi qiymət/satış formadan çıxıb — buradan idarə
+        capacity_matrix: matrix as ExamSession["capacity_matrix"],
         list_price_amount: next.mode === "scan_only" ? 0 : next.per_ticket_amount,
         resale_enabled: next.per_ticket_amount > 0 || next.per_scan_amount > 0,
       });

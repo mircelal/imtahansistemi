@@ -34,7 +34,8 @@ export type ExamSession = {
   list_price_amount: number;
   list_price_currency: string;
   resale_enabled: boolean;
-  capacity_matrix: Record<string, { az?: number; rus?: number }>;
+  /** Sinif tutumu + alət meta (`_visible_course_ids`, `_sales_fee_plan`, …) */
+  capacity_matrix: Record<string, unknown>;
   created_by_id: number | null;
   is_active: boolean;
   created_at: string;
@@ -58,7 +59,7 @@ export type ExamSessionCreatePayload = {
   delivery_mode?: string;
   list_price_amount?: number;
   resale_enabled?: boolean;
-  capacity_matrix?: Record<string, { az?: number; rus?: number }>;
+  capacity_matrix?: Record<string, unknown>;
   grades: SessionGradeSpec[];
   scoring_mode?:
     | "manual"

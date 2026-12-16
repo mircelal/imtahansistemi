@@ -9,7 +9,7 @@ import {
 } from "../../api/examSessions";
 import {
   uploadExternalBooklet,
-  downloadExternalBooklet,
+  fetchExternalBookletBlob,
   deleteExternalBooklet,
 } from "../../api/exams";
 import { getApiErrorMessage } from "../../api/answerSheets";
@@ -66,7 +66,9 @@ export default function QuestionBookletsPage() {
         VIS_KEY,
         ids,
       );
-      return updateExamSession(Number(sessionId), { capacity_matrix: matrix });
+      return updateExamSession(Number(sessionId), {
+        capacity_matrix: matrix as ExamSession["capacity_matrix"],
+      });
     },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["exam-session", sessionId] });
@@ -88,7 +90,7 @@ export default function QuestionBookletsPage() {
           : {};
       map[String(examId)] = ids;
       return updateExamSession(Number(sessionId), {
-        capacity_matrix: { ...prev, [BOOKLET_VIS_KEY]: map },
+        capacity_matrix: { ...prev, [BOOKLET_VIS_KEY]: map } as ExamSession["capacity_matrix"],
       });
     },
     onSuccess: async () => {
@@ -227,7 +229,7 @@ export default function QuestionBookletsPage() {
                           variant="secondary"
                           size="sm"
                           onClick={async () => {
-                            const blob = await downloadExternalBooklet(ex.id);
+                            const blob = await fetchExternalBookletBlob(ex.id);
                             const url = URL.createObjectURL(blob);
                             const a = document.createElement("a");
                             a.href = url;
