@@ -10,16 +10,16 @@ import { getApiErrorMessage } from "../../api/answerSheets";
 import PageHeader from "../../components/ui/PageHeader";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
+import Badge from "../../components/ui/Badge";
+import {
+  estimatePlatformDue,
+  readSalesFeePlan,
+  SALES_FEE_PLAN_KEY,
+  type SalesFeeMode,
+  type SalesFeePlan,
+} from "./salesFeePlan";
 
-export type SalesFeeMode = "ticket" | "pdf_and_scan" | "scan_only";
-
-export type SalesFeePlan = {
-  mode: SalesFeeMode;
-  per_ticket_amount: number;
-  per_scan_amount: number;
-};
-
-const PLAN_KEY = "_sales_fee_plan";
+export type { SalesFeeMode, SalesFeePlan };
 
 const MODE_META: { id: SalesFeeMode; label: string; hint: string }[] = [
   {
@@ -30,7 +30,7 @@ const MODE_META: { id: SalesFeeMode; label: string; hint: string }[] = [
   {
     id: "pdf_and_scan",
     label: "PDF + skan",
-    hint: "Hər biletə görə məbləğ + əlavə olaraq hər skana görə məbləğ.",
+    hint: "Hər biletə görə məbləğ və əlavə olaraq hər skana görə məbləğ.",
   },
   {
     id: "scan_only",
@@ -39,22 +39,24 @@ const MODE_META: { id: SalesFeeMode; label: string; hint: string }[] = [
   },
 ];
 
-function readPlan(matrix: Record<string, unknown> | undefined): SalesFeePlan {
-  const raw = matrix?.[PLAN_KEY];
-  if (!raw || typeof raw !== "object") {
-    return { mode: "ticket", per_ticket_amount: 0, per_scan_amount: 0 };
+function money(n: number): string {
+  return n.toLocaleString("az-AZ", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function breakdown(plan: SalesFeePlan, tickets: number, scans: number): string {
+  if (plan.mode === "ticket") {
+    return `${tickets} bilet × ${money(plan.per_ticket_amount)} AZN`;
   }
-  const o = raw as Record<string, unknown>;
-  const mode = (["ticket", "pdf_and_scan", "scan_only"] as const).includes(
-    o.mode as SalesFeeMode,
-  )
-    ? (o.mode as SalesFeeMode)
-    : "ticket";
-  return {
-    mode,
-    per_ticket_amount: Math.max(0, Number(o.per_ticket_amount) || 0),
-    per_scan_amount: Math.max(0, Number(o.per_scan_amount) || 0),
-  };
+  if (plan.mode === "scan_only") {
+    return `${scans} skan × ${money(plan.per_scan_amount)} AZN`;
+  }
+  return `${tickets} bilet × ${money(plan.per_ticket_amount)} AZN + ${scans} skan × ${money(plan.per_scan_amount)} AZN`;
+}
+
+function tariffLine(plan: SalesFeePlan): string {
+  if (plan.mode === "ticket") return `Hər bilet ${money(plan.per_ticket_amount)} AZN`;
+  if (plan.mode === "scan_only") return `Hər skan ${money(plan.per_scan_amount)} AZN`;
+  return `Hər bilet ${money(plan.per_ticket_amount)} AZN · hər skan ${money(plan.per_scan_amount)} AZN`;
 }
 
 /**
@@ -63,7 +65,9 @@ function readPlan(matrix: Record<string, unknown> | undefined): SalesFeePlan {
 export default function SalesToolPage() {
   const qc = useQueryClient();
   const [sessionId, setSessionId] = useState<number | "">("");
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ text: string; tone: "ok" | "err" } | null>(null);
+  const [previewTickets, setPreviewTickets] = useState(10);
+  const [previewScans, setPreviewScans] = useState(10);
 
   const sessionsQ = useQuery({ queryKey: ["exam-sessions"], queryFn: () => listExamSessions() });
   const detailQ = useQuery({
@@ -72,33 +76,41 @@ export default function SalesToolPage() {
     enabled: sessionId !== "",
   });
 
-  const plan = useMemo(
-    () => readPlan(detailQ.data?.capacity_matrix as Record<string, unknown> | undefined),
-    [detailQ.data],
-  );
+  const matrix = detailQ.data?.capacity_matrix as Record<string, unknown> | undefined;
+  const plan = useMemo(() => readSalesFeePlan(matrix), [matrix]);
+  const stored = Boolean(matrix && matrix[SALES_FEE_PLAN_KEY] && typeof matrix[SALES_FEE_PLAN_KEY] === "object");
   const [draft, setDraft] = useState<SalesFeePlan | null>(null);
   const effective = draft ?? plan;
+  const due = estimatePlatformDue(effective, previewTickets, previewScans);
+  const showTickets = effective.mode !== "scan_only";
+  const showScans = effective.mode !== "ticket";
 
   const saveMut = useMutation({
     mutationFn: async (next: SalesFeePlan) => {
       if (sessionId === "" || !detailQ.data) throw new Error("Sessiya yoxdur");
-      const matrix = {
+      const active =
+        next.mode === "ticket"
+          ? next.per_ticket_amount > 0
+          : next.mode === "scan_only"
+            ? next.per_scan_amount > 0
+            : next.per_ticket_amount > 0 || next.per_scan_amount > 0;
+      const nextMatrix = {
         ...((detailQ.data.capacity_matrix as Record<string, unknown>) ?? {}),
-        [PLAN_KEY]: next,
+        [SALES_FEE_PLAN_KEY]: next,
       };
       return updateExamSession(Number(sessionId), {
-        capacity_matrix: matrix as ExamSession["capacity_matrix"],
+        capacity_matrix: nextMatrix as ExamSession["capacity_matrix"],
         list_price_amount: next.mode === "scan_only" ? 0 : next.per_ticket_amount,
-        resale_enabled: next.per_ticket_amount > 0 || next.per_scan_amount > 0,
+        resale_enabled: active,
       });
     },
     onSuccess: async () => {
       setDraft(null);
       await qc.invalidateQueries({ queryKey: ["exam-session", sessionId] });
       await qc.invalidateQueries({ queryKey: ["exam-sessions"] });
-      setMsg("Satış tarifi saxlanıldı");
+      setMsg({ text: "Satış tarifi saxlanıldı", tone: "ok" });
     },
-    onError: (e) => setMsg(getApiErrorMessage(e)),
+    onError: (e) => setMsg({ text: getApiErrorMessage(e), tone: "err" }),
   });
 
   return (
@@ -114,13 +126,14 @@ export default function SalesToolPage() {
           <select
             className="mt-1 min-h-11 w-full max-w-xl rounded-[12px] border-0 bg-[#e8e8ed] px-3 text-[15px] outline-none focus:bg-white focus:ring-4 focus:ring-[#007aff]/20"
             value={sessionId === "" ? "" : String(sessionId)}
+            disabled={sessionsQ.isLoading}
             onChange={(e) => {
               setSessionId(e.target.value ? Number(e.target.value) : "");
               setDraft(null);
               setMsg(null);
             }}
           >
-            <option value="">Seçin…</option>
+            <option value="">{sessionsQ.isLoading ? "Sessiyalar yüklənir…" : "Seçin…"}</option>
             {(sessionsQ.data ?? []).map((s: ExamSession) => (
               <option key={s.id} value={s.id}>
                 {s.title}
@@ -129,12 +142,31 @@ export default function SalesToolPage() {
           </select>
         </label>
 
+        {sessionsQ.isError ? (
+          <p className="text-[14px] text-[#d70015]">Sessiyalar yüklənmədi.</p>
+        ) : null}
+
         {sessionId === "" ? (
-          <p className="text-[14px] text-[#8e8e93]">Əvvəlcə sessiya seçin.</p>
+          <p className="text-[14px] text-[#8e8e93]">
+            {sessionsQ.isLoading
+              ? "Sessiyalar yüklənir…"
+              : (sessionsQ.data ?? []).length === 0
+                ? "Sessiya yoxdur. Əvvəlcə Cavablarda sessiya yaradın."
+                : "Tarif təyin etmək üçün sessiya seçin."}
+          </p>
         ) : detailQ.isLoading ? (
-          <p className="text-[14px] text-[#6e6e73]">Yüklənir…</p>
+          <p className="text-[14px] text-[#6e6e73]">Sessiya yüklənir…</p>
+        ) : detailQ.isError ? (
+          <p className="text-[14px] text-[#d70015]">Sessiya açılmadı.</p>
         ) : (
           <>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant={draft ? "warning" : stored ? "success" : "neutral"}>
+                {draft ? "Dəyişiklik saxlanmayıb" : stored ? "Saxlanılıb" : "Hələ saxlanmayıb"}
+              </Badge>
+              <span className="text-[13px] text-[#6e6e73]">{tariffLine(effective)}</span>
+            </div>
+
             <div className="grid gap-2 sm:grid-cols-3">
               {MODE_META.map((m) => {
                 const on = effective.mode === m.id;
@@ -142,10 +174,9 @@ export default function SalesToolPage() {
                   <button
                     key={m.id}
                     type="button"
+                    aria-pressed={on}
                     className={`rounded-[14px] px-3.5 py-3 text-left ring-1 transition ${
-                      on
-                        ? "bg-white ring-[#007aff]/50"
-                        : "bg-[#f2f2f7] ring-transparent hover:bg-white"
+                      on ? "bg-white ring-[#007aff]/50" : "bg-[#f2f2f7] ring-transparent hover:bg-white"
                     }`}
                     onClick={() => setDraft({ ...effective, mode: m.id })}
                   >
@@ -157,7 +188,7 @@ export default function SalesToolPage() {
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2">
-              {effective.mode !== "scan_only" ? (
+              {showTickets ? (
                 <label className="text-[13px] font-medium text-[#6e6e73]">
                   Hər biletə görə (AZN)
                   <input
@@ -175,7 +206,7 @@ export default function SalesToolPage() {
                   />
                 </label>
               ) : null}
-              {effective.mode !== "ticket" ? (
+              {showScans ? (
                 <label className="text-[13px] font-medium text-[#6e6e73]">
                   Hər skana görə (AZN)
                   <input
@@ -195,17 +226,57 @@ export default function SalesToolPage() {
               ) : null}
             </div>
 
-            <Button
-              type="button"
-              disabled={saveMut.isPending}
-              onClick={() => saveMut.mutate(effective)}
-            >
+            <div className="rounded-[14px] bg-[#f2f2f7] px-4 py-3">
+              <p className="text-[13px] font-semibold text-[#1d1d1f]">Təxmini platforma ödənişi</p>
+              <p className="mt-0.5 text-[12px] text-[#6e6e73]">
+                Nümunə saylarla hesab. Saxlanılan tarif sessiyada qalır.
+              </p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                {showTickets ? (
+                  <label className="text-[12px] font-medium text-[#6e6e73]">
+                    Nümunə bilet sayı
+                    <input
+                      type="number"
+                      min={0}
+                      step="1"
+                      className="mt-1 min-h-11 w-full rounded-[12px] border-0 bg-white px-3 text-[15px] outline-none focus:ring-4 focus:ring-[#007aff]/20"
+                      value={previewTickets}
+                      onChange={(e) => setPreviewTickets(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                    />
+                  </label>
+                ) : null}
+                {showScans ? (
+                  <label className="text-[12px] font-medium text-[#6e6e73]">
+                    Nümunə skan sayı
+                    <input
+                      type="number"
+                      min={0}
+                      step="1"
+                      className="mt-1 min-h-11 w-full rounded-[12px] border-0 bg-white px-3 text-[15px] outline-none focus:ring-4 focus:ring-[#007aff]/20"
+                      value={previewScans}
+                      onChange={(e) => setPreviewScans(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+                    />
+                  </label>
+                ) : null}
+              </div>
+              <p className="mt-3 text-[28px] font-semibold tracking-tight text-[#1d1d1f]">
+                {money(due)} AZN
+              </p>
+              <p className="text-[13px] text-[#6e6e73]">{breakdown(effective, previewTickets, previewScans)}</p>
+              {due === 0 ? (
+                <p className="mt-1 text-[12px] text-[#8e8e93]">Tarif 0-dır — bu nümunədə ödəniş yoxdur.</p>
+              ) : null}
+            </div>
+
+            <Button type="button" disabled={saveMut.isPending} onClick={() => saveMut.mutate(effective)}>
               {saveMut.isPending ? "Saxlanır…" : "Tarifi saxla"}
             </Button>
           </>
         )}
 
-        {msg ? <p className="text-[13px] text-[#007aff]">{msg}</p> : null}
+        {msg ? (
+          <p className={`text-[13px] ${msg.tone === "err" ? "text-[#d70015]" : "text-[#007aff]"}`}>{msg.text}</p>
+        ) : null}
       </Card>
     </div>
   );

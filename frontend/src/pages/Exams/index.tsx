@@ -1852,9 +1852,11 @@ function ExamsWizardPage() {
     wizardPrimaryDisabled = true;
     wizardHint = "Açarı saxlayın, sonra davam edin.";
   } else if (onLastWizardStep && !wizardDone) {
-    if (isOnlineExam) {
+    if (cavablarMode || isOnlineExam) {
       wizardPrimaryDisabled = !answerKeyComplete;
-      wizardHint = answerKeyComplete ? "Açar hazırdır. Tamamla basın." : "Açarı saxlayın, sonra tamamlayın.";
+      wizardHint = answerKeyComplete
+        ? "Açar hazırdır. Tamamla basın."
+        : "Açarı saxlayın, sonra tamamlayın.";
     } else if (!cardSelected) {
       wizardPrimaryDisabled = true;
       wizardHint = "Kartı seçin, sonra Tamamla basın.";
@@ -1952,7 +1954,7 @@ function ExamsWizardPage() {
                               setGradingLoadedForExamId(null);
                               setSearchParams({
                                 exam: String(first.id),
-                                wizardStep: "1",
+                                wizardStep: cavablarMode ? "2" : "1",
                                 session: String(sessionIdForBanner),
                               });
                             }}
@@ -1976,7 +1978,7 @@ function ExamsWizardPage() {
                                 setGradingLoadedForExamId(null);
                                 setSearchParams({
                                   exam: String(ch.id),
-                                  wizardStep: "1",
+                                  wizardStep: cavablarMode ? "2" : "1",
                                   session: String(sessionIdForBanner),
                                 });
                               }}
@@ -4519,7 +4521,7 @@ function ExamsWizardPage() {
                     label: "Cavab açarı",
                     run: () => downloadFilledAnswerKeys(examId, answerKeyVariants),
                   },
-                  ...(isOnlineExam
+                  ...(isOnlineExam || cavablarMode
                     ? []
                     : [
                         {
@@ -4529,12 +4531,16 @@ function ExamsWizardPage() {
                           run: downloadWizardCard,
                         },
                       ]),
-                  {
-                    id: "booklet",
-                    label: "Sual kitabçası",
-                    disabled: !canDownloadBooklet,
-                    run: downloadWizardBooklet,
-                  },
+                  ...(cavablarMode
+                    ? []
+                    : [
+                        {
+                          id: "booklet",
+                          label: "Sual kitabçası",
+                          disabled: !canDownloadBooklet,
+                          run: downloadWizardBooklet,
+                        },
+                      ]),
                 ]
               : null
           }

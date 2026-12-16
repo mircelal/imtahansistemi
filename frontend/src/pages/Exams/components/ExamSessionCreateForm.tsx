@@ -328,7 +328,7 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
       await qc.invalidateQueries({ queryKey: ["exams"] });
       const first = r.children[0];
       if (first) {
-        navigate(`/exams/yarat?exam=${first.id}&wizardStep=1&session=${r.session.id}`, {
+        navigate(`/exams/yarat?exam=${first.id}&wizardStep=2&session=${r.session.id}`, {
           replace: true,
         });
       } else {

@@ -653,7 +653,7 @@ export default function ExamListPage() {
       navigate(`/exams/${exam.id}/dashboard`);
       return;
     }
-    const q = new URLSearchParams({ exam: String(exam.id), wizardStep: "1" });
+    const q = new URLSearchParams({ exam: String(exam.id), wizardStep: "2" });
     if (sessionId != null) q.set("session", String(sessionId));
     navigate(`/exams/yarat?${q.toString()}`);
   };
