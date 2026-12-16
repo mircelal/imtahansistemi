@@ -72,6 +72,7 @@ export default function AnswerSheetDesignerHub() {
   const [stockName, setStockName] = useState("");
   const [stockCourseId, setStockCourseId] = useState<number | "">("");
   const [cloningStockId, setCloningStockId] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
 
   const stocksQuery = useQuery({
     queryKey: ["sheet-stocks", courseFilter],
@@ -186,8 +187,70 @@ export default function AnswerSheetDesignerHub() {
 
   const delMut = useMutation({
     mutationFn: deleteAnswerSheetPreset,
-    onSuccess: async () => qc.invalidateQueries({ queryKey: ["sheet-presets"] }),
+    onSuccess: async (_data, id) => {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      await qc.invalidateQueries({ queryKey: ["sheet-presets"] });
+    },
   });
+
+  const bulkDelMut = useMutation({
+    mutationFn: async (ids: number[]) => {
+      const errors: string[] = [];
+      for (const id of ids) {
+        try {
+          await deleteAnswerSheetPreset(id);
+        } catch (err) {
+          const name = allPresets.find((p) => p.id === id)?.name ?? `#${id}`;
+          errors.push(`«${name}»: ${getApiErrorMessage(err)}`);
+        }
+      }
+      if (errors.length) throw new Error(errors.join("\n"));
+    },
+    onSuccess: async () => {
+      setSelectedIds(new Set());
+      await qc.invalidateQueries({ queryKey: ["sheet-presets"] });
+    },
+    onError: (err: unknown) => {
+      window.alert(err instanceof Error ? err.message : "Şablonlar silinmədi");
+      setSelectedIds(new Set());
+      void qc.invalidateQueries({ queryKey: ["sheet-presets"] });
+    },
+  });
+
+  const toggleOne = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allFilteredSelected =
+    filteredPresets.length > 0 && filteredPresets.every((p) => selectedIds.has(p.id));
+
+  const toggleAllFiltered = () => {
+    setSelectedIds((prev) => {
+      if (filteredPresets.length > 0 && filteredPresets.every((p) => prev.has(p.id))) {
+        const next = new Set(prev);
+        filteredPresets.forEach((p) => next.delete(p.id));
+        return next;
+      }
+      const next = new Set(prev);
+      filteredPresets.forEach((p) => next.add(p.id));
+      return next;
+    });
+  };
+
+  const confirmBulkDelete = () => {
+    const ids = Array.from(selectedIds);
+    if (ids.length === 0) return;
+    if (window.confirm(`${ids.length} şablon silinsin?`)) bulkDelMut.mutate(ids);
+  };
 
   const publishStockMut = useMutation({
     mutationFn: async () => {
@@ -374,6 +437,30 @@ export default function AnswerSheetDesignerHub() {
         </Card>
       ) : null}
 
+      {filteredPresets.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl bg-slate-100 px-4 py-3">
+          <label className="inline-flex items-center gap-2 text-sm text-slate-800">
+            <input
+              type="checkbox"
+              className="h-5 w-5 accent-brand"
+              checked={allFilteredSelected}
+              onChange={toggleAllFiltered}
+            />
+            Hamısını seç
+          </label>
+          <span className="text-sm text-slate-500">{selectedIds.size} seçildi</span>
+          <Button
+            type="button"
+            variant="danger"
+            className="ml-auto"
+            disabled={selectedIds.size === 0 || bulkDelMut.isPending}
+            onClick={confirmBulkDelete}
+          >
+            {bulkDelMut.isPending ? "Silinir…" : "Seçilənləri sil"}
+          </Button>
+        </div>
+      ) : null}
+
       {/* Cədvəl */}
       <Card padding="none" className="overflow-hidden">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
@@ -411,6 +498,7 @@ export default function AnswerSheetDesignerHub() {
             <table className="table-base">
               <thead className="table-head">
                 <tr>
+                  <th className="w-12 px-5 py-3.5" aria-label="Seç" />
                   <th className="px-5 py-3.5 font-semibold">Şablon</th>
                   <th className="hidden px-5 py-3.5 font-semibold md:table-cell">Kurs</th>
                   <th className="px-5 py-3.5 font-semibold">İmtahan</th>
@@ -422,6 +510,15 @@ export default function AnswerSheetDesignerHub() {
               <tbody className="divide-y divide-slate-100">
                 {filteredPresets.map((p) => (
                   <tr key={p.id} className="group transition hover:bg-slate-50/80">
+                    <td className="px-5 py-4">
+                      <input
+                        type="checkbox"
+                        className="h-5 w-5 accent-brand"
+                        checked={selectedIds.has(p.id)}
+                        onChange={() => toggleOne(p.id)}
+                        aria-label={`${p.name} seç`}
+                      />
+                    </td>
                     <td className="px-5 py-4">
                       <div className="flex items-start gap-3">
                         <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-600 ring-1 ring-slate-200/80">
