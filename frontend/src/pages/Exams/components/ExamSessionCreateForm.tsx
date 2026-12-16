@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { listCourses } from "../../../api/courses";
 import { createExamSession, type SessionGradeSpec } from "../../../api/examSessions";
 import { useAuthStore } from "../../../store/authStore";
-import ToggleSwitch from "./ToggleSwitch";
 import {
   examInput,
   examLabel,
@@ -27,7 +26,27 @@ type ExamKind =
   | "blok"
   | "monitorinq_4"
   | "monitorinq_6"
-  | "serbest_1_8";
+  | "serbest_1"
+  | "serbest_2"
+  | "serbest_3"
+  | "serbest_4";
+
+const SERBEST_SUMMARY =
+  "1–11-ci siniflər · hər sinfin sual sayını, variantı və bal cədvəlini ayrıca tənzimləyin";
+
+function makeSerbestKind(id: ExamKind, label: string): KindDef {
+  return {
+    id,
+    label,
+    badge: "Sərbəst",
+    summary: SERBEST_SUMMARY,
+    allGrades: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    defaultQuestionCount: 60,
+    defaultOptions: 4,
+    examCategory: "sinif",
+    editableStructure: true,
+  };
+}
 
 type KindDef = {
   id: ExamKind;
@@ -92,17 +111,10 @@ const EXAM_KINDS: KindDef[] = [
     defaultOptions: 4,
     examCategory: "sinif",
   },
-  {
-    id: "serbest_1_8",
-    label: "Sərbəst imtahan",
-    badge: "Sərbəst",
-    summary: "1–11-ci siniflər · hər sinfin sual sayını, variantı və bal cədvəlini ayrıca tənzimləyin",
-    allGrades: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-    defaultQuestionCount: 60,
-    defaultOptions: 4,
-    examCategory: "sinif",
-    editableStructure: true,
-  },
+  makeSerbestKind("serbest_1", "Sərbəst-1"),
+  makeSerbestKind("serbest_2", "Sərbəst-2"),
+  makeSerbestKind("serbest_3", "Sərbəst-3"),
+  makeSerbestKind("serbest_4", "Sərbəst-4"),
 ];
 
 type KindConfig = {
@@ -113,6 +125,15 @@ type KindConfig = {
   options: number;
   useDim: boolean;
   monitorVariant?: "default" | "arti";
+};
+
+const SERBEST_DEFAULT: KindConfig = {
+  grades: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+  langs: ["az", "rus"],
+  questionCount: 60,
+  gradeQuestionCounts: {},
+  options: 4,
+  useDim: false,
 };
 
 function defaultConfigs(): Record<ExamKind, KindConfig> {
@@ -136,14 +157,10 @@ function defaultConfigs(): Record<ExamKind, KindConfig> {
       useDim: false,
       monitorVariant: "default",
     },
-    serbest_1_8: {
-      grades: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
-      langs: ["az", "rus"],
-      questionCount: 60,
-      gradeQuestionCounts: {},
-      options: 4,
-      useDim: false,
-    },
+    serbest_1: { ...SERBEST_DEFAULT },
+    serbest_2: { ...SERBEST_DEFAULT },
+    serbest_3: { ...SERBEST_DEFAULT },
+    serbest_4: { ...SERBEST_DEFAULT },
   };
 }
 
@@ -198,27 +215,15 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
   const navigate = useNavigate();
   const qc = useQueryClient();
   const canUmumi = user?.role === "admin";
-  const isAdmin = user?.role === "admin";
 
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
   const courses = coursesQ.data ?? [];
 
   const [title, setTitle] = useState("Payız imtahanı");
   const [courseId, setCourseId] = useState<number | "">("");
-  const [contentMode, setContentMode] = useState<"answer_key_only" | "questions">("answer_key_only");
-  const [listPrice, setListPrice] = useState(0);
-  const [resaleEnabled, setResaleEnabled] = useState(false);
   const [kinds, setKinds] = useState<Set<ExamKind>>(new Set());
   const [configs, setConfigs] = useState<Record<ExamKind, KindConfig>>(defaultConfigs);
   const [err, setErr] = useState<string | null>(null);
-
-  const didAutoEnableResale = useRef(false);
-  useEffect(() => {
-    if (!canUmumi || didAutoEnableResale.current) return;
-    if (!(Number(listPrice) > 0)) return;
-    if (!resaleEnabled) setResaleEnabled(true);
-    didAutoEnableResale.current = true;
-  }, [canUmumi, listPrice, resaleEnabled]);
 
   const updateKind = (id: ExamKind, patch: Partial<KindConfig>) => {
     setConfigs((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
@@ -279,7 +284,7 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
             scoring_mode: rule.scoring_mode,
             score_rule_slug: rule.score_rule_slug,
             options_per_question: cfg.options,
-            use_dim_preset: def.id === "serbest_1_8" ? cfg.useDim : false,
+            use_dim_preset: def.editableStructure ? cfg.useDim : false,
             label: def.label,
           });
         }
@@ -314,9 +319,7 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
         question_count: first.question_count ?? 60,
         options_per_question: first.options_per_question ?? 5,
         columns_count: 4,
-        content_mode: contentMode,
-        list_price_amount: canUmumi || isAdmin ? Number(listPrice) || 0 : undefined,
-        resale_enabled: canUmumi ? resaleEnabled : false,
+        content_mode: "answer_key_only",
       });
     },
     onSuccess: async (r) => {
@@ -325,8 +328,9 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
       await qc.invalidateQueries({ queryKey: ["exams"] });
       const first = r.children[0];
       if (first) {
-        const step = contentMode === "answer_key_only" ? 2 : 1;
-        navigate(`/exams/yarat?exam=${first.id}&wizardStep=${step}&session=${r.session.id}`, { replace: true });
+        navigate(`/exams/yarat?exam=${first.id}&wizardStep=1&session=${r.session.id}`, {
+          replace: true,
+        });
       } else {
         navigate("/exams", { replace: true });
       }
@@ -379,37 +383,6 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
               </select>
             </label>
           ) : null}
-
-          <div>
-            <p className={`${examLabel} mb-1.5`}>Məzmun</p>
-            <div className="flex rounded-[12px] bg-[#e8e8ed] p-1">
-              <button
-                type="button"
-                className={`flex-1 rounded-[10px] py-2 text-[13px] font-semibold transition ${
-                  contentMode === "answer_key_only"
-                    ? "bg-white text-[#1d1d1f] shadow-sm"
-                    : "text-[#6e6e73]"
-                }`}
-                onClick={() => setContentMode("answer_key_only")}
-              >
-                Hazır kitabça
-              </button>
-              <button
-                type="button"
-                className={`flex-1 rounded-[10px] py-2 text-[13px] font-semibold transition ${
-                  contentMode === "questions" ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
-                }`}
-                onClick={() => setContentMode("questions")}
-              >
-                Suallar sistemdə
-              </button>
-            </div>
-            <p className="mt-1.5 text-[12px] font-normal text-[#6e6e73]">
-              {contentMode === "answer_key_only"
-                ? "Sual mətni lazım deyil — hər növ üçün cavab açarını dolduracaqsınız."
-                : "Bazadan / Word / PDF / əl ilə sual əlavə edin."}
-            </p>
-          </div>
 
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -632,31 +605,6 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
             </div>
           ) : null}
 
-          {canUmumi || isAdmin ? (
-            <label className={examLabel}>
-              Rəsmi qiymət (AZN)
-              <input
-                className={examInput}
-                type="number"
-                step="0.01"
-                min={0}
-                placeholder="0"
-                value={listPrice}
-                onChange={(e) => setListPrice(Math.max(0, Number(e.target.value) || 0))}
-              />
-            </label>
-          ) : null}
-
-          {canUmumi && isAdmin ? (
-            <div className="flex items-center justify-between gap-3 rounded-[12px] bg-[#f2f2f7] px-3 py-2.5">
-              <div className="min-w-0">
-                <p className="text-[15px] font-medium text-[#1d1d1f]">Satışa aç</p>
-                <p className="text-[13px] text-[#6e6e73]">Kurslar öz vaxtı və kontingenti ilə bilet sata bilər.</p>
-              </div>
-              <ToggleSwitch checked={resaleEnabled} onChange={setResaleEnabled} />
-            </div>
-          ) : null}
-
           {err ? <p className="text-[13px] text-red-600">{err}</p> : null}
 
           <div className="flex flex-wrap gap-2 pt-1">
@@ -669,13 +617,6 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
               </button>
             ) : null}
           </div>
-
-          <p className="pt-1 text-[13px] text-[#8e8e93]">
-            Sadə yol üçün{" "}
-            <Link to="/exams/yarat" className="font-medium text-[#007aff] hover:underline">
-              başlanğıc seçiminə qayıt
-            </Link>
-          </p>
         </div>
       </div>
     </form>

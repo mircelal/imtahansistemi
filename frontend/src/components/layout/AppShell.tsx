@@ -20,6 +20,9 @@ import ExamDashboardPage from "../../pages/ExamDashboard";
 import OnlineExamAttemptsPage from "../../pages/OnlineExamAttempts";
 import StudentsPage from "../../pages/Students";
 import AnswerSheetDesignerPage from "../../pages/AnswerSheetDesigner";
+import ExamStructurePage from "../../pages/ExamStructure";
+import QuestionBookletsPage from "../../pages/QuestionBooklets";
+import SalesToolPage from "../../pages/SalesTool";
 import ScanPanelPage from "../../pages/ScanPanel";
 import TicketCheckPage from "../../pages/TicketCheck";
 import ReportsPage from "../../pages/Reports";
@@ -364,7 +367,31 @@ export default function AppShell() {
             }
           />
           <Route path="/answer-sheet-presets" element={<Navigate to="/designer" replace />} />
-            <Route
+          <Route
+            path="/exam-structure"
+            element={
+              <StaffRoute>
+                <ExamStructurePage />
+              </StaffRoute>
+            }
+          />
+          <Route
+            path="/question-booklets"
+            element={
+              <StaffRoute>
+                <QuestionBookletsPage />
+              </StaffRoute>
+            }
+          />
+          <Route
+            path="/sales-tools"
+            element={
+              <StaffRoute>
+                <SalesToolPage />
+              </StaffRoute>
+            }
+          />
+          <Route
             path="/scan"
             element={
               <CourseStaffRoute>

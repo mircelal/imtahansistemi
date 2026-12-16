@@ -1,8 +1,8 @@
 /** Paylaşılan imtahan sihirbazı addım etiketləri və qısa təsvirlər */
 export const examWizardStepMeta = [
   {
-    label: "İmtahan",
-    description: "Ad və əsas parametrlər.",
+    label: "Sessiya",
+    description: "Çoxsinif sessiyası və növlər.",
   },
   {
     label: "Suallar",
@@ -18,10 +18,25 @@ export const examWizardStepMeta = [
   },
 ] as const;
 
+/** Cavablar rejimi: yalnız Sessiya → Açar */
+export const examWizardStepMetaCavablar = [
+  {
+    label: "Sessiya",
+    description: "Çoxsinif sessiyası və imtahan növləri.",
+  },
+  {
+    label: "Açar",
+    description: "Növə görə cavab açarı və variantlar.",
+  },
+] as const;
+
+/** Görünən Cavablar indeksi → real wizard step (0, 2) */
+export const cavablarVisibleToRealStep = [0, 2] as const;
+
 /** Hazır kitabça rejimi — sual redaktoru yoxdur; Fənn → Açar → Kart */
 export const examWizardStepMetaAnswerKeyOnly = [
   {
-    label: "İmtahan",
+    label: "Sessiya",
     description: "Ad və sual sayı.",
   },
   {
@@ -76,4 +91,4 @@ export const examStep1SubSections: { id: ExamStep1SubSection; label: string; hin
 
 /** Xarici PDF kitabça rejimi üçün kitabça alt-bölmə izahı */
 export const externalBookletSubHint =
-  "İstəyə bağlı: hazır sual kitabçası PDF-ini yükləyin. Özünüz çap edirsinizsə keçin.";
+  "İstəyə bağlı: hazır sual kitabçası PDF-ini yükləyin. Özünüz çap edirsinizə keçin.";

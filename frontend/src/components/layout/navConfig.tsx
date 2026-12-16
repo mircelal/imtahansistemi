@@ -53,13 +53,24 @@ export const staffMainNavItems: NavItem[] = [
   { to: "/courses", label: "Kurslar", icon: <IconBook className="shrink-0" /> },
   { to: "/students", label: "Şagirdlər", icon: <IconStudent className="shrink-0" /> },
   { to: "/?tab=satish", label: "Bilet sat", icon: <IconTicket className="shrink-0" /> },
-  { to: "/exams", label: "İmtahanlar", icon: <IconDoc className="shrink-0" /> }
+  { to: "/exams", label: "Cavablar", icon: <IconDoc className="shrink-0" /> },
 ];
+
+/** AI ilə sual — Ana Bölmələr (admin) */
+export const staffAiQuestionsItem: NavItem = {
+  to: "/exams/yarat?intent=questions",
+  label: "AI ilə sual yarat",
+  icon: <IconBank className="shrink-0" />,
+};
 
 export const staffToolsNavItems: NavItem[] = [
   { to: "/scan", label: "Skan", icon: <IconScan className="shrink-0" /> },
   { to: "/reports", label: "Nəticələr", icon: <IconChart className="shrink-0" /> },
-  { to: "/bilet-yoxla", label: "Bilet yoxla", icon: <IconQr className="shrink-0" /> }
+  { to: "/bilet-yoxla", label: "Bilet yoxla", icon: <IconQr className="shrink-0" /> },
+  { to: "/exam-structure", label: "İmtahan quruluşu", icon: <IconSliders className="shrink-0" /> },
+  { to: "/question-booklets", label: "Sual kitabçaları", icon: <IconBook className="shrink-0" /> },
+  { to: "/sales-tools", label: "Satış", icon: <IconTicket className="shrink-0" /> },
+  { to: "/exams/yarat?intent=online", label: "Online imtahan", icon: <IconDoc className="shrink-0" /> },
 ];
 
 export const staffAnswerSheetItem: NavItem = {
@@ -113,6 +124,10 @@ export function getStaffNavGroups(role: string | undefined): NavGroup[] {
 
   // Cavab vərəqi, Sual bazası və Hesablama yalnız platform (admin)
   if (role === "admin") {
+    groups[0] = {
+      ...groups[0]!,
+      items: [...groups[0]!.items, staffAiQuestionsItem],
+    };
     groups[1] = {
       ...groups[1]!,
       items: [

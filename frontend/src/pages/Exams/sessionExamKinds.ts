@@ -6,6 +6,11 @@ export type SessionExamKind =
   | "blok"
   | "monitorinq_4"
   | "monitorinq_6"
+  | "serbest_1"
+  | "serbest_2"
+  | "serbest_3"
+  | "serbest_4"
+  /** @deprecated köhnə sessiyalar */
   | "serbest_1_8";
 
 export const SESSION_EXAM_KIND_LABEL: Record<SessionExamKind, string> = {
@@ -14,6 +19,10 @@ export const SESSION_EXAM_KIND_LABEL: Record<SessionExamKind, string> = {
   blok: "BLOK",
   monitorinq_4: "4-monitorinq",
   monitorinq_6: "6-monitorinq",
+  serbest_1: "Sərbəst-1",
+  serbest_2: "Sərbəst-2",
+  serbest_3: "Sərbəst-3",
+  serbest_4: "Sərbəst-4",
   serbest_1_8: "Sərbəst imtahan",
 };
 
@@ -23,6 +32,10 @@ const KIND_ORDER: SessionExamKind[] = [
   "blok",
   "monitorinq_4",
   "monitorinq_6",
+  "serbest_1",
+  "serbest_2",
+  "serbest_3",
+  "serbest_4",
   "serbest_1_8",
 ];
 
@@ -31,18 +44,31 @@ function scoringMode(ex: Exam): string {
   return String(gp.session_scoring_mode || gp.scoring_mode || "").toLowerCase();
 }
 
+function isSerbestKind(kind: SessionExamKind): boolean {
+  return (
+    kind === "serbest_1" ||
+    kind === "serbest_2" ||
+    kind === "serbest_3" ||
+    kind === "serbest_4" ||
+    kind === "serbest_1_8"
+  );
+}
+
 /** Uşaq imtahanı hansı növ qrupuna düşür. */
 export function kindForExam(ex: Exam): SessionExamKind {
   const cat = (ex.exam_category || "").toLowerCase();
   const g = ex.grade_level;
   const mode = scoringMode(ex);
+  const title = ex.title || "";
 
   if (cat === "blok") return "blok";
   if (mode === "monitorinq_4" || mode === "monitorinq_iv") return "monitorinq_4";
   if (mode === "monitorinq_6" || mode === "monitorinq_vi") return "monitorinq_6";
-  if ((ex.title || "").includes("1-8 sərbəst") || (ex.title || "").includes("Sərbəst imtahan")) {
-    return "serbest_1_8";
-  }
+  if (title.includes("Sərbəst-1") || title.includes("Sərbəst 1")) return "serbest_1";
+  if (title.includes("Sərbəst-2") || title.includes("Sərbəst 2")) return "serbest_2";
+  if (title.includes("Sərbəst-3") || title.includes("Sərbəst 3")) return "serbest_3";
+  if (title.includes("Sərbəst-4") || title.includes("Sərbəst 4")) return "serbest_4";
+  if (title.includes("1-8 sərbəst") || title.includes("Sərbəst imtahan")) return "serbest_1_8";
   if (cat === "buraxilis" || mode === "buraxilis") {
     if (g === 9) return "buraxilis_9";
     if (g === 10 || g === 11) return "buraxilis_10_11";
@@ -51,12 +77,12 @@ export function kindForExam(ex: Exam): SessionExamKind {
   if ((g === 10 || g === 11) && cat !== "blok") return "buraxilis_10_11";
   if (g === 4) return "monitorinq_4";
   if (g === 6) return "monitorinq_6";
-  return "serbest_1_8";
+  return "serbest_1";
 }
 
 /** Struktur növ: açar/format avtomatik yol. Sərbəst: əl ilə redaktə. */
 export function kindIsStructured(kind: SessionExamKind): boolean {
-  return kind !== "serbest_1_8";
+  return !isSerbestKind(kind);
 }
 
 export function groupChildrenByKind(children: Exam[]): { kind: SessionExamKind; items: Exam[] }[] {

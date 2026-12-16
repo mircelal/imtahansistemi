@@ -702,7 +702,7 @@ export default function ExamListPage() {
   return (
     <div className="page-container-wide space-y-5">
       <PageHeader
-        title="İmtahanlar"
+        title="Cavablar"
         subtitle={subtitle}
         action={
           <Link to="/exams/yarat" className={examPrimaryBtn}>

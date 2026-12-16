@@ -97,6 +97,7 @@ import ExamWizardGuide from "./components/ExamWizardGuide";
 import ExamStepSubNav from "./components/ExamStepSubNav";
 import ExamAnswerSheetStep from "./components/ExamAnswerSheetStep";
 import ExamBookletUploadCard from "./components/ExamBookletUploadCard";
+import BlokQebulByGrade, { type GradeQebulSelection } from "./components/BlokQebulByGrade";
 import QuestionKindList from "./components/QuestionKindList";
 import ExamSubjectCodeSelect, {
   slugSubjectCode,
@@ -329,6 +330,7 @@ function ExamsWizardPage() {
   /** AKO default: tək A — DİM-də 4 gələ bilər, UI-dan 1–6 dəyişilir */
   const [bookletVariants, setBookletVariants] = useState<string[]>(["A"]);
   const [bookletVariantsSaving, setBookletVariantsSaving] = useState(false);
+  const [qebulByGrade, setQebulByGrade] = useState<Record<string, GradeQebulSelection>>({});
   const [bookletColumns, setBookletColumns] = useState<1 | 2>(1);
   const [bookletPreviewHtml, setBookletPreviewHtml] = useState<string | null>(null);
   const [bookletPreviewBusy, setBookletPreviewBusy] = useState(false);
@@ -450,14 +452,19 @@ function ExamsWizardPage() {
       : null;
   const kindParam = searchParams.get("kind");
   const templateParam = searchParams.get("tpl");
-  const useSessionForm = kindParam === "session" || createIntent === "session";
-  /** Tək imtahan forması: kurs panel, kind=single, və ya chooser intent (session istisna) */
+  /** Online / AI / tək — alət və ya köhnə link; əks halda Cavablar sessiyası */
   const useSingleExamForm =
-    lockedCourseId != null ||
+    createIntent === "online" ||
+    createIntent === "questions" ||
     kindParam === "single" ||
-    (createIntent != null && createIntent !== "session");
-  const showCreateChooser =
-    examId == null && step === 0 && !useSingleExamForm && !useSessionForm;
+    Boolean(templateParam) ||
+    lockedCourseId != null;
+  const useSessionForm =
+    kindParam === "session" ||
+    createIntent === "session" ||
+    (examId == null && !useSingleExamForm);
+  const showCreateChooser = false;
+  const cavablarMode = !useSingleExamForm;
 
   const chooserProfilesQuery = useQuery({
     queryKey: ["exam-scoring-profiles", "active", "tpl-resolve"],
@@ -742,6 +749,21 @@ function ExamsWizardPage() {
     } else {
       setBookletVariants([...(bc.variants ?? DEFAULT_BOOKLET_VARIANTS)]);
       setBookletVariant(bc.variants?.[0] ?? "A");
+    }
+    const rawQebul = gc.qebul_by_grade;
+    if (rawQebul && typeof rawQebul === "object" && !Array.isArray(rawQebul)) {
+      const parsed: Record<string, GradeQebulSelection> = {};
+      for (const [k, v] of Object.entries(rawQebul as Record<string, unknown>)) {
+        if (!v || typeof v !== "object") continue;
+        const o = v as { group?: unknown; altqrup?: unknown };
+        parsed[k] = {
+          group: (String(o.group ?? "") as GradeQebulSelection["group"]) || "",
+          altqrup: String(o.altqrup ?? ""),
+        };
+      }
+      setQebulByGrade(parsed);
+    } else {
+      setQebulByGrade({});
     }
     if (ex.grade_level != null) {
       const lang = ex.language_section === "rus" ? "Rus" : "Azərbaycan";
@@ -1237,10 +1259,13 @@ function ExamsWizardPage() {
     if (next < 0 || next > 3) return false;
     if (examId == null && next > 0) return false;
     if (next === 0) return true;
+    // Cavablar: Fənn (1) və Kart (3) yoxdur — birbaşa Açar (2)
+    if (cavablarMode && (next === 1 || next === 3)) return false;
     if (next === 1) return examId != null;
     const answerKeyOnly =
       (examQuery.data?.content_mode || readiness?.content_mode || "questions") === "answer_key_only";
     if (next === 2) {
+      if (cavablarMode && examId != null) return true;
       if (answerKeyOnly && plannedQuestionCount > 0) return true;
       const registered = questionsQuery.data?.length ?? 0;
       if (registered === 0) return false;
@@ -1251,9 +1276,7 @@ function ExamsWizardPage() {
       return Boolean(qOk || (plannedQuestionCount > 0 && registered >= plannedQuestionCount));
     }
     if (next === 3) {
-      // Online: cavab kartı addımı yoxdur
       if (isOnlineExam) return false;
-      // readiness hələ yoxdursa clamp etmə — sonra açar natamamdırsa geriyə çəkilər
       if (!readiness) return true;
       return Boolean(readiness.steps.find((s) => s.id === "answer_key")?.complete);
     }
@@ -1578,6 +1601,7 @@ function ExamsWizardPage() {
           question_blocks,
           ...dimMeta,
           ...(kindRunRows.length ? { kind_runs: kindRunRows } : {}),
+          qebul_by_grade: qebulByGrade,
           answer_card_identity: answerCardIdentity,
           answer_card_title: answerCardTitle.trim(),
           answer_card_subtitle: answerCardSubtitle.trim(),
@@ -1789,7 +1813,7 @@ function ExamsWizardPage() {
     }
   }
 
-  const lastWizardStep = isOnlineExam ? 2 : 3;
+  const lastWizardStep = cavablarMode || isOnlineExam ? 2 : 3;
   const onLastWizardStep = step === lastWizardStep;
   const cardSelected =
     Boolean(examQuery.data?.stock_sheet_id) ||
@@ -1799,6 +1823,10 @@ function ExamsWizardPage() {
     (!answerKeyOnlyMode && bookletDownloadReady);
 
   function continueWizard() {
+    if (cavablarMode) {
+      if (step === 0) goToWizardStep(2);
+      return;
+    }
     if (step === 0) goToWizardStep(1);
     else if (step === 1) goToWizardStep(2);
     else if (step === 2 && !isOnlineExam) goToWizardStep(3);
@@ -1885,7 +1913,7 @@ function ExamsWizardPage() {
       <div className="space-y-4 pb-4">
       <header className="space-y-3">
         <Link to="/exams" className="inline-flex text-[13px] font-medium text-slate-600 hover:text-slate-900">
-          ← İmtahanlar
+          ← Cavablar
         </Link>
         {sessionIdForBanner != null && examQuery.data?.session_id != null ? (
           <div className="rounded-xl border border-indigo-100 bg-indigo-50/70 px-3 py-2.5 text-[13px] text-indigo-950">
@@ -1996,6 +2024,7 @@ function ExamsWizardPage() {
           stepAllowed={(i) => wizardStepAllowed(i, readinessQuery.data)}
           hideSheetStep={isOnlineExam}
           answerKeyOnlyMode={answerKeyOnlyMode}
+          cavablarMode={cavablarMode}
           pending={wizardModePending}
           showDescription={examId == null}
         />
@@ -2095,7 +2124,7 @@ function ExamsWizardPage() {
         />
       )}
 
-      {examId != null && step === 1 && (
+      {examId != null && step === 1 && !cavablarMode && (
         <ExamStepSubNav
           active={step1SubSection}
           onChange={setStep1SubSection}
@@ -2110,7 +2139,7 @@ function ExamsWizardPage() {
         />
       )}
 
-      {examId != null && step === 1 && step1SubSection === "kart" && !isOnlineExam && (
+      {examId != null && step === 1 && !cavablarMode && step1SubSection === "kart" && !isOnlineExam && (
         <section className="card border-slate-200 bg-slate-50/50">
           <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
             <div>
@@ -3416,7 +3445,7 @@ function ExamsWizardPage() {
             />
           ) : null}
 
-          {step === 1 && (
+          {step === 1 && !cavablarMode && (
             <div className="flex flex-col gap-2 border-t border-slate-100 pt-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-slate-600">
@@ -3439,7 +3468,7 @@ function ExamsWizardPage() {
 
           {step === 2 && (
             <div className="space-y-5">
-              {examId != null && !isOnlineExam ? (
+              {examId != null && !isOnlineExam && !cavablarMode ? (
                 <ExamBookletUploadCard
                   examId={examId}
                   uploaded={Boolean(examQuery.data?.external_booklet_object_key)}
@@ -3456,9 +3485,42 @@ function ExamsWizardPage() {
                   {answerKeyOnlyMode
                     ? ` · ${answerKeyVariants.join(", ")}`
                     : ` · ${examQuery.data?.options_per_question ?? 4} bənd`}
+                  {cavablarMode ? " · növə görə avtomatik format" : ""}
                 </p>
 
-                {!isOnlineExam ? (
+                {cavablarMode &&
+                (examQuery.data?.exam_category || "").toLowerCase() === "blok" ? (
+                  <div className="mt-4 space-y-2">
+                    <BlokQebulByGrade
+                      grades={
+                        examQuery.data?.grade_level != null
+                          ? [8, 9, 10, 11].includes(examQuery.data.grade_level)
+                            ? [8, 9, 10, 11]
+                            : [examQuery.data.grade_level]
+                          : [8, 9, 10, 11]
+                      }
+                      value={qebulByGrade}
+                      disabled={saveGradingMut.isPending}
+                      onChange={setQebulByGrade}
+                    />
+                    <button
+                      type="button"
+                      className="inline-flex min-h-9 items-center rounded-[10px] bg-[#007aff] px-3 text-[13px] font-semibold text-white disabled:opacity-40"
+                      disabled={saveGradingMut.isPending || examId == null}
+                      onClick={() => {
+                        setGradingSaveError(null);
+                        saveGradingMut.mutate(undefined, {
+                          onError: (e) =>
+                            setGradingSaveError(e instanceof Error ? e.message : "Saxlama xətası"),
+                        });
+                      }}
+                    >
+                      {saveGradingMut.isPending ? "Saxlanır…" : "Qəbul seçimini saxla"}
+                    </button>
+                  </div>
+                ) : null}
+
+                {!isOnlineExam && !cavablarMode ? (
                   <div className="mt-4 rounded-[14px] bg-[#f2f2f7]/80 px-3.5 py-3 ring-1 ring-slate-200/70">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
@@ -3677,7 +3739,7 @@ function ExamsWizardPage() {
                   </div>
                 ) : null}
 
-                {!isOnlineExam ? (
+                {!isOnlineExam && !cavablarMode ? (
                   <div className="mt-4">
                     <QuestionKindList
                       runs={kindRunRows}
@@ -3701,31 +3763,64 @@ function ExamsWizardPage() {
                   </div>
                 ) : null}
 
-                {answerKeyOnlyMode ? (
-                  <div className="mt-4 space-y-2">
-                    <p className="text-[13px] font-medium text-[#6e6e73]">Variant sayı</p>
-                    <div
-                      className="inline-flex gap-1 rounded-[12px] bg-[#e8e8ed] p-1"
-                      role="group"
-                      aria-label="Variant sayı"
+                {cavablarMode && examId != null ? (
+                  <div className="mt-4">
+                    <button
+                      type="button"
+                      className="inline-flex min-h-9 items-center rounded-[10px] bg-[#34c759] px-3 text-[13px] font-semibold text-white disabled:opacity-40"
+                      onClick={async () => {
+                        try {
+                          await applyDimExamPreset(examId);
+                          await queryClient.invalidateQueries({ queryKey: ["exam", examId] });
+                          const existing = await getAnswerKey(examId, answerKeyVariant);
+                          if (existing.length) {
+                            setAnswerRows(
+                              [...existing].sort((a, b) => a.question_number - b.question_number),
+                            );
+                          }
+                          await readinessQuery.refetch();
+                          setImportMsg("Növə görə açar tətbiq olundu");
+                        } catch (e) {
+                          setImportMsg(
+                            e instanceof Error ? e.message : "Avtomatik açar alınmadı",
+                          );
+                        }
+                      }}
                     >
-                      {[1, 2, 3, 4, 5, 6].map((n) => {
-                        const active = answerKeyVariants.length === n;
+                      Növə görə avtomatik açar
+                    </button>
+                  </div>
+                ) : null}
+
+                {answerKeyOnlyMode || cavablarMode ? (
+                  <div className="mt-4 space-y-2">
+                    <p className="text-[13px] font-medium text-[#6e6e73]">Variantlar</p>
+                    <p className="text-[12px] text-[#8e8e93]">İşarələyərək seçin (ən azı biri).</p>
+                    <div className="flex flex-wrap gap-2" role="group" aria-label="Variantlar">
+                      {BOOKLET_VARIANT_LETTERS.map((letter) => {
+                        const on = answerKeyVariants.includes(letter);
                         return (
-                          <button
-                            key={n}
-                            type="button"
-                            disabled={bookletVariantsSaving || examId == null}
-                            className={`min-h-9 min-w-9 rounded-[10px] px-2.5 text-[14px] font-semibold transition ${
-                              active
-                                ? "bg-white text-[#1d1d1f] shadow-sm"
-                                : "text-[#6e6e73] hover:text-[#1d1d1f]"
-                            } disabled:opacity-40`}
-                            onClick={() => setBookletVariantCount(n)}
-                            title={BOOKLET_VARIANT_LETTERS.slice(0, n).join(", ")}
+                          <label
+                            key={letter}
+                            className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-[10px] px-3 text-[14px] font-semibold ring-1 transition ${
+                              on
+                                ? "bg-white text-[#1d1d1f] ring-[#007aff]/40"
+                                : "bg-[#e8e8ed] text-[#6e6e73] ring-transparent"
+                            }`}
                           >
-                            {n}
-                          </button>
+                            <input
+                              type="checkbox"
+                              checked={on}
+                              disabled={bookletVariantsSaving || examId == null}
+                              onChange={() => {
+                                const next = on
+                                  ? answerKeyVariants.filter((v) => v !== letter)
+                                  : [...answerKeyVariants, letter].sort();
+                                void persistBookletVariants(next.length ? next : [letter]);
+                              }}
+                            />
+                            {letter}
+                          </label>
                         );
                       })}
                     </div>
@@ -4347,7 +4442,7 @@ function ExamsWizardPage() {
             </div>
           )}
 
-          {step === 3 && examId != null && (
+          {step === 3 && !cavablarMode && examId != null && (
             <ExamAnswerSheetStep
               examId={examId}
               exam={examQuery.data}

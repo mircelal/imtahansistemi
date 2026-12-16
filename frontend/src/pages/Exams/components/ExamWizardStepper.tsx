@@ -1,6 +1,8 @@
 import {
   examWizardStepMeta,
   examWizardStepMetaAnswerKeyOnly,
+  examWizardStepMetaCavablar,
+  cavablarVisibleToRealStep,
 } from "../examWizardSteps";
 
 type Props = {
@@ -12,6 +14,8 @@ type Props = {
   hideSheetStep?: boolean;
   /** Hazır kitabça: Suallar yoxdur, Kitabça PDF isə «İmtahan»ın davamıdır (istəyə bağlı) */
   answerKeyOnlyMode?: boolean;
+  /** Cavablar: yalnız Sessiya → Açar */
+  cavablarMode?: boolean;
   /** Rejim hələ məlum deyil (imtahan yüklənir) — addım sayı «tullanmasın» deyə skelet göstərilir */
   pending?: boolean;
   /** Addım izahı (altında ayrıca bələdçi mətni varsa göstərilmir — təkrar olmasın) */
@@ -20,9 +24,14 @@ type Props = {
 
 type Item = { real: number; label: string; description: string };
 
-function buildItems(ako: boolean, hideSheet: boolean): Item[] {
+function buildItems(ako: boolean, hideSheet: boolean, cavablar: boolean): Item[] {
+  if (cavablar) {
+    return examWizardStepMetaCavablar.map((x, i) => ({
+      real: cavablarVisibleToRealStep[i]!,
+      ...x,
+    }));
+  }
   if (ako && !hideSheet) {
-    // İmtahan → Fənn → Açar → Kart (sual redaktoru yoxdur; kitabça Fənn alt-bölməsində)
     const m = examWizardStepMetaAnswerKeyOnly;
     return m.map((x, i) => ({ real: i, ...x }));
   }
@@ -38,6 +47,7 @@ export default function ExamWizardStepper({
   stepAllowed,
   hideSheetStep = false,
   answerKeyOnlyMode = false,
+  cavablarMode = false,
   pending = false,
   showDescription = true,
 }: Props) {
@@ -49,8 +59,8 @@ export default function ExamWizardStepper({
     );
   }
 
-  const ako = answerKeyOnlyMode && !hideSheetStep;
-  const items = buildItems(ako, hideSheetStep);
+  const ako = answerKeyOnlyMode && !hideSheetStep && !cavablarMode;
+  const items = buildItems(ako, hideSheetStep, cavablarMode);
 
   let activeIdx = items.findIndex((it) => it.real === step);
   if (activeIdx < 0) activeIdx = 0;
