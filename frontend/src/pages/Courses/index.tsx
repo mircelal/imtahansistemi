@@ -280,13 +280,14 @@ export default function CoursesPage() {
           await deleteCourse(id);
         } catch (err) {
           const name = (coursesQuery.data ?? []).find((c) => c.id === id)?.name ?? `#${id}`;
-          const detail =
-            typeof err === "object" &&
-            err &&
-            "response" in err &&
-            typeof (err as { response?: { data?: { detail?: unknown } } }).response?.data?.detail === "string"
-              ? (err as { response: { data: { detail: string } } }).response.data.detail
-              : "silinmədi";
+          let detail = "silinmədi";
+          if (typeof err === "object" && err && "response" in err) {
+            const d = (err as { response?: { data?: { detail?: unknown }; status?: number } }).response;
+            if (typeof d?.data?.detail === "string") detail = d.data.detail;
+            else if (d?.status) detail = `xəta ${d.status}`;
+          } else if (err instanceof Error && err.message) {
+            detail = err.message;
+          }
           errors.push(`«${name}»: ${detail}`);
         }
       }

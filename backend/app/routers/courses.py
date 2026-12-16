@@ -20,14 +20,19 @@ from app.deps import (
 from app.models.entities import (
     AnswerSheetLayoutPreset,
     AnswerSheetStock,
+    BonusReward,
+    BonusRule,
     Course,
+    CourseBookletEntry,
     CourseExamGrant,
     CourseOperator,
     CourseSheetAssignment,
+    CourseWallet,
     Exam,
     ExamSession,
     ExamTicket,
     ExamType,
+    PaymentIntent,
     ScanResult,
     ScanSession,
     Student,
@@ -36,6 +41,7 @@ from app.models.entities import (
     UserRole,
     WalletTransaction,
 )
+from app.services.exam_delete import purge_exams
 from app.schemas.auth import UserOut
 from app.schemas.courses import (
     CourseBookletEntryCreate,
@@ -914,25 +920,72 @@ async def delete_course(course_id: int, db: AsyncSession = Depends(get_db), user
         raise HTTPException(status_code=403, detail="Kursu yalnız administrator və ya menecer silə bilər")
     row = await ensure_course_write(course_id, user, db)
 
-    # FK-lər CASCADE deyil — əvvəl asılı sətirləri aç/sil
-    ticket_ids = list(
-        (await db.scalars(select(ExamTicket.id).where(ExamTicket.course_id == course_id))).all()
-    )
-    if ticket_ids:
-        await db.execute(delete(TicketOrder).where(TicketOrder.ticket_id.in_(ticket_ids)))
-        await db.execute(delete(ExamTicket).where(ExamTicket.id.in_(ticket_ids)))
-    await db.execute(update(Student).where(Student.course_id == course_id).values(course_id=None))
-    await db.execute(update(Exam).where(Exam.course_id == course_id).values(course_id=None))
-    await db.execute(update(ExamSession).where(ExamSession.course_id == course_id).values(course_id=None))
-
     try:
+        # Biletlər + sifarişlər
+        ticket_ids = list(
+            (await db.scalars(select(ExamTicket.id).where(ExamTicket.course_id == course_id))).all()
+        )
+        if ticket_ids:
+            await db.execute(delete(TicketOrder).where(TicketOrder.ticket_id.in_(ticket_ids)))
+            await db.execute(delete(ExamTicket).where(ExamTicket.id.in_(ticket_ids)))
+
+        # Şagirdlər — course_id=NULL unique indeksə dəyir; sil
+        student_ids = list(
+            (await db.scalars(select(Student.id).where(Student.course_id == course_id))).all()
+        )
+        if student_ids:
+            logins = list(
+                (await db.scalars(select(User).where(User.linked_student_id.in_(student_ids)))).all()
+            )
+            for login in logins:
+                login.linked_student_id = None
+                await db.delete(login)
+            await db.execute(
+                update(ScanResult).where(ScanResult.student_id.in_(student_ids)).values(student_id=None)
+            )
+            await db.execute(delete(Student).where(Student.id.in_(student_ids)))
+
+        # Kurs imtahanları + sessiyalar
+        exam_ids = list((await db.scalars(select(Exam.id).where(Exam.course_id == course_id))).all())
+        await purge_exams(db, exam_ids)
+        session_ids = list(
+            (await db.scalars(select(ExamSession.id).where(ExamSession.course_id == course_id))).all()
+        )
+        if session_ids:
+            orphan_kids = list(
+                (await db.scalars(select(Exam.id).where(Exam.session_id.in_(session_ids)))).all()
+            )
+            await purge_exams(db, orphan_kids)
+            await db.execute(delete(ExamSession).where(ExamSession.id.in_(session_ids)))
+
+        # Digər kurs FK-ləri (DB-də CASCADE olmaya bilər)
+        await db.execute(delete(CourseOperator).where(CourseOperator.course_id == course_id))
+        await db.execute(delete(CourseExamGrant).where(CourseExamGrant.course_id == course_id))
+        await db.execute(delete(CourseSheetAssignment).where(CourseSheetAssignment.course_id == course_id))
+        await db.execute(delete(CourseBookletEntry).where(CourseBookletEntry.course_id == course_id))
+        await db.execute(delete(WalletTransaction).where(WalletTransaction.course_id == course_id))
+        await db.execute(delete(CourseWallet).where(CourseWallet.course_id == course_id))
+        await db.execute(delete(BonusRule).where(BonusRule.course_id == course_id))
+        await db.execute(delete(BonusReward).where(BonusReward.course_id == course_id))
+        await db.execute(
+            update(PaymentIntent).where(PaymentIntent.course_id == course_id).values(course_id=None)
+        )
+        await db.execute(
+            update(AnswerSheetLayoutPreset)
+            .where(AnswerSheetLayoutPreset.course_id == course_id)
+            .values(course_id=None)
+        )
+        await db.execute(
+            update(AnswerSheetStock).where(AnswerSheetStock.course_id == course_id).values(course_id=None)
+        )
+
         await db.delete(row)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
         raise HTTPException(
             status_code=409,
-            detail="Kurs silinə bilmədi — əlaqəli qeydlər qalıb. Əvvəl bilet/şagird bağlantılarını yoxlayın.",
+            detail="Kurs silinə bilmədi — əlaqəli qeydlər qalıb.",
         ) from exc
     return {"message": "Deleted"}
 

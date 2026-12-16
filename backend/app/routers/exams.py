@@ -3,6 +3,7 @@ from io import BytesIO
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete, func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -40,6 +41,7 @@ from app.services.answer_key_validation import validate_answer_key_item
 from app.services.answer_sheet_preset_merge import validate_exam_preset_assignment
 from app.services.answer_sheet_stock import validate_exam_stock_assignment
 from app.services.exam_dashboard import build_exam_dashboard
+from app.services.exam_delete import purge_exams
 from app.services.exam_lifecycle import assert_exam_content_editable, lifecycle_payload
 from app.services.exam_readiness import compute_exam_readiness
 from app.services.grading_config import validate_grading_config
@@ -1363,10 +1365,16 @@ async def update_exam(
 
 @router.delete("/{exam_id}")
 async def delete_exam(exam_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
-    row = await ensure_exam_write(exam_id, user, db)
-    assert_exam_content_editable(row)
-    await db.delete(row)
-    await db.commit()
+    await ensure_exam_write(exam_id, user, db)
+    try:
+        await purge_exams(db, [exam_id])
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="İmtahan silinə bilmədi — əlaqəli qeydlər qalıb.",
+        ) from exc
     return {"message": "Deleted"}
 
 

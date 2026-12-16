@@ -41,6 +41,7 @@ from app.services.datetime_utils import as_utc_naive
 from app.services.dim_exam_preset import apply_dim_exam_fields
 from app.services.exam_score_rules import SESSION_SCORING_MODES, manual_grading_policy, resolve_score_rule
 from app.services.exam_scoring_profiles import exam_updates_from_rule, scoring_profile_id_by_slug
+from app.services.exam_delete import purge_exams
 from app.services.exam_lifecycle import lifecycle_payload
 from app.services.exam_readiness import compute_exam_readiness
 from app.services.exam_types import normalize_exam_category
@@ -604,12 +605,7 @@ async def delete_session(
         (await db.scalars(select(Exam.id).where(Exam.session_id == session_id))).all()
     )
     try:
-        if child_ids:
-            # answer_sheet_templates.exam_id CASCADE deyil
-            await db.execute(
-                delete(AnswerSheetTemplate).where(AnswerSheetTemplate.exam_id.in_(child_ids))
-            )
-            await db.execute(delete(Exam).where(Exam.id.in_(child_ids)))
+        await purge_exams(db, child_ids)
         await db.delete(session)
         await db.commit()
     except IntegrityError as exc:
