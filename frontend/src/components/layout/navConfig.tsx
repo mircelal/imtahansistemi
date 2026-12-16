@@ -5,6 +5,7 @@ import {
   IconChart,
   IconDoc,
   IconHome,
+  IconLayout,
   IconProfile,
   IconQr,
   IconScan,
@@ -61,6 +62,12 @@ export const staffToolsNavItems: NavItem[] = [
   { to: "/bilet-yoxla", label: "Bilet yoxla", icon: <IconQr className="shrink-0" /> }
 ];
 
+export const staffAnswerSheetItem: NavItem = {
+  to: "/designer",
+  label: "Cavab vərəqi",
+  icon: <IconLayout className="shrink-0" />,
+};
+
 export const staffQuestionBankItem: NavItem = {
   to: "/question-bank",
   label: "Sual bazası",
@@ -104,11 +111,17 @@ export function getStaffNavGroups(role: string | undefined): NavGroup[] {
     { id: "tools", label: "Alətlər", items: tools }
   ];
 
-  // Sual bazası və Hesablama yalnız platform (admin) — kurs heyətinə aid deyil
+  // Cavab vərəqi, Sual bazası və Hesablama yalnız platform (admin)
   if (role === "admin") {
     groups[1] = {
       ...groups[1]!,
-      items: [...groups[1]!.items, staffQuestionBankItem, staffScoringProfilesItem, staffEssayGradingItem],
+      items: [
+        ...groups[1]!.items,
+        staffAnswerSheetItem,
+        staffQuestionBankItem,
+        staffScoringProfilesItem,
+        staffEssayGradingItem,
+      ],
     };
     groups.push({ id: "admin", label: "Admin Paneli", items: adminNavItems });
   } else if (role === "manager") {
