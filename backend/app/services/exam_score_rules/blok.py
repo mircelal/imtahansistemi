@@ -17,7 +17,7 @@ from app.services.exam_score_rules.common import ScoreRule
 
 
 def _offset(base: int) -> list:
-    # 27/57/87 kartda 3 bənd × A–D uyğunluq blokudur.
+    # 27/57/87 nümunə kartda 3 bənd × A–E uyğunluq blokudur.
     return [
         (base + 1, base + 22, "mcq"),
         (base + 23, base + 26, "grid_in"),
@@ -26,7 +26,7 @@ def _offset(base: int) -> list:
             "to_q": base + 27,
             "qtype": "choice_group",
             "parts": 3,
-            "choices": 4,
+            "choices": 5,
         },
         (base + 28, base + 30, "essay"),
     ]

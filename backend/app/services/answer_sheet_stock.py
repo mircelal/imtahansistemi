@@ -65,7 +65,8 @@ def prepare_stock_template_config(base_cfg: dict[str, Any], max_question_count: 
     """Stok nəşri üçün generic konfiqurasiya — imtahan xüsusi məlumatları silinir."""
     cfg = apply_layout_publish_guards(dict(base_cfg), preserve_identity_positions=base_cfg.get("layout_mode") == "freeform")
     cfg["question_count"] = int(max_question_count)
-    cfg["title"] = "CAVAB KARTI"
+    title = str(base_cfg.get("title") or "").strip()
+    cfg["title"] = title if title else "CAVAB KARTI"
     cfg["header_subtitle"] = ""
     cfg["participant_label"] = ""
     cfg["participant_code"] = ""
@@ -78,7 +79,8 @@ def prepare_stock_template_config(base_cfg: dict[str, Any], max_question_count: 
             if not isinstance(s, dict):
                 continue
             block = dict(s)
-            block["title"] = ""
+            if not str(block.get("title") or "").strip():
+                block["title"] = ""
             cleaned.append(block)
         cfg["mcq_sections"] = cleaned
     return cfg

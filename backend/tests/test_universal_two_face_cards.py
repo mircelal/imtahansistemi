@@ -39,14 +39,14 @@ def test_grade_10_11_card_has_uygunluq_and_decimal_grid():
     assert 4 not in mcq and 21 not in mcq and 25 not in mcq
 
 
-def test_blok_card_has_choice_group_3x4():
+def test_blok_card_has_choice_group_3x5():
     name, _desc, params = next(c for c in TWO_FACE_CARDS if "Blok" in c[0])
     cfg = two_face_card_config(**params)
     by_q = {b["question_number"]: b for b in cfg["open_blocks"]}
     for q in (27, 57, 87):
         assert by_q[q]["kind"] == "choice_group"
         assert by_q[q]["answer_length"] == 3
-        assert by_q[q]["choices"] == 4
+        assert by_q[q]["choices"] == 5
 
 
 def test_a3_cards_keep_content_off_the_fold():

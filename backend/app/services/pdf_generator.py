@@ -1024,14 +1024,15 @@ def _draw_grid(
         c.rect(cx, c_top - c_h, cw, c_h, fill=1, stroke=1)
         c.restoreState()
 
-        section_h = 5.5 * mm
-        c.saveState()
-        c.setFillColor(C_MAG)
-        c.rect(cx, c_top, cw, section_h, fill=1, stroke=0)
-        c.setFillColor(C_MAG_TX)
-        c.setFont(_FB, 5.8)
-        c.drawCentredString(cx + cw / 2, c_top + 1.8 * mm, f"Sual {blk['qs'][0]}–{blk['qs'][-1]}")
-        c.restoreState()
+        if not blk.get("section_title"):
+            section_h = 5.5 * mm
+            c.saveState()
+            c.setFillColor(C_MAG)
+            c.rect(cx, c_top, cw, section_h, fill=1, stroke=0)
+            c.setFillColor(C_MAG_TX)
+            c.setFont(_FB, 5.8)
+            c.drawCentredString(cx + cw / 2, c_top + 1.8 * mm, f"Sual {blk['qs'][0]}–{blk['qs'][-1]}")
+            c.restoreState()
 
         hdr_y = _rl(
             ph,
@@ -1436,7 +1437,14 @@ def _generate_answer_sheet_pdf_inner(
         _draw_timing_strip(c, ph)
         _draw_header_dim(c, pw, ph, title, sub_hdr, part_lab, logo_reader)
         _draw_identity_section(c, pw, ph, pw_mm, cfg=cfg_identity, sheet_code=sheet_code)
+        blocks_all, gt_mm, gb_mm, bd_f, vg_f, hg_f, _nc2 = _prepare_grid(
+            identity_zone_top_mm() + L_BASE["sep_v"], content_left_mm(),
+        )
+        p1_blocks = [b for b in blocks_all if int(b.get("page") or 2) == 1]
+        p2_blocks = [b for b in blocks_all if int(b.get("page") or 2) != 1]
         qx_p1 = _draw_qr(c, pw, ph, qr_data)
+        if p1_blocks and q_count > 0:
+            _draw_grid(c, pw, ph, p1_blocks, options, gt_mm, gb_mm, bubble_d_mm=bd_f, vgap_mm=vg_f, hgap_mm=hg_f)
         _draw_open_blocks(c, ph, config, page=1, panel=panel_int)
         _draw_info_boxes(c, ph, config, page=1)
         c.saveState()
@@ -1462,15 +1470,13 @@ def _generate_answer_sheet_pdf_inner(
         if duplex_a4:
             qr_data = qr_data.replace(":face:1", ":face:2") if ":face:1" in qr_data else (qr_data + ":face:2")
 
-        gt_p2 = identity_zone_top_mm() + L_BASE["sep_v"]
-        blocks, gt_mm, gb_mm, bd_f, vg_f, hg_f, _nc2 = _prepare_grid(gt_p2, content_left_mm())
         _draw_timing_strip(c, ph)
         _draw_header_dim(c, pw, ph, title, sub_hdr, part_lab, logo_reader)
         qx_p2 = _draw_qr(c, pw, ph, qr_data)
-        if q_count > 0 and should_show_mcq_grid_label(config):
-            _draw_mcq_grid_label(c, ph, pw_mm, config, blocks, gt_mm, content_left_mm())
-        if q_count > 0:
-            _draw_grid(c, pw, ph, blocks, options, gt_mm, gb_mm, bubble_d_mm=bd_f, vgap_mm=vg_f, hgap_mm=hg_f)
+        if q_count > 0 and should_show_mcq_grid_label(config) and p2_blocks:
+            _draw_mcq_grid_label(c, ph, pw_mm, config, p2_blocks, gt_mm, content_left_mm())
+        if q_count > 0 and p2_blocks:
+            _draw_grid(c, pw, ph, p2_blocks, options, gt_mm, gb_mm, bubble_d_mm=bd_f, vgap_mm=vg_f, hgap_mm=hg_f)
         _draw_open_blocks(c, ph, config, page=2, panel=panel_int)
         _draw_info_boxes(c, ph, config, page=2)
         _draw_footer(c, pw, ph, sheet_uuid, qr_left_x=qx_p2)
@@ -1604,12 +1610,14 @@ def _get_omr_template_inner(config: dict[str, Any]) -> dict[str, Any]:
         labels = [f"q{q}" for q in qs]
         out_cols.extend(labels)
         bubble_vals = list("ABCDE"[:options])
+        page_no = int(blk.get("page") or 2)
+        y_shift = mcq_y_shift_mm if page_no != 1 else 0.0
         if blk.get("layout") == "mcq_tower_row":
             sp = float(blk["strip_pitch_mm"])
             opt_vg = float(blk.get("opt_vgap", vg_f))
             bd_blk = float(blk.get("bd", bd_f))
             ox_mm, oy_mm = _center_to_origin_tl(
-                float(blk["first_bx_mm"]), float(blk["first_by_mm"]) + mcq_y_shift_mm, bd_blk,
+                float(blk["first_bx_mm"]), float(blk["first_by_mm"]) + y_shift, bd_blk,
             )
             field_blocks[f"MCQ_{mcq_idx}"] = {
                 "fieldType":   f"QTYPE_MCQ{options}",
@@ -1625,7 +1633,7 @@ def _get_omr_template_inner(config: dict[str, Any]) -> dict[str, Any]:
             hg_blk = float(blk.get("_hg", hg_f))
             vg_blk = float(blk.get("_vg", vg_f))
             ox_mm, oy_mm = _center_to_origin_tl(
-                blk["fbx"], float(blk["fby"]) + mcq_y_shift_mm, bd_blk,
+                blk["fbx"], float(blk["fby"]) + y_shift, bd_blk,
             )
             field_blocks[f"MCQ_{mcq_idx}"] = {
                 "fieldType":   f"QTYPE_MCQ{options}",

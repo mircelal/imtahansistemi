@@ -641,6 +641,7 @@ export type ScoreRuleOption = {
   category: string;
   grades: number[];
   question_count: number;
+  answer_card?: string;
 };
 
 export async function listScoreRules() {

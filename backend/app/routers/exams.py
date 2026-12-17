@@ -253,6 +253,7 @@ async def list_score_rules(user: User = Depends(get_current_user)):
             "category": r.category,
             "grades": list(r.grades),
             "question_count": r.question_count,
+            "answer_card": r.answer_card,
         }
         for r in all_rules()
     ]

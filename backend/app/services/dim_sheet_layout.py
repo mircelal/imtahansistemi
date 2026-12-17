@@ -667,6 +667,8 @@ def letter_row_first_bubble_x_mm(
 def mcq_options_horizontal(cfg: dict[str, Any] | None) -> bool:
     """True = köhnə üfüqi variant (A–E bir sətirdə); False = DIM tipli şaquli sütun."""
     cfg = cfg or {}
+    if cfg.get("mcq_force_horizontal"):
+        return True
     # Fənn bölmələri (mcq_sections) həmişə DİM tipli şaquli zolaqdır — dizayner kanvası da belədir;
     # yoxsa PDF kanvasdan fərqli («Köhnə» üfüqi) çıxardı.
     if cfg.get("mcq_sections"):
@@ -1005,6 +1007,7 @@ def compute_mcquestion_blocks_with_gt(
     bubble_d: float | None = None,
     vgap: float | None = None,
     hgap: float | None = None,
+    width_mm: float | None = None,
 ) -> tuple[list[dict], float, float]:
     """
     MCQ şəbəkəsi üçün gt_mm birbaşa verilir (sərbəst dizayn / mövqeyə keçirilmiş şəbəkə).
@@ -1017,7 +1020,10 @@ def compute_mcquestion_blocks_with_gt(
 
     left = float(left_mm) if left_mm is not None else content_left_mm()
     right_margin = lb["margin"]
-    avail_w = pw_mm - left - right_margin
+    if width_mm is not None and float(width_mm) > 10:
+        avail_w = float(width_mm)
+    else:
+        avail_w = pw_mm - left - right_margin
     if avail_w <= 10:
         avail_w = max(10.0, pw_mm - 2 * lb["margin"])
         left = lb["margin"]

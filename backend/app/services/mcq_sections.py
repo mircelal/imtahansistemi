@@ -46,13 +46,18 @@ def resolve_mcq_sections(cfg: dict[str, Any]) -> list[dict[str, Any]]:
                     sec["columns_count"] = max(1, min(6, int(cc)))
                 except (TypeError, ValueError):
                     pass
-            for key in ("top_mm", "left_mm"):
+            for key in ("top_mm", "left_mm", "width_mm"):
                 val = row.get(key)
                 if val is not None:
                     try:
                         sec[key] = float(val)
                     except (TypeError, ValueError):
                         pass
+            if row.get("page") is not None:
+                try:
+                    sec["page"] = int(row["page"])
+                except (TypeError, ValueError):
+                    pass
             out.append(sec)
         if out:
             return out
@@ -122,7 +127,7 @@ def exclude_open_questions_from_mcq_sections(
         cols = s.get("columns_count", default_cols)
         for a, b in _split_range_excluding(fq, tq, exclude):
             row: dict[str, Any] = {"title": title, "from_q": a, "to_q": b, "columns_count": cols}
-            for key in ("top_mm", "left_mm"):
+            for key in ("top_mm", "left_mm", "width_mm", "page"):
                 if key in s:
                     row[key] = s[key]
             rebuilt.append(row)
@@ -391,12 +396,20 @@ def compute_stacked_mcq_blocks(
         sec_top, sec_left = _section_anchor_mm(
             sec, si, gt_anchor, left_anchor, gt_cursor, min_top_mm=min_top_mm,
         )
+        sec_w = sec.get("width_mm")
+        try:
+            sec_page = int(sec["page"]) if sec.get("page") is not None else None
+        except (TypeError, ValueError):
+            sec_page = None
         block_gt = float(sec_top)
         if title:
             block_gt = float(sec_top) + MCQ_SECTION_TITLE_H_MM + L_BASE["grid_top_pad"] * 0.35
 
+        space_pw = pw_mm
+        if sec_w is not None:
+            space_pw = float(sec_left) + float(sec_w) + float(L_BASE["margin"])
         bd_f, vg_f, hg_f, nc_f = resolve_mcq_spacing(
-            ph_mm, cols, n, block_gt, cfg, pw_mm=pw_mm, left_mm=sec_left,
+            ph_mm, cols, n, block_gt, cfg, pw_mm=space_pw, left_mm=sec_left,
         )
 
         if nc_f > 0:
@@ -412,21 +425,28 @@ def compute_stacked_mcq_blocks(
             bl, _, _ = compute_mcquestion_blocks_with_gt(
                 pw_mm, ph_mm, cols, n, block_gt,
                 left_mm=sec_left, bubble_d=bd_f, vgap=vg_f, hgap=hg_f,
+                width_mm=float(sec_w) if sec_w is not None else None,
             )
             for blk in bl:
                 blk["qs"] = [fq + q - 1 for q in blk["qs"]]
                 if title:
                     blk["section_title"] = title
 
+        if sec_page in (1, 2):
+            for blk in bl:
+                blk["page"] = sec_page
         if title:
-            all_blocks.append({
+            title_blk = {
                 "layout": "mcq_section_title",
                 "title": title,
                 "y_mm": sec_top,
                 "left_mm": sec_left,
                 "width_mm": mcq_section_title_width_mm(title, bl, sec_left, pw_mm),
                 "section_index": si,
-            })
+            }
+            if sec_page in (1, 2):
+                title_blk["page"] = sec_page
+            all_blocks.append(title_blk)
 
         all_blocks.extend(bl)
         sec_bottom = _section_bottom_mm(bl, nc=nc_f, options=options)

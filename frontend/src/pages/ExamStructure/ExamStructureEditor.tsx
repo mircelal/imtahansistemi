@@ -14,6 +14,7 @@ import {
   listExamSheetTemplates,
 } from "../../api/answerSheets";
 import { listAnswerSheetPresets } from "../../api/sheetPresets";
+import { ensureUniversalStocks, listAnswerSheetStocks } from "../../api/sheetStocks";
 import { listBankSubjects } from "../../api/questionBank";
 import { listScoringFormulaPresets } from "../../api/scoringFormulaPresets";
 import Button from "../../components/ui/Button";
@@ -617,9 +618,10 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       const base = isRecord(existing) ? existing : {};
       const span = question_blocks.reduce((max, row) => Math.max(max, row.to_q), 0);
       const nextCount = Math.max(questionCount, span);
+      const slug = chosenFormat || (examQ.data ? formatSlugForExam(examQ.data) : null);
+      const cardName = (rulesQ.data ?? []).find((rule) => rule.slug === slug)?.answer_card?.trim() || "";
       return updateExam(id, {
         ...(nextCount > 0 ? { question_count: nextCount } : {}),
-        stock_sheet_id: null,
         grading_config: {
           ...base,
           subjects: subjectPayload,
@@ -629,6 +631,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           answer_card_title: title.trim(),
           answer_card_subtitle: subtitle.trim(),
           answer_sheet_format: paperFormat,
+          ...(cardName ? { answer_card: cardName } : {}),
         },
       });
     },
@@ -688,6 +691,26 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     }
     setPaperBusy(true);
     try {
+      const gc = isRecord(exam.grading_config) ? exam.grading_config : {};
+      const slug = formatSlugForExam(exam) || chosenFormat;
+      const cardName =
+        String(gc.answer_card ?? "").trim() ||
+        (rulesQ.data ?? []).find((rule) => rule.slug === slug)?.answer_card?.trim() ||
+        "";
+      if (BIND_ANSWER_SHEET_TO_EXAM && cardName) {
+        try {
+          await ensureUniversalStocks();
+        } catch {
+          /* menecer siyahıdan istifadə edir */
+        }
+        const stocks = await listAnswerSheetStocks({ scope: "global_only", active_only: true });
+        const hit = stocks.find((stock) => stock.name === cardName);
+        if (!hit) throw new Error(`Hazır kart tapılmadı: ${cardName}`);
+        if (exam.stock_sheet_id !== hit.id) {
+          const linked = await updateExam(exam.id, { stock_sheet_id: hit.id });
+          queryClient.setQueryData(["exam", linked.id], linked);
+        }
+      }
       const freshConfig = freshTemplateFromExam(exam);
       const name = (String(exam.grading_config?.answer_card_title ?? "").trim() || exam.title || "Cavab kağızı").slice(0, 120);
       let presetId = existingId;

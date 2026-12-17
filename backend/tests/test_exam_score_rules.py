@@ -139,4 +139,4 @@ def test_block_layout_matches_card_not_qebul_22_5_3():
     closed, coded, written = rule.kind_counts("fenn_1")
     assert (closed, coded, written) == (23, 4, 3)
     match_sec = next(s for s in rule.sections if s["from_q"] == 27)
-    assert match_sec["parts"] == 3 and match_sec["choices"] == 4
+    assert match_sec["parts"] == 3 and match_sec["choices"] == 5
