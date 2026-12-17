@@ -423,6 +423,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     };
   }, [hasExam, examId, savedOk]);
 
+  const questionCount = formatQuestionCount ?? examQ.data?.question_count ?? 0;
   const readyCardName = (rulesQ.data ?? []).find((rule) => rule.slug === chosenFormat)?.answer_card?.trim() || "";
 
   useEffect(() => {
@@ -490,7 +491,6 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   }, [examQ.data, examId, hasExam]);
 
   const courseId = examQ.data?.course_id ?? null;
-  const questionCount = formatQuestionCount ?? examQ.data?.question_count ?? 0;
   const visibleTitle = title.trim() || "CAVAB KARTI";
 
   const subjectOptions = useMemo((): SubjectOption[] => {
