@@ -25,6 +25,7 @@ import QuestionKindList from "../Exams/components/QuestionKindList";
 import ScoringProfileApplyBar from "../Exams/components/ScoringProfileApplyBar";
 import { collapseKindRuns, kindRunCoverageError, type KindRun } from "../Exams/kindRuns";
 import {
+  BIND_ANSWER_SHEET_TO_EXAM,
   freshTemplateFromExam,
   mergeStructureIntoTemplate,
   paperFromConfig,
@@ -680,7 +681,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       return;
     }
     const exam = examQ.data;
-    const existingId = exam.answer_sheet_preset_id ?? null;
+    const existingId = BIND_ANSWER_SHEET_TO_EXAM ? exam.answer_sheet_preset_id ?? null : null;
     if (existingId) {
       const ok = window.confirm("Bu imtahanın cavab kağızı yenilənsin? Yeni kağız yaradılmayacaq.");
       if (!ok) return;
@@ -701,13 +702,16 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
         const created = await createAnswerSheetPreset({
           course_id: exam.course_id,
           name,
-          description: `İmtahan #${exam.id}`,
+          description: BIND_ANSWER_SHEET_TO_EXAM ? `İmtahan #${exam.id}` : null,
           template_config: freshConfig,
         });
         presetId = created.id;
-        await updateExam(exam.id, { answer_sheet_preset_id: created.id });
+        if (BIND_ANSWER_SHEET_TO_EXAM) {
+          await updateExam(exam.id, { answer_sheet_preset_id: created.id });
+        }
       }
-      navigate(`/designer?highlight=${presetId}&examId=${exam.id}&created=1`);
+      const examQuery = BIND_ANSWER_SHEET_TO_EXAM ? `&examId=${exam.id}` : "";
+      navigate(`/designer?highlight=${presetId}${examQuery}&created=1`);
     } catch (err) {
       setError(getApiErrorMessage(err));
     } finally {

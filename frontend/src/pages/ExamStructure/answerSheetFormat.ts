@@ -7,6 +7,9 @@ import {
 } from "../Exams/buildAnswerCardIdentity";
 import { buildMcqSectionsFromGrading } from "../AnswerSheetDesigner/mcqLayout";
 
+/** false: cavab kağızı imtahana bağlanmır. Kod silinməyib, yalnız söndürülüb. */
+export const BIND_ANSWER_SHEET_TO_EXAM = false;
+
 export type SheetPaper = "A4" | "A4L" | "A3" | "A3L";
 
 export const SHEET_PAPERS: { id: SheetPaper; label: string }[] = [
@@ -67,7 +70,7 @@ export function freshTemplateFromExam(exam: Exam): Record<string, unknown> {
   return {
     ...built.template_config,
     ...(sections?.length ? { mcq_sections: sections } : {}),
-    structure_exam_id: exam.id,
+    ...(BIND_ANSWER_SHEET_TO_EXAM ? { structure_exam_id: exam.id } : {}),
     structure_fingerprint: structureFingerprint(gc),
     answer_sheet_format: paper,
   };
