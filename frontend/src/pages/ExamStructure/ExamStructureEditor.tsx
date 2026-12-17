@@ -14,7 +14,7 @@ import {
   listExamSheetTemplates,
 } from "../../api/answerSheets";
 import { listAnswerSheetPresets } from "../../api/sheetPresets";
-import { ensureUniversalStocks, listAnswerSheetStocks } from "../../api/sheetStocks";
+import { ensureUniversalStocks, listAnswerSheetStocks, stockConfigForKinds, stockPdfForKinds } from "../../api/sheetStocks";
 import { listBankSubjects } from "../../api/questionBank";
 import { listScoringFormulaPresets } from "../../api/scoringFormulaPresets";
 import Button from "../../components/ui/Button";
@@ -423,8 +423,42 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     };
   }, [hasExam, examId, savedOk]);
 
+  const readyCardName = (rulesQ.data ?? []).find((rule) => rule.slug === chosenFormat)?.answer_card?.trim() || "";
+
   useEffect(() => {
-    if (!hasExam || examId == null || !cardSheet) return;
+    if (!readyCardName) return;
+    let cancel = false;
+    const timer = window.setTimeout(() => {
+    void (async () => {
+      try {
+        try {
+          await ensureUniversalStocks();
+        } catch {
+          /* siyahı kifayətdir */
+        }
+        const stocks = await listAnswerSheetStocks({ scope: "global_only", active_only: true });
+        const hit = stocks.find((stock) => stock.name === readyCardName);
+        if (!hit || cancel) return;
+        const blob = await stockPdfForKinds(hit.id, { kind_runs: kindRuns, question_count: questionCount });
+        if (cancel) return;
+        const url = URL.createObjectURL(blob);
+        setCardPdfUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return url;
+        });
+      } catch {
+        /* kart hələ nəşr olunmayıbsa forma açıq qalır */
+      }
+    })();
+    }, 400);
+    return () => {
+      cancel = true;
+      window.clearTimeout(timer);
+    };
+  }, [readyCardName, kindRuns, questionCount]);
+
+  useEffect(() => {
+    if (!hasExam || examId == null || !cardSheet || readyCardName) return;
     let cancel = false;
     void fetchAnswerSheetPdfBlob(examId, cardSheet)
       .then((blob) => {
@@ -439,7 +473,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     return () => {
       cancel = true;
     };
-  }, [hasExam, examId, cardSheet]);
+  }, [hasExam, examId, cardSheet, readyCardName]);
 
   useEffect(() => {
     if (hasExam) return;
@@ -697,7 +731,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
         String(gc.answer_card ?? "").trim() ||
         (rulesQ.data ?? []).find((rule) => rule.slug === slug)?.answer_card?.trim() ||
         "";
-      if (BIND_ANSWER_SHEET_TO_EXAM && cardName) {
+      if (cardName) {
         try {
           await ensureUniversalStocks();
         } catch {
@@ -706,10 +740,15 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
         const stocks = await listAnswerSheetStocks({ scope: "global_only", active_only: true });
         const hit = stocks.find((stock) => stock.name === cardName);
         if (!hit) throw new Error(`Hazır kart tapılmadı: ${cardName}`);
-        if (exam.stock_sheet_id !== hit.id) {
-          const linked = await updateExam(exam.id, { stock_sheet_id: hit.id });
-          queryClient.setQueryData(["exam", linked.id], linked);
-        }
+        const template = await stockConfigForKinds(hit.id, { kind_runs: kindRuns, question_count: questionCount });
+        const created = await createAnswerSheetPreset({
+          course_id: exam.course_id ?? null,
+          name: hit.name.slice(0, 120),
+          description: null,
+          template_config: template,
+        });
+        navigate(`/designer?highlight=${created.id}&created=1`);
+        return;
       }
       const freshConfig = freshTemplateFromExam(exam);
       const name = (String(exam.grading_config?.answer_card_title ?? "").trim() || exam.title || "Cavab kağızı").slice(0, 120);
@@ -838,6 +877,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
         </div>
         {applyFormat.isPending ? (
           <p className="mt-2 text-[12px] text-[#6e6e73]">Format yazılır…</p>
+        ) : readyCardName ? (
+          <p className="mt-2 text-[12px] text-[#6e6e73]">Hazır kart: {readyCardName}</p>
         ) : null}
       </Panel>
 

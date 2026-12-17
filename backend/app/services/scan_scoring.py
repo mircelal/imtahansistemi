@@ -78,7 +78,8 @@ def question_types_from_grading_config(grading_config: dict[str, Any] | None) ->
     out: dict[int, str] = {}
     if not isinstance(grading_config, dict):
         return out
-    sections = grading_config.get("booklet_sections")
+    runs = grading_config.get("kind_runs")
+    sections = runs if isinstance(runs, list) and runs else grading_config.get("booklet_sections")
     if not isinstance(sections, list):
         return out
     for sec in sections:

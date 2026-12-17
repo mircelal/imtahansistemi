@@ -11,6 +11,11 @@ class AnswerSheetStockBrief(BaseModel):
     max_question_count: int
 
 
+class StockKindsBody(BaseModel):
+    kind_runs: list[dict[str, Any]] = Field(default_factory=list)
+    question_count: int = Field(default=0, ge=0, le=200)
+
+
 class AnswerSheetStockCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     description: str | None = None

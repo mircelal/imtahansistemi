@@ -18,6 +18,7 @@ from app.schemas.answer_sheet_stocks import (
     AnswerSheetStockCreate,
     AnswerSheetStockOut,
     AnswerSheetStockUpdate,
+    StockKindsBody,
 )
 from app.services.answer_sheet_stock import (
     count_exams_using_stock,
@@ -251,6 +252,68 @@ async def update_answer_sheet_stock(
     await db.refresh(row)
     n = await count_exams_using_stock(db, row.id)
     return _stock_out(row, n)
+
+
+def _open_meta_differs(cfg: dict, runs: list) -> bool:
+    from app.services.open_question_layout import resolve_open_blocks
+
+    by_q = {int(b["question_number"]): b for b in resolve_open_blocks(cfg)}
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        kind = str(run.get("qtype") or "")
+        try:
+            lo, hi = int(run["from_q"]), int(run["to_q"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        for n in range(lo, hi + 1):
+            block = by_q.get(n)
+            if not block:
+                continue
+            if kind == "choice_group":
+                if int(block.get("choices") or 0) != int(run.get("choices") or 2):
+                    return True
+                if int(block.get("answer_length") or 0) != int(run.get("parts") or 4):
+                    return True
+    return False
+
+
+def _config_for_kinds(row: AnswerSheetStock, body: StockKindsBody) -> dict:
+    from app.services.answer_sheet_stock import adapt_stock_config_to_exam, stock_kinds_match_exam
+
+    cfg = dict(row.template_config or {})
+    qc = int(body.question_count or cfg.get("question_count") or row.max_question_count or 0)
+    gc = {"kind_runs": body.kind_runs, "question_count": qc}
+    if not body.kind_runs or (stock_kinds_match_exam(cfg, gc) and not _open_meta_differs(cfg, body.kind_runs)):
+        return cfg
+    return adapt_stock_config_to_exam(cfg, grading_config=gc, question_count=qc)
+
+
+@router.post("/{stock_id}/for-kinds")
+async def answer_sheet_stock_for_kinds(
+    stock_id: int,
+    body: StockKindsBody,
+    output: str = Query("pdf", description="pdf və ya config"),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Hazır kartı sual tiplərinə görə qaytarır. İmtahana bağlanmır."""
+    row = await db.get(AnswerSheetStock, stock_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Stok kart tapılmadı")
+    await ensure_stock_readable(row, user, db)
+    original = dict(row.template_config or {})
+    cfg = _config_for_kinds(row, body)
+    if output == "config":
+        return _strip_volatile(cfg)
+    if row.pdf_path and cfg == original:
+        storage = StorageService()
+        data = storage.get_bytes(settings.minio_bucket_sheets, row.pdf_path)
+        return StreamingResponse(BytesIO(data), media_type="application/pdf")
+    from app.services.pdf_generator import generate_answer_sheet_pdf
+
+    data, _ = generate_answer_sheet_pdf(cfg, exam_id=0, sheet_uuid=str(uuid4()), stock_mode=True)
+    return StreamingResponse(BytesIO(data), media_type="application/pdf")
 
 
 @router.get("/{stock_id}/pdf")

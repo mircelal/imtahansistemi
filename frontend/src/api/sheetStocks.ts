@@ -52,6 +52,29 @@ export async function ensureUniversalStocks() {
 }
 
 /** `examId` verilərsə kart imtahana görə çap olunur: yalnız imtahandakı sual nömrələri göstərilir. */
+export async function stockConfigForKinds(
+  stockId: number,
+  body: { kind_runs: unknown[]; question_count: number },
+) {
+  const { data } = await api.post<Record<string, unknown>>(
+    `/api/answer-sheet-stocks/${stockId}/for-kinds`,
+    body,
+    { params: { output: "config" } },
+  );
+  return data;
+}
+
+export async function stockPdfForKinds(
+  stockId: number,
+  body: { kind_runs: unknown[]; question_count: number },
+) {
+  const { data } = await api.post<Blob>(`/api/answer-sheet-stocks/${stockId}/for-kinds`, body, {
+    params: { output: "pdf" },
+    responseType: "blob",
+  });
+  return assertPdfBlob(data, "Hazır kart PDF yüklənmədi");
+}
+
 export async function downloadAnswerSheetStockPdf(stockId: number, examId?: number) {
   const { data } = await api.get<Blob>(`/api/answer-sheet-stocks/${stockId}/pdf`, {
     params: examId != null ? { exam_id: examId } : undefined,

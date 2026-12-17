@@ -230,6 +230,9 @@ def adapt_stock_config_to_exam(
         if key in stock_cfg:
             rebuilt[key] = stock_cfg[key]
     rebuilt.pop("omr_template", None)
+    for key in ("identity_fields", "info_boxes", "title"):
+        if stock_cfg.get(key):
+            rebuilt[key] = stock_cfg[key]
     return rebuilt
 
 
