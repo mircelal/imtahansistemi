@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getExam, listScoreRules, updateExam, type Exam } from "../../api/exams";
+import { createExam, getExam, listScoreRules, updateExam, type Exam } from "../../api/exams";
 import {
   applyExamScoringProfile,
   listExamScoringProfiles,
@@ -303,6 +304,7 @@ type Props = {
 
 export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   const hasExam = examId != null && examId > 0;
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const hydrated = useRef(false);
   const [loaded, setLoaded] = useState(false);
@@ -367,6 +369,13 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     setError(null);
     setSavedOk(false);
   }, [examId]);
+
+  useEffect(() => {
+    if (!hasExam || examId == null) return;
+    if (sessionStorage.getItem("structure-pdf-saved") !== String(examId)) return;
+    sessionStorage.removeItem("structure-pdf-saved");
+    setSavedOk(true);
+  }, [hasExam, examId]);
 
   useEffect(() => {
     if (hasExam) return;
@@ -508,7 +517,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   }
 
   const saveMut = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (id: number) => {
       const subjectPayload = subjects
         .filter((row) => row.code.trim())
         .map((row) => {
@@ -542,10 +551,9 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       });
       const existing = examQ.data?.grading_config;
       const base = isRecord(existing) ? existing : {};
-      if (!hasExam) throw new Error("İmtahan yoxdur");
       const span = question_blocks.reduce((max, row) => Math.max(max, row.to_q), 0);
       const nextCount = Math.max(questionCount, span);
-      return updateExam(examId as number, {
+      return updateExam(id, {
         ...(nextCount > 0 ? { question_count: nextCount } : {}),
         stock_sheet_id: null,
         grading_config: {
@@ -571,8 +579,24 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       return;
     }
     let saved: Exam;
+    const fresh = !hasExam;
     try {
-      saved = await saveMut.mutateAsync();
+      let id = examId ?? 0;
+      if (fresh) {
+        const span = blocks.reduce((max, row) => Math.max(max, Math.floor(Number(row.to_q)) || 0), 0);
+        const created = await createExam({
+          title: title.trim() || "Cavab kartı",
+          question_count: Math.min(200, Math.max(questionCount, span, 1)),
+          options_per_question: 5,
+          columns_count: 4,
+          negative_marking: false,
+          negative_ratio: 0,
+          is_active: true,
+          content_mode: "answer_key_only",
+        });
+        id = created.id;
+      }
+      saved = await saveMut.mutateAsync(id);
       applyExam(saved);
     } catch (err) {
       setSavedOk(false);
@@ -598,6 +622,10 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       });
       await queryClient.invalidateQueries({ queryKey: ["answerSheets", saved.id] });
       setSavedOk(true);
+      if (fresh) {
+        sessionStorage.setItem("structure-pdf-saved", String(saved.id));
+        navigate(`/exam-structure?exam=${saved.id}`, { replace: true });
+      }
     } catch (err) {
       setSavedOk(false);
       setError(`Struktur saxlanıldı, amma cavab kartı PDF-i yüklənmədi: ${getApiErrorMessage(err)}`);
@@ -647,7 +675,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           <Button
             type="button"
             size="sm"
-            disabled={!hasExam || saveMut.isPending || pdfBusy || issue != null}
+            disabled={saveMut.isPending || pdfBusy}
             onClick={() => void save()}
           >
             {saveMut.isPending ? "Saxlanılır…" : pdfBusy ? "PDF hazırlanır…" : "Strukturu saxla"}
@@ -1178,6 +1206,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
         </div>
       </Panel>
 
+      {issue ? <p className="text-[13px] text-[#d70015]">{issue}</p> : null}
       {pdfBusy ? (
         <p className="text-[13px] font-medium text-[#6e6e73]">Cavab kartı PDF-i bu quruluşa uyğun hazırlanır və yüklənir…</p>
       ) : null}
@@ -1190,7 +1219,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       <div className="flex justify-end">
         <Button
           type="button"
-          disabled={!hasExam || saveMut.isPending || pdfBusy || issue != null}
+          disabled={saveMut.isPending || pdfBusy}
           onClick={() => void save()}
         >
           {saveMut.isPending ? "Saxlanılır…" : pdfBusy ? "PDF hazırlanır…" : "Strukturu saxla"}
