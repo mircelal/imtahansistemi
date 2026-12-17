@@ -25,6 +25,14 @@ import QuestionKindList from "../Exams/components/QuestionKindList";
 import ScoringProfileApplyBar from "../Exams/components/ScoringProfileApplyBar";
 import { collapseKindRuns, kindRunCoverageError, type KindRun } from "../Exams/kindRuns";
 import {
+  freshTemplateFromExam,
+  mergeStructureIntoTemplate,
+  paperFromConfig,
+  SHEET_PAPERS,
+  type SheetPaper,
+} from "./answerSheetFormat";
+import { createAnswerSheetPreset, getAnswerSheetPreset, updateAnswerSheetPreset } from "../../api/sheetPresets";
+import {
   buildAnswerSheetRequestPayload,
   buildIdentityFieldsFromSelection,
   defaultAnswerCardIdentity,
@@ -179,6 +187,7 @@ function structureFromExam(ex: Exam) {
     identity,
     subjects: readSubjects(gc),
     blocks: readBlocks(gc),
+    paper: paperFromConfig(gc.answer_sheet_format),
     kindRuns: collapseKindRuns(
       (Array.isArray(gc.kind_runs) && gc.kind_runs.length
         ? gc.kind_runs
@@ -323,6 +332,9 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   const [formatQuestionCount, setFormatQuestionCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedOk, setSavedOk] = useState(false);
+  const [unsaved, setUnsaved] = useState(false);
+  const [paperFormat, setPaperFormat] = useState<SheetPaper>("A4");
+  const [paperBusy, setPaperBusy] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [cardSheet, setCardSheet] = useState<string | null>(null);
   const [cardPdfUrl, setCardPdfUrl] = useState<string | null>(null);
@@ -364,6 +376,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     setSubjects(next.subjects);
     setBlocks(next.blocks);
     setKindRuns(next.kindRuns);
+    setPaperFormat(next.paper);
     setLoaded(true);
   }
 
@@ -375,6 +388,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     setLoaded(false);
     setError(null);
     setSavedOk(false);
+    setUnsaved(false);
+    setPaperFormat("A4");
     setCardSheet(null);
     setCardPdfUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -553,6 +568,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
 
   function dirty() {
     setSavedOk(false);
+    setUnsaved(true);
   }
 
   function addSubject(code = "", subjectTitle = "") {
@@ -611,6 +627,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           answer_card_identity: identityForExamCourse(identity, courseId),
           answer_card_title: title.trim(),
           answer_card_subtitle: subtitle.trim(),
+          answer_sheet_format: paperFormat,
         },
       });
     },
@@ -645,40 +662,56 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       }
       saved = await saveMut.mutateAsync(id);
       applyExam(saved);
-    } catch (err) {
-      setSavedOk(false);
-      setError(getApiErrorMessage(err));
-      return;
-    }
-    setPdfBusy(true);
-    try {
-      const count = Math.max(saved.question_count || 0, questionCount);
-      const sheet = await generateAnswerSheet(saved.id, {
-        ...buildAnswerSheetRequestPayload({
-          identity: identityForExamCourse(identity, saved.course_id),
-          paperSize: paperSizeFromPreset(saved.answer_sheet_preset_id, sheetPresetsQ.data),
-          courseId: saved.course_id,
-          questionCount: count,
-          optionsPerQuestion: saved.options_per_question,
-          columnsCount: saved.columns_count,
-          layoutPresetId: saved.answer_sheet_preset_id,
-          answerCardTitle: title,
-          answerCardSubtitle: subtitle,
-        }),
-        from_structure: true,
-      });
-      setCardSheet(sheet.sheet_uuid);
-      await queryClient.invalidateQueries({ queryKey: ["answerSheets", saved.id] });
       setSavedOk(true);
+      setUnsaved(false);
       if (fresh) {
-        sessionStorage.setItem("structure-pdf-saved", String(saved.id));
         navigate(`/exam-structure?exam=${saved.id}`, { replace: true });
       }
     } catch (err) {
       setSavedOk(false);
-      setError(`Struktur saxlanıldı, amma cavab kartı PDF-i yüklənmədi: ${getApiErrorMessage(err)}`);
+      setError(getApiErrorMessage(err));
+    }
+  }
+
+  async function createPaper() {
+    setError(null);
+    if (!hasExam || unsaved || !examQ.data) {
+      setError("Əvvəl strukturu saxlayın");
+      return;
+    }
+    const exam = examQ.data;
+    const existingId = exam.answer_sheet_preset_id ?? null;
+    if (existingId) {
+      const ok = window.confirm("Bu imtahanın cavab kağızı yenilənsin? Yeni kağız yaradılmayacaq.");
+      if (!ok) return;
+    }
+    setPaperBusy(true);
+    try {
+      const freshConfig = freshTemplateFromExam(exam);
+      const name = (String(exam.grading_config?.answer_card_title ?? "").trim() || exam.title || "Cavab kağızı").slice(0, 120);
+      let presetId = existingId;
+      if (existingId) {
+        const current = await getAnswerSheetPreset(existingId);
+        const updated = await updateAnswerSheetPreset(existingId, {
+          name,
+          template_config: mergeStructureIntoTemplate(current.template_config, freshConfig),
+        });
+        presetId = updated.id;
+      } else {
+        const created = await createAnswerSheetPreset({
+          course_id: exam.course_id,
+          name,
+          description: `İmtahan #${exam.id}`,
+          template_config: freshConfig,
+        });
+        presetId = created.id;
+        await updateExam(exam.id, { answer_sheet_preset_id: created.id });
+      }
+      navigate(`/designer?highlight=${presetId}&examId=${exam.id}&created=1`);
+    } catch (err) {
+      setError(getApiErrorMessage(err));
     } finally {
-      setPdfBusy(false);
+      setPaperBusy(false);
     }
   }
 
@@ -698,6 +731,28 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   }
 
   const exam = hasExam ? examQ.data : undefined;
+  const paperControls = (
+    <>
+      <select
+        aria-label="Cavab kağızının formatı"
+        className="rounded-[12px] border border-[#d2d2d7] bg-white px-3 py-2 text-[13px] font-semibold text-[#1d1d1f]"
+        value={paperFormat}
+        onChange={(event) => {
+          dirty();
+          setPaperFormat(event.target.value as SheetPaper);
+        }}
+      >
+        {SHEET_PAPERS.map((item) => (
+          <option key={item.id} value={item.id}>
+            {item.label}
+          </option>
+        ))}
+      </select>
+      <Button type="button" size="sm" variant="secondary" disabled={paperBusy || saveMut.isPending} onClick={() => void createPaper()}>
+        {paperBusy ? "Yaradılır…" : "CAVAB KAĞIZI YARAT"}
+      </Button>
+    </>
+  );
 
   return (
     <div className="space-y-4">
@@ -720,13 +775,9 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
               Kart dizaynı
             </Button>
           ) : null}
-          <Button
-            type="button"
-            size="sm"
-            disabled={saveMut.isPending || pdfBusy}
-            onClick={() => void save()}
-          >
-            {saveMut.isPending ? "Saxlanılır…" : pdfBusy ? "PDF hazırlanır…" : "Strukturu saxla"}
+          {paperControls}
+          <Button type="button" size="sm" disabled={saveMut.isPending} onClick={() => void save()}>
+            {saveMut.isPending ? "Saxlanılır…" : "Strukturu saxla"}
           </Button>
         </div>
       </div>
@@ -780,7 +831,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       {error && error !== issue ? <p className="text-[13px] text-[#d70015]">{error}</p> : null}
       {savedOk ? (
         <p className="text-[13px] font-medium text-[#248a3d]">
-          Struktur saxlanıldı. Cavab kartı PDF-i bu quruluşa uyğun formalaşdı və yükləndi.
+          Struktur saxlanıldı.
         </p>
       ) : null}
 
@@ -1261,7 +1312,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       {error && error !== issue ? <p className="text-[13px] text-[#d70015]">{error}</p> : null}
       {savedOk ? (
         <p className="text-[13px] font-medium text-[#248a3d]">
-          Struktur saxlanıldı. Cavab kartı PDF-i formalaşdı və yükləndi.
+          Struktur saxlanıldı.
         </p>
       ) : null}
       {cardPdfUrl ? (
@@ -1271,13 +1322,10 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           className="h-[720px] w-full rounded-[12px] border border-[#d2d2d7] bg-white"
         />
       ) : null}
-      <div className="flex justify-end">
-        <Button
-          type="button"
-          disabled={saveMut.isPending || pdfBusy}
-          onClick={() => void save()}
-        >
-          {saveMut.isPending ? "Saxlanılır…" : pdfBusy ? "PDF hazırlanır…" : "Strukturu saxla"}
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {paperControls}
+        <Button type="button" disabled={saveMut.isPending} onClick={() => void save()}>
+          {saveMut.isPending ? "Saxlanılır…" : "Strukturu saxla"}
         </Button>
       </div>
     </div>

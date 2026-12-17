@@ -8,8 +8,15 @@ import {
   deleteAnswerSheetPreset,
   duplicateAnswerSheetPreset,
   listAnswerSheetPresets,
+  updateAnswerSheetPreset,
   type AnswerSheetPresetOut,
 } from "../../api/sheetPresets";
+import {
+  freshTemplateFromExam,
+  mergeStructureIntoTemplate,
+  paperLabel,
+  structureFingerprint,
+} from "../ExamStructure/answerSheetFormat";
 import { getApiErrorMessage } from "../../api/answerSheets";
 import {
   cloneAnswerSheetStockToPreset,
@@ -73,6 +80,9 @@ export default function AnswerSheetDesignerHub() {
   const [stockCourseId, setStockCourseId] = useState<number | "">("");
   const [cloningStockId, setCloningStockId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  const highlightId = Number(params.get("highlight") || "");
+  const [toast, setToast] = useState<string | null>(params.get("created") === "1" ? "Cavab kağızı yaradıldı" : null);
+  const [refreshingId, setRefreshingId] = useState<number | null>(null);
 
   const stocksQuery = useQuery({
     queryKey: ["sheet-stocks", courseFilter],
@@ -111,9 +121,16 @@ export default function AnswerSheetDesignerHub() {
 
   const filteredPresets = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return allPresets;
-    return allPresets.filter((p) => p.name.toLowerCase().includes(q));
-  }, [allPresets, search]);
+    const rows = !q ? allPresets : allPresets.filter((p) => p.name.toLowerCase().includes(q));
+    if (!Number.isFinite(highlightId) || highlightId <= 0) return rows;
+    return [...rows].sort((a, b) => (a.id === highlightId ? -1 : b.id === highlightId ? 1 : 0));
+  }, [allPresets, search, highlightId]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   const stats = useMemo(() => {
     const globalCount = allPresets.filter((p) => p.course_id == null).length;
@@ -304,8 +321,41 @@ export default function AnswerSheetDesignerHub() {
     ];
   };
 
+  function structureExamId(preset: AnswerSheetPresetOut): number | null {
+    const raw = Number(preset.template_config?.structure_exam_id);
+    return Number.isFinite(raw) && raw > 0 ? raw : null;
+  }
+
+  function paperOutOfDate(preset: AnswerSheetPresetOut): boolean {
+    const examId = structureExamId(preset);
+    const saved = String(preset.template_config?.structure_fingerprint ?? "");
+    if (!examId || !saved) return false;
+    const exam = (examsQuery.data ?? []).find((item) => item.id === examId);
+    if (!exam || !exam.grading_config) return false;
+    return structureFingerprint(exam.grading_config) !== saved;
+  }
+
+  async function refreshPaper(preset: AnswerSheetPresetOut) {
+    const examId = structureExamId(preset);
+    const exam = (examsQuery.data ?? []).find((item) => item.id === examId);
+    if (!exam) return;
+    setRefreshingId(preset.id);
+    try {
+      const merged = mergeStructureIntoTemplate(preset.template_config, freshTemplateFromExam(exam));
+      await updateAnswerSheetPreset(preset.id, { template_config: merged });
+      await qc.invalidateQueries({ queryKey: ["sheet-presets"] });
+    } catch (err) {
+      window.alert(getApiErrorMessage(err));
+    } finally {
+      setRefreshingId(null);
+    }
+  }
+
   return (
     <div className="page-container-wide">
+      {toast ? (
+        <p className="rounded-[12px] bg-[#248a3d]/10 px-4 py-3 text-[14px] font-semibold text-[#248a3d]">{toast}</p>
+      ) : null}
       <PageHeader
         title="Cavab vərəqi"
         subtitle="Şablonu birbaşa redaktə edin. Önizləmə və PDF üçün imtahanı burada və ya dizaynerdə seçə bilərsiniz."
@@ -502,6 +552,7 @@ export default function AnswerSheetDesignerHub() {
                   <th className="px-5 py-3.5 font-semibold">Şablon</th>
                   <th className="hidden px-5 py-3.5 font-semibold md:table-cell">Kurs</th>
                   <th className="px-5 py-3.5 font-semibold">İmtahan</th>
+                  <th className="hidden px-5 py-3.5 font-semibold md:table-cell">Format</th>
                   <th className="hidden px-5 py-3.5 font-semibold lg:table-cell">Yaradılıb</th>
                   <th className="hidden px-5 py-3.5 font-semibold sm:table-cell">Status</th>
                   <th className="w-14 px-3 py-3.5" aria-label="Əməliyyatlar" />
@@ -509,7 +560,10 @@ export default function AnswerSheetDesignerHub() {
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredPresets.map((p) => (
-                  <tr key={p.id} className="group transition hover:bg-slate-50/80">
+                  <tr
+                    key={p.id}
+                    className={`group transition hover:bg-slate-50/80 ${p.id === highlightId ? "bg-[#007aff]/10" : ""}`}
+                  >
                     <td className="px-5 py-4">
                       <input
                         type="checkbox"
@@ -536,6 +590,19 @@ export default function AnswerSheetDesignerHub() {
                           {p.description ? (
                             <p className="mt-1 line-clamp-1 text-xs text-slate-500">{p.description}</p>
                           ) : null}
+                          {paperOutOfDate(p) ? (
+                            <p className="mt-1 text-[12px] font-medium text-[#d70015]">
+                              Strukturla uyğunsuzdur, yenilə{" "}
+                              <button
+                                type="button"
+                                className="font-semibold text-[#007aff]"
+                                disabled={refreshingId === p.id}
+                                onClick={() => void refreshPaper(p)}
+                              >
+                                {refreshingId === p.id ? "Yenilənir…" : "Yenilə"}
+                              </button>
+                            </p>
+                          ) : null}
                         </div>
                       </div>
                     </td>
@@ -547,9 +614,19 @@ export default function AnswerSheetDesignerHub() {
                       )}
                     </td>
                     <td className="px-5 py-4">
-                      <span className="inline-flex min-w-[2rem] items-center justify-center rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-semibold tabular-nums text-slate-800">
-                        {p.exams_linked_count}
-                      </span>
+                      {structureExamId(p) ? (
+                        <span className="text-sm text-slate-800">
+                          {(examsQuery.data ?? []).find((item) => item.id === structureExamId(p))?.title ??
+                            `İmtahan #${structureExamId(p)}`}
+                        </span>
+                      ) : (
+                        <span className="inline-flex min-w-[2rem] items-center justify-center rounded-lg bg-slate-100 px-2.5 py-1 text-sm font-semibold tabular-nums text-slate-800">
+                          {p.exams_linked_count}
+                        </span>
+                      )}
+                    </td>
+                    <td className="hidden px-5 py-4 text-sm text-slate-700 md:table-cell">
+                      {paperLabel(p.template_config?.answer_sheet_format ?? p.template_config?.paper_size)}
                     </td>
                     <td className="hidden whitespace-nowrap px-5 py-4 text-sm text-slate-500 lg:table-cell">
                       {formatDate(p.created_at)}
