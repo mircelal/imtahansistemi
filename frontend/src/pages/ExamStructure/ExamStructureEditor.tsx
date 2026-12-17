@@ -7,7 +7,12 @@ import {
   listExamScoringProfiles,
   type ExamScoringProfile,
 } from "../../api/examScoringProfiles";
-import { generateAnswerSheet, getApiErrorMessage } from "../../api/answerSheets";
+import {
+  fetchAnswerSheetPdfBlob,
+  generateAnswerSheet,
+  getApiErrorMessage,
+  listExamSheetTemplates,
+} from "../../api/answerSheets";
 import { listAnswerSheetPresets } from "../../api/sheetPresets";
 import { listBankSubjects } from "../../api/questionBank";
 import { listScoringFormulaPresets } from "../../api/scoringFormulaPresets";
@@ -319,6 +324,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [savedOk, setSavedOk] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+  const [cardSheet, setCardSheet] = useState<string | null>(null);
+  const [cardPdfUrl, setCardPdfUrl] = useState<string | null>(null);
 
   const sheetPresetsQ = useQuery({
     queryKey: ["answer-sheet-presets"],
@@ -368,6 +375,11 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     setLoaded(false);
     setError(null);
     setSavedOk(false);
+    setCardSheet(null);
+    setCardPdfUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
   }, [examId]);
 
   useEffect(() => {
@@ -376,6 +388,41 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     sessionStorage.removeItem("structure-pdf-saved");
     setSavedOk(true);
   }, [hasExam, examId]);
+
+  useEffect(() => {
+    if (!hasExam || examId == null) return;
+    let cancel = false;
+    void listExamSheetTemplates(examId)
+      .then((rows) => {
+        if (cancel) return;
+        const hit = rows
+          .filter((row) => !row.is_draft && row.sheet_uuid && row.pdf_path)
+          .sort((a, b) => b.created_at.localeCompare(a.created_at))[0];
+        if (hit?.sheet_uuid) setCardSheet(hit.sheet_uuid);
+      })
+      .catch(() => {});
+    return () => {
+      cancel = true;
+    };
+  }, [hasExam, examId, savedOk]);
+
+  useEffect(() => {
+    if (!hasExam || examId == null || !cardSheet) return;
+    let cancel = false;
+    void fetchAnswerSheetPdfBlob(examId, cardSheet)
+      .then((blob) => {
+        if (cancel) return;
+        const url = URL.createObjectURL(blob);
+        setCardPdfUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return url;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancel = true;
+    };
+  }, [hasExam, examId, cardSheet]);
 
   useEffect(() => {
     if (hasExam) return;
@@ -606,7 +653,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     setPdfBusy(true);
     try {
       const count = Math.max(saved.question_count || 0, questionCount);
-      await generateAnswerSheet(saved.id, {
+      const sheet = await generateAnswerSheet(saved.id, {
         ...buildAnswerSheetRequestPayload({
           identity: identityForExamCourse(identity, saved.course_id),
           paperSize: paperSizeFromPreset(saved.answer_sheet_preset_id, sheetPresetsQ.data),
@@ -620,6 +667,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
         }),
         from_structure: true,
       });
+      setCardSheet(sheet.sheet_uuid);
       await queryClient.invalidateQueries({ queryKey: ["answerSheets", saved.id] });
       setSavedOk(true);
       if (fresh) {
@@ -1215,6 +1263,13 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
         <p className="text-[13px] font-medium text-[#248a3d]">
           Struktur saxlanıldı. Cavab kartı PDF-i formalaşdı və yükləndi.
         </p>
+      ) : null}
+      {cardPdfUrl ? (
+        <iframe
+          title="Cavab kartı PDF"
+          src={cardPdfUrl}
+          className="h-[720px] w-full rounded-[12px] border border-[#d2d2d7] bg-white"
+        />
       ) : null}
       <div className="flex justify-end">
         <Button
