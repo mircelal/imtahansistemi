@@ -64,6 +64,21 @@ export function getApiErrorMessage(err: unknown): string {
   if (isAxiosError(err)) {
     const d = err.response?.data as { detail?: unknown } | undefined;
     if (typeof d?.detail === "string") return d.detail;
+    if (Array.isArray(d?.detail)) {
+      const parts = (d.detail as { loc?: unknown[]; msg?: string; type?: string }[])
+        .map((item) => {
+          const loc = Array.isArray(item.loc)
+            ? item.loc.filter((x) => x !== "body").join(".")
+            : "";
+          const msg = typeof item.msg === "string" ? item.msg : "";
+          if (loc.includes("grades") && (item.type === "too_long" || /at most \d+/i.test(msg))) {
+            return "Seçilmiş sinif/növ sayı limitdən çoxdur — bəzi növləri və ya sinifləri azaldın.";
+          }
+          return [loc, msg].filter(Boolean).join(": ");
+        })
+        .filter(Boolean);
+      if (parts.length) return parts.join("; ");
+    }
     if (d?.detail != null && typeof d.detail === "object") {
       const o = d.detail as { message?: string; issues?: string[] };
       if (o.message) {
