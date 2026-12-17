@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getExam, listScoreRules, updateExam, type Exam } from "../../api/exams";
-import { applyExamScoringProfile, listExamScoringProfiles } from "../../api/examScoringProfiles";
+import {
+  applyExamScoringProfile,
+  listExamScoringProfiles,
+  type ExamScoringProfile,
+} from "../../api/examScoringProfiles";
 import { getApiErrorMessage } from "../../api/answerSheets";
 import { listBankSubjects } from "../../api/questionBank";
 import { listScoringFormulaPresets } from "../../api/scoringFormulaPresets";
@@ -296,6 +300,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   const [subjects, setSubjects] = useState<SubjectRow[]>([]);
   const [blocks, setBlocks] = useState<BlockRow[]>([]);
   const [kindRuns, setKindRuns] = useState<KindRun[]>([]);
+  const [chosenFormat, setChosenFormat] = useState<string | null>(null);
+  const [formatQuestionCount, setFormatQuestionCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedOk, setSavedOk] = useState(false);
 
@@ -336,6 +342,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   useEffect(() => {
     hydrated.current = false;
     autoFormat.current = false;
+    setChosenFormat(null);
+    setFormatQuestionCount(null);
     setLoaded(false);
     setError(null);
     setSavedOk(false);
@@ -356,7 +364,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   }, [examQ.data, examId, hasExam]);
 
   const courseId = examQ.data?.course_id ?? null;
-  const questionCount = examQ.data?.question_count ?? 0;
+  const questionCount = formatQuestionCount ?? examQ.data?.question_count ?? 0;
   const visibleTitle = title.trim() || "CAVAB KARTI";
 
   const subjectOptions = useMemo((): SubjectOption[] => {
@@ -394,42 +402,79 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   const kindIssue = kindRuns.length ? kindRunCoverageError(kindRuns, questionCount) : null;
   const issue = subjectIssue(subjects) ?? blockIssue(blocks, questionCount, codes) ?? kindIssue;
 
-  const formatProfiles = useMemo(() => {
-    const bySlug = new Map<string, { id: number; name: string }>();
-    for (const profile of profilesQ.data ?? []) {
-      const slug = String(profile.formula_config?.slug || "").trim();
-      if (slug) bySlug.set(slug, { id: profile.id, name: profile.name });
+  function profileForSlug(slug: string): ExamScoringProfile | undefined {
+    const aliases =
+      slug === "buraxilis_11_format" ? ["buraxilis_11_format", "buraxilis_11", "buraxilis_10"] : [slug];
+    const profiles = profilesQ.data ?? [];
+    for (const key of aliases) {
+      const hit = profiles.find((profile) => String(profile.formula_config?.slug || "").trim() === key);
+      if (hit) return hit;
     }
-    return bySlug;
-  }, [profilesQ.data]);
+    return undefined;
+  }
+
+  function fillFromProfile(profile: ExamScoringProfile, slug: string) {
+    const fc = isRecord(profile.formula_config) ? profile.formula_config : {};
+    const subs = Array.isArray(fc.subjects) ? fc.subjects.filter(isRecord) : [];
+    const questionBlocks = subs.flatMap((subject) => {
+      const code = String(subject.code ?? "").trim();
+      if (!code || subject.from_q == null || subject.to_q == null) return [];
+      return [{ subject_code: code, from_q: Number(subject.from_q), to_q: Number(subject.to_q) }];
+    });
+    const gc: Record<string, unknown> = {
+      subjects: subs,
+      question_blocks: questionBlocks,
+    };
+    setSubjects(readSubjects(gc));
+    setBlocks(readBlocks(gc));
+    setKindRuns(
+      collapseKindRuns(
+        (Array.isArray(fc.kind_runs) ? fc.kind_runs : []) as {
+          from_q: number;
+          to_q: number;
+          qtype?: string;
+          parts?: number;
+          choices?: number;
+          lines?: number;
+        }[],
+      ),
+    );
+    const count = Number(fc.question_count);
+    if (Number.isFinite(count) && count > 0) setFormatQuestionCount(count);
+    setChosenFormat(slug);
+    setSavedOk(false);
+    setError(null);
+  }
 
   const applyFormat = useMutation({
-    mutationFn: (profileId: number) => {
-      if (!hasExam) throw new Error("İmtahan yoxdur");
-      return applyExamScoringProfile(examId as number, profileId, {
+    mutationFn: async (slug: string) => {
+      const profile = profileForSlug(slug);
+      if (!profile) throw new Error("Bu formatın profili tapılmadı");
+      fillFromProfile(profile, slug);
+      if (!hasExam) return null;
+      return applyExamScoringProfile(examId as number, profile.id, {
         replace_blocks: true,
         update_exam_fields: true,
       });
     },
-    onSuccess: async () => {
+    onSuccess: async (saved) => {
+      if (!saved || !hasExam) return;
       hydrated.current = false;
       setLoaded(false);
-      setSavedOk(false);
       await queryClient.invalidateQueries({ queryKey: ["exam", examId] });
     },
     onError: (err: unknown) => setError(getApiErrorMessage(err)),
   });
 
   useEffect(() => {
-    if (!loaded || autoFormat.current || subjects.length > 0 || applyFormat.isPending) return;
+    if (!loaded || autoFormat.current || chosenFormat || subjects.length > 0 || applyFormat.isPending) return;
     const exam = examQ.data;
     if (!exam || exam.id !== examId) return;
     const slug = formatSlugForExam(exam);
-    const profile = slug ? formatProfiles.get(slug) : undefined;
-    if (!profile) return;
+    if (!slug || !profileForSlug(slug)) return;
     autoFormat.current = true;
-    applyFormat.mutate(profile.id);
-  }, [applyFormat, examId, examQ.data, formatProfiles, loaded, subjects.length]);
+    applyFormat.mutate(slug);
+  }, [applyFormat, chosenFormat, examId, examQ.data, loaded, profilesQ.data, subjects.length]);
 
   function dirty() {
     setSavedOk(false);
@@ -563,20 +608,19 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
         <div className="flex flex-wrap gap-2">
           {FORMAT_SLUGS.map((slug) => {
             const rule = (rulesQ.data ?? []).find((item) => item.slug === slug);
-            const profile = formatProfiles.get(slug);
-            const active = exam ? formatSlugForExam(exam) === slug : false;
+            const profile = profileForSlug(slug);
+            const active = chosenFormat === slug || (!chosenFormat && exam != null && formatSlugForExam(exam) === slug);
             return (
               <button
                 key={slug}
                 type="button"
-                disabled={!hasExam || !profile || applyFormat.isPending}
+                disabled={!profile || applyFormat.isPending}
                 className={`rounded-[12px] px-3 py-2 text-[13px] font-semibold disabled:opacity-40 ${
                   active ? "bg-[#007aff] text-white" : "bg-white text-[#1d1d1f]"
                 }`}
                 onClick={() => {
-                  if (!profile) return;
                   autoFormat.current = true;
-                  applyFormat.mutate(profile.id);
+                  applyFormat.mutate(slug);
                 }}
               >
                 {FORMAT_LABELS[slug] || rule?.name || profile?.name || slug}
