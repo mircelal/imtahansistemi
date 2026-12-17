@@ -8,6 +8,8 @@ export type KindRun = {
   choices?: number;
   /** Yazılı: cavab kartı qutusu sətir sayı (1–40) */
   lines?: number;
+  /** Rəqəm 0–9: neçə kod sətri (hər sətir bir rəqəm). 1 = hazır kartın tək sütunu */
+  rows?: number;
 };
 
 export const KIND_OPTIONS: { value: KindRun["qtype"]; label: string }[] = [
@@ -25,6 +27,7 @@ type Range = {
   parts?: number;
   choices?: number;
   lines?: number;
+  rows?: number;
 };
 
 function asKind(raw: string): KindRun["qtype"] {
@@ -45,6 +48,12 @@ function clampChoices(raw: unknown, fallback = 2): number {
   return Math.max(2, Math.min(5, n));
 }
 
+function clampRows(raw: unknown, fallback = 1): number {
+  const n = Math.floor(Number(raw));
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(1, Math.min(8, n));
+}
+
 function clampLines(raw: unknown, fallback = 9): number {
   const n = Math.floor(Number(raw));
   if (!Number.isFinite(n)) return fallback;
@@ -53,6 +62,10 @@ function clampLines(raw: unknown, fallback = 9): number {
 
 export function essayLines(run: { lines?: number } | undefined): number {
   return clampLines(run?.lines, 9);
+}
+
+export function gridInRows(run: { rows?: number } | undefined): number {
+  return clampRows(run?.rows, 1);
 }
 
 export function choiceGroupParts(run: { parts?: number } | undefined): number {
@@ -64,7 +77,7 @@ export function choiceGroupChoices(run: { choices?: number } | undefined): numbe
 }
 
 export function collapseKindRuns(sections: Range[]): KindRun[] {
-  type Cell = { qtype: KindRun["qtype"]; parts?: number; choices?: number; lines?: number };
+  type Cell = { qtype: KindRun["qtype"]; parts?: number; choices?: number; lines?: number; rows?: number };
   const byQ = new Map<number, Cell>();
   for (const row of sections) {
     const from = Math.floor(Number(row.from_q));
@@ -79,13 +92,16 @@ export function collapseKindRuns(sections: Range[]): KindRun[] {
     if (kind === "essay") {
       cell.lines = clampLines(row.lines, 9);
     }
+    if (kind === "grid_in") {
+      cell.rows = clampRows(row.rows, 1);
+    }
     for (let n = from; n <= to; n += 1) byQ.set(n, cell);
   }
   return collapseMap(byQ);
 }
 
 function collapseMap(
-  byQ: Map<number, { qtype: KindRun["qtype"]; parts?: number; choices?: number; lines?: number }>,
+  byQ: Map<number, { qtype: KindRun["qtype"]; parts?: number; choices?: number; lines?: number; rows?: number }>,
 ): KindRun[] {
   const runs: KindRun[] = [];
   for (const n of [...byQ.keys()].sort((a, b) => a - b)) {
@@ -97,7 +113,8 @@ function collapseMap(
       last.to_q + 1 === n &&
       (cell.qtype !== "choice_group" ||
         (choiceGroupParts(last) === (cell.parts ?? 4) && choiceGroupChoices(last) === (cell.choices ?? 2))) &&
-      (cell.qtype !== "essay" || essayLines(last) === (cell.lines ?? 9));
+      (cell.qtype !== "essay" || essayLines(last) === (cell.lines ?? 9)) &&
+      (cell.qtype !== "grid_in" || gridInRows(last) === (cell.rows ?? 1));
     if (sameMeta && last) {
       last.to_q = n;
       continue;
@@ -109,6 +126,9 @@ function collapseMap(
     }
     if (cell.qtype === "essay") {
       next.lines = cell.lines ?? 9;
+    }
+    if (cell.qtype === "grid_in") {
+      next.rows = cell.rows ?? 1;
     }
     runs.push(next);
   }

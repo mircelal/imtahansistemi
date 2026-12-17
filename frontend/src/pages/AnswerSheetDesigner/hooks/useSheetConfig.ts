@@ -17,6 +17,8 @@ export type OpenBlock = {
   x_mm: number;
   y_mm: number;
   answer_length?: number;
+  /** grid_in: 1 = yan-yana rəqəm sütunları; 2–8 = hər sətir bir şaquli 0–9 sütunu */
+  rows?: number;
   alphabet?: "digits" | "digits_dot" | "digits_letters_az";
   /** choice_group: hər bənddə variant sayı (A, B, …), 2–5. Bənd sayı = answer_length */
   choices?: number;

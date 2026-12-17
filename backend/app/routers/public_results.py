@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.limiter import limiter
 from app.models.entities import (
     Course,
     Exam,
@@ -31,7 +32,8 @@ router = APIRouter(prefix="/api/public/results", tags=["public-results"])
 
 
 @router.post("/lookup", response_model=PublicResultLookupOut)
-async def lookup_results(payload: PublicResultLookupIn, db: AsyncSession = Depends(get_db)):
+@limiter.limit("10/minute")
+async def lookup_results(request: Request, payload: PublicResultLookupIn, db: AsyncSession = Depends(get_db)):
     user = await db.scalar(
         select(User).where(
             func.upper(User.fin_code) == payload.fin_code,

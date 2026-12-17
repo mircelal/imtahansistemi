@@ -238,7 +238,7 @@ def notify_session_results_ready(session_id: int) -> dict[str, Any]:
                 select(ScanResult.id).where(
                     ScanResult.session_id == session_id,
                     ScanResult.student_id.is_not(None),
-                    ScanResult.status != ResultStatus.ERROR,
+                    ScanResult.status.notin_([ResultStatus.ERROR, ResultStatus.MANUAL_REVIEW]),
                 )
             ).all()
         )

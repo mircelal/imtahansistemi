@@ -113,9 +113,18 @@ export default function QuestionKindList({
                     parts: undefined,
                     choices: undefined,
                     lines: row.lines ?? 9,
+                    rows: undefined,
+                  });
+                } else if (qtype === "grid_in") {
+                  update(index, {
+                    qtype,
+                    parts: undefined,
+                    choices: undefined,
+                    lines: undefined,
+                    rows: row.rows ?? 1,
                   });
                 } else {
-                  update(index, { qtype, parts: undefined, choices: undefined, lines: undefined });
+                  update(index, { qtype, parts: undefined, choices: undefined, lines: undefined, rows: undefined });
                 }
               }}
             >
@@ -151,6 +160,21 @@ export default function QuestionKindList({
                     update(index, { choices: Math.max(2, Math.min(5, Number(e.target.value) || 2)) })
                   }
                 />
+              </span>
+            ) : null}
+            {row.qtype === "grid_in" ? (
+              <span className="flex shrink-0 items-center gap-1 text-[11px] text-[#6e6e73]">
+                <input
+                  className="w-9 rounded-md bg-[#f2f2f7] px-1 py-1 text-center font-mono text-[12px] text-[#1d1d1f] outline-none focus:ring-2 focus:ring-[#007aff]/30"
+                  type="number"
+                  min={1}
+                  max={8}
+                  value={row.rows ?? 1}
+                  aria-label={`${row.from_q}–${row.to_q} rəqəm sətiri`}
+                  title="Hər sualda neçə 0–9 sətri"
+                  onChange={(e) => update(index, { rows: Math.max(1, Math.min(8, Number(e.target.value) || 1)) })}
+                />
+                sətir
               </span>
             ) : null}
             {row.qtype === "essay" ? (

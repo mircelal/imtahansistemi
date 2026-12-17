@@ -648,10 +648,13 @@ export default function FreeformCanvas({
     const blocks = [...(sheetConfig.open_blocks ?? [])];
     const b = blocks[index];
     if (!b || !onOpenBlocksChange) return;
+    const boxH = r1(clamp(hMm, 15, Math.max(15, PAGE_H_MM - FOOTER_RESERVE_MM - b.y_mm)));
+    const lines = b.kind === "essay" ? Math.max(1, Math.min(40, Math.round((boxH - 8) / 5.5))) : b.max_lines;
     blocks[index] = {
       ...b,
       box_w_mm: r1(clamp(wMm, 20, Math.max(20, PAGE_W_MM - b.x_mm - 4))),
-      box_h_mm: r1(clamp(hMm, 15, Math.max(15, PAGE_H_MM - FOOTER_RESERVE_MM - b.y_mm))),
+      box_h_mm: boxH,
+      ...(b.kind === "essay" ? { max_lines: lines } : {}),
     };
     onOpenBlocksChange(blocks);
   };

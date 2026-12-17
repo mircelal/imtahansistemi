@@ -430,27 +430,30 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     if (!readyCardName) return;
     let cancel = false;
     const timer = window.setTimeout(() => {
-    void (async () => {
-      try {
+      setPdfBusy(true);
+      void (async () => {
         try {
-          await ensureUniversalStocks();
+          try {
+            await ensureUniversalStocks();
+          } catch {
+            /* siyahı kifayətdir */
+          }
+          const stocks = await listAnswerSheetStocks({ scope: "global_only", active_only: true });
+          const hit = stocks.find((stock) => stock.name === readyCardName);
+          if (!hit || cancel) return;
+          const blob = await stockPdfForKinds(hit.id, { kind_runs: kindRuns, question_count: questionCount });
+          if (cancel) return;
+          const url = URL.createObjectURL(blob);
+          setCardPdfUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return url;
+          });
         } catch {
-          /* siyahı kifayətdir */
+          /* kart hələ nəşr olunmayıbsa forma açıq qalır */
+        } finally {
+          if (!cancel) setPdfBusy(false);
         }
-        const stocks = await listAnswerSheetStocks({ scope: "global_only", active_only: true });
-        const hit = stocks.find((stock) => stock.name === readyCardName);
-        if (!hit || cancel) return;
-        const blob = await stockPdfForKinds(hit.id, { kind_runs: kindRuns, question_count: questionCount });
-        if (cancel) return;
-        const url = URL.createObjectURL(blob);
-        setCardPdfUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return url;
-        });
-      } catch {
-        /* kart hələ nəşr olunmayıbsa forma açıq qalır */
-      }
-    })();
+      })();
     }, 400);
     return () => {
       cancel = true;
@@ -747,7 +750,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           description: null,
           template_config: template,
         });
-        navigate(`/designer?highlight=${created.id}&created=1`);
+        navigate(`/designer?presetId=${created.id}&examId=${exam.id}`);
         return;
       }
       const freshConfig = freshTemplateFromExam(exam);
@@ -772,8 +775,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           await updateExam(exam.id, { answer_sheet_preset_id: created.id });
         }
       }
-      const examQuery = BIND_ANSWER_SHEET_TO_EXAM ? `&examId=${exam.id}` : "";
-      navigate(`/designer?highlight=${presetId}${examQuery}&created=1`);
+      navigate(`/designer?presetId=${presetId}&examId=${exam.id}`);
     } catch (err) {
       setError(getApiErrorMessage(err));
     } finally {

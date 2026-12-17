@@ -69,6 +69,9 @@ from app.services.open_question_layout import (
     choice_group_block_size_mm,
     essay_block_size_mm,
     grid_in_block_size_mm,
+    grid_in_row_count,
+    grid_in_stack_line_mm,
+    grid_in_stacked,
     resolve_open_blocks,
 )
 from app.services.dim_sheet_layout import (
@@ -1225,7 +1228,9 @@ def _draw_open_blocks(
         if block["kind"] == "grid_in":
             w, h = grid_in_block_size_mm(block)
             values = list(block.get("bubble_values") or list("0123456789"))
-            n_cols = int(block["answer_length"])
+            n_cols = 1 if grid_in_stacked(block) else int(block["answer_length"])
+            n_rows = grid_in_row_count(block) if grid_in_stacked(block) else 1
+            line_h = grid_in_stack_line_mm(len(values))
             dd = GRID_IN_BUBBLE_D_MM
             pitch = dd + GRID_IN_COL_GAP_MM
             c.saveState()
@@ -1240,21 +1245,22 @@ def _draw_open_blocks(
             c.setFillColor(C_MAG_TX)
             c.setFont(_FB, 8)
             c.drawCentredString((x + w / 2) * mm, _rl(ph, y + GRID_IN_LABEL_H_MM - 1.2), str(qn))
-            hw_top = y + GRID_IN_LABEL_H_MM
-            for j in range(n_cols):
-                cx = x + GRID_IN_PAD_MM + pitch / 2.0 + j * pitch
-                sq = GRID_IN_HANDWRITE_H_MM
-                c.setFillColorRGB(1, 1, 1)
-                c.setStrokeColor(C_MAG_ST)
-                c.setLineWidth(0.35)
-                c.rect((cx - sq / 2) * mm, _rl(ph, hw_top + sq), sq * mm, sq * mm, fill=1, stroke=1)
-            y_bub = hw_top + GRID_IN_HANDWRITE_H_MM + 1.0
             r = dd / 2.0 * mm
-            for j in range(n_cols):
-                cx = x + GRID_IN_PAD_MM + pitch / 2.0 + j * pitch
-                for k, val in enumerate(values):
-                    cy_mm = y_bub + dd / 2.0 + k * GRID_IN_VGAP_MM
-                    _draw_bubble(c, cx * mm, _rl(ph, cy_mm), r, str(val), fs_scale=0.9)
+            for row_i in range(n_rows):
+                hw_top = y + GRID_IN_LABEL_H_MM + row_i * line_h
+                for j in range(n_cols):
+                    cx = x + GRID_IN_PAD_MM + pitch / 2.0 + j * pitch
+                    sq = GRID_IN_HANDWRITE_H_MM
+                    c.setFillColorRGB(1, 1, 1)
+                    c.setStrokeColor(C_MAG_ST)
+                    c.setLineWidth(0.35)
+                    c.rect((cx - sq / 2) * mm, _rl(ph, hw_top + sq), sq * mm, sq * mm, fill=1, stroke=1)
+                y_bub = hw_top + GRID_IN_HANDWRITE_H_MM + 1.0
+                for j in range(n_cols):
+                    cx = x + GRID_IN_PAD_MM + pitch / 2.0 + j * pitch
+                    for k, val in enumerate(values):
+                        cy_mm = y_bub + dd / 2.0 + k * GRID_IN_VGAP_MM
+                        _draw_bubble(c, cx * mm, _rl(ph, cy_mm), r, str(val), fs_scale=0.9)
             c.restoreState()
 
         elif block["kind"] == "choice_group":
@@ -1312,23 +1318,23 @@ def _draw_open_blocks(
             y_top = _rl(ph, y)
             y_bot = _rl(ph, y + h)
             c.rect(x * mm, y_bot, w * mm, y_top - y_bot, fill=1, stroke=1)
-            c.setFillColor(colors.Color(0.92, 0.55, 0.7))
-            c.setFont(_FB, min(28, max(14, h * 0.35)))
-            c.drawCentredString((x + w / 2) * mm, _rl(ph, y + h / 2 + 2), str(qn))
-            c.setStrokeColor(C_LINE)
-            c.setLineWidth(0.25)
             n_lines = int(block.get("max_lines") or 8)
+            c.setStrokeColor(colors.Color(0.72, 0.4, 0.52))
+            c.setLineWidth(0.4)
             line_gap = (h - 8.0) / max(1, n_lines)
             for i in range(1, n_lines):
                 ly = y + 6.0 + i * line_gap
                 c.line((x + 2) * mm, _rl(ph, ly), (x + w - 2) * mm, _rl(ph, ly))
+            c.setFillColor(C_MAG)
+            c.setFont(_FB, 8)
+            c.drawString((x + 2.2) * mm, _rl(ph, y + 3.4), str(qn))
             max_words = int(block.get("max_words") or 0)
             hint_parts = [f"{n_lines} sətir"]
             if max_words > 0:
                 hint_parts.append(f"≤{max_words} söz")
-            c.setFillColor(colors.Color(0.45, 0.35, 0.4))
-            c.setFont(_FB, 5.5)
-            c.drawString((x + 2.2) * mm, _rl(ph, y + h - 3.2), " · ".join(hint_parts))
+            c.setFillColor(colors.Color(0.45, 0.28, 0.36))
+            c.setFont(_FB, 6)
+            c.drawRightString((x + w - 2.2) * mm, _rl(ph, y + 3.4), " · ".join(hint_parts))
             c.restoreState()
 
 

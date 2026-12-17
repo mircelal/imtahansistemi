@@ -260,12 +260,26 @@ export function OpenBlockPanel({
           </div>
         ) : block.kind === "grid_in" ? (
           <div className="grid grid-cols-2 gap-2">
+            <Field label="Sətir sayı">
+              <NumInput
+                value={block.rows ?? 1}
+                min={1}
+                max={8}
+                onChange={(v) =>
+                  onChange({
+                    ...block,
+                    rows: v,
+                    answer_length: v > 1 ? v : block.answer_length ?? 3,
+                  })
+                }
+              />
+            </Field>
             <Field label="Cavab uzunluğu">
               <NumInput
                 value={block.answer_length ?? 3}
                 min={1}
                 max={12}
-                onChange={(v) => onChange({ ...block, answer_length: v })}
+                onChange={(v) => onChange({ ...block, answer_length: v, rows: v > 1 && (block.rows ?? 1) > 1 ? v : 1 })}
               />
             </Field>
             <Field label="Əlifba">

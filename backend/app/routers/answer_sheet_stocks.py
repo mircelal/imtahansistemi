@@ -254,38 +254,21 @@ async def update_answer_sheet_stock(
     return _stock_out(row, n)
 
 
-def _open_meta_differs(cfg: dict, runs: list) -> bool:
-    from app.services.open_question_layout import resolve_open_blocks
-
-    by_q = {int(b["question_number"]): b for b in resolve_open_blocks(cfg)}
-    for run in runs:
-        if not isinstance(run, dict):
-            continue
-        kind = str(run.get("qtype") or "")
-        try:
-            lo, hi = int(run["from_q"]), int(run["to_q"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        for n in range(lo, hi + 1):
-            block = by_q.get(n)
-            if not block:
-                continue
-            if kind == "choice_group":
-                if int(block.get("choices") or 0) != int(run.get("choices") or 2):
-                    return True
-                if int(block.get("answer_length") or 0) != int(run.get("parts") or 4):
-                    return True
-    return False
-
-
 def _config_for_kinds(row: AnswerSheetStock, body: StockKindsBody) -> dict:
-    from app.services.answer_sheet_stock import adapt_stock_config_to_exam, stock_kinds_match_exam
+    from app.services.answer_sheet_stock import (
+        adapt_stock_config_to_exam,
+        apply_open_meta,
+        open_meta_differs,
+        stock_kinds_match_exam,
+    )
 
     cfg = dict(row.template_config or {})
     qc = int(body.question_count or cfg.get("question_count") or row.max_question_count or 0)
     gc = {"kind_runs": body.kind_runs, "question_count": qc}
-    if not body.kind_runs or (stock_kinds_match_exam(cfg, gc) and not _open_meta_differs(cfg, body.kind_runs)):
+    if not body.kind_runs or (stock_kinds_match_exam(cfg, gc) and not open_meta_differs(cfg, body.kind_runs)):
         return cfg
+    if stock_kinds_match_exam(cfg, gc):
+        return apply_open_meta(cfg, body.kind_runs)
     return adapt_stock_config_to_exam(cfg, grading_config=gc, question_count=qc)
 
 

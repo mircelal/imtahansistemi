@@ -99,6 +99,15 @@ def resolve_open_blocks(cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
             block["answer_length"] = length
             block["alphabet"] = alphabet
             block["bubble_values"] = grid_in_bubble_values(alphabet)
+            try:
+                rows = int(row.get("rows") or 1)
+            except (TypeError, ValueError):
+                rows = 1
+            rows = max(1, min(8, rows))
+            block["rows"] = rows
+            # Sətir > 1: hər sətir bir rəqəm (şaquli 0–9 sütunu). Yan-yana sütun rejimi yalnız 1 sətirdə qalır.
+            if rows > 1:
+                block["answer_length"] = rows
         elif kind == "choice_group":
             try:
                 parts = int(row.get("answer_length") or row.get("parts") or 4)
@@ -144,17 +153,50 @@ def resolve_open_blocks(cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
     return out
 
 
+def grid_in_row_count(block: dict[str, Any]) -> int:
+    try:
+        rows = int(block.get("rows") or 1)
+    except (TypeError, ValueError):
+        rows = 1
+    return max(1, min(8, rows))
+
+
+def grid_in_stacked(block: dict[str, Any]) -> bool:
+    """Bir neçə sətir: hər sətir əlyazma + şaquli 0–9 sütunudur, aşağıya yığılır."""
+    return grid_in_row_count(block) > 1
+
+
+def _grid_in_bubble_band_mm(n_vals: int) -> float:
+    n = max(1, int(n_vals))
+    return (n - 1) * GRID_IN_VGAP_MM + GRID_IN_BUBBLE_D_MM
+
+
+def grid_in_stack_line_mm(n_vals: int = 10) -> float:
+    """Bir kod sətirinin hündürlüyü: əlyazma + şaquli balonlar."""
+    return GRID_IN_HANDWRITE_H_MM + 1.0 + _grid_in_bubble_band_mm(n_vals) + 1.2
+
+
 def grid_in_block_size_mm(block: dict[str, Any]) -> tuple[float, float]:
     """(width, height) mm — çərçivə daxil."""
-    n_cols = int(block.get("answer_length") or 3)
     values = block.get("bubble_values") or list("0123456789")
-    n_vals = len(values)
+    n_vals = max(1, len(values))
     dd = GRID_IN_BUBBLE_D_MM
     pitch = dd + GRID_IN_COL_GAP_MM
+    if grid_in_stacked(block):
+        rows = grid_in_row_count(block)
+        w = GRID_IN_PAD_MM * 2 + pitch + 2.0
+        h = GRID_IN_LABEL_H_MM + rows * grid_in_stack_line_mm(n_vals) + GRID_IN_PAD_MM
+        return w, h
+    n_cols = int(block.get("answer_length") or 3)
     w = GRID_IN_PAD_MM * 2 + n_cols * pitch + 2.0
-    h_bubbles = (n_vals - 1) * GRID_IN_VGAP_MM + dd
-    h = GRID_IN_LABEL_H_MM + GRID_IN_HANDWRITE_H_MM + 1.0 + h_bubbles + GRID_IN_PAD_MM
+    h = GRID_IN_LABEL_H_MM + GRID_IN_HANDWRITE_H_MM + 1.0 + _grid_in_bubble_band_mm(n_vals) + GRID_IN_PAD_MM
     return w, h
+
+
+def essay_box_height_mm(lines: int) -> float:
+    """Yazılı qutu hündürlüyü — frontend `8 + lines * 5.5` ilə eyni."""
+    n = max(1, min(40, int(lines)))
+    return round(max(28.0, min(130.0, 8.0 + n * 5.5)), 2)
 
 
 def choice_group_block_size_mm(block: dict[str, Any]) -> tuple[float, float]:
@@ -239,6 +281,29 @@ def build_open_omr_field_blocks(
         x0 = float(block["x_mm"]) + GRID_IN_PAD_MM
         # Handwrite + label üstündən sonra bubble top
         y_bubbles = float(block["y_mm"]) + GRID_IN_LABEL_H_MM + GRID_IN_HANDWRITE_H_MM + 1.0 + y_shift_mm
+        if grid_in_stacked(block):
+            # Hər sətir öz şaquli 0–9 sütunudur; Y aşağı sürüşür, X eyni qalır.
+            line_h = grid_in_stack_line_mm(len(values))
+            col_cx = x0 + pitch / 2.0
+            for r in range(grid_in_row_count(block)):
+                cy0 = y_bubbles + r * line_h + dd / 2.0
+                lab = f"q{qn}_d{r + 1}"
+                ox_mm, oy_mm = _center_to_origin_tl(col_cx, cy0, dd)
+                field: dict[str, Any] = {
+                    "direction": "vertical",
+                    "fieldLabels": [lab],
+                    "origin": [mm_to_px(ox_mm), mm_to_px(oy_mm)],
+                    "bubblesGap": mm_to_px(dvg),
+                    "labelsGap": 0,
+                }
+                if values == list("0123456789"):
+                    field["fieldType"] = "QTYPE_INT"
+                else:
+                    field["bubbleValues"] = values
+                field_blocks[f"GRIDIN_{qn}_r{r}_{fb_i}"] = field
+                out_cols.append(lab)
+            fb_i += 1
+            continue
         col0_cx = x0 + pitch / 2.0
         cy0 = y_bubbles + dd / 2.0
         labels = [f"q{qn}_d{j + 1}" for j in range(n_cols)]

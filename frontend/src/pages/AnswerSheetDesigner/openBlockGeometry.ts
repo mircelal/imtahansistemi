@@ -82,6 +82,24 @@ export function choiceGroupChoices(block: OpenBlock): number {
   return Math.max(2, Math.min(CHOICE_LETTERS.length, Number(block.choices) || 2));
 }
 
+export function gridInRowCount(block: OpenBlock): number {
+  const n = Math.floor(Number(block.rows) || 1);
+  if (!Number.isFinite(n)) return 1;
+  return Math.max(1, Math.min(8, n));
+}
+
+export function gridInStacked(block: OpenBlock): boolean {
+  return block.kind === "grid_in" && gridInRowCount(block) > 1;
+}
+
+function gridInBubbleBand(nVals: number): number {
+  return (Math.max(1, nVals) - 1) * GRID_IN_VGAP_MM + GRID_IN_BUBBLE_D_MM;
+}
+
+export function gridInStackLineMm(nVals = 10): number {
+  return GRID_IN_HANDWRITE_H_MM + 1.0 + gridInBubbleBand(nVals) + 1.2;
+}
+
 export function gridInBubbleValues(alphabet?: string): string[] {
   if (alphabet === "digits_letters_az") return [...AZ_DIGITS_LETTERS];
   if (alphabet === "digits_dot") return [..."0123456789."];
@@ -101,14 +119,19 @@ export function openBlockSizeMm(block: OpenBlock): { w: number; h: number } {
     const u = choiceGroupCell(block);
     return { w: (CHOICE_GROUP_LABEL_CELLS + parts) * u, h: (1 + choices) * u };
   }
-  const nCols = Math.max(1, Math.min(12, Number(block.answer_length) || 3));
   const values = gridInBubbleValues(block.alphabet);
   const pitch = GRID_IN_BUBBLE_D_MM + GRID_IN_COL_GAP_MM;
-  const w = GRID_IN_PAD_MM * 2 + nCols * pitch + 2.0;
-  const hBubbles = (values.length - 1) * GRID_IN_VGAP_MM + GRID_IN_BUBBLE_D_MM;
-  const h =
-    GRID_IN_LABEL_H_MM + GRID_IN_HANDWRITE_H_MM + 1.0 + hBubbles + GRID_IN_PAD_MM;
-  return { w, h };
+  if (gridInStacked(block)) {
+    const rows = gridInRowCount(block);
+    return {
+      w: GRID_IN_PAD_MM * 2 + pitch + 2.0,
+      h: GRID_IN_LABEL_H_MM + rows * gridInStackLineMm(values.length) + GRID_IN_PAD_MM,
+    };
+  }
+  const nCols = Math.max(1, Math.min(12, Number(block.answer_length) || 3));
+  const hBubbles = gridInBubbleBand(values.length);
+  const h = GRID_IN_LABEL_H_MM + GRID_IN_HANDWRITE_H_MM + 1.0 + hBubbles + GRID_IN_PAD_MM;
+  return { w: GRID_IN_PAD_MM * 2 + nCols * pitch + 2.0, h };
 }
 
 export { GRID_IN_BUBBLE_D_MM, GRID_IN_VGAP_MM, GRID_IN_COL_GAP_MM, GRID_IN_HANDWRITE_H_MM, GRID_IN_LABEL_H_MM, GRID_IN_PAD_MM };

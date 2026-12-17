@@ -189,8 +189,11 @@ export function OpenBlockOverlay({
   const dragTransform = useDragTransform(dragId, transform, scale);
   const { w, h } = openBlockSizeMm(block);
   const values = block.kind === "grid_in" ? gridInBubbleValues(block.alphabet) : [];
-  const nCols = Math.max(1, Number(block.answer_length) || 3);
-  const pitch = GRID_IN_BUBBLE_D_MM + GRID_IN_COL_GAP_MM;
+  const stacked = block.kind === "grid_in" && Math.max(1, Math.min(8, Number(block.rows) || 1)) > 1;
+  const nRows = stacked ? Math.max(1, Math.min(8, Number(block.rows) || 1)) : 1;
+  const nCols = stacked ? 1 : Math.max(1, Number(block.answer_length) || 3);
+  const lineMm =
+    GRID_IN_HANDWRITE_H_MM + 1.0 + (Math.max(1, values.length) - 1) * GRID_IN_VGAP_MM + GRID_IN_BUBBLE_D_MM + 1.2;
 
   return (
     <div
@@ -239,36 +242,40 @@ export function OpenBlockOverlay({
           >
             {block.question_number}
           </div>
-          <div className="flex justify-center gap-0.5 px-0.5" style={{ height: px(GRID_IN_HANDWRITE_H_MM) }}>
-            {Array.from({ length: nCols }).map((_, j) => (
-              <div
-                key={j}
-                className="rounded-[1px] border border-[#9b1257] bg-white"
-                style={{
-                  width: px(GRID_IN_HANDWRITE_H_MM),
-                  height: px(GRID_IN_HANDWRITE_H_MM),
-                }}
-              />
-            ))}
-          </div>
-          <div className="relative mt-0.5 flex justify-center" style={{ gap: px(GRID_IN_COL_GAP_MM) }}>
-            {Array.from({ length: nCols }).map((_, j) => (
-              <div key={j} className="flex flex-col items-center" style={{ gap: px(GRID_IN_VGAP_MM - GRID_IN_BUBBLE_D_MM) }}>
-                {values.slice(0, 10).map((v) => (
+          {Array.from({ length: nRows }).map((_, row) => (
+            <div key={row} style={{ marginTop: row === 0 ? 0 : px(1.2) }}>
+              <div className="flex justify-center gap-0.5 px-0.5" style={{ height: px(GRID_IN_HANDWRITE_H_MM) }}>
+                {Array.from({ length: nCols }).map((_, j) => (
                   <div
-                    key={v}
-                    className="grid place-items-center rounded-full border border-slate-500 text-[5px] text-slate-600"
-                    style={{ width: px(GRID_IN_BUBBLE_D_MM), height: px(GRID_IN_BUBBLE_D_MM) }}
-                  >
-                    {v}
+                    key={j}
+                    className="rounded-[1px] border border-[#9b1257] bg-white"
+                    style={{
+                      width: px(GRID_IN_HANDWRITE_H_MM),
+                      height: px(GRID_IN_HANDWRITE_H_MM),
+                    }}
+                  />
+                ))}
+              </div>
+              <div className="relative mt-0.5 flex justify-center" style={{ gap: px(GRID_IN_COL_GAP_MM), minHeight: px(lineMm - GRID_IN_HANDWRITE_H_MM - 1.2) }}>
+                {Array.from({ length: nCols }).map((_, j) => (
+                  <div key={j} className="flex flex-col items-center" style={{ gap: px(GRID_IN_VGAP_MM - GRID_IN_BUBBLE_D_MM) }}>
+                    {values.slice(0, 10).map((v) => (
+                      <div
+                        key={`${row}-${v}`}
+                        className="grid place-items-center rounded-full border border-slate-500 text-[5px] text-slate-600"
+                        style={{ width: px(GRID_IN_BUBBLE_D_MM), height: px(GRID_IN_BUBBLE_D_MM) }}
+                      >
+                        {v}
+                      </div>
+                    ))}
+                    {values.length > 10 ? (
+                      <span className="text-[6px] text-slate-400">+{values.length - 10}</span>
+                    ) : null}
                   </div>
                 ))}
-                {values.length > 10 ? (
-                  <span className="text-[6px] text-slate-400">+{values.length - 10}</span>
-                ) : null}
               </div>
-            ))}
-          </div>
+            </div>
+          ))}
         </>
       ) : (
         <>

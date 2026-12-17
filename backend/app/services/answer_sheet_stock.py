@@ -86,6 +86,174 @@ def prepare_stock_template_config(base_cfg: dict[str, Any], max_question_count: 
     return cfg
 
 
+def _kind_meta_maps(runs: Any) -> tuple[dict[int, int], dict[int, int], dict[int, tuple[int, int]]]:
+    """Sual nömrəsi → yazılı sətir, rəqəm sətiri, uyğunluq (bənd, variant)."""
+    from app.services.subject_order import normalize_kind_runs
+
+    essay: dict[int, int] = {}
+    grid: dict[int, int] = {}
+    choice: dict[int, tuple[int, int]] = {}
+    for run in normalize_kind_runs(runs):
+        lo, hi = int(run["from_q"]), int(run["to_q"])
+        kind = str(run["qtype"])
+        for n in range(lo, hi + 1):
+            if kind == "essay":
+                essay[n] = max(1, min(40, int(run.get("lines") or 9)))
+            elif kind == "grid_in":
+                grid[n] = max(1, min(8, int(run.get("rows") or 1)))
+            elif kind == "choice_group":
+                choice[n] = (
+                    max(1, min(12, int(run.get("parts") or 4))),
+                    max(2, min(5, int(run.get("choices") or 2))),
+                )
+    return essay, grid, choice
+
+
+def open_meta_differs(cfg: dict[str, Any], runs: Any) -> bool:
+    """Sual tipi eyni qalsa belə sətir / bənd ölçüsü stok blokdan fərqlidirsə True."""
+    from app.services.open_question_layout import essay_box_height_mm, resolve_open_blocks
+
+    essay, grid, choice = _kind_meta_maps(runs)
+    by_q = {int(b["question_number"]): b for b in resolve_open_blocks(cfg)}
+    for n, lines in essay.items():
+        block = by_q.get(n)
+        if not block or block.get("kind") != "essay":
+            continue
+        if int(block.get("max_lines") or 0) != lines:
+            return True
+        if abs(float(block.get("box_h_mm") or 0) - essay_box_height_mm(lines)) > 0.6:
+            return True
+    for n, rows in grid.items():
+        block = by_q.get(n)
+        if not block or block.get("kind") != "grid_in":
+            continue
+        if int(block.get("rows") or 1) != rows:
+            return True
+    for n, (parts, choices_n) in choice.items():
+        block = by_q.get(n)
+        if not block or block.get("kind") != "choice_group":
+            continue
+        if int(block.get("answer_length") or 0) != parts or int(block.get("choices") or 0) != choices_n:
+            return True
+    return False
+
+
+def _block_size_mm(block: dict[str, Any]) -> tuple[float, float]:
+    from app.services.bank_question_options import grid_in_bubble_values
+    from app.services.open_question_layout import choice_group_block_size_mm, grid_in_block_size_mm
+
+    kind = str(block.get("kind") or "")
+    if kind == "essay":
+        return float(block.get("box_w_mm") or 55.0), float(block.get("box_h_mm") or 45.0)
+    if kind == "choice_group":
+        return choice_group_block_size_mm(
+            {
+                "answer_length": int(block.get("answer_length") or 4),
+                "choices": int(block.get("choices") or 2),
+                "cell_mm": block.get("cell_mm"),
+            }
+        )
+    alphabet = str(block.get("alphabet") or "digits")
+    return grid_in_block_size_mm(
+        {
+            "answer_length": int(block.get("answer_length") or 1),
+            "rows": int(block.get("rows") or 1),
+            "bubble_values": grid_in_bubble_values(alphabet if alphabet in ("digits", "digits_dot", "digits_letters_az") else "digits"),
+        }
+    )
+
+
+def repack_open_blocks(cfg: dict[str, Any]) -> None:
+    """Açıq bloklar böyüyəndə eyni səhifədə üst-üstə düşməsin — aşağı itələ, sığmasa növbəti üzə keçir."""
+    blocks = [b for b in (cfg.get("open_blocks") or []) if isinstance(b, dict)]
+    placed: list[tuple[int, float, float, float, float]] = []
+    bottom = 272.0
+
+    def hit_bottom(page: int, x: float, y: float, w: float, h: float) -> float | None:
+        for p, px, py, pw, ph in placed:
+            if p != page:
+                continue
+            if x < px + pw - 0.3 and x + w > px + 0.3 and y < py + ph - 0.3 and y + h > py + 0.3:
+                return py + ph
+        return None
+
+    order = sorted(
+        blocks,
+        key=lambda b: (int(b.get("page") or 1), float(b.get("y_mm") or 0), float(b.get("x_mm") or 0)),
+    )
+    for block in order:
+        w, h = _block_size_mm(block)
+        page = max(1, int(block.get("page") or 1))
+        x = float(block.get("x_mm") or 14.0)
+        y = float(block.get("y_mm") or 16.0)
+        if x < 210.0 and x + w > 205.0:
+            x = 14.0
+        elif x >= 210.0 and x + w > 408.0:
+            x = 216.0
+        for _ in range(40):
+            nxt = hit_bottom(page, x, y, w, h)
+            if nxt is None:
+                break
+            y = nxt + 2.0
+        if y + h > bottom and page < 2:
+            page = 2
+            y = 16.0
+            for _ in range(40):
+                nxt = hit_bottom(page, x, y, w, h)
+                if nxt is None:
+                    break
+                y = nxt + 2.0
+        block["page"] = page
+        block["x_mm"] = round(x, 2)
+        block["y_mm"] = round(max(8.0, y), 2)
+        placed.append((page, float(block["x_mm"]), float(block["y_mm"]), w, h))
+
+
+def apply_open_meta(cfg: dict[str, Any], runs: Any) -> dict[str, Any]:
+    """Stok mövqelərini saxla, sətir/bənd ölçüsünü kind_runs-a yaz və lazım olsa yerləşdir."""
+    import copy
+
+    from app.services.open_question_layout import essay_box_height_mm
+
+    out = copy.deepcopy(cfg)
+    essay, grid, choice = _kind_meta_maps(runs)
+    changed = False
+    for block in out.get("open_blocks") or []:
+        if not isinstance(block, dict):
+            continue
+        try:
+            qn = int(block.get("question_number") or 0)
+        except (TypeError, ValueError):
+            continue
+        kind = str(block.get("kind") or "")
+        if kind == "essay" and qn in essay:
+            lines = essay[qn]
+            height = essay_box_height_mm(lines)
+            if int(block.get("max_lines") or 0) != lines or abs(float(block.get("box_h_mm") or 0) - height) > 0.6:
+                block["max_lines"] = lines
+                block["box_h_mm"] = height
+                changed = True
+        elif kind == "grid_in" and qn in grid:
+            rows = grid[qn]
+            if rows <= 1:
+                if int(block.get("rows") or 1) != 1:
+                    block.pop("rows", None)
+                    changed = True
+            elif int(block.get("rows") or 1) != rows or int(block.get("answer_length") or 1) != rows:
+                block["rows"] = rows
+                block["answer_length"] = rows
+                changed = True
+        elif kind == "choice_group" and qn in choice:
+            parts, choices_n = choice[qn]
+            if int(block.get("answer_length") or 0) != parts or int(block.get("choices") or 0) != choices_n:
+                block["answer_length"] = parts
+                block["choices"] = choices_n
+                changed = True
+    if changed:
+        repack_open_blocks(out)
+    return out
+
+
 def stock_kinds_match_exam(stock_cfg: dict[str, Any], grading_config: dict[str, Any] | None) -> bool:
     """Stok kartın açıq/qapalı nömrələri imtahan kind_runs / booklet_sections ilə eynidirsə True."""
     from app.services.scan_scoring import question_types_from_grading_config
@@ -233,6 +401,22 @@ def adapt_stock_config_to_exam(
     for key in ("identity_fields", "info_boxes", "title"):
         if stock_cfg.get(key):
             rebuilt[key] = stock_cfg[key]
+    _, grid_rows, _ = _kind_meta_maps(gc.get("kind_runs"))
+    grew = False
+    for block in rebuilt.get("open_blocks") or []:
+        if not isinstance(block, dict) or str(block.get("kind")) != "grid_in":
+            continue
+        try:
+            qn = int(block.get("question_number") or 0)
+        except (TypeError, ValueError):
+            continue
+        rows = grid_rows.get(qn, 1)
+        if rows > 1:
+            block["rows"] = rows
+            block["answer_length"] = rows
+            grew = True
+    if grew:
+        repack_open_blocks(rebuilt)
     return rebuilt
 
 

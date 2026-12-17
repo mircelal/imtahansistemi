@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { listOperators } from "../../api/auth";
 import { listExams } from "../../api/exams";
+import { listExamSessions } from "../../api/examSessions";
 import { createScanSession, ensureScanSession, listScanSessions } from "../../api/scans";
 import { useAuthStore } from "../../store/authStore";
 import { formatDateTimeShort } from "../../utils/dateFormat";
@@ -42,6 +43,17 @@ export default function ScanSessionControls({ examFilter, sessionId, onSessionCh
     queryFn: () => listScanSessions(examFilter ?? undefined),
   });
   const examsQuery = useQuery({ queryKey: ["exams"], queryFn: () => listExams() });
+  const cavabSessionsQuery = useQuery({
+    queryKey: ["exam-sessions"],
+    queryFn: () => listExamSessions(),
+    enabled: canManageSessions && examFilter == null,
+  });
+  const [cavabSessionId, setCavabSessionId] = useState<number | "">("");
+  const examsForBatch = useMemo(() => {
+    const rows = examsQuery.data ?? [];
+    if (cavabSessionId === "") return rows;
+    return rows.filter((ex) => ex.session_id === cavabSessionId);
+  }, [examsQuery.data, cavabSessionId]);
   const operatorsQuery = useQuery({
     queryKey: ["operators"],
     queryFn: listOperators,
@@ -76,7 +88,7 @@ export default function ScanSessionControls({ examFilter, sessionId, onSessionCh
       ops[0]?.id ??
       0;
     return {
-      exam_id: examFilter ?? examsQuery.data?.[0]?.id ?? 0,
+      exam_id: examFilter ?? examsForBatch[0]?.id ?? 0,
       operator_id: user?.role === "operator" ? user.id : preferred,
     };
   };
@@ -170,7 +182,7 @@ export default function ScanSessionControls({ examFilter, sessionId, onSessionCh
 
       {canManageSessions && examFilter == null && (
         <form
-          key={`new-scan-${defaults.exam_id}-${defaults.operator_id}-all`}
+          key={`new-scan-${cavabSessionId}-${defaults.exam_id}-${defaults.operator_id}-all`}
           className="mt-5 border-t border-[#f2f2f7] pt-4"
           onSubmit={handleCreate}
         >
@@ -178,9 +190,24 @@ export default function ScanSessionControls({ examFilter, sessionId, onSessionCh
           <p className="mt-1 text-[13px] text-[#6e6e73]">Köhnə nəticələr saxlanılır. Yeni yükləmə üçün ayrı partiya yaradın.</p>
           <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
             <label className="flex flex-col text-[13px] font-medium text-[#6e6e73]">
+              Sessiya
+              <select
+                className={`${fieldClass} min-w-[200px]`}
+                value={cavabSessionId}
+                onChange={(e) => setCavabSessionId(e.target.value ? Number(e.target.value) : "")}
+              >
+                <option value="">Hamısı</option>
+                {(cavabSessionsQuery.data ?? []).map((session) => (
+                  <option key={session.id} value={session.id}>
+                    {session.title}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col text-[13px] font-medium text-[#6e6e73]">
               İmtahan
               <select name="exam_id" className={`${fieldClass} min-w-[200px]`} defaultValue={defaults.exam_id || ""} required>
-                {(examsQuery.data ?? []).map((ex) => (
+                {examsForBatch.map((ex) => (
                   <option key={ex.id} value={ex.id}>
                     {ex.title} (#{ex.id})
                   </option>

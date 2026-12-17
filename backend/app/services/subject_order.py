@@ -366,6 +366,12 @@ def normalize_kind_runs(raw: Any) -> list[dict[str, Any]]:
             except (TypeError, ValueError):
                 lines = 9
             item["lines"] = max(1, min(40, lines))
+        if kind == "grid_in":
+            try:
+                rows = int(row.get("rows") or 1)
+            except (TypeError, ValueError):
+                rows = 1
+            item["rows"] = max(1, min(8, rows))
         out.append(item)
     out.sort(key=lambda r: (int(r["from_q"]), int(r["to_q"])))
     return out
@@ -391,6 +397,11 @@ def _remap_kind_runs(runs: list[Any], mapping: dict[int, int]) -> list[dict[str,
                 cell["lines"] = max(1, min(40, int(row.get("lines") or row.get("max_lines") or 9)))
             except (TypeError, ValueError):
                 cell["lines"] = 9
+        if kind == "grid_in":
+            try:
+                cell["rows"] = max(1, min(8, int(row.get("rows") or 1)))
+            except (TypeError, ValueError):
+                cell["rows"] = 1
         for n in range(lo, hi + 1):
             by_q[int(mapping.get(n, n))] = cell
     return _collapse_kind_map(by_q)
@@ -419,6 +430,10 @@ def _collapse_kind_map(by_q: dict[int, Any]) -> list[dict[str, Any]]:
                 kind != "essay"
                 or int(last.get("lines") or 9) == int(cell.get("lines") or 9)
             )
+            and (
+                kind != "grid_in"
+                or int(last.get("rows") or 1) == int(cell.get("rows") or 1)
+            )
         )
         if same and last:
             last["to_q"] = n
@@ -429,6 +444,8 @@ def _collapse_kind_map(by_q: dict[int, Any]) -> list[dict[str, Any]]:
             item["choices"] = int(cell.get("choices") or 2)
         if kind == "essay":
             item["lines"] = int(cell.get("lines") or 9)
+        if kind == "grid_in":
+            item["rows"] = int(cell.get("rows") or 1)
         runs.append(item)
     return runs
 
@@ -525,6 +542,7 @@ def align_open_blocks_to_kinds(cfg: dict[str, Any], grading_config: dict[str, An
     wanted = {n: kind for n, kind in types.items() if kind in ("essay", "grid_in", "choice_group")}
     choice_meta: dict[int, tuple[int, int]] = {}
     essay_lines: dict[int, int] = {}
+    grid_rows: dict[int, int] = {}
     for run in normalize_kind_runs(gc.get("kind_runs")):
         if run["qtype"] == "choice_group":
             meta = (int(run.get("parts") or 4), int(run.get("choices") or 2))
@@ -537,6 +555,13 @@ def align_open_blocks_to_kinds(cfg: dict[str, Any], grading_config: dict[str, An
                 lines = 9
             for n in range(int(run["from_q"]), int(run["to_q"]) + 1):
                 essay_lines[n] = lines
+        elif run["qtype"] == "grid_in":
+            try:
+                rows = max(1, min(8, int(run.get("rows") or 1)))
+            except (TypeError, ValueError):
+                rows = 1
+            for n in range(int(run["from_q"]), int(run["to_q"]) + 1):
+                grid_rows[n] = rows
     for sec in gc.get("booklet_sections") or []:
         if not isinstance(sec, dict) or str(sec.get("qtype") or "") != "choice_group":
             continue
@@ -569,6 +594,13 @@ def align_open_blocks_to_kinds(cfg: dict[str, Any], grading_config: dict[str, An
                 parts, choices = choice_meta.get(qn, (4, 2))
                 row["answer_length"] = parts
                 row["choices"] = choices
+            elif wanted[qn] == "grid_in":
+                rows = grid_rows.get(qn, 1)
+                if rows > 1:
+                    row["rows"] = rows
+                    row["answer_length"] = rows
+                else:
+                    row.pop("rows", None)
             elif wanted[qn] == "essay" and qn in essay_lines:
                 lines = essay_lines[qn]
                 row["max_lines"] = lines
@@ -594,13 +626,15 @@ def align_open_blocks_to_kinds(cfg: dict[str, Any], grading_config: dict[str, An
         for n in missing:
             kind = wanted[n]
             if kind == "grid_in":
+                rows = grid_rows.get(n, 1)
                 kept.append(
                     {
                         "kind": "grid_in",
                         "question_number": n,
                         "x_mm": x,
                         "y_mm": y,
-                        "answer_length": 6,
+                        "answer_length": rows if rows > 1 else 6,
+                        "rows": rows,
                         "alphabet": "digits",
                         "page": page,
                         "panel": 1,
@@ -643,6 +677,10 @@ def align_open_blocks_to_kinds(cfg: dict[str, Any], grading_config: dict[str, An
                 x = 15.0
                 y += 34.0
     out["open_blocks"] = kept
+    if essay_lines or any(v > 1 for v in grid_rows.values()):
+        from app.services.answer_sheet_stock import repack_open_blocks
+
+        repack_open_blocks(out)
     return out
 
 

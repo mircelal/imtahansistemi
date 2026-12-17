@@ -50,6 +50,12 @@ def normalize_kind_run_row(row: Any) -> dict[str, Any]:
             except (TypeError, ValueError):
                 lines = 9
             out["lines"] = max(1, min(40, lines))
+        if kind == "grid_in":
+            try:
+                rows = int(row.get("rows") or 1)
+            except (TypeError, ValueError):
+                rows = 1
+            out["rows"] = max(1, min(8, rows))
         return out
     if isinstance(row, (list, tuple)) and len(row) >= 3:
         kind = str(row[2]).strip().lower().replace("-", "_")
@@ -59,6 +65,8 @@ def normalize_kind_run_row(row: Any) -> dict[str, Any]:
             out["choices"] = 2
         if kind == "essay":
             out["lines"] = 9
+        if kind == "grid_in":
+            out["rows"] = 1
         return out
     raise ValueError(f"kind_run formatı yanlışdır: {row!r}")
 
