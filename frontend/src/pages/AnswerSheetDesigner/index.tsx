@@ -6,6 +6,7 @@ import {
   auditAnswerSheetLayout,
   downloadAnswerSheetPdf,
   generateAnswerSheet,
+  getAnswerSheetByUuid,
   getApiErrorMessage,
 } from "../../api/answerSheets";
 import { getAnswerSheetPreset, updateAnswerSheetPreset } from "../../api/sheetPresets";
@@ -164,6 +165,12 @@ export default function AnswerSheetDesignerPage() {
     return Number.isFinite(n) && n > 0 ? n : null;
   }, [params]);
 
+  const sheetUuid = useMemo(() => {
+    const raw = (params.get("sheet") || "").trim();
+    return raw || null;
+  }, [params]);
+  const editorOpen = presetId != null || sheetUuid != null;
+
   const viewOnly = params.get("view") === "1";
   const navigate = useNavigate();
   /** Universal (stok) kartın surətindən açılıbsa: orijinal ID — nəşr YENİ stok yaradır. */
@@ -177,6 +184,7 @@ export default function AnswerSheetDesignerPage() {
   const [linkToExam, setLinkToExam] = useState(true);
   const [presetSaving, setPresetSaving] = useState(false);
   const [presetLoaded, setPresetLoaded] = useState(false);
+  const [sheetReady, setSheetReady] = useState(false);
   /** Serverdə saxlanmış sonuncu template_config açarları — silinən açarları (null ilə) göndərmək üçün. */
   const serverCfgKeysRef = useRef<string[]>([]);
 
@@ -335,7 +343,7 @@ export default function AnswerSheetDesignerPage() {
   const history = useDesignerHistory(
     { config, fields: layoutFields, mcq: mcqGrid, answerKey },
     restoreSnapshot,
-    presetId != null && !viewOnly,
+    editorOpen && !viewOnly,
   );
 
   const keyRef = useRef(previewDepsKey);
@@ -477,6 +485,7 @@ export default function AnswerSheetDesignerPage() {
     // Şablon asinxron yüklənir: onu gözləmədən tətbiq etsək, hansının əvvəl bitməsindən asılı olaraq
     // imtahan dəyərləri şablonun üstünə yazılır və ya şablon imtahanı silirdi (qeyri-sabit nəticə).
     if (presetId != null && !presetLoaded) return;
+    if (sheetUuid && !sheetReady) return;
     setConfig((prev) => {
       const next: SheetConfig = {
         ...prev,
@@ -495,7 +504,7 @@ export default function AnswerSheetDesignerPage() {
       // (əks halda panellər köhnə sual sayı ilə qalır, qalan suallar heç bir panelə düşmür).
       return isA3DuplexFold(next) ? ensureFoldPanels(next) : next;
     });
-  }, [examQuery.data, presetId, presetLoaded]);
+  }, [examQuery.data, presetId, presetLoaded, sheetUuid, sheetReady]);
 
   useEffect(() => {
     if (!toast) return;
@@ -509,6 +518,35 @@ export default function AnswerSheetDesignerPage() {
       setAnswerKeyModalOpen(false);
     }
   }, [viewOnly]);
+
+  useEffect(() => {
+    if (!sheetUuid || presetId != null) {
+      setSheetReady(true);
+      return;
+    }
+    let cancelled = false;
+    setSheetReady(false);
+    void (async () => {
+      try {
+        const row = await getAnswerSheetByUuid(sheetUuid);
+        if (cancelled) return;
+        setExamId((id) => (id != null && id > 0 ? id : row.exam_id));
+        const tc = row.template_config ?? {};
+        serverCfgKeysRef.current = Object.keys(tc);
+        const cfgLoaded = sheetConfigFromPayload(tc);
+        setConfig(isA3DuplexFold(cfgLoaded) ? ensureFoldPanels(cfgLoaded) : cfgLoaded);
+        setLayoutFields(fieldsFromApiPayload(tc.identity_fields, cfgLoaded));
+        setMcqGrid(mcqGridFromPayload(tc.mcq_grid));
+        setPresetLoaded(true);
+      } catch {
+        if (!cancelled) setError("Cavab kartı açılmadı");
+      }
+      if (!cancelled) setSheetReady(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sheetUuid, presetId, setConfig]);
 
   useEffect(() => {
     setPresetLoaded(false);
@@ -1388,12 +1426,16 @@ export default function AnswerSheetDesignerPage() {
       fitPage: () => viewport.fit("page"),
       toggleHelp: () => setHelpOpen((v) => !v),
     },
-    presetId != null && !answerKeyModalOpen,
+    editorOpen && !answerKeyModalOpen,
   );
 
   // ─── UI ─────────────────────────────────────────────────────────────────
 
-  if (presetId == null) {
+  if (sheetUuid && !sheetReady) {
+    return <p className="p-6 text-[14px] text-[#6e6e73]">Cavab kartı açılır…</p>;
+  }
+
+  if (presetId == null && !sheetUuid) {
     return (
       <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#f0f0f5] font-sans text-slate-900 antialiased">
         <header className="shrink-0 border-b border-slate-200/80 bg-white/90 px-5 py-3 backdrop-blur-xl">

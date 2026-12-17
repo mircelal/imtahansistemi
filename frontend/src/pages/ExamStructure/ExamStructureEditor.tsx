@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getExam, listScoreRules, updateExam, type Exam } from "../../api/exams";
 import {
@@ -6,7 +7,13 @@ import {
   listExamScoringProfiles,
   type ExamScoringProfile,
 } from "../../api/examScoringProfiles";
-import { getApiErrorMessage } from "../../api/answerSheets";
+import {
+  downloadAnswerSheetPdf,
+  fetchAnswerSheetPdfBlob,
+  generateAnswerSheet,
+  getApiErrorMessage,
+  listExamSheetTemplates,
+} from "../../api/answerSheets";
 import { listBankSubjects } from "../../api/questionBank";
 import { listScoringFormulaPresets } from "../../api/scoringFormulaPresets";
 import Button from "../../components/ui/Button";
@@ -18,6 +25,7 @@ import QuestionKindList from "../Exams/components/QuestionKindList";
 import ScoringProfileApplyBar from "../Exams/components/ScoringProfileApplyBar";
 import { collapseKindRuns, kindRunCoverageError, type KindRun } from "../Exams/kindRuns";
 import {
+  buildAnswerSheetRequestPayload,
   buildIdentityFieldsFromSelection,
   defaultAnswerCardIdentity,
   identityForExamCourse,
@@ -291,6 +299,7 @@ type Props = {
 
 export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   const hasExam = examId != null && examId > 0;
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const hydrated = useRef(false);
   const [loaded, setLoaded] = useState(false);
@@ -304,6 +313,10 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   const [formatQuestionCount, setFormatQuestionCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [savedOk, setSavedOk] = useState(false);
+  const [cardNote, setCardNote] = useState<string | null>(null);
+  const [cardSheet, setCardSheet] = useState<string | null>(null);
+  const [cardPdfUrl, setCardPdfUrl] = useState<string | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   const examQ = useQuery({
     queryKey: ["exam", examId],
@@ -347,7 +360,46 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     setLoaded(false);
     setError(null);
     setSavedOk(false);
+    setCardNote(null);
+    setCardSheet(null);
+    setCardPdfUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
   }, [examId]);
+
+  useEffect(() => {
+    if (!hasExam || examId == null) return;
+    let cancel = false;
+    void listExamSheetTemplates(examId)
+      .then((rows) => {
+        if (cancel) return;
+        const hit = rows.find((row) => !row.is_draft && row.sheet_uuid && row.pdf_path);
+        if (hit?.sheet_uuid) setCardSheet((prev) => prev ?? hit.sheet_uuid);
+      })
+      .catch(() => {});
+    return () => {
+      cancel = true;
+    };
+  }, [hasExam, examId]);
+
+  useEffect(() => {
+    if (!hasExam || examId == null || !cardSheet) return;
+    let cancel = false;
+    void fetchAnswerSheetPdfBlob(examId, cardSheet)
+      .then((blob) => {
+        if (cancel) return;
+        const url = URL.createObjectURL(blob);
+        setCardPdfUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return url;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancel = true;
+    };
+  }, [hasExam, examId, cardSheet]);
 
   useEffect(() => {
     if (hasExam) return;
@@ -525,6 +577,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       const base = isRecord(existing) ? existing : {};
       if (!hasExam) throw new Error("İmtahan yoxdur");
       return updateExam(examId as number, {
+        ...(questionCount > 0 ? { question_count: questionCount } : {}),
+        stock_sheet_id: null,
         grading_config: {
           ...base,
           subjects: subjectPayload,
@@ -543,17 +597,50 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
 
   async function save() {
     setError(null);
+    setCardNote(null);
     if (issue) {
       setError(issue);
       return;
     }
+    let saved: Exam | null = null;
     try {
-      const saved = await saveMut.mutateAsync();
+      saved = await saveMut.mutateAsync();
       applyExam(saved);
       setSavedOk(true);
     } catch (err) {
       setSavedOk(false);
       setError(getApiErrorMessage(err));
+      return;
+    }
+    const qn = questionCount > 0 ? questionCount : saved.question_count;
+    if (qn < 1) {
+      setError("Sual sayı yoxdur — cavab kartı PDF-i yaradılmadı.");
+      return;
+    }
+    setPdfBusy(true);
+    try {
+      const res = await generateAnswerSheet(saved.id, {
+        ...buildAnswerSheetRequestPayload({
+          identity,
+          paperSize: "A4",
+          courseId: saved.course_id,
+          questionCount: qn,
+          optionsPerQuestion: saved.options_per_question,
+          columnsCount: saved.columns_count,
+          layoutPresetId: saved.answer_sheet_preset_id,
+          answerCardTitle: title,
+          answerCardSubtitle: subtitle,
+        }),
+        from_structure: true,
+      });
+      await downloadAnswerSheetPdf(saved.id, res.sheet_uuid);
+      setCardSheet(res.sheet_uuid);
+      setCardNote("Cavab kartı PDF yaradıldı. Dizayn etmək üçün kartın üzərinə basın.");
+      void queryClient.invalidateQueries({ queryKey: ["answerSheets", saved.id] });
+    } catch (err) {
+      setError(`Struktur saxlanıldı, kart PDF-i yüklənmədi: ${getApiErrorMessage(err)}`);
+    } finally {
+      setPdfBusy(false);
     }
   }
 
@@ -595,8 +682,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
               Kart dizaynı
             </Button>
           ) : null}
-          <Button type="button" size="sm" disabled={!hasExam || saveMut.isPending || issue != null} onClick={() => void save()}>
-            {saveMut.isPending ? "Saxlanılır…" : "Strukturu saxla"}
+          <Button type="button" size="sm" disabled={!hasExam || saveMut.isPending || pdfBusy || issue != null} onClick={() => void save()}>
+            {saveMut.isPending ? "Saxlanılır…" : pdfBusy ? "Kart PDF-i hazırlanır…" : "Strukturu saxla"}
           </Button>
         </div>
       </div>
@@ -650,8 +737,22 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       {error && error !== issue ? <p className="text-[13px] text-[#d70015]">{error}</p> : null}
       {savedOk ? (
         <p className="text-[13px] font-medium text-[#248a3d]">
-          Struktur saxlanıldı. Cavab kartı və yoxlama bu sıra ilə uyğunlaşır.
+          Struktur saxlanıldı.{cardNote ? ` ${cardNote}` : pdfBusy ? " Cavab kartı PDF hazırlanır…" : ""}
         </p>
+      ) : null}
+      {cardPdfUrl && cardSheet && hasExam ? (
+        <button
+          type="button"
+          className="block w-full overflow-hidden rounded-[12px] border border-[#d2d2d7] bg-white text-left"
+          onClick={() =>
+            navigate(`/designer?examId=${examId}&sheet=${encodeURIComponent(cardSheet)}`)
+          }
+        >
+          <iframe title="Cavab kartı PDF" src={cardPdfUrl} className="pointer-events-none h-[480px] w-full bg-white" />
+          <span className="block border-t border-[#e8e8ed] px-3 py-2 text-[13px] font-semibold text-[#007aff]">
+            Dizayn etmək üçün karta basın
+          </span>
+        </button>
       ) : null}
 
       <Panel

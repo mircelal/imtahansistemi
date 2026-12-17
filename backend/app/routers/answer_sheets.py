@@ -95,7 +95,10 @@ async def generate_answer_sheet(
     if exam_row is None:
         raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
     _assert_not_stock_exam(exam_row)
-    await assert_answer_key_complete(db, exam_row)
+    if not payload.from_structure:
+        await assert_answer_key_complete(db, exam_row)
+    elif int(exam_row.question_count or 0) < 1:
+        raise HTTPException(status_code=422, detail="İmtahan üçün sual sayı təyin edilməyib")
     cfg = merge_student_identity_into_config(dict(merged))
     if exam_row:
         lb, _ct = await load_header_logo_bytes_for_exam(db, exam_row)

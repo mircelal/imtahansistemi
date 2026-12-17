@@ -9,6 +9,8 @@ class AnswerSheetGenerateRequest(BaseModel):
     template_config: dict[str, Any] | None = None
     """İmtahana bağlı saxlanılmış cavab kartı şablonu (və ya sorğu zamanı göndərilir)."""
     layout_preset_id: int | None = None
+    """Quruluş saxlananda boş kartı açarsız da formalaşdırmaq üçün."""
+    from_structure: bool = False
 
 
 class AnswerSheetDraftRequest(BaseModel):

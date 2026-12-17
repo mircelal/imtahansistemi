@@ -96,6 +96,7 @@ export async function generateAnswerSheet(
   payload: {
     template_config?: Record<string, unknown>;
     layout_preset_id?: number;
+    from_structure?: boolean;
   },
 ) {
   const { data } = await api.post<GenerateAnswerSheetResponse>("/api/answer-sheets/generate", {
@@ -126,13 +127,29 @@ export async function finalizeAnswerSheetDraft(examId: number, templateId: numbe
   return data;
 }
 
-/** JWT ilə PDF yükləyir (window.open yox — token göndərilir). */
-export async function downloadAnswerSheetPdf(examId: number, sheetUuid?: string | null) {
+export async function fetchAnswerSheetPdfBlob(examId: number, sheetUuid?: string | null) {
   const path = sheetUuid
     ? `/api/answer-sheets/exam/${examId}/download-by-sheet/${sheetUuid}`
     : `/api/answer-sheets/${examId}/download`;
   const res = await api.get(path, { responseType: "blob" });
-  const blob = await assertPdfBlob(res.data as Blob, "Cavab kartı PDF yüklənmədi");
+  return assertPdfBlob(res.data as Blob, "Cavab kartı PDF yüklənmədi");
+}
+
+export type AnswerSheetLookup = {
+  sheet_uuid: string;
+  exam_id: number;
+  template_config: Record<string, unknown>;
+  created_at: string;
+};
+
+export async function getAnswerSheetByUuid(sheetUuid: string) {
+  const { data } = await api.get<AnswerSheetLookup>(`/api/answer-sheets/sheets/${sheetUuid}`);
+  return data;
+}
+
+/** JWT ilə PDF yükləyir (window.open yox — token göndərilir). */
+export async function downloadAnswerSheetPdf(examId: number, sheetUuid?: string | null) {
+  const blob = await fetchAnswerSheetPdfBlob(examId, sheetUuid);
   const name = sheetUuid
     ? `cavab-karti-${examId}-${sheetUuid.slice(0, 8)}.pdf`
     : `cavab-karti-${examId}.pdf`;
