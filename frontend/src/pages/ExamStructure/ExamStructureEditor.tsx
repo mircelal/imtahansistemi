@@ -3,11 +3,15 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getExam, updateExam, type Exam } from "../../api/exams";
 import { getApiErrorMessage } from "../../api/answerSheets";
 import { listBankSubjects } from "../../api/questionBank";
+import { listScoringFormulaPresets } from "../../api/scoringFormulaPresets";
 import Button from "../../components/ui/Button";
 import ExamSubjectCodeSelect, {
   slugSubjectCode,
   type SubjectOption,
 } from "../Exams/components/ExamSubjectCodeSelect";
+import QuestionKindList from "../Exams/components/QuestionKindList";
+import ScoringProfileApplyBar from "../Exams/components/ScoringProfileApplyBar";
+import { collapseKindRuns, kindRunCoverageError, type KindRun } from "../Exams/kindRuns";
 import {
   buildIdentityFieldsFromSelection,
   defaultAnswerCardIdentity,
@@ -21,9 +25,33 @@ type SubjectRow = {
   weight: number;
   priority: number;
   formula: "raw_sum" | "weighted_linear";
-  /** Saxlanmamış əlavə açarlar (formula_params, is_extra, …) */
+  closed_coeff: number;
+  open_coded_coeff: number;
+  open_written_coeff: number;
+  relative_max: number;
+  round_step: number;
+  guess_correction: boolean;
+  is_extra?: boolean;
+  /** Saxlanmamış əlavə açarlar */
   raw: Record<string, unknown>;
 };
+
+function emptySubject(priority: number, code = "", title = ""): SubjectRow {
+  return {
+    code,
+    title: title || code,
+    weight: 1,
+    priority,
+    formula: "raw_sum",
+    closed_coeff: 1,
+    open_coded_coeff: 1,
+    open_written_coeff: 1,
+    relative_max: 100,
+    round_step: 0.1,
+    guess_correction: false,
+    raw: {},
+  };
+}
 
 type BlockRow = {
   subject_code: string;
@@ -86,6 +114,7 @@ function readSubjects(gc: Record<string, unknown>): SubjectRow[] {
     const code = String(s.code ?? "").trim();
     if (!code) return [];
     const formulaRaw = String(s.formula ?? "raw_sum");
+    const fp = isRecord(s.formula_params) ? s.formula_params : {};
     return [
       {
         code,
@@ -93,6 +122,13 @@ function readSubjects(gc: Record<string, unknown>): SubjectRow[] {
         weight: Number(s.weight) > 0 ? Number(s.weight) : 1,
         priority: Number.isFinite(Number(s.priority)) ? Math.floor(Number(s.priority)) : 0,
         formula: formulaRaw === "weighted_linear" ? "weighted_linear" : "raw_sum",
+        closed_coeff: Number(fp.closed_coeff) || 1,
+        open_coded_coeff: Number(fp.open_coded_coeff) || 1,
+        open_written_coeff: Number(fp.open_written_coeff) || 1,
+        relative_max: Number(fp.relative_max) || 100,
+        round_step: Number(fp.round_step) || 0.1,
+        guess_correction: Boolean(fp.guess_correction),
+        is_extra: Boolean(s.is_extra),
         raw: s,
       } satisfies SubjectRow,
     ];
@@ -130,6 +166,20 @@ function structureFromExam(ex: Exam) {
     identity,
     subjects: readSubjects(gc),
     blocks: readBlocks(gc),
+    kindRuns: collapseKindRuns(
+      (Array.isArray(gc.kind_runs) && gc.kind_runs.length
+        ? gc.kind_runs
+        : Array.isArray(gc.booklet_sections)
+          ? gc.booklet_sections
+          : []) as {
+        from_q: number;
+        to_q: number;
+        qtype?: string;
+        parts?: number;
+        choices?: number;
+        lines?: number;
+      }[],
+    ),
   };
 }
 
@@ -204,6 +254,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   const [identity, setIdentity] = useState<AnswerCardIdentitySelection>(() => defaultAnswerCardIdentity());
   const [subjects, setSubjects] = useState<SubjectRow[]>([]);
   const [blocks, setBlocks] = useState<BlockRow[]>([]);
+  const [kindRuns, setKindRuns] = useState<KindRun[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [savedOk, setSavedOk] = useState(false);
 
@@ -215,6 +266,10 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     queryKey: ["bank-subjects", "exam-structure"],
     queryFn: () => listBankSubjects(true),
   });
+  const presetsQ = useQuery({
+    queryKey: ["scoring-formula-presets", "exam-structure"],
+    queryFn: () => listScoringFormulaPresets({ active_only: true }),
+  });
 
   function applyExam(ex: Exam) {
     const next = structureFromExam(ex);
@@ -223,6 +278,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     setIdentity(next.identity);
     setSubjects(next.subjects);
     setBlocks(next.blocks);
+    setKindRuns(next.kindRuns);
     setLoaded(true);
   }
 
@@ -277,7 +333,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     () => new Set(subjects.map((row) => row.code.trim()).filter(Boolean)),
     [subjects],
   );
-  const issue = subjectIssue(subjects) ?? blockIssue(blocks, questionCount, codes);
+  const kindIssue = kindRuns.length ? kindRunCoverageError(kindRuns, questionCount) : null;
+  const issue = subjectIssue(subjects) ?? blockIssue(blocks, questionCount, codes) ?? kindIssue;
 
   function dirty() {
     setSavedOk(false);
@@ -287,17 +344,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     dirty();
     setSubjects((rows) => {
       if (code && rows.some((row) => row.code.trim() === code)) return rows;
-      return [
-        ...rows,
-        {
-          code,
-          title: subjectTitle || code,
-          weight: 1,
-          priority: rows.length + 1,
-          formula: "raw_sum",
-          raw: {},
-        },
-      ];
+      return [...rows, emptySubject(rows.length + 1, code, subjectTitle)];
     });
   }
 
@@ -314,6 +361,15 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
             weight: Number(rest.weight) > 0 ? Number(rest.weight) : 1,
             priority: Math.max(0, Math.floor(Number(rest.priority) || 0)),
             formula: rest.formula,
+            is_extra: Boolean(rest.is_extra),
+            formula_params: {
+              closed_coeff: rest.closed_coeff,
+              open_coded_coeff: rest.open_coded_coeff,
+              open_written_coeff: rest.open_written_coeff,
+              relative_max: rest.relative_max,
+              round_step: rest.round_step,
+              guess_correction: rest.guess_correction,
+            },
           };
         });
       const question_blocks = blocks.map((row) => {
@@ -332,6 +388,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           ...base,
           subjects: subjectPayload,
           question_blocks,
+          kind_runs: kindRuns,
           answer_card_identity: identityForExamCourse(identity, courseId),
           answer_card_title: title.trim(),
           answer_card_subtitle: subtitle.trim(),
@@ -400,6 +457,17 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           </Button>
         </div>
       </div>
+
+      <ScoringProfileApplyBar
+        examId={examId}
+        examCategory={exam.exam_category}
+        onApplied={() => {
+          hydrated.current = false;
+          setLoaded(false);
+          void queryClient.invalidateQueries({ queryKey: ["exam", examId] });
+        }}
+        onError={(msg) => setError(msg)}
+      />
 
       {issue ? <p className="text-[13px] text-[#d70015]">{issue}</p> : null}
       {error && error !== issue ? <p className="text-[13px] text-[#d70015]">{error}</p> : null}
@@ -546,7 +614,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
             <p className="text-[13px] text-[#8e8e93]">Hələ fənn yoxdur — aşağıdan əlavə edin.</p>
           ) : null}
           {subjects.map((row, idx) => (
-            <div key={`sub-${idx}`} className="flex flex-wrap items-end gap-2 rounded-[12px] bg-white p-3">
+            <div key={`sub-${idx}`} className="space-y-2 rounded-[12px] bg-white p-3">
+            <div className="flex flex-wrap items-end gap-2">
               <ExamSubjectCodeSelect
                 className="min-w-[180px] flex-1"
                 labelClassName={labelClass}
@@ -576,6 +645,9 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
               />
               <label className={`${labelClass} min-w-[140px] flex-[2]`}>
                 Ad
+                {row.is_extra ? (
+                  <span className="ml-1 text-[11px] font-semibold text-[#b25000]">əlavə altqrup</span>
+                ) : null}
                 <input
                   className={inputClass}
                   value={row.title}
@@ -637,6 +709,46 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
                   <option value="weighted_linear">Çəkili (DİM)</option>
                 </select>
               </label>
+              <label className={`${labelClass} min-w-[180px]`}>
+                Şablondan doldur
+                <select
+                  className={inputClass}
+                  defaultValue=""
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    e.target.value = "";
+                    if (!id) return;
+                    const preset = presetsQ.data?.find((item) => String(item.id) === id);
+                    if (!preset) return;
+                    dirty();
+                    const engine = preset.engine === "weighted_linear" ? "weighted_linear" : "raw_sum";
+                    const fp = preset.default_params || {};
+                    setSubjects((rows) =>
+                      rows.map((item, i) =>
+                        i === idx
+                          ? {
+                              ...item,
+                              formula: engine,
+                              closed_coeff: Number(fp.closed_coeff ?? item.closed_coeff),
+                              open_coded_coeff: Number(fp.open_coded_coeff ?? item.open_coded_coeff),
+                              open_written_coeff: Number(fp.open_written_coeff ?? item.open_written_coeff),
+                              relative_max: Number(fp.relative_max ?? item.relative_max),
+                              round_step: Number(fp.round_step ?? item.round_step),
+                              guess_correction: Boolean(fp.guess_correction ?? item.guess_correction),
+                            }
+                          : item,
+                      ),
+                    );
+                  }}
+                >
+                  <option value="">— seçin —</option>
+                  {(presetsQ.data ?? []).map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
                 type="button"
                 className="min-h-10 rounded-[12px] px-3 text-[13px] font-semibold text-[#ff3b30] hover:bg-[#ff3b30]/10"
@@ -647,6 +759,53 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
               >
                 Sil
               </button>
+            </div>
+              {row.formula === "weighted_linear" ? (
+                <div className="grid grid-cols-2 gap-2 rounded-[12px] bg-[#f5f5f7] p-2 sm:grid-cols-3 lg:grid-cols-6">
+                  {(
+                    [
+                      ["closed_coeff", "Qapalı əmsal"],
+                      ["open_coded_coeff", "Kod əmsalı"],
+                      ["open_written_coeff", "Yazılı əmsal"],
+                      ["relative_max", "Maks nisbi"],
+                      ["round_step", "Yuvarlaq"],
+                    ] as const
+                  ).map(([key, lab]) => (
+                    <label key={key} className={labelClass}>
+                      {lab}
+                      <input
+                        className={inputClass}
+                        type="number"
+                        step={0.01}
+                        value={row[key]}
+                        onChange={(e) => {
+                          dirty();
+                          const value = Number(e.target.value);
+                          setSubjects((rows) =>
+                            rows.map((item, i) =>
+                              i === idx ? { ...item, [key]: Number.isFinite(value) ? value : item[key] } : item,
+                            ),
+                          );
+                        }}
+                      />
+                    </label>
+                  ))}
+                  <label className="flex items-center gap-2 pt-5 text-[12px] text-[#1d1d1f]">
+                    <input
+                      type="checkbox"
+                      checked={row.guess_correction}
+                      onChange={(e) => {
+                        dirty();
+                        const value = e.target.checked;
+                        setSubjects((rows) =>
+                          rows.map((item, i) => (i === idx ? { ...item, guess_correction: value } : item)),
+                        );
+                      }}
+                    />
+                    Təxmin korreksiyası (−Y/4)
+                  </label>
+                </div>
+              ) : null}
             </div>
           ))}
           <button
@@ -775,6 +934,16 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           >
             + Blok əlavə et
           </button>
+        </div>
+        <div className="mt-4">
+          <QuestionKindList
+            runs={kindRuns}
+            questionCount={questionCount || kindRuns.reduce((max, row) => Math.max(max, row.to_q), 0)}
+            onChange={(runs) => {
+              dirty();
+              setKindRuns(runs);
+            }}
+          />
         </div>
       </Panel>
 

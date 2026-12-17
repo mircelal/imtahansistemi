@@ -133,6 +133,11 @@ export default function ExamStructurePage() {
               </label>
             </div>
             {hint ? <p className="text-[13px] text-[#6e6e73]">{hint}</p> : null}
+            {selected?.exam_category ? (
+              <p className="text-[13px] text-[#6e6e73]">
+                Seçilmiş imtahan növü: {selected.exam_category}. Format və cavab açarı bu növə uyğun hazırlanır.
+              </p>
+            ) : null}
           </Card>
 
           {sessionId !== "" && detailQ.isLoading ? (
