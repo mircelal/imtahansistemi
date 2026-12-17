@@ -48,7 +48,7 @@ export default function ExamStructurePage() {
   const selected = children.find((ex) => ex.id === examId) ?? null;
   const hint = useMemo(() => {
     if (!detailQ.data) return null;
-    return "Sessiya (Payız imtahanı) format və cavab açarı növə uyğun hazırlanır.";
+    return "Sessiya (Payız imtahanı format və cavab açarı növə uyğun hazırlanır.)";
   }, [detailQ.data]);
 
   useEffect(() => {

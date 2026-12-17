@@ -325,8 +325,11 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           to_q: Math.max(a, b),
         };
       });
+      const existing = examQ.data?.grading_config;
+      const base = isRecord(existing) ? existing : {};
       return updateExam(examId, {
         grading_config: {
+          ...base,
           subjects: subjectPayload,
           question_blocks,
           answer_card_identity: identityForExamCourse(identity, courseId),
@@ -505,9 +508,39 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       </Panel>
 
       <Panel
-        title="Fənnlər (kod, çəki, üstünlük, formula)"
-        hint="Siyahıdan seçin və ya özünüz yazın. Kod bloklarda və balda istifadə olunur."
+        title="Fənnlər (çəki, üstünlük, formula)"
+        hint="İmtahandakı fənnləri siyahıdan seçin və ya özünüz yazın. Kod (məs. riyaz) bloklarda və balda istifadə olunur."
       >
+        {(bankQ.data ?? []).length > 0 ? (
+          <div className="mb-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6e6e73]">Siyahıdan əlavə et</p>
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {(bankQ.data ?? []).map((subject) => {
+                const code = (subject.short_code || slugSubjectCode(subject.name)).trim();
+                const on = subjects.some((row) => row.code.trim() === code);
+                return (
+                  <button
+                    key={subject.id}
+                    type="button"
+                    disabled={on || !code}
+                    className={`rounded-[10px] px-2.5 py-1 text-[12px] font-semibold ring-1 ${
+                      on
+                        ? "bg-white text-[#248a3d] ring-[#248a3d]/30"
+                        : "bg-white text-[#1d1d1f] ring-[#d2d2d7] hover:bg-[#f5f5f7]"
+                    } disabled:opacity-50`}
+                    onClick={() => addSubject(code, subject.name)}
+                  >
+                    {on ? "✓ " : "+ "}
+                    {subject.name}
+                    {subject.short_code ? (
+                      <span className="ml-1 font-mono text-[10px] text-[#6e6e73]">{subject.short_code}</span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
         <div className="space-y-2">
           {subjects.length === 0 ? (
             <p className="text-[13px] text-[#8e8e93]">Hələ fənn yoxdur — aşağıdan əlavə edin.</p>
@@ -518,7 +551,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
                 className="min-w-[180px] flex-1"
                 labelClassName={labelClass}
                 inputClassName={inputClass}
-                label="Fənn (siyahı / özün yaz)"
+                label="Fənn (siyahı / özün)"
                 value={row.code}
                 options={subjectOptions}
                 allowEmpty={false}
@@ -627,8 +660,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       </Panel>
 
       <Panel
-        title="Sual blokları (fənnə görə aralıqlar)"
-        hint="Oxlarla sıra dəyişəndə nömrələr yenidən yığılır; saxlayanda cavab kartı və yoxlama həmin sıra ilə uyğunlaşır."
+        title="Sual blokları (fənnə görə sual aralıqları)"
+        hint="Məsələn 1–20 Azərbaycan dili, 31–65 riyaziyyat. Oxlarla sıra dəyişəndə nömrələr yenidən yığılır; saxlayanda cavab kartı və yoxlama həmin sıra ilə uyğunlaşır. Artıq çap olunmuş kartı yenidən çıxarın."
       >
         <p className="mb-2 text-[12px] text-[#6e6e73]">Planlı sual sayı: {questionCount}</p>
         <div className="space-y-2">
