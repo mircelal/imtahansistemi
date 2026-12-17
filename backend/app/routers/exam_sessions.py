@@ -389,8 +389,8 @@ async def create_session(
                 detail="Bu kursun öz imtahan yaratmaq icazəsi yoxdur",
             )
 
-    # Deduplicate grades (sinif + bölmə + növ/qayda)
-    seen: set[tuple[int, str, str, str]] = set()
+    # Deduplicate grades (sinif + bölmə + növ/qayda + label — Sərbəst-1..4 ayrı qalır)
+    seen: set[tuple[int, str, str, str, str]] = set()
     grades: list[SessionGradeSpec] = []
     for g in payload.grades:
         key = (
@@ -398,6 +398,7 @@ async def create_session(
             g.language_section,
             (g.exam_category or "").strip().lower(),
             (g.score_rule_slug or "").strip().lower(),
+            (g.label or "").strip().lower(),
         )
         if key in seen:
             continue
@@ -499,10 +500,16 @@ async def add_children(
         raise HTTPException(status_code=404, detail="Sessiya tapılmadı")
     await _ensure_session_write(session, user, db)
 
-    seen: set[tuple[int, str]] = set()
+    seen: set[tuple[int, str, str, str, str]] = set()
     grades: list[SessionGradeSpec] = []
     for g in payload.grades:
-        key = (g.grade_level, g.language_section)
+        key = (
+            g.grade_level,
+            g.language_section,
+            (g.exam_category or "").strip().lower(),
+            (g.score_rule_slug or "").strip().lower(),
+            (g.label or "").strip().lower(),
+        )
         if key in seen:
             continue
         seen.add(key)

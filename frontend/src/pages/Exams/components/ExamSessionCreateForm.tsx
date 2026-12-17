@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { listCourses } from "../../../api/courses";
+import { getApiErrorMessage } from "../../../api/answerSheets";
 import { createExamSession, type SessionGradeSpec } from "../../../api/examSessions";
 import { useAuthStore } from "../../../store/authStore";
 import {
@@ -304,6 +305,11 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
       if (!title.trim()) throw new Error("Ad vacibdir");
       if (activeKinds.length < 1) throw new Error("Ən azı bir imtahan növü seçin");
       if (gradesPayload.length < 1) throw new Error("Seçilmiş növ üçün sinif və bölmə seçin");
+      if (gradesPayload.length > 120) {
+        throw new Error(
+          `Çoxlu sinif/növ seçimi (${gradesPayload.length}). Maksimum 120 hüceyrə — bəzi növləri və ya sinifləri azaldın.`,
+        );
+      }
       if (!canUmumi && (courseId === "" || courseId == null)) {
         throw new Error("Kurs seçin");
       }
@@ -336,11 +342,7 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
       }
     },
     onError: (e: unknown) => {
-      const msg =
-        e && typeof e === "object" && "message" in e
-          ? String((e as { message: string }).message)
-          : "Yaradılmadı";
-      setErr(msg);
+      setErr(getApiErrorMessage(e) || "Yaradılmadı");
     },
   });
 

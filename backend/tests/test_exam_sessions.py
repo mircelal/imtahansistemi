@@ -50,8 +50,27 @@ def test_session_create_requires_grades():
         ExamSessionCreate(title="Payız", grades=[])
 
 
+def _dedup_grades(grades: list[SessionGradeSpec]) -> list[SessionGradeSpec]:
+    """Router create/children-add ilə eyni açar."""
+    seen: set[tuple[int, str, str, str, str]] = set()
+    out: list[SessionGradeSpec] = []
+    for g in grades:
+        key = (
+            g.grade_level,
+            g.language_section,
+            (g.exam_category or "").strip().lower(),
+            (g.score_rule_slug or "").strip().lower(),
+            (g.label or "").strip().lower(),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(g)
+    return out
+
+
 def test_batch_create_payload_dedup_keys():
-    """Eyni sinif+bölmə cütü batch-də bir dəfə qalmalıdır (router məntiqi)."""
+    """Eyni sinif+bölmə (+ boş label) batch-də bir dəfə qalmalıdır (router məntiqi)."""
     payload = ExamSessionCreate(
         title="Payız imtahanı",
         grades=[
@@ -63,17 +82,57 @@ def test_batch_create_payload_dedup_keys():
         use_dim_preset=True,
         question_count=100,
     )
-    seen: set[tuple[int, str]] = set()
-    grades: list[SessionGradeSpec] = []
-    for g in payload.grades:
-        key = (g.grade_level, g.language_section)
-        if key in seen:
-            continue
-        seen.add(key)
-        grades.append(g)
+    grades = _dedup_grades(list(payload.grades))
     assert len(grades) == 3
     titles = [_child_title(payload.title, g.grade_level, g.language_section) for g in grades]
     assert len(titles) == len(set(titles))
+
+
+def test_serbest_multi_label_dedup_keeps_variants():
+    """Eyni sinif/dil, fərqli Sərbəst label — dedup bir-birini əzməməlidir."""
+    grades = [
+        SessionGradeSpec(
+            grade_level=5,
+            language_section="az",
+            exam_category="sinif",
+            label="Sərbəst-2",
+        ),
+        SessionGradeSpec(
+            grade_level=5,
+            language_section="az",
+            exam_category="sinif",
+            label="Sərbəst-3",
+        ),
+        SessionGradeSpec(
+            grade_level=5,
+            language_section="az",
+            exam_category="sinif",
+            label="Sərbəst-2",  # təkrar
+        ),
+    ]
+    out = _dedup_grades(grades)
+    assert len(out) == 2
+    assert {g.label for g in out} == {"Sərbəst-2", "Sərbəst-3"}
+
+
+def test_serbest_2_3_4_grades_payload_within_limit():
+    """Sərbəst-2+3+4 × 11 sinif × 2 dil = 66 — max_length=120 altında validate olunur."""
+    cells: list[SessionGradeSpec] = []
+    for label in ("Sərbəst-2", "Sərbəst-3", "Sərbəst-4"):
+        for grade in range(1, 12):
+            for lang in ("az", "rus"):
+                cells.append(
+                    SessionGradeSpec(
+                        grade_level=grade,
+                        language_section=lang,
+                        exam_category="sinif",
+                        label=label,
+                    )
+                )
+    assert len(cells) == 66
+    payload = ExamSessionCreate(title="Çoxlu Sərbəst", grades=cells)
+    assert len(payload.grades) == 66
+    assert len(_dedup_grades(list(payload.grades))) == 66
 
 
 def test_dim_preset_child_defaults_independent():
