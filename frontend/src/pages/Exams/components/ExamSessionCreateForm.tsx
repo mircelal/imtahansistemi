@@ -148,15 +148,15 @@ function defaultConfigs(): Record<ExamKind, KindConfig> {
       questionCount: 60,
       options: 4,
       useDim: false,
-      monitorVariant: "default",
+      monitorVariant: "arti",
     },
     monitorinq_6: {
       grades: [6],
       langs: ["az", "rus"],
-      questionCount: 60,
+      questionCount: 75,
       options: 4,
       useDim: false,
-      monitorVariant: "default",
+      monitorVariant: "arti",
     },
     serbest_1: { ...SERBEST_DEFAULT },
     serbest_2: { ...SERBEST_DEFAULT },
@@ -176,7 +176,7 @@ function ruleForGrade(kind: ExamKind, grade: number, cfg: KindConfig): {
   if (kind === "buraxilis_10_11") {
     return {
       scoring_mode: "buraxilis",
-      score_rule_slug: grade === 10 ? "buraxilis_10" : "buraxilis_11_format",
+      score_rule_slug: "buraxilis_11_format",
       question_count: 81,
     };
   }

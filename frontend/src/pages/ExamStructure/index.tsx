@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
-import { listExamSessions, getExamSession } from "../../api/examSessions";
+import { Link, useSearchParams } from "react-router-dom";
+import { getExam } from "../../api/exams";
 import { listAnswerSheetPresets } from "../../api/sheetPresets";
 import { listAnswerSheetStocks } from "../../api/sheetStocks";
 import PageHeader from "../../components/ui/PageHeader";
@@ -24,14 +24,14 @@ function designerHref(opts: { examId?: number | ""; presetId?: number | null }) 
  */
 export default function ExamStructurePage() {
   const [tab, setTab] = useState<Tab>("structure");
-  const [sessionId, setSessionId] = useState<number | "">("");
-  const [examId, setExamId] = useState<number | "">("");
+  const [params] = useSearchParams();
+  const examParam = Number(params.get("exam") || params.get("examId") || "");
+  const examId = Number.isFinite(examParam) && examParam > 0 ? examParam : "";
 
-  const sessionsQ = useQuery({ queryKey: ["exam-sessions"], queryFn: () => listExamSessions() });
-  const detailQ = useQuery({
-    queryKey: ["exam-session", sessionId],
-    queryFn: () => getExamSession(Number(sessionId)),
-    enabled: sessionId !== "",
+  const examQ = useQuery({
+    queryKey: ["exam", examId],
+    queryFn: () => getExam(Number(examId)),
+    enabled: examId !== "",
   });
   const presetsQ = useQuery({
     queryKey: ["sheet-presets", "structure"],
@@ -44,22 +44,7 @@ export default function ExamStructurePage() {
     enabled: tab === "designer",
   });
 
-  const children = detailQ.data?.children ?? [];
-  const selected = children.find((ex) => ex.id === examId) ?? null;
-  const hint = useMemo(() => {
-    if (!detailQ.data) return null;
-    return "Sessiya (Payız imtahanı format və cavab açarı növə uyğun hazırlanır.)";
-  }, [detailQ.data]);
-
-  useEffect(() => {
-    if (sessionId === "" || detailQ.data?.id !== sessionId) return;
-    const kids = detailQ.data.children ?? [];
-    if (kids.length === 1) {
-      setExamId(kids[0].id);
-      return;
-    }
-    setExamId((current) => (current !== "" && kids.some((ex) => ex.id === current) ? current : ""));
-  }, [detailQ.data, sessionId]);
+  const selected = examQ.data ?? null;
 
   const presets = presetsQ.data ?? [];
   const stocks = stocksQ.data ?? [];
@@ -93,86 +78,22 @@ export default function ExamStructurePage() {
 
       {tab === "structure" ? (
         <div className="space-y-4">
-          <Card className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block text-[13px] font-medium text-[#6e6e73]">
-                Sessiya
-                <select
-                  className="mt-1 min-h-11 w-full rounded-[12px] border-0 bg-[#e8e8ed] px-3 text-[15px] text-[#1d1d1f] outline-none focus:bg-white focus:ring-4 focus:ring-[#007aff]/20"
-                  value={sessionId === "" ? "" : String(sessionId)}
-                  onChange={(e) => {
-                    setSessionId(e.target.value ? Number(e.target.value) : "");
-                    setExamId("");
-                  }}
-                >
-                  <option value="">Seçin…</option>
-                  {(sessionsQ.data ?? []).map((session) => (
-                    <option key={session.id} value={session.id}>
-                      {session.title} · {session.children_count} imtahan
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-[13px] font-medium text-[#6e6e73]">
-                Uşaq imtahan
-                <select
-                  className="mt-1 min-h-11 w-full rounded-[12px] border-0 bg-[#e8e8ed] px-3 text-[15px] text-[#1d1d1f] outline-none focus:bg-white focus:ring-4 focus:ring-[#007aff]/20 disabled:opacity-50"
-                  value={examId === "" ? "" : String(examId)}
-                  disabled={sessionId === ""}
-                  onChange={(e) => setExamId(e.target.value ? Number(e.target.value) : "")}
-                >
-                  <option value="">Seçin…</option>
-                  {children.map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      {ex.title}
-                      {ex.grade_level != null ? ` · ${ex.grade_level}-ci` : ""}
-                      {` · ${ex.question_count} sual`}
-                    </option>
-                  ))}
-                </select>
-              </label>
+          <Card className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-[#1d1d1f]">Struktur redaktoru</h2>
+              <Link
+                to={designerHref({ examId })}
+                className="inline-flex min-h-9 items-center rounded-[12px] px-3 text-[13px] font-semibold text-[#007aff] hover:bg-[#007aff]/10"
+              >
+                Kart dizaynına keç →
+              </Link>
             </div>
-            {hint ? <p className="text-[13px] text-[#6e6e73]">{hint}</p> : null}
-            {selected?.exam_category ? (
-              <p className="text-[13px] text-[#6e6e73]">
-                Seçilmiş imtahan növü: {selected.exam_category}. Format və cavab açarı bu növə uyğun hazırlanır.
-              </p>
-            ) : null}
+            <ExamStructureEditor
+              key={examId === "" ? "open" : examId}
+              examId={examId === "" ? null : Number(examId)}
+              onOpenDesigner={() => setTab("designer")}
+            />
           </Card>
-
-          {sessionId !== "" && detailQ.isLoading ? (
-            <Card>
-              <p className="text-[14px] text-[#6e6e73]">Yüklənir…</p>
-            </Card>
-          ) : sessionId !== "" && children.length === 0 ? (
-            <Card>
-              <p className="text-[14px] text-[#8e8e93]">Uşaq imtahan yoxdur.</p>
-            </Card>
-          ) : examId === "" ? (
-            <Card>
-              <p className="text-[14px] text-[#8e8e93]">
-                Sessiya və imtahan seçin — başlıq, şəxsiyyət, fənn və sual bloklarını burada redaktə
-                edəcəksiniz.
-              </p>
-            </Card>
-          ) : (
-            <Card className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-base font-semibold text-[#1d1d1f]">Struktur redaktoru</h2>
-                <Link
-                  to={designerHref({ examId })}
-                  className="inline-flex min-h-9 items-center rounded-[12px] px-3 text-[13px] font-semibold text-[#007aff] hover:bg-[#007aff]/10"
-                >
-                  Kart dizaynına keç →
-                </Link>
-              </div>
-              <ExamStructureEditor
-                key={examId}
-                examId={Number(examId)}
-                onOpenDesigner={() => setTab("designer")}
-              />
-            </Card>
-          )}
         </div>
       ) : (
         <div className="space-y-4">
@@ -192,7 +113,7 @@ export default function ExamStructurePage() {
                     linklərə <span className="font-mono text-[12px]">examId={examId}</span> əlavə olunur.
                   </>
                 ) : (
-                  "İmtahan strukturu tabında sessiya və uşaq imtahan seçin — dizayner linklərinə examId düşsün."
+                  "Kart linkləri imtahan seçilməyəndə şablonun özünü açır."
                 )}
               </p>
             </div>

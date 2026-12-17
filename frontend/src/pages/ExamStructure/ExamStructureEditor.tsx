@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getExam, updateExam, type Exam } from "../../api/exams";
+import { getExam, listScoreRules, updateExam, type Exam } from "../../api/exams";
+import { applyExamScoringProfile, listExamScoringProfiles } from "../../api/examScoringProfiles";
 import { getApiErrorMessage } from "../../api/answerSheets";
 import { listBankSubjects } from "../../api/questionBank";
 import { listScoringFormulaPresets } from "../../api/scoringFormulaPresets";
@@ -230,6 +231,45 @@ function blockIssue(blocks: BlockRow[], questionCount: number, codes: Set<string
   return null;
 }
 
+const FORMAT_SLUGS = [
+  "buraxilis_9",
+  "buraxilis_11_format",
+  "blok",
+  "monitorinq_iv",
+  "monitorinq_vi",
+] as const;
+
+const FORMAT_LABELS: Partial<Record<(typeof FORMAT_SLUGS)[number], string>> = {
+  buraxilis_11_format: "10-11",
+};
+
+function canonicalFormatSlug(raw: string): (typeof FORMAT_SLUGS)[number] | null {
+  const slug = raw.trim().toLowerCase();
+  if (slug === "buraxilis_10" || slug === "buraxilis_11_format") return "buraxilis_11_format";
+  if (slug === "monitorinq_iv" || slug === "monitorinq_4") return "monitorinq_iv";
+  if (slug === "monitorinq_vi" || slug === "monitorinq_6") return "monitorinq_vi";
+  if ((FORMAT_SLUGS as readonly string[]).includes(slug)) return slug as (typeof FORMAT_SLUGS)[number];
+  return null;
+}
+
+function formatSlugForExam(exam: Exam): string | null {
+  const gc = isRecord(exam.grading_config) ? exam.grading_config : {};
+  const storedRaw = String(gc.score_rule || "").trim().toLowerCase();
+  if (storedRaw === "buraxilis_10" || storedRaw === "buraxilis_11_format") return "buraxilis_11_format";
+  if (storedRaw === "buraxilis_9" || storedRaw === "blok" || storedRaw === "monitorinq_iv" || storedRaw === "monitorinq_vi") {
+    return storedRaw;
+  }
+  const policy = isRecord(exam.grading_policy) ? exam.grading_policy : {};
+  const mode = canonicalFormatSlug(String(policy.session_scoring_mode || policy.scoring_mode || ""));
+  if (mode) return mode;
+  const category = (exam.exam_category || "").trim().toLowerCase();
+  const grade = exam.grade_level;
+  if (category === "blok") return "blok";
+  if (category === "buraxilis" && grade === 9) return "buraxilis_9";
+  if (category === "buraxilis" && (grade === 10 || grade === 11)) return "buraxilis_11_format";
+  return null;
+}
+
 function Panel({ title, hint, children }: { title: string; hint: string; children: ReactNode }) {
   return (
     <section className="rounded-[12px] bg-[#f5f5f7] p-4">
@@ -241,11 +281,12 @@ function Panel({ title, hint, children }: { title: string; hint: string; childre
 }
 
 type Props = {
-  examId: number;
+  examId?: number | null;
   onOpenDesigner?: () => void;
 };
 
 export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
+  const hasExam = examId != null && examId > 0;
   const queryClient = useQueryClient();
   const hydrated = useRef(false);
   const [loaded, setLoaded] = useState(false);
@@ -260,7 +301,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
 
   const examQ = useQuery({
     queryKey: ["exam", examId],
-    queryFn: () => getExam(examId),
+    queryFn: () => getExam(examId as number),
+    enabled: hasExam,
   });
   const bankQ = useQuery({
     queryKey: ["bank-subjects", "exam-structure"],
@@ -270,6 +312,15 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     queryKey: ["scoring-formula-presets", "exam-structure"],
     queryFn: () => listScoringFormulaPresets({ active_only: true }),
   });
+  const rulesQ = useQuery({
+    queryKey: ["exam-score-rules"],
+    queryFn: listScoreRules,
+  });
+  const profilesQ = useQuery({
+    queryKey: ["exam-scoring-profiles", "structure-formats"],
+    queryFn: () => listExamScoringProfiles({ active_only: true }),
+  });
+  const autoFormat = useRef(false);
 
   function applyExam(ex: Exam) {
     const next = structureFromExam(ex);
@@ -284,18 +335,25 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
 
   useEffect(() => {
     hydrated.current = false;
+    autoFormat.current = false;
     setLoaded(false);
     setError(null);
     setSavedOk(false);
   }, [examId]);
 
   useEffect(() => {
-    if (hydrated.current) return;
+    if (hasExam) return;
+    hydrated.current = true;
+    setLoaded(true);
+  }, [hasExam]);
+
+  useEffect(() => {
+    if (!hasExam || hydrated.current) return;
     const ex = examQ.data;
     if (!ex || ex.id !== examId) return;
     applyExam(ex);
     hydrated.current = true;
-  }, [examQ.data, examId]);
+  }, [examQ.data, examId, hasExam]);
 
   const courseId = examQ.data?.course_id ?? null;
   const questionCount = examQ.data?.question_count ?? 0;
@@ -335,6 +393,43 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   );
   const kindIssue = kindRuns.length ? kindRunCoverageError(kindRuns, questionCount) : null;
   const issue = subjectIssue(subjects) ?? blockIssue(blocks, questionCount, codes) ?? kindIssue;
+
+  const formatProfiles = useMemo(() => {
+    const bySlug = new Map<string, { id: number; name: string }>();
+    for (const profile of profilesQ.data ?? []) {
+      const slug = String(profile.formula_config?.slug || "").trim();
+      if (slug) bySlug.set(slug, { id: profile.id, name: profile.name });
+    }
+    return bySlug;
+  }, [profilesQ.data]);
+
+  const applyFormat = useMutation({
+    mutationFn: (profileId: number) => {
+      if (!hasExam) throw new Error("İmtahan yoxdur");
+      return applyExamScoringProfile(examId as number, profileId, {
+        replace_blocks: true,
+        update_exam_fields: true,
+      });
+    },
+    onSuccess: async () => {
+      hydrated.current = false;
+      setLoaded(false);
+      setSavedOk(false);
+      await queryClient.invalidateQueries({ queryKey: ["exam", examId] });
+    },
+    onError: (err: unknown) => setError(getApiErrorMessage(err)),
+  });
+
+  useEffect(() => {
+    if (!loaded || autoFormat.current || subjects.length > 0 || applyFormat.isPending) return;
+    const exam = examQ.data;
+    if (!exam || exam.id !== examId) return;
+    const slug = formatSlugForExam(exam);
+    const profile = slug ? formatProfiles.get(slug) : undefined;
+    if (!profile) return;
+    autoFormat.current = true;
+    applyFormat.mutate(profile.id);
+  }, [applyFormat, examId, examQ.data, formatProfiles, loaded, subjects.length]);
 
   function dirty() {
     setSavedOk(false);
@@ -383,7 +478,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       });
       const existing = examQ.data?.grading_config;
       const base = isRecord(existing) ? existing : {};
-      return updateExam(examId, {
+      if (!hasExam) throw new Error("İmtahan yoxdur");
+      return updateExam(examId as number, {
         grading_config: {
           ...base,
           subjects: subjectPayload,
@@ -416,7 +512,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     }
   }
 
-  if (examQ.isError) {
+  if (hasExam && examQ.isError) {
     return (
       <p className="text-[14px] text-[#d70015]">
         {getApiErrorMessage(examQ.error)}{" "}
@@ -427,24 +523,26 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     );
   }
 
-  if (!loaded || examQ.data?.id !== examId) {
+  if (hasExam && (!loaded || examQ.data?.id !== examId)) {
     return <p className="text-[14px] text-[#6e6e73]">Yüklənir…</p>;
   }
 
-  const exam = examQ.data;
+  const exam = hasExam ? examQ.data : undefined;
 
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-[17px] font-semibold text-[#1d1d1f]">{exam.title}</h2>
-          <p className="mt-1 text-[13px] text-[#6e6e73]">
-            #{exam.id}
-            {exam.grade_level != null ? ` · ${exam.grade_level}-ci sinif` : ""}
-            {exam.language_section ? ` · ${exam.language_section}` : ""}
-            {" · "}
-            {questionCount} sual
-          </p>
+          <h2 className="text-[17px] font-semibold text-[#1d1d1f]">{exam?.title || "Struktur"}</h2>
+          {exam ? (
+            <p className="mt-1 text-[13px] text-[#6e6e73]">
+              #{exam.id}
+              {exam.grade_level != null ? ` · ${exam.grade_level}-ci sinif` : ""}
+              {exam.language_section ? ` · ${exam.language_section}` : ""}
+              {" · "}
+              {questionCount} sual
+            </p>
+          ) : null}
         </div>
         <div className="flex flex-wrap gap-2">
           {onOpenDesigner ? (
@@ -452,14 +550,48 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
               Kart dizaynı
             </Button>
           ) : null}
-          <Button type="button" size="sm" disabled={saveMut.isPending || issue != null} onClick={() => void save()}>
+          <Button type="button" size="sm" disabled={!hasExam || saveMut.isPending || issue != null} onClick={() => void save()}>
             {saveMut.isPending ? "Saxlanılır…" : "Strukturu saxla"}
           </Button>
         </div>
       </div>
 
+      <Panel
+        title="Format"
+        hint="9-cu buraxılış öz formatında qalır. 10 və 11 eyni formatdır — 11-ci sinif kartı, adı 10-11. Blok ayrıdır. 4-cü və 6-cı sinif monitorinqi ARTİ IV və ARTİ VI variantıdır."
+      >
+        <div className="flex flex-wrap gap-2">
+          {FORMAT_SLUGS.map((slug) => {
+            const rule = (rulesQ.data ?? []).find((item) => item.slug === slug);
+            const profile = formatProfiles.get(slug);
+            const active = exam ? formatSlugForExam(exam) === slug : false;
+            return (
+              <button
+                key={slug}
+                type="button"
+                disabled={!hasExam || !profile || applyFormat.isPending}
+                className={`rounded-[12px] px-3 py-2 text-[13px] font-semibold disabled:opacity-40 ${
+                  active ? "bg-[#007aff] text-white" : "bg-white text-[#1d1d1f]"
+                }`}
+                onClick={() => {
+                  if (!profile) return;
+                  autoFormat.current = true;
+                  applyFormat.mutate(profile.id);
+                }}
+              >
+                {FORMAT_LABELS[slug] || rule?.name || profile?.name || slug}
+              </button>
+            );
+          })}
+        </div>
+        {applyFormat.isPending ? (
+          <p className="mt-2 text-[12px] text-[#6e6e73]">Format yazılır…</p>
+        ) : null}
+      </Panel>
+
+      {hasExam && exam ? (
       <ScoringProfileApplyBar
-        examId={examId}
+        examId={examId as number}
         examCategory={exam.exam_category}
         onApplied={() => {
           hydrated.current = false;
@@ -468,6 +600,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
         }}
         onError={(msg) => setError(msg)}
       />
+      ) : null}
 
       {issue ? <p className="text-[13px] text-[#d70015]">{issue}</p> : null}
       {error && error !== issue ? <p className="text-[13px] text-[#d70015]">{error}</p> : null}
