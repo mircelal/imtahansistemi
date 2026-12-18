@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     ai_chat_enabled: bool = True
     ai_chat_max_history: int = 12
 
+    # Kurs PDF kitabça satışı (Sessiya→növ→sinif). Son mərhələyə qədər OFF.
+    booklet_course_sales_enabled: bool = False
+
     @model_validator(mode="after")
     def _merge_public_url_alias(self) -> "Settings":
         if not (self.public_app_url or "").strip() and (self.public_url or "").strip():

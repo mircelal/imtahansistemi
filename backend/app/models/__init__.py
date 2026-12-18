@@ -8,6 +8,10 @@ from app.models.entities import (
     AnswerSheetTemplate,
     BankQuestion,
     BankSubject,
+    BookletCatalogItem,
+    BookletCourseEntitlement,
+    BookletCourseOffer,
+    BookletOrder,
     Course,
     CourseBookletEntry,
     CourseExamGrant,
@@ -27,6 +31,10 @@ from app.models.entities import (
 
 __all__ = [
     "User",
+    "BookletCatalogItem",
+    "BookletCourseEntitlement",
+    "BookletCourseOffer",
+    "BookletOrder",
     "Course",
     "CourseBookletEntry",
     "CourseExamGrant",

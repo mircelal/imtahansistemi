@@ -81,6 +81,21 @@ class WalletTransactionType(str, Enum):
     REFUND = "refund"
     ADJUSTMENT = "adjustment"
     SCAN_DEBIT = "scan_debit"
+    # Kurs PDF kitabça satışı (v1 wallet)
+    BOOKLET_DEBIT = "booklet_debit"
+    BOOKLET_REFUND = "booklet_refund"
+
+
+class BookletOrderStatus(str, Enum):
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    CANCELLED = "cancelled"
+
+
+class BookletPaymentMethod(str, Enum):
+    WALLET = "wallet"
+    FREE = "free"
+    ADMIN_GRANT = "admin_grant"
 
 
 class BonusRewardType(str, Enum):
@@ -316,6 +331,101 @@ class CourseBookletEntry(Base):
     created_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+
+
+class BookletCatalogItem(Base):
+    """Sessiya → imtahan növü → sinif → PDF kataloq indeksi (satış üçün)."""
+
+    __tablename__ = "booklet_catalog_items"
+    __table_args__ = (UniqueConstraint("exam_id", name="uq_booklet_catalog_items_exam_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("exam_sessions.id", ondelete="CASCADE"), index=True
+    )
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    exam_type_slug: Mapped[str] = mapped_column(String(32), index=True)
+    grade_level: Mapped[int] = mapped_column(Integer, index=True)
+    language_section: Mapped[str | None] = mapped_column(String(8), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    object_key: Mapped[str] = mapped_column(String(512))
+    is_published: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class BookletCourseOffer(Base):
+    """Eyni PDF-in kursa görə satış qiyməti."""
+
+    __tablename__ = "booklet_course_offers"
+    __table_args__ = (
+        UniqueConstraint("catalog_item_id", "course_id", name="uq_booklet_course_offers_item_course"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    catalog_item_id: Mapped[int] = mapped_column(
+        ForeignKey("booklet_catalog_items.id", ondelete="CASCADE"), index=True
+    )
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    price_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    currency: Mapped[str] = mapped_column(String(8), default="AZN")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class BookletOrder(Base):
+    """Kurs PDF sifarişi — ticket_orders-dan ayrı."""
+
+    __tablename__ = "booklet_orders"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    catalog_item_id: Mapped[int] = mapped_column(
+        ForeignKey("booklet_catalog_items.id", ondelete="RESTRICT"), index=True
+    )
+    offer_id: Mapped[int | None] = mapped_column(
+        ForeignKey("booklet_course_offers.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    unit_price_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    currency: Mapped[str] = mapped_column(String(8), default="AZN")
+    status: Mapped[str] = mapped_column(
+        String(16), default=BookletOrderStatus.PENDING.value, index=True
+    )
+    payment_method: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    payment_intent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("payment_intents.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class BookletCourseEntitlement(Base):
+    """Kursun əldə etdiyi PDF hüququ."""
+
+    __tablename__ = "booklet_course_entitlements"
+    __table_args__ = (
+        UniqueConstraint(
+            "course_id", "catalog_item_id", name="uq_booklet_course_entitlements_course_item"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    catalog_item_id: Mapped[int] = mapped_column(
+        ForeignKey("booklet_catalog_items.id", ondelete="CASCADE"), index=True
+    )
+    order_id: Mapped[int] = mapped_column(
+        ForeignKey("booklet_orders.id", ondelete="RESTRICT"), index=True
+    )
+    acquired_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class ExamScoringProfile(Base):
