@@ -61,7 +61,15 @@ def test_course_exam_must_belong_to_course():
 
 
 def test_kassa_sale_schema_keeps_fin_and_exam():
-    p = KassaSaleCreate(exam_id=23, fin_code="569vnqt", full_name="Demo")
+    p = KassaSaleCreate(
+        exam_id=23,
+        fin_code="569vnqt",
+        full_name="Demo",
+        grade_level=9,
+        language_section="az",
+        foreign_language="ingilis",
+        sale_exam_type="buraxilis",
+    )
     assert p.exam_id == 23
     assert p.fin_code == "569VNQT"
 
@@ -187,7 +195,14 @@ def test_ensure_price_floor_on_create():
 def test_kassa_sell_auto_ticket_then_fin_confirm():
     from app.routers.tickets import sell_course_kassa_ticket
 
-    payload = KassaSaleCreate(exam_id=23, fin_code="569VNQT")
+    payload = KassaSaleCreate(
+        exam_id=23,
+        fin_code="569VNQT",
+        grade_level=9,
+        language_section="az",
+        foreign_language="ingilis",
+        sale_exam_type="buraxilis",
+    )
     ticket = SimpleNamespace(id=9, exam_id=23, course_id=1)
     order = SimpleNamespace(
         id=101,

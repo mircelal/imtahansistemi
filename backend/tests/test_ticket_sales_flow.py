@@ -66,6 +66,7 @@ def test_lookup_found_and_not_found():
         course_id=2,
         grade_level=11,
         language_section="az",
+        foreign_language=None,
     )
     course = SimpleNamespace(name="Riyaziyyat kursu")
     found = build_lookup_out("AB12CDE", account, student, course)
@@ -162,6 +163,7 @@ def test_lookup_student_by_fin_found_not_found():
             course_id=1,
             grade_level=10,
             language_section="az",
+            foreign_language=None,
         )
         course = SimpleNamespace(name="Kurs A")
         db.scalar = AsyncMock(return_value=account)
