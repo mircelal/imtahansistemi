@@ -12,8 +12,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.deps import require_admin
-from app.models.entities import AiBrainMaterial, User
-from app.schemas.ai_brain import AiBrainMaterialOut, AiBrainMaterialUpdate
+from app.models.entities import AiBrainMaterial, AiBrainTopic, User
+from app.schemas.ai_brain import (
+    AiBrainMaterialOut,
+    AiBrainMaterialUpdate,
+    AiBrainTopicCreate,
+    AiBrainTopicImportResult,
+    AiBrainTopicOut,
+    AiBrainTopicUpdate,
+)
+from app.services.ai_brain_topics_import import parse_topics_file
 from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/ai-brain", tags=["ai-brain"])
@@ -183,3 +191,156 @@ async def delete_material(
         except Exception:  # noqa: BLE001
             pass
     return {"ok": True}
+
+
+def _topic_out(row: AiBrainTopic) -> AiBrainTopicOut:
+    return AiBrainTopicOut.model_validate(row)
+
+
+@router.get("/topics", response_model=list[AiBrainTopicOut])
+async def list_topics(
+    exam_kind: str = Query(...),
+    grade_level: int | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    if exam_kind not in ALLOWED_KINDS:
+        raise HTTPException(status_code=400, detail="Naməlum imtahan növü")
+    q = (
+        select(AiBrainTopic)
+        .where(AiBrainTopic.exam_kind == exam_kind)
+        .order_by(
+            AiBrainTopic.grade_level.nulls_last(),
+            AiBrainTopic.subject_name,
+            AiBrainTopic.sort_order,
+            AiBrainTopic.id,
+        )
+    )
+    if grade_level is not None:
+        q = q.where(AiBrainTopic.grade_level == grade_level)
+    rows = (await db.execute(q)).scalars().all()
+    return [_topic_out(r) for r in rows]
+
+
+@router.post("/topics", response_model=AiBrainTopicOut)
+async def create_topic(
+    body: AiBrainTopicCreate,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    kind = (body.exam_kind or "").strip()
+    if kind not in ALLOWED_KINDS:
+        raise HTTPException(status_code=400, detail="Naməlum imtahan növü")
+    subject = body.subject_name.strip()
+    topic = body.topic_title.strip()
+    if not subject or not topic:
+        raise HTTPException(status_code=400, detail="Fənn və mövzu vacibdir")
+    sub = (body.subtopic_title or "").strip() or None
+    now = datetime.utcnow()
+    row = AiBrainTopic(
+        exam_kind=kind,
+        grade_level=body.grade_level,
+        subject_name=subject[:128],
+        topic_title=topic[:512],
+        subtopic_title=sub[:512] if sub else None,
+        sort_order=body.sort_order,
+        source="manual",
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return _topic_out(row)
+
+
+@router.patch("/topics/{topic_id}", response_model=AiBrainTopicOut)
+async def update_topic(
+    topic_id: int,
+    body: AiBrainTopicUpdate,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    row = await db.get(AiBrainTopic, topic_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Mövzu tapılmadı")
+    data = body.model_dump(exclude_unset=True)
+    if "grade_level" in data:
+        row.grade_level = data["grade_level"]
+    if "subject_name" in data and data["subject_name"] is not None:
+        row.subject_name = data["subject_name"].strip()[:128] or row.subject_name
+    if "topic_title" in data and data["topic_title"] is not None:
+        row.topic_title = data["topic_title"].strip()[:512] or row.topic_title
+    if "subtopic_title" in data:
+        v = data["subtopic_title"]
+        row.subtopic_title = (v or "").strip()[:512] or None
+    if "sort_order" in data and data["sort_order"] is not None:
+        row.sort_order = int(data["sort_order"])
+    row.updated_at = datetime.utcnow()
+    await db.commit()
+    await db.refresh(row)
+    return _topic_out(row)
+
+
+@router.delete("/topics/{topic_id}")
+async def delete_topic(
+    topic_id: int,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    row = await db.get(AiBrainTopic, topic_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Mövzu tapılmadı")
+    await db.delete(row)
+    await db.commit()
+    return {"ok": True}
+
+
+@router.post("/topics/import", response_model=AiBrainTopicImportResult)
+async def import_topics(
+    file: UploadFile = File(...),
+    exam_kind: str = Form(...),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    kind = (exam_kind or "").strip()
+    if kind not in ALLOWED_KINDS:
+        raise HTTPException(status_code=400, detail="Naməlum imtahan növü")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Boş fayl")
+    if len(raw) > MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Fayl 40 MB-dan böyük ola bilməz")
+    fname = file.filename or "topics.xlsx"
+    try:
+        parsed = parse_topics_file(fname, raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"Fayl oxunmadı: {exc}") from exc
+
+    if not parsed:
+        return AiBrainTopicImportResult(imported=0, skipped=0, message="Mövzu tapılmadı")
+
+    now = datetime.utcnow()
+    imported = 0
+    for item in parsed:
+        db.add(
+            AiBrainTopic(
+                exam_kind=kind,
+                grade_level=item.grade_level,
+                subject_name=item.subject_name,
+                topic_title=item.topic_title,
+                subtopic_title=item.subtopic_title,
+                sort_order=imported,
+                source=item.source,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        imported += 1
+    await db.commit()
+    return AiBrainTopicImportResult(
+        imported=imported,
+        message=f"{imported} mövzu əlavə olundu ({fname})",
+    )

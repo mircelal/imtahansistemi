@@ -63,3 +63,68 @@ export async function updateAiBrainMaterial(
 export async function deleteAiBrainMaterial(id: number): Promise<void> {
   await api.delete(`/api/ai-brain/materials/${id}`);
 }
+
+export type AiBrainTopic = {
+  id: number;
+  exam_kind: string;
+  grade_level: number | null;
+  subject_name: string;
+  topic_title: string;
+  subtopic_title: string | null;
+  sort_order: number;
+  source: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function listAiBrainTopics(examKind: string, gradeLevel?: number | null): Promise<AiBrainTopic[]> {
+  const { data } = await api.get<AiBrainTopic[]>("/api/ai-brain/topics", {
+    params: {
+      exam_kind: examKind,
+      ...(gradeLevel != null ? { grade_level: gradeLevel } : {}),
+    },
+  });
+  return data;
+}
+
+export async function createAiBrainTopic(body: {
+  exam_kind: string;
+  grade_level?: number | null;
+  subject_name: string;
+  topic_title: string;
+  subtopic_title?: string | null;
+}): Promise<AiBrainTopic> {
+  const { data } = await api.post<AiBrainTopic>("/api/ai-brain/topics", body);
+  return data;
+}
+
+export async function updateAiBrainTopic(
+  id: number,
+  patch: {
+    grade_level?: number | null;
+    subject_name?: string;
+    topic_title?: string;
+    subtopic_title?: string | null;
+  },
+): Promise<AiBrainTopic> {
+  const { data } = await api.patch<AiBrainTopic>(`/api/ai-brain/topics/${id}`, patch);
+  return data;
+}
+
+export async function deleteAiBrainTopic(id: number): Promise<void> {
+  await api.delete(`/api/ai-brain/topics/${id}`);
+}
+
+export async function importAiBrainTopics(
+  examKind: string,
+  file: File,
+): Promise<{ imported: number; skipped: number; message: string }> {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("exam_kind", examKind);
+  const { data } = await api.post<{ imported: number; skipped: number; message: string }>(
+    "/api/ai-brain/topics/import",
+    fd,
+  );
+  return data;
+}

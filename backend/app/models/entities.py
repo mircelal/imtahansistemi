@@ -1135,6 +1135,28 @@ class QuestionAIMessage(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class AiBrainTopic(Base):
+    """AI Beyni mövzular: növ → sinif → fənn → mövzu → alt mövzu."""
+
+    __tablename__ = "ai_brain_topics"
+    __table_args__ = (
+        Index("ix_ai_brain_topics_kind_grade_subject", "exam_kind", "grade_level", "subject_name"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    exam_kind: Mapped[str] = mapped_column(String(32), index=True)
+    grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    subject_name: Mapped[str] = mapped_column(String(128), index=True)
+    topic_title: Mapped[str] = mapped_column(String(512))
+    subtopic_title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    source: Mapped[str | None] = mapped_column(String(32), nullable=True)  # manual | excel | pdf | docx
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
 class AiBrainMaterial(Base):
     """AI Beyni — imtahan növünə bağlı materiallar (bilik bazası mənbəyi)."""
 
