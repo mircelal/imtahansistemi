@@ -957,6 +957,10 @@ async def upload_external_booklet(
     storage = StorageService()
     storage.upload_bytes(settings.minio_bucket_uploads, key, raw, "application/pdf")
     exam.external_booklet_object_key = key
+    # Kurs PDF kataloqu (M2): exam_id üzrə upsert; mövcud upload cavabı dəyişmir
+    from app.services.booklet_catalog import sync_catalog_from_exam
+
+    await sync_catalog_from_exam(db, exam, publish=True)
     await db.commit()
     return {"ok": True, "object_key": key, "bytes": len(raw)}
 
@@ -1005,6 +1009,9 @@ async def delete_external_booklet(
         except Exception:  # noqa: BLE001
             pass
     exam.external_booklet_object_key = None
+    from app.services.booklet_catalog import unpublish_catalog_for_exam
+
+    await unpublish_catalog_for_exam(db, exam)
     await db.commit()
     return {"ok": True}
 

@@ -299,4 +299,7 @@ async def store_ai_booklet_pdf(
     key = f"booklets/exam-{exam.id}/external.pdf"
     StorageService().upload_bytes(settings.minio_bucket_uploads, key, pdf_bytes, "application/pdf")
     exam.external_booklet_object_key = key
+    from app.services.booklet_catalog import sync_catalog_from_exam
+
+    await sync_catalog_from_exam(db, exam, publish=True)
     return key
