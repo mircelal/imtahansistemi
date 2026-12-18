@@ -2010,7 +2010,7 @@ function ExamsWizardPage() {
                     : createIntent === "online"
                       ? "Onlayn — suallar və müddət."
                       : createIntent === "questions"
-                        ? "Yaratdan sonra «AI ilə sual yarat» açılır. Word və baza da oradadır."
+                        ? "Yaratdan sonra «AI ilə sual yarat» açılır."
                         : "Hazır kitabça — açar və cavab kartı."}
             </p>
           </div>
@@ -2786,6 +2786,7 @@ function ExamsWizardPage() {
               mode={questionAddMode}
               onModeChange={setQuestionAddMode}
               canUseBank={canPickFromBank}
+              aiOnly={createIntent === "questions"}
               plannedQuestionCount={plannedQuestionCount}
               registeredQuestionCount={registeredQuestionCount}
               onOpenAdvancedKart={

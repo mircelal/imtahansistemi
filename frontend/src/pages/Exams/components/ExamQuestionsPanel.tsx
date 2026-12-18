@@ -7,6 +7,8 @@ type Props = {
   mode: QuestionAddMode;
   onModeChange: (m: QuestionAddMode) => void;
   canUseBank: boolean;
+  /** AI yolu: digər əlavə üsulları gizlət (kod qalır). */
+  aiOnly?: boolean;
   plannedQuestionCount: number;
   registeredQuestionCount: number;
   bankPanel: ReactNode;
@@ -31,6 +33,7 @@ export default function ExamQuestionsPanel({
   mode,
   onModeChange,
   canUseBank,
+  aiOnly = false,
   plannedQuestionCount,
   registeredQuestionCount,
   bankPanel,
@@ -46,11 +49,13 @@ export default function ExamQuestionsPanel({
       ? Math.min(100, Math.round((registeredQuestionCount / plannedQuestionCount) * 100))
       : 0;
   const complete = registeredQuestionCount >= plannedQuestionCount && plannedQuestionCount > 0;
+  const effectiveMode: QuestionAddMode = aiOnly && canUseBank ? "ai" : mode;
 
   const modes = useMemo((): QuestionAddMode[] => {
+    if (aiOnly && canUseBank) return ["ai"];
     if (canUseBank) return ["ai", "bank", "docx", "csv", "manual"];
     return ["docx", "csv", "manual"];
-  }, [canUseBank]);
+  }, [aiOnly, canUseBank]);
 
   return (
     <div className="space-y-5">
@@ -81,6 +86,7 @@ export default function ExamQuestionsPanel({
         </div>
       </div>
 
+      {!aiOnly ? (
       <div className="space-y-2">
         <div>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Sualı necə əlavə edirsiniz?</p>
@@ -123,12 +129,13 @@ export default function ExamQuestionsPanel({
           })}
         </nav>
       </div>
+      ) : null}
 
-      {mode === "ai" && canUseBank ? aiPanel : null}
-      {mode === "bank" && canUseBank ? bankPanel : null}
-      {mode === "docx" ? docxPanel : null}
-      {mode === "csv" ? csvPanel : null}
-      {mode === "manual" ? manualPanel : null}
+      {effectiveMode === "ai" && canUseBank ? aiPanel : null}
+      {!aiOnly && effectiveMode === "bank" && canUseBank ? bankPanel : null}
+      {!aiOnly && effectiveMode === "docx" ? docxPanel : null}
+      {!aiOnly && effectiveMode === "csv" ? csvPanel : null}
+      {!aiOnly && effectiveMode === "manual" ? manualPanel : null}
 
       {onOpenAdvancedKart ? (
         <button

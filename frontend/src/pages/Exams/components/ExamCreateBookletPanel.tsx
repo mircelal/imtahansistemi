@@ -243,7 +243,9 @@ export default function ExamCreateBookletPanel({
       <div>
         <p className="text-[13px] font-medium text-[#1d1d1f]">Sual kitabçası</p>
         <p className="mt-0.5 text-[12px] text-[#6e6e73]">
-          Hazır PDF seçin və ya prompt + material verib AI-dan sual, tip, açar və kitabça PDF alın.
+          {allowPdfAnalyze
+            ? "Hazır PDF seçin və ya prompt + material verib AI-dan sual, tip, açar və kitabça PDF alın."
+            : "Prompt + material verib AI-dan sual, tip, açar və kitabça PDF alın."}
         </p>
       </div>
 

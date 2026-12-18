@@ -74,7 +74,7 @@ export default function ExamWizardGuide({
     if (remaining > 0) {
       return (
         <GuideShell
-          body={`${remaining} sual qalıb (${registeredQuestionCount}/${plannedQuestionCount}). «AI ilə sual yarat» seçin və ya Word / baza istifadə edin.`}
+          body={`${remaining} sual qalıb (${registeredQuestionCount}/${plannedQuestionCount}). «AI ilə sual yarat» ilə davam edin.`}
         />
       );
     }

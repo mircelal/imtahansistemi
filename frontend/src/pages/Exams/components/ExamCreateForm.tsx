@@ -604,7 +604,7 @@ export default function ExamCreateForm({
               <p className="mt-0.5 text-[14px] font-semibold text-[#1d1d1f]">Aşağıda «AI ilə yarat»ı açın</p>
               <p className="mt-1 text-[13px] leading-snug text-[#6e6e73]">
                 Prompt və material verin — AI sualları, tipləri və açarları hazırlayır; yaratmadan sonra sual
-                kitabçası PDF avtomatik yığılır. Word və baza da Suallar addımında qalır.
+                kitabçası PDF avtomatik yığılır.
               </p>
             </div>
           ) : null}
@@ -641,7 +641,7 @@ export default function ExamCreateForm({
                 title: String(row.title || row.code).trim(),
               }))}
             disabled={isPending}
-            allowPdfAnalyze={!isOnline}
+            allowPdfAnalyze={!isOnline && createIntent !== "questions"}
             onPicked={(file) => {
               setBookletGate(null);
               setBookletWaiting(Boolean(file));
