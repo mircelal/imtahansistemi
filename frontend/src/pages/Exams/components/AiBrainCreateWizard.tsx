@@ -6,9 +6,8 @@ import {
   type BrainGeneratedItem,
 } from "../../../api/aiBrain";
 import { getApiErrorMessage } from "../../../api/answerSheets";
-import { commitAiQuestions } from "../../../api/questionBank";
-import { SafeHtml } from "../../../components/SafeHtml";
 import { AI_BRAIN_KINDS, type AiBrainExamKind } from "../aiBrainKinds";
+import AiBrainReviewPanel from "./AiBrainReviewPanel";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
 const STEPS = [
@@ -18,6 +17,7 @@ const STEPS = [
   "Mövzu",
   "Parametrlər",
   "AI yarat",
+  "Yoxlama",
 ] as const;
 
 type Diff = "easy" | "medium" | "hard";
@@ -33,7 +33,6 @@ export default function AiBrainCreateWizard() {
   const [qtype, setQtype] = useState("mcq");
   const [optionsCount, setOptionsCount] = useState(5);
   const [drafts, setDrafts] = useState<BrainGeneratedItem[]>([]);
-  const [selected, setSelected] = useState<Record<number, boolean>>({});
   const [err, setErr] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -92,45 +91,19 @@ export default function AiBrainCreateWizard() {
       setErr(null);
       setWarnings(r.warnings ?? []);
       setDrafts(r.questions);
-      const sel: Record<number, boolean> = {};
-      r.questions.forEach((_, i) => {
-        sel[i] = true;
-      });
-      setSelected(sel);
       setOkMsg(
         `${r.questions.length} sual · bilik bazasından ${r.context_chunks_used} parça istifadə olundu`,
       );
+      if (r.questions.length) setStep(6);
     },
     onError: (e: unknown) => setErr(getApiErrorMessage(e) || "Generasiya alınmadı"),
-  });
-
-  const commitMut = useMutation({
-    mutationFn: () => {
-      const picked = drafts.filter((_, i) => selected[i]);
-      if (!picked.length) throw new Error("Sual seçin");
-      return commitAiQuestions({
-        questions: picked.map((q) => ({
-          qtype: q.qtype as "mcq" | "tf" | "grid_in" | "essay",
-          difficulty: q.difficulty,
-          stem: q.stem,
-          options: q.options,
-          points: q.points,
-          explanation_text: q.explanation_text,
-          metadata: q.metadata ?? undefined,
-        })),
-      });
-    },
-    onSuccess: (r) => {
-      setOkMsg(`Banka yazıldı: ${r.bank_created} sual`);
-      setErr(null);
-    },
-    onError: (e: unknown) => setErr(getApiErrorMessage(e) || "Yazılmadı"),
   });
 
   function canNext(): boolean {
     if (step === 0) return kind != null;
     if (step === 1) return grades.length > 0;
     if (step === 2) return subjects.length > 0 || subjectOptions.length === 0;
+    if (step === 5) return drafts.length > 0;
     return true;
   }
 
@@ -160,7 +133,7 @@ export default function AiBrainCreateWizard() {
           <li key={label}>
             <button
               type="button"
-              disabled={i > step}
+              disabled={i > step || (i === 6 && drafts.length === 0)}
               onClick={() => i <= step && setStep(i)}
               className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                 i === step
@@ -235,9 +208,7 @@ export default function AiBrainCreateWizard() {
               <button
                 type="button"
                 className={`rounded-lg px-3 py-2 text-[13px] font-semibold ring-1 ${
-                  subjects.includes("Ümumi")
-                    ? "bg-[#007aff] text-white"
-                    : "bg-white ring-slate-200"
+                  subjects.includes("Ümumi") ? "bg-[#007aff] text-white" : "bg-white ring-slate-200"
                 }`}
                 onClick={() => setSubjects(["Ümumi"])}
               >
@@ -357,7 +328,7 @@ export default function AiBrainCreateWizard() {
             <button
               type="button"
               className={examPrimaryBtn}
-              disabled={genMut.isPending}
+              disabled={genMut.isPending || !kind}
               onClick={() => {
                 setOkMsg(null);
                 genMut.mutate();
@@ -372,53 +343,22 @@ export default function AiBrainCreateWizard() {
               </p>
             ))}
             {drafts.length > 0 ? (
-              <>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    className={examPrimaryBtn}
-                    disabled={commitMut.isPending}
-                    onClick={() => commitMut.mutate()}
-                  >
-                    {commitMut.isPending ? "Yazılır…" : "Seçilənləri sual bankına yaz"}
-                  </button>
-                  <button
-                    type="button"
-                    className={examSecondaryBtn}
-                    onClick={() => {
-                      const all = Object.fromEntries(drafts.map((_, i) => [i, true]));
-                      setSelected(all);
-                    }}
-                  >
-                    Hamısını seç
-                  </button>
-                </div>
-                <ul className="space-y-3">
-                  {drafts.map((q, i) => (
-                    <li key={i} className="rounded-[12px] bg-[#f2f2f7]/80 px-3 py-2.5">
-                      <label className="flex gap-2">
-                        <input
-                          type="checkbox"
-                          className="mt-1"
-                          checked={Boolean(selected[i])}
-                          onChange={() => setSelected((s) => ({ ...s, [i]: !s[i] }))}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-[11px] font-semibold text-[#6e6e73]">
-                            {q.subject_name || "—"}
-                            {q.topic_title ? ` · ${q.topic_title}` : ""} · {q.difficulty}
-                          </p>
-                          <div className="mt-1 text-[13px] text-[#1d1d1f]">
-                            <SafeHtml html={q.stem} />
-                          </div>
-                        </div>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              </>
+              <p className="text-[13px] text-[#6e6e73]">
+                {drafts.length} sual hazırdır — «İrəli» ilə yoxlama panelinə keçin.
+              </p>
             ) : null}
           </div>
+        ) : null}
+
+        {step === 6 && kind ? (
+          <AiBrainReviewPanel
+            examKind={kind}
+            grades={grades}
+            drafts={drafts}
+            onChange={setDrafts}
+            optionsPerQuestion={optionsCount}
+            defaultQtype={qtype}
+          />
         ) : null}
 
         {err ? <p className="mt-3 text-[13px] text-red-600">{err}</p> : null}
