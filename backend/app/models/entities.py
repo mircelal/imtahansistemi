@@ -1182,7 +1182,23 @@ class AiBrainMaterial(Base):
     uploaded_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
     )
+
+
+class AiBrainChunk(Base):
+    """AI Beyni bilik bazası parçaları — imtahan növünə görə ayrılır."""
+
+    __tablename__ = "ai_brain_chunks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    material_id: Mapped[int] = mapped_column(
+        ForeignKey("ai_brain_materials.id", ondelete="CASCADE"), index=True
+    )
+    exam_kind: Mapped[str] = mapped_column(String(32), index=True)
+    chunk_index: Mapped[int] = mapped_column(Integer, default=0)
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)

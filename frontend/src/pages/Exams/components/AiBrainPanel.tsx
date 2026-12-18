@@ -7,6 +7,8 @@ import {
   importAiBrainTopics,
   listAiBrainMaterials,
   listAiBrainTopics,
+  processAiBrainMaterial,
+  processPendingAiBrainMaterials,
   uploadAiBrainMaterial,
   type AiBrainMaterial,
   type AiBrainTopic,
@@ -108,6 +110,24 @@ export default function AiBrainPanel() {
       await qc.invalidateQueries({ queryKey: ["ai-brain-materials", activeKind] });
     },
     onError: (e: unknown) => setErr(getApiErrorMessage(e) || "Silinmədi"),
+  });
+
+  const processMut = useMutation({
+    mutationFn: (id: number) => processAiBrainMaterial(id),
+    onSuccess: async () => {
+      setErr(null);
+      await qc.invalidateQueries({ queryKey: ["ai-brain-materials", activeKind] });
+    },
+    onError: (e: unknown) => setErr(getApiErrorMessage(e) || "Emal alınmadı"),
+  });
+
+  const processAllMut = useMutation({
+    mutationFn: () => processPendingAiBrainMaterials(activeKind ?? undefined),
+    onSuccess: async () => {
+      setErr(null);
+      await qc.invalidateQueries({ queryKey: ["ai-brain-materials", activeKind] });
+    },
+    onError: (e: unknown) => setErr(getApiErrorMessage(e) || "Toplu emal alınmadı"),
   });
 
   const addTopicMut = useMutation({
@@ -305,9 +325,19 @@ export default function AiBrainPanel() {
               {err ? <p className="text-[13px] text-red-600">{err}</p> : null}
 
               <div className="space-y-2 border-t border-slate-100 pt-3">
-                <p className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">
-                  Yüklənmiş ({listQ.data?.length ?? 0})
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-slate-500">
+                    Yüklənmiş ({listQ.data?.length ?? 0})
+                  </p>
+                  <button
+                    type="button"
+                    className={examSecondaryBtn}
+                    disabled={processAllMut.isPending || !activeKind}
+                    onClick={() => processAllMut.mutate()}
+                  >
+                    {processAllMut.isPending ? "Emal…" : "Gözləyənləri emal et"}
+                  </button>
+                </div>
                 {listQ.isLoading ? (
                   <p className="text-sm text-slate-500">Yüklənir…</p>
                 ) : listQ.isError ? (
@@ -333,12 +363,34 @@ export default function AiBrainPanel() {
                             <p className="mt-0.5 text-[11px] text-[#8e8e93]">{row.status_message}</p>
                           ) : null}
                         </div>
-                        <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex shrink-0 flex-wrap items-center gap-2">
                           <span
                             className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusClass(row.status)}`}
                           >
                             {statusLabel(row.status)}
+                            {row.chunk_count > 0 ? ` · ${row.chunk_count}` : ""}
                           </span>
+                          {row.status !== "ready" && row.status !== "processing" ? (
+                            <button
+                              type="button"
+                              className={examSecondaryBtn}
+                              disabled={processMut.isPending}
+                              onClick={() => processMut.mutate(row.id)}
+                            >
+                              Emal et
+                            </button>
+                          ) : null}
+                          {row.status === "ready" ? (
+                            <button
+                              type="button"
+                              className={examSecondaryBtn}
+                              disabled={processMut.isPending}
+                              onClick={() => processMut.mutate(row.id)}
+                              title="Yenidən emal"
+                            >
+                              Yenilə
+                            </button>
+                          ) : null}
                           <button
                             type="button"
                             className={examSecondaryBtn}

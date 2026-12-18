@@ -21,6 +21,7 @@ from app.schemas.ai_brain import (
     AiBrainTopicOut,
     AiBrainTopicUpdate,
 )
+from app.services.ai_brain_process import process_material, search_chunks
 from app.services.ai_brain_topics_import import parse_topics_file
 from app.services.storage import StorageService
 
@@ -131,7 +132,8 @@ async def upload_material(
         byte_size=len(raw),
         object_key=key,
         status="pending",
-        status_message="Yükləndi — bilik bazasına emal növbəti mərhələdə başlayacaq",
+        status_message="Yükləndi — emal başlayır…",
+        chunk_count=0,
         uploaded_by_id=user.id,
         created_at=datetime.utcnow(),
         updated_at=datetime.utcnow(),
@@ -139,7 +141,67 @@ async def upload_material(
     db.add(row)
     await db.commit()
     await db.refresh(row)
+    # dərhal bilik bazasına emal
+    row = await process_material(db, row.id)
     return _to_out(row)
+
+
+@router.post("/materials/{material_id}/process", response_model=AiBrainMaterialOut)
+async def process_material_endpoint(
+    material_id: int,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    row = await db.get(AiBrainMaterial, material_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Material tapılmadı")
+    row = await process_material(db, material_id)
+    return _to_out(row)
+
+
+@router.post("/materials/process-pending", response_model=list[AiBrainMaterialOut])
+async def process_pending_materials(
+    exam_kind: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    q = select(AiBrainMaterial).where(AiBrainMaterial.status.in_(("pending", "error")))
+    if exam_kind:
+        if exam_kind not in ALLOWED_KINDS:
+            raise HTTPException(status_code=400, detail="Naməlum imtahan növü")
+        q = q.where(AiBrainMaterial.exam_kind == exam_kind)
+    rows = list((await db.execute(q.order_by(AiBrainMaterial.id))).scalars().all())
+    out: list[AiBrainMaterialOut] = []
+    for row in rows:
+        processed = await process_material(db, row.id)
+        out.append(_to_out(processed))
+    return out
+
+
+@router.get("/knowledge/search")
+async def knowledge_search(
+    exam_kind: str = Query(...),
+    q: str = Query(..., min_length=1),
+    limit: int = Query(8, ge=1, le=20),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    if exam_kind not in ALLOWED_KINDS:
+        raise HTTPException(status_code=400, detail="Naməlum imtahan növü")
+    chunks = await search_chunks(db, exam_kind=exam_kind, query=q, limit=limit)
+    return {
+        "exam_kind": exam_kind,
+        "query": q,
+        "hits": [
+            {
+                "id": c.id,
+                "material_id": c.material_id,
+                "chunk_index": c.chunk_index,
+                "content": c.content[:800],
+            }
+            for c in chunks
+        ],
+    }
 
 
 @router.patch("/materials/{material_id}", response_model=AiBrainMaterialOut)

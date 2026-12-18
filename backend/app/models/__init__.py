@@ -1,4 +1,5 @@
 from app.models.entities import (
+    AiBrainChunk,
     AiBrainMaterial,
     AiBrainTopic,
     AnswerKey,
@@ -48,4 +49,5 @@ __all__ = [
     "ManualCorrection",
     "AiBrainMaterial",
     "AiBrainTopic",
+    "AiBrainChunk",
 ]

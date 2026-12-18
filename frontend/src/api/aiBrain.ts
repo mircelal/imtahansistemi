@@ -14,6 +14,7 @@ export type AiBrainMaterial = {
   byte_size: number;
   status: string;
   status_message: string | null;
+  chunk_count: number;
   created_at: string;
   updated_at: string;
 };
@@ -62,6 +63,18 @@ export async function updateAiBrainMaterial(
 
 export async function deleteAiBrainMaterial(id: number): Promise<void> {
   await api.delete(`/api/ai-brain/materials/${id}`);
+}
+
+export async function processAiBrainMaterial(id: number): Promise<AiBrainMaterial> {
+  const { data } = await api.post<AiBrainMaterial>(`/api/ai-brain/materials/${id}/process`);
+  return data;
+}
+
+export async function processPendingAiBrainMaterials(examKind?: string): Promise<AiBrainMaterial[]> {
+  const { data } = await api.post<AiBrainMaterial[]>("/api/ai-brain/materials/process-pending", null, {
+    params: examKind ? { exam_kind: examKind } : undefined,
+  });
+  return data;
 }
 
 export type AiBrainTopic = {
