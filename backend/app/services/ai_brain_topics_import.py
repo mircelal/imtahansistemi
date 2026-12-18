@@ -162,7 +162,12 @@ def _parse_text_lines(text: str, source: str) -> list[TopicRow]:
                         )
                     )
                 continue
-        m_grade = re.match(r"^(?:sinif\s*)?(\d{1,2})\s*(?:-?ci)?\s*sinif\s*:?\s*$", line, re.I)
+        # 9-ci / 9-cu / 10-cu / 11-ci sinif
+        m_grade = re.match(
+            r"^(?:sinif\s*)?(\d{1,2})\s*(?:-?(?:ci|cu|cü|cı))?\s*sinif\s*:?\s*$",
+            line,
+            re.I,
+        )
         if m_grade:
             current_grade = _parse_grade(m_grade.group(1))
             continue

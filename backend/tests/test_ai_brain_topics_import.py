@@ -26,6 +26,11 @@ def test_parse_grade_variants():
     assert _parse_grade("") is None
 
 
+def test_parse_text_lines_accepts_cu_ordinal():
+    rows = _parse_text_lines("9-cu sinif\nFənn: Fizika\n1. Kinematika\n", "pdf")
+    assert any(r.topic_title == "Kinematika" and r.grade_level == 9 and r.subject_name == "Fizika" for r in rows)
+
+
 def test_parse_text_lines_pipe_and_headers():
     text = """
 9-ci sinif
