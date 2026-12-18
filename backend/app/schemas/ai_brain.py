@@ -76,6 +76,8 @@ class BrainGenerateSubjectSpec(BaseModel):
     count: int = Field(default=5, ge=1, le=40)
     difficulty: str = "medium"
     grade_level: int | None = None
+    # None → request.qtype
+    qtype: str | None = None
 
 
 class BrainGenerateRequest(BaseModel):

@@ -32,11 +32,12 @@ async def generate_from_brain(
     warnings: list[str] = []
     all_items: list[BrainGeneratedItem] = []
     chunks_used = 0
-    qtype = _qtype(body.qtype)
+    default_qtype = _qtype(body.qtype)
 
     for spec in body.subjects:
         subject = spec.subject_name.strip()
         topics = [t.strip() for t in spec.topic_titles if t and t.strip()]
+        qtype = _qtype(spec.qtype) if spec.qtype else default_qtype
         search_q = " ".join([subject, *topics[:8]]) or subject
         chunks = await search_chunks(db, exam_kind=kind, query=search_q, limit=10)
         chunks_used += len(chunks)
@@ -52,10 +53,12 @@ async def generate_from_brain(
             grade_line = f"{spec.grade_level}-ci sinif. "
         elif body.grades:
             grade_line = f"Siniflər: {', '.join(str(g) for g in body.grades)}. "
+        qtype_label = qtype.value if hasattr(qtype, "value") else str(qtype)
 
         prompt = (
             f"İmtahan növü: {kind}. {grade_line}"
-            f"Fənn: {subject}. Mövzular: {topic_line}.\n"
+            f"Fənn: {subject}. Mövzular: {topic_line}. "
+            f"Sual tipi: {qtype_label}.\n"
             f"Yalnız bu fənn və mövzular çərçivəsində orijinal test sualları yaz. "
             f"Mənbə suallarını olduğu kimi köçürmə. "
             f"Çətinlik: {spec.difficulty}. "

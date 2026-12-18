@@ -8,7 +8,9 @@ import {
 import { getApiErrorMessage } from "../../../api/answerSheets";
 import { AI_BRAIN_KINDS, type AiBrainExamKind } from "../aiBrainKinds";
 import {
+  blocksLabel,
   countsForSelectedSubjects,
+  expandSubjectsToGenerateSpecs,
   getAiBrainTemplate,
 } from "../aiBrainTemplates";
 import AiBrainReviewPanel from "./AiBrainReviewPanel";
@@ -76,17 +78,21 @@ export default function AiBrainCreateWizard() {
           : subjectOptions.length
             ? subjectOptions.slice(0, 1)
             : ["Ümumi"];
+      const expanded = expandSubjectsToGenerateSpecs(kindTpl, subjList, qtype, subjectCounts);
       return generateFromAiBrain({
         exam_kind: kind,
         grades,
         qtype,
         options_per_question: optionsCount,
-        subjects: subjList.map((name) => ({
-          subject_name: name,
+        subjects: expanded.map((row) => ({
+          subject_name: row.subject_name,
           topic_titles: topics.filter((title) =>
-            topicOptions.some((t) => t.topic_title === title && t.subject_name === name),
+            topicOptions.some(
+              (t) => t.topic_title === title && t.subject_name === row.subject_name,
+            ),
           ),
-          count: Math.max(1, subjectCounts[name] ?? kindTpl?.subjects[0]?.count ?? 5),
+          count: row.count,
+          qtype: row.qtype,
           difficulty,
           grade_level: grades[0] ?? null,
         })),
@@ -301,22 +307,34 @@ export default function AiBrainCreateWizard() {
                 Şablon: {kindTpl?.totalQuestions ?? "—"} sual
                 {kindTpl ? ` · ${kindTpl.optionsPerQuestion} variant` : ""}
               </p>
-              {(subjects.length ? subjects : ["Ümumi"]).map((name) => (
-                <label key={name} className={examLabel}>
-                  {name} — sual sayı
-                  <input
-                    className={examInput}
-                    type="number"
-                    min={1}
-                    max={40}
-                    value={subjectCounts[name] ?? 5}
-                    onChange={(e) => {
-                      const n = Math.max(1, Math.min(40, Number(e.target.value) || 1));
-                      setSubjectCounts((prev) => ({ ...prev, [name]: n }));
-                    }}
-                  />
-                </label>
-              ))}
+              {(subjects.length ? subjects : ["Ümumi"]).map((name, idx) => {
+                const slot = kindTpl?.fixedSubjects
+                  ? kindTpl.subjects.find((s) => s.name === name)
+                  : kindTpl?.subjects[idx];
+                const bl = slot?.blocks;
+                return (
+                  <div key={name} className="space-y-1">
+                    <label className={examLabel}>
+                      {name} — sual sayı
+                      <input
+                        className={examInput}
+                        type="number"
+                        min={1}
+                        max={40}
+                        value={subjectCounts[name] ?? slot?.count ?? 5}
+                        onChange={(e) => {
+                          const n = Math.max(1, Math.min(40, Number(e.target.value) || 1));
+                          setSubjectCounts((prev) => ({ ...prev, [name]: n }));
+                        }}
+                        disabled={Boolean(bl?.length)}
+                      />
+                    </label>
+                    {bl?.length ? (
+                      <p className="text-[11px] text-[#6e6e73]">{blocksLabel(bl)}</p>
+                    ) : null}
+                  </div>
+                );
+              })}
             </div>
             <label className={examLabel}>
               Çətinlik
@@ -352,12 +370,15 @@ export default function AiBrainCreateWizard() {
             </label>
             <p className="sm:col-span-2 text-[13px] text-[#6e6e73]">
               Cəmi{" "}
-              {(subjects.length ? subjects : ["Ümumi"]).reduce(
-                (sum, name) => sum + (subjectCounts[name] ?? 5),
-                0,
-              )}{" "}
+              {expandSubjectsToGenerateSpecs(
+                kindTpl,
+                subjects.length ? subjects : ["Ümumi"],
+                qtype,
+                subjectCounts,
+              ).reduce((sum, row) => sum + row.count, 0)}{" "}
               sual · növ: {kindDef?.label}
               {grades.length ? ` · sinif: ${grades.join(", ")}` : ""}
+              {kindTpl?.subjects.some((s) => s.blocks?.length) ? " · DİM/ARTİ blok naxışı" : ""}
             </p>
           </div>
         ) : null}

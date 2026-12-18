@@ -148,6 +148,7 @@ export type BrainGenerateSubjectSpec = {
   count: number;
   difficulty: string;
   grade_level?: number | null;
+  qtype?: string | null;
 };
 
 export type BrainGeneratedItem = {
