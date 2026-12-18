@@ -92,6 +92,7 @@ import ExamSettingsEditor from "./components/ExamSettingsEditor";
 import ExamWizardStepper from "./components/ExamWizardStepper";
 import ExamQuestionBankPicker from "./components/ExamQuestionBankPicker";
 import ExamQuestionEditor from "./components/ExamQuestionEditor";
+import AiBrainPanel from "./components/AiBrainPanel";
 import ExamQuestionsPanel, { ExamCsvImportZone, ExamDocxImportZone, type QuestionAddMode } from "./components/ExamQuestionsPanel";
 import ExamWizardGuide from "./components/ExamWizardGuide";
 import ExamStepSubNav from "./components/ExamStepSubNav";
@@ -359,6 +360,8 @@ function ExamsWizardPage() {
   const [docxDragActive, setDocxDragActive] = useState(false);
   const [step1SubSection, setStep1SubSection] = useState<ExamStep1SubSection>("suallar");
   const [questionAddMode, setQuestionAddMode] = useState<QuestionAddMode>("ai");
+  /** AI yolu: AI Beyni | İmtahan yarat */
+  const [aiQuestionsTab, setAiQuestionsTab] = useState<"brain" | "create">("brain");
   const [gradingSaveError, setGradingSaveError] = useState<string | null>(null);
   const [gradingSavedOk, setGradingSavedOk] = useState(false);
   const [bulkBankMsg, setBulkBankMsg] = useState<string | null>(null);
@@ -471,6 +474,16 @@ function ExamsWizardPage() {
     queryFn: () => listExamScoringProfiles({ active_only: true }),
     enabled: Boolean(templateParam) && useSingleExamForm && examId == null,
   });
+
+  /** AI ilə sual / AI Beyni yalnız administrator üçündür. */
+  useEffect(() => {
+    if (user?.role === "admin") return;
+    if (createIntent !== "questions" && createIntent !== "online") return;
+    const next = new URLSearchParams(searchParams);
+    next.set("kind", "single");
+    next.set("intent", "booklet");
+    setSearchParams(next, { replace: true });
+  }, [user?.role, createIntent, searchParams, setSearchParams]);
 
   useEffect(() => {
     if (!useSingleExamForm || examId != null) return;
@@ -2010,7 +2023,7 @@ function ExamsWizardPage() {
                     : createIntent === "online"
                       ? "Onlayn — suallar və müddət."
                       : createIntent === "questions"
-                        ? "Yaratdan sonra «AI ilə sual yarat» açılır."
+                        ? "AI Beyni və imtahan yaratma."
                         : "Hazır kitabça — açar və cavab kartı."}
             </p>
           </div>
@@ -2690,7 +2703,69 @@ function ExamsWizardPage() {
         />
       )}
 
-      {step === 0 && examId == null && useSingleExamForm && (
+      {step === 0 && examId == null && useSingleExamForm && createIntent === "questions" && user?.role === "admin" ? (
+        <div className="space-y-4">
+          <div className="flex rounded-[12px] bg-[#e8e8ed] p-1">
+            <button
+              type="button"
+              className={`flex-1 rounded-[10px] py-2 text-[13px] font-semibold transition ${
+                aiQuestionsTab === "brain" ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
+              }`}
+              onClick={() => setAiQuestionsTab("brain")}
+            >
+              AI Beyni
+            </button>
+            <button
+              type="button"
+              className={`flex-1 rounded-[10px] py-2 text-[13px] font-semibold transition ${
+                aiQuestionsTab === "create" ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
+              }`}
+              onClick={() => setAiQuestionsTab("create")}
+            >
+              İmtahan yarat
+            </button>
+          </div>
+          {aiQuestionsTab === "brain" ? (
+            <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70 sm:p-5">
+              <AiBrainPanel />
+            </div>
+          ) : (
+            <ExamCreateForm
+              register={register}
+              watch={watch}
+              setValue={setValue}
+              courses={coursesQuery.data ?? []}
+              coursesLoading={coursesQuery.isPending && !coursesQuery.data}
+              sheetPresets={createPresetsQuery.data ?? []}
+              umumiExam={umumiExam}
+              onUmumiExamChange={setUmumiExam}
+              isAdmin={user?.role === "admin"}
+              canCreateUmumi={canCreateUmumi}
+              lockedCourseId={lockedCourseId}
+              createIntent="questions"
+              templateId={templateParam}
+              subjectOrder={subjectOrder}
+              onSubjectOrderChange={setSubjectOrder}
+              createSubjects={createSubjects}
+              onCreateSubjectsChange={setCreateSubjects}
+              kindRuns={kindRunRows}
+              onKindRunsChange={setKindRunRows}
+              onBookletPackChange={setBookletPack}
+              isPending={createExamMut.isPending}
+              isError={createExamMut.isError}
+              errorMessage={createExamMut.error ? getApiErrorMessage(createExamMut.error) : null}
+              onSubmit={handleSubmit((v) => createExamMut.mutate(v))}
+              onBackToChooser={
+                lockedCourseId == null
+                  ? () => setSearchParams({}, { replace: true })
+                  : undefined
+              }
+            />
+          )}
+        </div>
+      ) : null}
+
+      {step === 0 && examId == null && useSingleExamForm && createIntent !== "questions" && (
         (() => {
           const profiles = chooserProfilesQuery.data ?? [];
           const tplMissing =

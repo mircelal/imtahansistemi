@@ -1,4 +1,5 @@
 from app.models.entities import (
+    AiBrainMaterial,
     AnswerKey,
     AnswerSheetLayoutPreset,
     AnswerSheetStock,
@@ -44,4 +45,5 @@ __all__ = [
     "ScanSession",
     "ScanResult",
     "ManualCorrection",
+    "AiBrainMaterial",
 ]

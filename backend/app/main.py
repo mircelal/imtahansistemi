@@ -13,6 +13,7 @@ from app.routers import (
     admin_notifications,
     admin_storage,
     admin_ticket_orders,
+    ai_brain,
     answer_sheet_presets,
     answer_sheet_stocks,
     answer_sheets,
@@ -75,6 +76,7 @@ app.include_router(dashboard.router)
 app.include_router(questions.router)
 app.include_router(question_media.router)
 app.include_router(question_bank.router)
+app.include_router(ai_brain.router)
 app.include_router(exams.router)
 app.include_router(essay_grading.admin_router)
 app.include_router(essay_grading.teacher_router)

@@ -1133,3 +1133,34 @@ class QuestionAIMessage(Base):
     role: Mapped[str] = mapped_column(String(16))
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AiBrainMaterial(Base):
+    """AI Beyni — imtahan növünə bağlı materiallar (bilik bazası mənbəyi)."""
+
+    __tablename__ = "ai_brain_materials"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # sessionExamKinds ilə eyni: buraxilis_9, blok, monitorinq_4, serbest_1, …
+    exam_kind: Mapped[str] = mapped_column(String(32), index=True)
+    # monitorinq üçün həmişə arti (IV/VI); digərlərdə null
+    monitor_variant: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    title: Mapped[str] = mapped_column(String(255))
+    grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    subject_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    material_date: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    original_filename: Mapped[str] = mapped_column(String(512))
+    content_type: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    byte_size: Mapped[int] = mapped_column(Integer, default=0)
+    object_key: Mapped[str] = mapped_column(String(512))
+    # pending | processing | ready | error
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
+    status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    uploaded_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )

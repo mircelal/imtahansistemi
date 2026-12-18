@@ -1,0 +1,65 @@
+import { api } from "./client";
+
+export type AiBrainMaterial = {
+  id: number;
+  exam_kind: string;
+  monitor_variant: string | null;
+  title: string;
+  grade_level: number | null;
+  subject_name: string | null;
+  material_date: string | null;
+  notes: string | null;
+  original_filename: string;
+  content_type: string | null;
+  byte_size: number;
+  status: string;
+  status_message: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function listAiBrainMaterials(examKind?: string): Promise<AiBrainMaterial[]> {
+  const { data } = await api.get<AiBrainMaterial[]>("/api/ai-brain/materials", {
+    params: examKind ? { exam_kind: examKind } : undefined,
+  });
+  return data;
+}
+
+export async function uploadAiBrainMaterial(input: {
+  file: File;
+  exam_kind: string;
+  title?: string;
+  grade_level?: number | null;
+  subject_name?: string;
+  material_date?: string;
+  notes?: string;
+}): Promise<AiBrainMaterial> {
+  const fd = new FormData();
+  fd.append("file", input.file);
+  fd.append("exam_kind", input.exam_kind);
+  if (input.title) fd.append("title", input.title);
+  if (input.grade_level != null) fd.append("grade_level", String(input.grade_level));
+  if (input.subject_name) fd.append("subject_name", input.subject_name);
+  if (input.material_date) fd.append("material_date", input.material_date);
+  if (input.notes) fd.append("notes", input.notes);
+  const { data } = await api.post<AiBrainMaterial>("/api/ai-brain/materials", fd);
+  return data;
+}
+
+export async function updateAiBrainMaterial(
+  id: number,
+  patch: {
+    title?: string;
+    grade_level?: number | null;
+    subject_name?: string | null;
+    material_date?: string | null;
+    notes?: string | null;
+  },
+): Promise<AiBrainMaterial> {
+  const { data } = await api.patch<AiBrainMaterial>(`/api/ai-brain/materials/${id}`, patch);
+  return data;
+}
+
+export async function deleteAiBrainMaterial(id: number): Promise<void> {
+  await api.delete(`/api/ai-brain/materials/${id}`);
+}
