@@ -50,8 +50,32 @@ class BookletCourseOfferOut(BaseModel):
     is_active: bool
     created_at: datetime
     updated_at: datetime
+    # Kataloq metadata (UI üçün; object_key yoxdur)
+    title: str | None = None
+    grade_level: int | None = None
+    exam_type_slug: str | None = None
+    session_id: int | None = None
+    language_section: str | None = None
 
     model_config = {"from_attributes": True}
+
+    @classmethod
+    def from_row(cls, row, catalog=None) -> "BookletCourseOfferOut":
+        return cls(
+            id=row.id,
+            catalog_item_id=row.catalog_item_id,
+            course_id=row.course_id,
+            price_amount=float(row.price_amount or 0),
+            currency=row.currency,
+            is_active=bool(row.is_active),
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+            title=getattr(catalog, "title", None) if catalog else None,
+            grade_level=getattr(catalog, "grade_level", None) if catalog else None,
+            exam_type_slug=getattr(catalog, "exam_type_slug", None) if catalog else None,
+            session_id=getattr(catalog, "session_id", None) if catalog else None,
+            language_section=getattr(catalog, "language_section", None) if catalog else None,
+        )
 
 
 class BookletCourseOfferUpsert(BaseModel):

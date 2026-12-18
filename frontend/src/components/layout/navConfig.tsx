@@ -97,6 +97,12 @@ export const staffEssayGradingItem: NavItem = {
   icon: <IconDoc className="shrink-0" />
 };
 
+export const adminBookletSalesNavItem: NavItem = {
+  to: "/admin/booklet-sales",
+  label: "PDF kitabça satışı",
+  icon: <IconBook className="shrink-0" />,
+};
+
 export const adminNavItems: NavItem[] = [
   { to: "/admin/users", label: "İstifadəçilər", icon: <IconUsers className="shrink-0" /> },
   { to: "/admin/content", label: "Xəbərlər və elanlar", icon: <IconDoc className="shrink-0" /> },
@@ -107,7 +113,14 @@ export const adminNavItems: NavItem[] = [
   { to: "/admin/settings", label: "Sistem ayarları", icon: <IconSliders className="shrink-0" /> }
 ];
 
-export function getStaffNavGroups(role: string | undefined): NavGroup[] {
+export type StaffNavOptions = {
+  bookletCourseSalesEnabled?: boolean;
+};
+
+export function getStaffNavGroups(
+  role: string | undefined,
+  options: StaffNavOptions = {},
+): NavGroup[] {
   const tools =
     role === "operator"
       ? staffToolsNavItems.map((item) =>
@@ -138,7 +151,10 @@ export function getStaffNavGroups(role: string | undefined): NavGroup[] {
         staffEssayGradingItem,
       ],
     };
-    groups.push({ id: "admin", label: "Admin Paneli", items: adminNavItems });
+    const adminItems = options.bookletCourseSalesEnabled
+      ? [...adminNavItems.slice(0, -1), adminBookletSalesNavItem, adminNavItems[adminNavItems.length - 1]!]
+      : adminNavItems;
+    groups.push({ id: "admin", label: "Admin Paneli", items: adminItems });
   } else if (role === "manager") {
     groups[1] = {
       ...groups[1]!,
@@ -149,8 +165,11 @@ export function getStaffNavGroups(role: string | undefined): NavGroup[] {
   return groups;
 }
 
-export function getNavGroupsForRole(role: string | undefined): NavGroup[] {
+export function getNavGroupsForRole(
+  role: string | undefined,
+  options: StaffNavOptions = {},
+): NavGroup[] {
   if (role === "student") return studentNavGroups;
   if (role === "teacher") return teacherNavGroups;
-  return getStaffNavGroups(role);
+  return getStaffNavGroups(role, options);
 }

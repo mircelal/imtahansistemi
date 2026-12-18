@@ -20,6 +20,7 @@ type SidebarProps = {
   onLogout: () => void;
   sidebarWidthPx: number;
   menuOpen: boolean;
+  bookletCourseSalesEnabled?: boolean;
 };
 
 function navItemActive(item: NavItem, pathname: string, search: string, routeActive: boolean) {
@@ -59,9 +60,10 @@ export default function Sidebar({
   user,
   onLogout,
   sidebarWidthPx,
-  menuOpen
+  menuOpen,
+  bookletCourseSalesEnabled = false,
 }: SidebarProps) {
-  const navGroups = getNavGroupsForRole(user?.role);
+  const navGroups = getNavGroupsForRole(user?.role, { bookletCourseSalesEnabled });
   const { pathname, search } = useLocation();
 
   return (

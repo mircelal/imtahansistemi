@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { getCourseDashboard } from "../../api/courses";
+import { getPublicSettings } from "../../api/settings";
 import { useAuthStore } from "../../store/authStore";
 import CourseAdminEditSheet from "./CourseAdminEditSheet";
 import CoursePanelHeader from "./CoursePanelHeader";
@@ -11,6 +12,7 @@ import {
   type CoursePanelTabId,
 } from "./coursePanelUtils";
 import BookletTab from "./tabs/BookletTab";
+import PdfBookletsTab from "./tabs/PdfBookletsTab";
 import ExamsTab from "./tabs/ExamsTab";
 import OperatorsTab from "./tabs/OperatorsTab";
 import OverviewTab from "./tabs/OverviewTab";
@@ -33,13 +35,21 @@ export default function CoursePanelPage() {
   const [editOpen, setEditOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
 
+  const flagQ = useQuery({
+    queryKey: ["settings", "public"],
+    queryFn: getPublicSettings,
+    staleTime: 60_000,
+  });
+  const bookletSalesOn = Boolean(flagQ.data?.booklet_course_sales_enabled);
+
   const tabParam = params.get("tab") as CoursePanelTabId | null;
   const rawTab: CoursePanelTabId =
     tabParam &&
     ([...COURSE_PANEL_TABS, ...COURSE_PANEL_MORE_TABS] as { id: string }[]).some((t) => t.id === tabParam)
       ? tabParam
       : "overview";
-  const activeTab = rawTab;
+  const activeTab: CoursePanelTabId =
+    rawTab === "pdf-booklets" && !bookletSalesOn ? "overview" : rawTab;
   const examRaw = params.get("exam");
   const examNum = examRaw != null ? Number(examRaw) : NaN;
   const preselectExamId = Number.isFinite(examNum) ? examNum : undefined;
@@ -53,6 +63,12 @@ export default function CoursePanelPage() {
     queryKey: ["course-dashboard", courseId],
     queryFn: () => getCourseDashboard(courseId),
   });
+
+  const moreTabs = useMemo(
+    () =>
+      COURSE_PANEL_MORE_TABS.filter((t) => t.id !== "pdf-booklets" || bookletSalesOn),
+    [bookletSalesOn],
+  );
 
   const setTab = (tab: CoursePanelTabId, examId?: number) => {
     setMoreOpen(false);
@@ -80,7 +96,7 @@ export default function CoursePanelPage() {
   };
 
   const dashboard = dashboardQ.data;
-  const moreActive = COURSE_PANEL_MORE_TABS.some((t) => t.id === activeTab);
+  const moreActive = moreTabs.some((t) => t.id === activeTab);
 
   if (!Number.isFinite(courseId)) {
     return <p className="page-container-wide text-[15px] text-[#6e6e73]">Yanlış kurs identifikatoru.</p>;
@@ -128,7 +144,7 @@ export default function CoursePanelPage() {
         </nav>
         {moreOpen ? (
           <div className="absolute right-0 z-20 mt-2 min-w-[12rem] overflow-hidden rounded-[14px] bg-white py-1 shadow-[0_8px_30px_rgb(0_0_0/0.12)] ring-1 ring-black/5">
-            {COURSE_PANEL_MORE_TABS.map((t) => {
+            {moreTabs.map((t) => {
               if (t.id === "operators" && !canManageOperators) return null;
               return (
                 <button
@@ -191,6 +207,7 @@ export default function CoursePanelPage() {
               canWrite={canWriteBooklet}
             />
           )}
+          {activeTab === "pdf-booklets" && <PdfBookletsTab courseId={courseId} />}
           {activeTab === "finance" && <FinanceTab courseId={courseId} dashboard={dashboard} />}
           {activeTab === "students" && <StudentsTab />}
           {activeTab === "results" && <ResultsTab courseId={courseId} />}

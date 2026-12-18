@@ -64,6 +64,11 @@ def _forbid_operator_writes(user: User) -> None:
         raise HTTPException(status_code=403, detail="Operator bu əməliyyatı edə bilməz")
 
 
+async def _offer_out(db: AsyncSession, row: BookletCourseOffer) -> BookletCourseOfferOut:
+    cat = await db.get(BookletCatalogItem, int(row.catalog_item_id))
+    return BookletCourseOfferOut.from_row(row, cat)
+
+
 async def _order_for_manager_or_admin(
     db: AsyncSession, order_id: int, user: User
 ) -> BookletOrder:
@@ -155,7 +160,7 @@ async def list_offers(
     if active_only:
         q = q.where(BookletCourseOffer.is_active.is_(True))
     rows = (await db.execute(q)).scalars().all()
-    return [BookletCourseOfferOut.model_validate(r) for r in rows]
+    return [await _offer_out(db, r) for r in rows]
 
 
 @router.get("/offers/mine", response_model=list[BookletCourseOfferOut])
@@ -177,7 +182,7 @@ async def list_my_offers(
     if active_only:
         q = q.where(BookletCourseOffer.is_active.is_(True))
     rows = (await db.execute(q)).scalars().all()
-    return [BookletCourseOfferOut.model_validate(r) for r in rows]
+    return [await _offer_out(db, r) for r in rows]
 
 
 @router.put("/offers", response_model=BookletCourseOfferOut)
@@ -200,7 +205,7 @@ async def upsert_offer(
     )
     await db.commit()
     await db.refresh(row)
-    return BookletCourseOfferOut.model_validate(row)
+    return await _offer_out(db, row)
 
 
 @router.patch("/offers/{offer_id}", response_model=BookletCourseOfferOut)
@@ -223,7 +228,7 @@ async def patch_offer(
     row.updated_at = datetime.utcnow()
     await db.commit()
     await db.refresh(row)
-    return BookletCourseOfferOut.model_validate(row)
+    return await _offer_out(db, row)
 
 
 @router.post("/orders", response_model=BookletOrderOut)

@@ -19,6 +19,7 @@ export const COURSE_PANEL_TABS = [
 
 export const COURSE_PANEL_MORE_TABS = [
   { id: "booklet", label: "Kitabça" },
+  { id: "pdf-booklets", label: "Sual PDF" },
   { id: "sheets", label: "Kartlar" },
   { id: "results", label: "Nəticələr" },
   { id: "finance", label: "Maliyyə" },

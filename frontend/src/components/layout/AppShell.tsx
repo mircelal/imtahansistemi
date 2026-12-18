@@ -31,6 +31,7 @@ import QuestionFormPage from "../../pages/QuestionBank/QuestionFormPage";
 import ExamScoringProfilesPage from "../../pages/ExamScoringProfiles";
 import AdminUsersPage from "../../pages/AdminUsers";
 import AdminSettingsPage from "../../pages/AdminSettings";
+import AdminBookletSalesPage from "../../pages/AdminBookletSales";
 import AdminTicketSalesPage from "../../pages/AdminTicketSales";
 import AdminFinancePage from "../../pages/AdminFinance";
 import AdminContentPage from "../../pages/AdminContent";
@@ -78,6 +79,7 @@ export default function AppShell() {
   const systemName = brandingQuery.data?.system_name ?? "OMR imtahan sistemi";
   const hasLogo = brandingQuery.data?.has_logo ?? false;
   const logoVersion = brandingQuery.dataUpdatedAt ?? 0;
+  const bookletCourseSalesEnabled = Boolean(brandingQuery.data?.booklet_course_sales_enabled);
 
   useEffect(() => {
     if (!token || user) return;
@@ -180,6 +182,7 @@ export default function AppShell() {
         onLogout={handleLogout}
         sidebarWidthPx={sidebarWidthPx}
         menuOpen={menuOpen}
+        bookletCourseSalesEnabled={bookletCourseSalesEnabled}
       />
 
       <main
@@ -460,6 +463,14 @@ export default function AppShell() {
             element={
               <AdminRoute>
                 <AdminTicketSalesPage />
+              </AdminRoute>
+            }
+          />
+          <Route
+            path="/admin/booklet-sales"
+            element={
+              <AdminRoute>
+                <AdminBookletSalesPage />
               </AdminRoute>
             }
           />
