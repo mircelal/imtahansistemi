@@ -92,6 +92,7 @@ import ExamSettingsEditor from "./components/ExamSettingsEditor";
 import ExamWizardStepper from "./components/ExamWizardStepper";
 import ExamQuestionBankPicker from "./components/ExamQuestionBankPicker";
 import ExamQuestionEditor from "./components/ExamQuestionEditor";
+import AiBrainCreateWizard from "./components/AiBrainCreateWizard";
 import AiBrainPanel from "./components/AiBrainPanel";
 import ExamQuestionsPanel, { ExamCsvImportZone, ExamDocxImportZone, type QuestionAddMode } from "./components/ExamQuestionsPanel";
 import ExamWizardGuide from "./components/ExamWizardGuide";
@@ -2730,37 +2731,9 @@ function ExamsWizardPage() {
               <AiBrainPanel />
             </div>
           ) : (
-            <ExamCreateForm
-              register={register}
-              watch={watch}
-              setValue={setValue}
-              courses={coursesQuery.data ?? []}
-              coursesLoading={coursesQuery.isPending && !coursesQuery.data}
-              sheetPresets={createPresetsQuery.data ?? []}
-              umumiExam={umumiExam}
-              onUmumiExamChange={setUmumiExam}
-              isAdmin={user?.role === "admin"}
-              canCreateUmumi={canCreateUmumi}
-              lockedCourseId={lockedCourseId}
-              createIntent="questions"
-              templateId={templateParam}
-              subjectOrder={subjectOrder}
-              onSubjectOrderChange={setSubjectOrder}
-              createSubjects={createSubjects}
-              onCreateSubjectsChange={setCreateSubjects}
-              kindRuns={kindRunRows}
-              onKindRunsChange={setKindRunRows}
-              onBookletPackChange={setBookletPack}
-              isPending={createExamMut.isPending}
-              isError={createExamMut.isError}
-              errorMessage={createExamMut.error ? getApiErrorMessage(createExamMut.error) : null}
-              onSubmit={handleSubmit((v) => createExamMut.mutate(v))}
-              onBackToChooser={
-                lockedCourseId == null
-                  ? () => setSearchParams({}, { replace: true })
-                  : undefined
-              }
-            />
+            <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70 sm:p-5">
+              <AiBrainCreateWizard />
+            </div>
           )}
         </div>
       ) : null}

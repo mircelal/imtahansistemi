@@ -141,3 +141,43 @@ export async function importAiBrainTopics(
   );
   return data;
 }
+
+export type BrainGenerateSubjectSpec = {
+  subject_name: string;
+  topic_titles?: string[];
+  count: number;
+  difficulty: string;
+  grade_level?: number | null;
+};
+
+export type BrainGeneratedItem = {
+  qtype: string;
+  difficulty: string;
+  stem: string;
+  options: Record<string, unknown> | null;
+  points: number;
+  explanation_text: string | null;
+  subject_name: string | null;
+  topic_title: string | null;
+  grade_level: number | null;
+  metadata: Record<string, unknown> | null;
+};
+
+export type BrainGenerateResult = {
+  questions: BrainGeneratedItem[];
+  warnings: string[];
+  context_chunks_used: number;
+};
+
+export async function generateFromAiBrain(body: {
+  exam_kind: string;
+  grades: number[];
+  subjects: BrainGenerateSubjectSpec[];
+  qtype?: string;
+  options_per_question?: number;
+}): Promise<BrainGenerateResult> {
+  const { data } = await api.post<BrainGenerateResult>("/api/ai-brain/generate", body, {
+    timeout: 180_000,
+  });
+  return data;
+}

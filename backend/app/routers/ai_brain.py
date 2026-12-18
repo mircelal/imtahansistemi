@@ -20,7 +20,10 @@ from app.schemas.ai_brain import (
     AiBrainTopicImportResult,
     AiBrainTopicOut,
     AiBrainTopicUpdate,
+    BrainGenerateRequest,
+    BrainGenerateResult,
 )
+from app.services.ai_brain_generate import generate_from_brain
 from app.services.ai_brain_process import process_material, search_chunks
 from app.services.ai_brain_topics_import import parse_topics_file
 from app.services.storage import StorageService
@@ -176,6 +179,20 @@ async def process_pending_materials(
         processed = await process_material(db, row.id)
         out.append(_to_out(processed))
     return out
+
+
+@router.post("/generate", response_model=BrainGenerateResult)
+async def generate_brain_questions(
+    body: BrainGenerateRequest,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    kind = (body.exam_kind or "").strip()
+    if kind not in ALLOWED_KINDS:
+        raise HTTPException(status_code=400, detail="Naməlum imtahan növü")
+    if not body.subjects:
+        raise HTTPException(status_code=400, detail="Ən azı bir fənn lazımdır")
+    return await generate_from_brain(db, body)
 
 
 @router.get("/knowledge/search")

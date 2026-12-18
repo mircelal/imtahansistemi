@@ -69,3 +69,38 @@ class AiBrainTopicImportResult(BaseModel):
     skipped: int = 0
     message: str = ""
 
+
+class BrainGenerateSubjectSpec(BaseModel):
+    subject_name: str = Field(min_length=1, max_length=128)
+    topic_titles: list[str] = Field(default_factory=list)
+    count: int = Field(default=5, ge=1, le=20)
+    difficulty: str = "medium"
+    grade_level: int | None = None
+
+
+class BrainGenerateRequest(BaseModel):
+    exam_kind: str
+    grades: list[int] = Field(default_factory=list)
+    subjects: list[BrainGenerateSubjectSpec] = Field(min_length=1)
+    qtype: str = "mcq"
+    options_per_question: int = Field(default=5, ge=2, le=5)
+
+
+class BrainGeneratedItem(BaseModel):
+    qtype: str
+    difficulty: str
+    stem: str
+    options: dict | None = None
+    points: float = 1.0
+    explanation_text: str | None = None
+    subject_name: str | None = None
+    topic_title: str | None = None
+    grade_level: int | None = None
+    metadata: dict | None = None
+
+
+class BrainGenerateResult(BaseModel):
+    questions: list[BrainGeneratedItem] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    context_chunks_used: int = 0
+
