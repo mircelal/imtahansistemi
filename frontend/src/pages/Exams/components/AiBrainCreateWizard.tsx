@@ -7,6 +7,10 @@ import {
 } from "../../../api/aiBrain";
 import { getApiErrorMessage } from "../../../api/answerSheets";
 import { AI_BRAIN_KINDS, type AiBrainExamKind } from "../aiBrainKinds";
+import {
+  countsForSelectedSubjects,
+  getAiBrainTemplate,
+} from "../aiBrainTemplates";
 import AiBrainReviewPanel from "./AiBrainReviewPanel";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
@@ -28,7 +32,7 @@ export default function AiBrainCreateWizard() {
   const [grades, setGrades] = useState<number[]>([]);
   const [subjects, setSubjects] = useState<string[]>([]);
   const [topics, setTopics] = useState<string[]>([]);
-  const [countPerSubject, setCountPerSubject] = useState(5);
+  const [subjectCounts, setSubjectCounts] = useState<Record<string, number>>({});
   const [difficulty, setDifficulty] = useState<Diff>("medium");
   const [qtype, setQtype] = useState("mcq");
   const [optionsCount, setOptionsCount] = useState(5);
@@ -38,6 +42,7 @@ export default function AiBrainCreateWizard() {
   const [warnings, setWarnings] = useState<string[]>([]);
 
   const kindDef = useMemo(() => AI_BRAIN_KINDS.find((k) => k.id === kind) ?? null, [kind]);
+  const kindTpl = useMemo(() => (kind ? getAiBrainTemplate(kind) : null), [kind]);
 
   const topicsQ = useQuery({
     queryKey: ["ai-brain-topics", kind],
@@ -81,7 +86,7 @@ export default function AiBrainCreateWizard() {
           topic_titles: topics.filter((title) =>
             topicOptions.some((t) => t.topic_title === title && t.subject_name === name),
           ),
-          count: countPerSubject,
+          count: Math.max(1, subjectCounts[name] ?? kindTpl?.subjects[0]?.count ?? 5),
           difficulty,
           grade_level: grades[0] ?? null,
         })),
@@ -112,7 +117,30 @@ export default function AiBrainCreateWizard() {
   }
 
   function toggleSubject(name: string) {
-    setSubjects((prev) => (prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name]));
+    setSubjects((prev) => {
+      const next = prev.includes(name) ? prev.filter((x) => x !== name) : [...prev, name];
+      if (kindTpl && !kindTpl.fixedSubjects) {
+        setSubjectCounts(countsForSelectedSubjects(kindTpl, next));
+      }
+      return next;
+    });
+  }
+
+  function applyKind(id: AiBrainExamKind) {
+    const tpl = getAiBrainTemplate(id);
+    const def = AI_BRAIN_KINDS.find((k) => k.id === id);
+    setKind(id);
+    setGrades(def && def.allGrades.length === 1 ? [...def.allGrades] : []);
+    setTopics([]);
+    setOptionsCount(tpl.optionsPerQuestion);
+    if (tpl.fixedSubjects) {
+      const names = tpl.subjects.map((s) => s.name!).filter(Boolean);
+      setSubjects(names);
+      setSubjectCounts(countsForSelectedSubjects(tpl, names));
+    } else {
+      setSubjects([]);
+      setSubjectCounts({});
+    }
   }
 
   function toggleTopic(title: string) {
@@ -156,12 +184,7 @@ export default function AiBrainCreateWizard() {
               <button
                 key={k.id}
                 type="button"
-                onClick={() => {
-                  setKind(k.id);
-                  setGrades(k.allGrades.length === 1 ? [...k.allGrades] : []);
-                  setSubjects([]);
-                  setTopics([]);
-                }}
+                onClick={() => applyKind(k.id)}
                 className={`rounded-[12px] px-3 py-2.5 text-left ring-1 ${
                   kind === k.id ? "bg-white ring-[#007aff]/40" : "bg-[#f2f2f7] ring-transparent"
                 }`}
@@ -273,17 +296,28 @@ export default function AiBrainCreateWizard() {
 
         {step === 4 ? (
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className={examLabel}>
-              Hər fənn üzrə sual sayı
-              <input
-                className={examInput}
-                type="number"
-                min={1}
-                max={20}
-                value={countPerSubject}
-                onChange={(e) => setCountPerSubject(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
-              />
-            </label>
+            <div className="sm:col-span-2 space-y-2">
+              <p className="text-[13px] font-medium text-[#1d1d1f]">
+                Şablon: {kindTpl?.totalQuestions ?? "—"} sual
+                {kindTpl ? ` · ${kindTpl.optionsPerQuestion} variant` : ""}
+              </p>
+              {(subjects.length ? subjects : ["Ümumi"]).map((name) => (
+                <label key={name} className={examLabel}>
+                  {name} — sual sayı
+                  <input
+                    className={examInput}
+                    type="number"
+                    min={1}
+                    max={40}
+                    value={subjectCounts[name] ?? 5}
+                    onChange={(e) => {
+                      const n = Math.max(1, Math.min(40, Number(e.target.value) || 1));
+                      setSubjectCounts((prev) => ({ ...prev, [name]: n }));
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
             <label className={examLabel}>
               Çətinlik
               <select
@@ -317,7 +351,12 @@ export default function AiBrainCreateWizard() {
               </select>
             </label>
             <p className="sm:col-span-2 text-[13px] text-[#6e6e73]">
-              Cəmi təxminən {(subjects.length || 1) * countPerSubject} sual · növ: {kindDef?.label}
+              Cəmi{" "}
+              {(subjects.length ? subjects : ["Ümumi"]).reduce(
+                (sum, name) => sum + (subjectCounts[name] ?? 5),
+                0,
+              )}{" "}
+              sual · növ: {kindDef?.label}
               {grades.length ? ` · sinif: ${grades.join(", ")}` : ""}
             </p>
           </div>
