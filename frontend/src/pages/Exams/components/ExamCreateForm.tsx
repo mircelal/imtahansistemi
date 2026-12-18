@@ -513,7 +513,8 @@ export default function ExamCreateForm({
     >
       <div className={examSection}>
         <div className={`${examSectionBody} space-y-3`}>
-          {canCreateUmumi && lockedCourseId == null ? (
+          {/* AI yolu: Kurs/Ümumi UI gizlidir — state və register qalır. */}
+          {createIntent !== "questions" && canCreateUmumi && lockedCourseId == null ? (
             <div>
               <p className={`${examLabel} mb-1.5`}>Kurs</p>
               <div className={segTrack}>
@@ -543,7 +544,7 @@ export default function ExamCreateForm({
             </div>
           ) : null}
 
-          {!umumiExam ? (
+          {createIntent !== "questions" && !umumiExam ? (
             <label className={examLabel}>
               Kurs
               <select
@@ -596,6 +597,16 @@ export default function ExamCreateForm({
                 return null;
               })()}
             </label>
+          ) : null}
+
+          {/* Hidden register when AI path hides the Kurs select — value hələ submitə gedir. */}
+          {createIntent === "questions" && !umumiExam ? (
+            <input
+              type="hidden"
+              {...register("course_id", {
+                setValueAs: (v) => (v === "" ? "" : Number(v)),
+              })}
+            />
           ) : null}
 
           {isAdmin && createIntent === "questions" ? (
