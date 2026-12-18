@@ -73,7 +73,7 @@ class AiBrainTopicImportResult(BaseModel):
 class BrainGenerateSubjectSpec(BaseModel):
     subject_name: str = Field(min_length=1, max_length=128)
     topic_titles: list[str] = Field(default_factory=list)
-    count: int = Field(default=5, ge=1, le=20)
+    count: int = Field(default=5, ge=1, le=40)
     difficulty: str = "medium"
     grade_level: int | None = None
 
@@ -103,4 +103,14 @@ class BrainGenerateResult(BaseModel):
     questions: list[BrainGeneratedItem] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     context_chunks_used: int = 0
+
+
+class BrainBookletRequest(BaseModel):
+    """AI draft suallarından Word kitabça (imtahan yazmadan)."""
+
+    exam_kind: str
+    title: str = Field(default="AI Beyni imtahanı", max_length=255)
+    options_per_question: int = Field(default=5, ge=2, le=5)
+    variant: str = Field(default="A", max_length=8)
+    questions: list[BrainGeneratedItem] = Field(min_length=1, max_length=200)
 

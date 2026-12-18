@@ -5,7 +5,10 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
+from io import BytesIO
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,12 +23,14 @@ from app.schemas.ai_brain import (
     AiBrainTopicImportResult,
     AiBrainTopicOut,
     AiBrainTopicUpdate,
+    BrainBookletRequest,
     BrainGenerateRequest,
     BrainGenerateResult,
 )
 from app.services.ai_brain_generate import generate_from_brain
 from app.services.ai_brain_process import process_material, search_chunks
 from app.services.ai_brain_topics_import import parse_topics_file
+from app.services.question_booklet_docx import generate_question_booklet_docx
 from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/ai-brain", tags=["ai-brain"])
@@ -193,6 +198,42 @@ async def generate_brain_questions(
     if not body.subjects:
         raise HTTPException(status_code=400, detail="Ən azı bir fənn lazımdır")
     return await generate_from_brain(db, body)
+
+
+@router.post("/booklet.docx")
+async def download_brain_booklet_docx(
+    body: BrainBookletRequest,
+    _user: User = Depends(require_admin),
+):
+    """Draft suallardan Word kitabça — imtahan yaratmadan."""
+    kind = (body.exam_kind or "").strip()
+    if kind not in ALLOWED_KINDS:
+        raise HTTPException(status_code=400, detail="Naməlum imtahan növü")
+    by_order: dict[int, dict] = {}
+    for i, q in enumerate(body.questions, start=1):
+        by_order[i] = {
+            "order_index": i,
+            "stem": q.stem or "",
+            "qtype": (q.qtype or "mcq").strip().lower(),
+            "options": dict(q.options) if isinstance(q.options, dict) else None,
+        }
+    title = (body.title or "").strip() or f"AI Beyni · {kind}"
+    docx_bytes = generate_question_booklet_docx(
+        exam_title=title,
+        question_count=len(body.questions),
+        options_per_question=body.options_per_question,
+        db_questions_by_order=by_order,
+        variant=(body.variant or "A").upper()[:8],
+        cover_subtitle=f"İmtahan növü: {kind}",
+        organiser="AI Beyni",
+    )
+    safe_kind = "".join(c if c.isalnum() or c in "-_" else "_" for c in kind)[:40]
+    fn = f"ai-beyni-{safe_kind}-kitabca.docx"
+    return StreamingResponse(
+        BytesIO(docx_bytes),
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{fn}"'},
+    )
 
 
 @router.get("/knowledge/search")

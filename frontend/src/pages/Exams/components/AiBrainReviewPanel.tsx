@@ -1,6 +1,10 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { generateFromAiBrain, type BrainGeneratedItem } from "../../../api/aiBrain";
+import {
+  downloadAiBrainBookletDocx,
+  generateFromAiBrain,
+  type BrainGeneratedItem,
+} from "../../../api/aiBrain";
 import { getApiErrorMessage } from "../../../api/answerSheets";
 import { commitAiQuestions } from "../../../api/questionBank";
 import { SafeHtml } from "../../../components/SafeHtml";
@@ -58,6 +62,24 @@ export default function AiBrainReviewPanel({
   const [err, setErr] = useState<string | null>(null);
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const [regenIdx, setRegenIdx] = useState<number | null>(null);
+
+  const docxMut = useMutation({
+    mutationFn: () => {
+      const picked = drafts.filter((_, i) => selected[i]);
+      if (!picked.length) throw new Error("Ən azı bir sual seçin");
+      return downloadAiBrainBookletDocx({
+        exam_kind: examKind,
+        title: `AI Beyni · ${examKind}`,
+        options_per_question: optionsPerQuestion,
+        questions: picked,
+      });
+    },
+    onSuccess: () => {
+      setOkMsg("Word kitabça yükləndi");
+      setErr(null);
+    },
+    onError: (e: unknown) => setErr(getApiErrorMessage(e) || "Word yüklənmədi"),
+  });
 
   const commitMut = useMutation({
     mutationFn: () => {
@@ -221,6 +243,14 @@ export default function AiBrainReviewPanel({
           onClick={() => commitMut.mutate()}
         >
           {commitMut.isPending ? "Yazılır…" : "Seçilənləri banka yaz"}
+        </button>
+        <button
+          type="button"
+          className={examSecondaryBtn}
+          disabled={docxMut.isPending || drafts.length === 0}
+          onClick={() => docxMut.mutate()}
+        >
+          {docxMut.isPending ? "Word hazırlanır…" : "Word kitabça"}
         </button>
         <button
           type="button"

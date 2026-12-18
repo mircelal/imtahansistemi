@@ -181,3 +181,30 @@ export async function generateFromAiBrain(body: {
   });
   return data;
 }
+
+function downloadBlob(data: Blob, filename: string) {
+  const url = URL.createObjectURL(data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+/** Draft suallardan Word kitabça (imtahan yazmadan). */
+export async function downloadAiBrainBookletDocx(body: {
+  exam_kind: string;
+  title?: string;
+  options_per_question?: number;
+  variant?: string;
+  questions: BrainGeneratedItem[];
+}): Promise<void> {
+  const { data } = await api.post<Blob>("/api/ai-brain/booklet.docx", body, {
+    responseType: "blob",
+    timeout: 120_000,
+  });
+  const kind = body.exam_kind.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
+  downloadBlob(data, `ai-beyni-${kind}-kitabca.docx`);
+}
