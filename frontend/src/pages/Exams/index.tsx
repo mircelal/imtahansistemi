@@ -2018,7 +2018,8 @@ function ExamsWizardPage() {
       </header>
 
       {/* Yol seçilməyibsə (chooser) və ya sessiya formasıdırsa addım çubuğu göstərilmir — sonradan «peyda olub» tullanmasın */}
-      {!(examId == null && (showCreateChooser || useSessionForm)) && (
+      {/* AI yolu: addım çubuğu dizayndan gizlidir — wizard məntiqi qalır. */}
+      {!(examId == null && (showCreateChooser || useSessionForm)) && createIntent !== "questions" && (
         <ExamWizardStepper
           step={step}
           examId={examId}

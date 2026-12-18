@@ -446,6 +446,15 @@ export default function ExamCreateForm({
   }, [umumiExam, listPriceAmount, resaleEnabled, setValue]);
 
   useEffect(() => {
+    if (createIntent !== "questions") return;
+    const cur = String(watch("title") || "").trim();
+    if (cur) return;
+    setValue("title", "AI ilə sual");
+    // yalnız intent dəyişəndə
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [createIntent, setValue]);
+
+  useEffect(() => {
     if (!isOnline) {
       if (scheduleKind !== "fixed") setValue("schedule_kind", "fixed");
       return;
@@ -674,6 +683,13 @@ export default function ExamCreateForm({
               kindEdited.current = true;
               setValue("question_count", draft.question_count);
               setValue("options_per_question", draft.options_per_question);
+              if (createIntent === "questions") {
+                const first = draft.subjects[0]?.title?.trim();
+                const curTitle = String(watch("title") || "").trim();
+                if (!curTitle) {
+                  setValue("title", first ? `${first} — AI` : "AI ilə sual");
+                }
+              }
               setValue(
                 "content_mode",
                 pack.source === "ai" || isOnline ? "questions" : "answer_key_only",
@@ -768,6 +784,8 @@ export default function ExamCreateForm({
             </div>
           ) : null}
 
+          {/* AI yolu: Fənlər / sual tipi / başlıq UI gizlidir — state və AI pack yazması qalır. */}
+          {createIntent !== "questions" ? (
           <div className="rounded-[14px] bg-[#f2f2f7]/80 px-3.5 py-3 ring-1 ring-slate-200/70">
             <div className="flex items-start justify-between gap-2">
               <div>
@@ -854,8 +872,9 @@ export default function ExamCreateForm({
               </ul>
             )}
           </div>
+          ) : null}
 
-          {onKindRunsChange ? (
+          {createIntent !== "questions" && onKindRunsChange ? (
             <QuestionKindList
               runs={kindRuns}
               questionCount={
@@ -871,12 +890,16 @@ export default function ExamCreateForm({
             />
           ) : null}
 
+          {createIntent !== "questions" ? (
           <label className={examLabel}>
             Başlıq
             <input className={examInput} placeholder="Riyaziyyat — buraxılış" {...register("title", { required: true })} />
           </label>
+          ) : (
+            <input type="hidden" {...register("title", { required: true })} />
+          )}
 
-          {showQuestionCount ? (
+          {createIntent !== "questions" && showQuestionCount ? (
             <label className={examLabel}>
               Sual sayı
               <input className={examInput} type="number" min={1} {...register("question_count", { valueAsNumber: true })} />
@@ -954,7 +977,7 @@ export default function ExamCreateForm({
             <button type="submit" disabled={isPending || bookletBusy} className={examPrimaryBtn}>
               {isPending ? "Yaradılır…" : "Yarat"}
             </button>
-            {onBackToChooser ? (
+            {createIntent !== "questions" && onBackToChooser ? (
               <button
                 type="button"
                 className="text-[13px] font-medium text-[#007aff] hover:underline"
@@ -975,9 +998,11 @@ export default function ExamCreateForm({
         </div>
       </div>
 
+      {/* AI yolu: əlavə parametrlər UI gizlidir — forma field-ləri kodda qalır. */}
       <details
         className={extraDetails}
-        open={extrasOpen}
+        open={createIntent === "questions" ? false : extrasOpen}
+        hidden={createIntent === "questions"}
         onToggle={(e) => setExtrasOpen(e.currentTarget.open)}
       >
         <summary className={extraSummary}>
