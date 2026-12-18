@@ -88,6 +88,8 @@ class Settings(BaseSettings):
 
     # Kurs PDF kitabça satışı (Sessiya→növ→sinif). Son mərhələyə qədər OFF.
     booklet_course_sales_enabled: bool = False
+    # M4: entitlement view token müddəti (dəqiqə)
+    booklet_view_token_expire_minutes: int = 5
 
     @model_validator(mode="after")
     def _merge_public_url_alias(self) -> "Settings":
