@@ -1,25 +1,39 @@
-"""Kurs PDF kitabça satışı — admin catalog/offers (feature flag ilə)."""
+"""Kurs PDF kitabça satışı — admin catalog/offers + sifariş (feature flag ilə)."""
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_db
-from app.deps import require_admin
-from app.models.entities import BookletCatalogItem, BookletCourseOffer, Course, User
+from app.deps import ensure_course_access, ensure_course_manager_or_admin, get_current_user, require_admin
+from app.models.entities import (
+    BookletCatalogItem,
+    BookletCourseEntitlement,
+    BookletCourseOffer,
+    BookletOrder,
+    Course,
+    User,
+)
 from app.schemas.booklet_sales import (
+    BookletAdminGrant,
     BookletCatalogItemOut,
     BookletCatalogPublishPatch,
+    BookletConfirmResult,
     BookletCourseOfferOut,
     BookletCourseOfferPatch,
     BookletCourseOfferUpsert,
+    BookletEntitlementOut,
+    BookletOrderConfirm,
+    BookletOrderCreate,
+    BookletOrderOut,
 )
 from app.services import booklet_catalog as catalog_svc
+from app.services import booklet_orders as order_svc
 
 router = APIRouter(prefix="/api/booklets", tags=["booklets"])
 
@@ -27,6 +41,20 @@ router = APIRouter(prefix="/api/booklets", tags=["booklets"])
 def _require_flag() -> None:
     if not get_settings().booklet_course_sales_enabled:
         raise HTTPException(status_code=404, detail="Kitabça satış modulu aktiv deyil")
+
+
+def _client_ip(request: Request) -> str | None:
+    return request.client.host if request.client else None
+
+
+async def _order_for_manager_or_admin(
+    db: AsyncSession, order_id: int, user: User
+) -> BookletOrder:
+    order = await db.get(BookletOrder, order_id)
+    if order is None:
+        raise HTTPException(status_code=404, detail="Sifariş tapılmadı")
+    await ensure_course_manager_or_admin(int(order.course_id), user, db)
+    return order
 
 
 @router.get("/catalog", response_model=list[BookletCatalogItemOut])
@@ -157,3 +185,157 @@ async def patch_offer(
     await db.commit()
     await db.refresh(row)
     return BookletCourseOfferOut.model_validate(row)
+
+
+@router.post("/orders", response_model=BookletOrderOut)
+async def create_order(
+    body: BookletOrderCreate,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_flag()
+    await ensure_course_manager_or_admin(body.course_id, user, db)
+    order = await order_svc.create_booklet_order(
+        db,
+        course_id=body.course_id,
+        offer_id=body.offer_id,
+        actor=user,
+        ip_address=_client_ip(request),
+    )
+    await db.commit()
+    await db.refresh(order)
+    return BookletOrderOut.model_validate(order)
+
+
+@router.post("/orders/{order_id}/confirm", response_model=BookletConfirmResult)
+async def confirm_order(
+    order_id: int,
+    request: Request,
+    body: BookletOrderConfirm | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_flag()
+    await _order_for_manager_or_admin(db, order_id, user)
+    method = body.payment_method if body else None
+    try:
+        order, ent = await order_svc.confirm_booklet_order(
+            db,
+            order_id=order_id,
+            actor=user,
+            payment_method=method,
+            ip_address=_client_ip(request),
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    await db.refresh(order)
+    await db.refresh(ent)
+    return BookletConfirmResult(
+        order=BookletOrderOut.model_validate(order),
+        entitlement=BookletEntitlementOut.model_validate(ent),
+    )
+
+
+@router.post("/orders/{order_id}/cancel", response_model=BookletOrderOut)
+async def cancel_order(
+    order_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_flag()
+    await _order_for_manager_or_admin(db, order_id, user)
+    order = await order_svc.cancel_booklet_order(
+        db, order_id=order_id, actor=user, ip_address=_client_ip(request)
+    )
+    await db.commit()
+    await db.refresh(order)
+    return BookletOrderOut.model_validate(order)
+
+
+@router.post("/orders/admin-grant", response_model=BookletConfirmResult)
+async def admin_grant(
+    body: BookletAdminGrant,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    _require_flag()
+    try:
+        order, ent = await order_svc.admin_grant_booklet(
+            db,
+            course_id=body.course_id,
+            catalog_item_id=body.catalog_item_id,
+            actor=user,
+            ip_address=_client_ip(request),
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    await db.refresh(order)
+    await db.refresh(ent)
+    return BookletConfirmResult(
+        order=BookletOrderOut.model_validate(order),
+        entitlement=BookletEntitlementOut.model_validate(ent),
+    )
+
+
+@router.post("/orders/{order_id}/refund", response_model=BookletOrderOut)
+async def refund_order(
+    order_id: int,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    _require_flag()
+    try:
+        order = await order_svc.refund_booklet_order_wallet(
+            db, order_id=order_id, actor=user, ip_address=_client_ip(request)
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    await db.refresh(order)
+    return BookletOrderOut.model_validate(order)
+
+
+@router.get("/entitlements/mine", response_model=list[BookletEntitlementOut])
+async def list_my_entitlements(
+    course_id: int = Query(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Kursun əldə etdiyi PDF-lər — manager/operator/admin (course access)."""
+    _require_flag()
+    await ensure_course_access(course_id, user, db)
+    rows = (
+        await db.execute(
+            select(BookletCourseEntitlement)
+            .where(BookletCourseEntitlement.course_id == course_id)
+            .order_by(BookletCourseEntitlement.acquired_at.desc())
+        )
+    ).scalars().all()
+    return [BookletEntitlementOut.model_validate(r) for r in rows]
+
+
+@router.get("/orders", response_model=list[BookletOrderOut])
+async def list_orders(
+    course_id: int = Query(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_flag()
+    await ensure_course_manager_or_admin(course_id, user, db)
+    rows = (
+        await db.execute(
+            select(BookletOrder)
+            .where(BookletOrder.course_id == course_id)
+            .order_by(BookletOrder.id.desc())
+        )
+    ).scalars().all()
+    return [BookletOrderOut.model_validate(r) for r in rows]

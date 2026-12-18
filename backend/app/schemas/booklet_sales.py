@@ -52,3 +52,50 @@ class BookletCourseOfferPatch(BaseModel):
 
 class BookletCatalogPublishPatch(BaseModel):
     is_published: bool
+
+
+class BookletOrderCreate(BaseModel):
+    course_id: int
+    offer_id: int
+
+
+class BookletOrderConfirm(BaseModel):
+    """Boş = avtomatik free/wallet; admin_grant yalnız admin."""
+
+    payment_method: str | None = None
+
+
+class BookletAdminGrant(BaseModel):
+    course_id: int
+    catalog_item_id: int
+
+
+class BookletOrderOut(BaseModel):
+    id: int
+    course_id: int
+    catalog_item_id: int
+    offer_id: int | None
+    unit_price_amount: float
+    currency: str
+    status: str
+    payment_method: str | None
+    created_by_id: int | None
+    confirmed_at: datetime | None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class BookletEntitlementOut(BaseModel):
+    id: int
+    course_id: int
+    catalog_item_id: int
+    order_id: int
+    acquired_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class BookletConfirmResult(BaseModel):
+    order: BookletOrderOut
+    entitlement: BookletEntitlementOut
