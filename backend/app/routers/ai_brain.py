@@ -31,6 +31,7 @@ from app.services.ai_brain_generate import generate_from_brain
 from app.services.ai_brain_process import process_material, search_chunks
 from app.services.ai_brain_topics_import import parse_topics_file
 from app.services.question_booklet_docx import generate_question_booklet_docx
+from app.services.question_booklet_pdf import generate_full_question_booklet_pdf
 from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/ai-brain", tags=["ai-brain"])
@@ -200,12 +201,7 @@ async def generate_brain_questions(
     return await generate_from_brain(db, body)
 
 
-@router.post("/booklet.docx")
-async def download_brain_booklet_docx(
-    body: BrainBookletRequest,
-    _user: User = Depends(require_admin),
-):
-    """Draft suallardan Word kitabça — imtahan yaratmadan."""
+def _brain_booklet_by_order(body: BrainBookletRequest) -> tuple[str, dict[int, dict], str]:
     kind = (body.exam_kind or "").strip()
     if kind not in ALLOWED_KINDS:
         raise HTTPException(status_code=400, detail="Naməlum imtahan növü")
@@ -218,6 +214,16 @@ async def download_brain_booklet_docx(
             "options": dict(q.options) if isinstance(q.options, dict) else None,
         }
     title = (body.title or "").strip() or f"AI Beyni · {kind}"
+    return kind, by_order, title
+
+
+@router.post("/booklet.docx")
+async def download_brain_booklet_docx(
+    body: BrainBookletRequest,
+    _user: User = Depends(require_admin),
+):
+    """Draft suallardan Word kitabça — imtahan yaratmadan."""
+    kind, by_order, title = _brain_booklet_by_order(body)
     docx_bytes = generate_question_booklet_docx(
         exam_title=title,
         question_count=len(body.questions),
@@ -232,6 +238,31 @@ async def download_brain_booklet_docx(
     return StreamingResponse(
         BytesIO(docx_bytes),
         media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{fn}"'},
+    )
+
+
+@router.post("/booklet.pdf")
+async def download_brain_booklet_pdf(
+    body: BrainBookletRequest,
+    _user: User = Depends(require_admin),
+):
+    """Draft suallardan PDF kitabça — imtahan yaratmadan."""
+    kind, by_order, title = _brain_booklet_by_order(body)
+    pdf_bytes = generate_full_question_booklet_pdf(
+        exam_title=title,
+        question_count=len(body.questions),
+        options_per_question=body.options_per_question,
+        db_questions_by_order=by_order,
+        variant=(body.variant or "A").upper()[:8],
+        cover_subtitle=f"İmtahan növü: {kind}",
+        organiser="AI Beyni",
+    )
+    safe_kind = "".join(c if c.isalnum() or c in "-_" else "_" for c in kind)[:40]
+    fn = f"ai-beyni-{safe_kind}-kitabca.pdf"
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{fn}"'},
     )
 

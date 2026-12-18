@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import {
   downloadAiBrainBookletDocx,
+  downloadAiBrainBookletPdf,
   generateFromAiBrain,
   type BrainGeneratedItem,
 } from "../../../api/aiBrain";
@@ -63,22 +64,35 @@ export default function AiBrainReviewPanel({
   const [okMsg, setOkMsg] = useState<string | null>(null);
   const [regenIdx, setRegenIdx] = useState<number | null>(null);
 
+  function pickedQuestions() {
+    const picked = drafts.filter((_, i) => selected[i]);
+    if (!picked.length) throw new Error("Ən azı bir sual seçin");
+    return picked;
+  }
+
+  const bookletBody = (picked: BrainGeneratedItem[]) => ({
+    exam_kind: examKind,
+    title: `AI Beyni · ${examKind}`,
+    options_per_question: optionsPerQuestion,
+    questions: picked,
+  });
+
   const docxMut = useMutation({
-    mutationFn: () => {
-      const picked = drafts.filter((_, i) => selected[i]);
-      if (!picked.length) throw new Error("Ən azı bir sual seçin");
-      return downloadAiBrainBookletDocx({
-        exam_kind: examKind,
-        title: `AI Beyni · ${examKind}`,
-        options_per_question: optionsPerQuestion,
-        questions: picked,
-      });
-    },
+    mutationFn: () => downloadAiBrainBookletDocx(bookletBody(pickedQuestions())),
     onSuccess: () => {
       setOkMsg("Word kitabça yükləndi");
       setErr(null);
     },
     onError: (e: unknown) => setErr(getApiErrorMessage(e) || "Word yüklənmədi"),
+  });
+
+  const pdfMut = useMutation({
+    mutationFn: () => downloadAiBrainBookletPdf(bookletBody(pickedQuestions())),
+    onSuccess: () => {
+      setOkMsg("PDF kitabça yükləndi");
+      setErr(null);
+    },
+    onError: (e: unknown) => setErr(getApiErrorMessage(e) || "PDF yüklənmədi"),
   });
 
   const commitMut = useMutation({
@@ -247,10 +261,18 @@ export default function AiBrainReviewPanel({
         <button
           type="button"
           className={examSecondaryBtn}
-          disabled={docxMut.isPending || drafts.length === 0}
+          disabled={docxMut.isPending || pdfMut.isPending || drafts.length === 0}
           onClick={() => docxMut.mutate()}
         >
           {docxMut.isPending ? "Word hazırlanır…" : "Word kitabça"}
+        </button>
+        <button
+          type="button"
+          className={examSecondaryBtn}
+          disabled={docxMut.isPending || pdfMut.isPending || drafts.length === 0}
+          onClick={() => pdfMut.mutate()}
+        >
+          {pdfMut.isPending ? "PDF hazırlanır…" : "PDF kitabça"}
         </button>
         <button
           type="button"

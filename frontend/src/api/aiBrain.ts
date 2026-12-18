@@ -193,18 +193,30 @@ function downloadBlob(data: Blob, filename: string) {
   URL.revokeObjectURL(url);
 }
 
-/** Draft suallardan Word kitabça (imtahan yazmadan). */
-export async function downloadAiBrainBookletDocx(body: {
+type BrainBookletBody = {
   exam_kind: string;
   title?: string;
   options_per_question?: number;
   variant?: string;
   questions: BrainGeneratedItem[];
-}): Promise<void> {
+};
+
+/** Draft suallardan Word kitabça (imtahan yazmadan). */
+export async function downloadAiBrainBookletDocx(body: BrainBookletBody): Promise<void> {
   const { data } = await api.post<Blob>("/api/ai-brain/booklet.docx", body, {
     responseType: "blob",
     timeout: 120_000,
   });
   const kind = body.exam_kind.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
   downloadBlob(data, `ai-beyni-${kind}-kitabca.docx`);
+}
+
+/** Draft suallardan PDF kitabça (imtahan yazmadan). */
+export async function downloadAiBrainBookletPdf(body: BrainBookletBody): Promise<void> {
+  const { data } = await api.post<Blob>("/api/ai-brain/booklet.pdf", body, {
+    responseType: "blob",
+    timeout: 120_000,
+  });
+  const kind = body.exam_kind.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 40);
+  downloadBlob(data, `ai-beyni-${kind}-kitabca.pdf`);
 }
