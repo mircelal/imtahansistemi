@@ -1,4 +1,4 @@
-# Canli stack: git pull + Cloudflare compose rebuild.
+# Canli stack: backup, git pull, Cloudflare compose rebuild, B2C flag.
 # Self-hosted GitHub runner ve ya lokal Cursor bu skripti isledir.
 $ErrorActionPreference = "Stop"
 
@@ -30,6 +30,117 @@ function Invoke-Checked {
     if ($LASTEXITCODE -ne 0) {
         throw "$FilePath $($ArgumentList -join ' ') failed with exit $LASTEXITCODE"
     }
+}
+
+function Invoke-LiveBackup {
+    $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+    $backupRoot = Join-Path $RepoRoot "backups\predeploy-$stamp"
+    New-Item -ItemType Directory -Force -Path $backupRoot | Out-Null
+
+    Write-DeployLog "HOST=$env:COMPUTERNAME OS=$([System.Environment]::OSVersion.VersionString)"
+    Write-DeployLog "LIVE_HEAD=$(& $Git rev-parse HEAD)"
+    Write-DeployLog "DOCKER=$(& $Docker info --format '{{.ServerVersion}}')"
+
+    $pgId = (& $Docker @ComposeArgs ps -q postgres).Trim()
+    $minioId = (& $Docker @ComposeArgs ps -q minio).Trim()
+    if (-not $pgId) { throw "postgres konteyneri islemir" }
+    if (-not $minioId) { throw "minio konteyneri islemir" }
+
+    Write-DeployLog "POSTGRES=$(& $Docker exec $pgId postgres --version)"
+    try { Write-DeployLog "PYTHON=$(& $Docker @ComposeArgs exec -T backend python --version)" } catch { Write-DeployLog "PYTHON=unavailable" }
+    try { Write-DeployLog "NODE=$(& $Docker @ComposeArgs exec -T frontend node --version)" } catch { Write-DeployLog "NODE=unavailable" }
+    $flutterCmd = Get-Command flutter -ErrorAction SilentlyContinue
+    if ($flutterCmd) { Write-DeployLog "FLUTTER=$($flutterCmd.Source)" } else { Write-DeployLog "FLUTTER=host-da yoxdur" }
+
+    try {
+        $alembic = & $Docker @ComposeArgs exec -T backend alembic current
+        Write-DeployLog "ALEMBIC_BEFORE=$alembic"
+    } catch {
+        Write-DeployLog "ALEMBIC_BEFORE=unavailable"
+    }
+
+    $sqlPath = Join-Path $backupRoot "preflight.sql"
+    @'
+SELECT CASE
+  WHEN to_regclass('public.exam_sale_applications') IS NULL THEN 'NO_TABLE'
+  ELSE (
+    SELECT COUNT(*)::text FROM (
+      SELECT 1
+      FROM exam_sale_applications
+      WHERE status = 'confirmed'
+      GROUP BY student_id, exam_id
+      HAVING COUNT(*) > 1
+    ) d
+  )
+END;
+'@ | Set-Content -Path $sqlPath -Encoding ASCII
+    Invoke-Checked $Docker @("cp", $sqlPath, "${pgId}:/tmp/preflight.sql")
+    $dup = (& $Docker exec $pgId sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -f /tmp/preflight.sql').Trim()
+    if ($LASTEXITCODE -ne 0) { throw "duplicate preflight failed" }
+    Write-DeployLog "CONFIRMED_DUPES=$dup"
+    if ($dup -ne "NO_TABLE" -and $dup -ne "0") {
+        throw "0057 dayandi: confirmed duplicate sayi $dup. Melumat deyisdirilmedi."
+    }
+
+    Invoke-Checked $Docker @("exec", $pgId, "sh", "-c", 'pg_dump -Fc -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f /tmp/predeploy.dump')
+    $dumpPath = Join-Path $backupRoot "postgres.dump"
+    Invoke-Checked $Docker @("cp", "${pgId}:/tmp/predeploy.dump", $dumpPath)
+    $dumpSize = (Get-Item $dumpPath).Length
+    Write-DeployLog "PG_DUMP_BYTES=$dumpSize"
+    if ($dumpSize -lt 10240) { throw "postgres backup cox kicikdir: $dumpSize" }
+
+    & $Docker exec $pgId pg_restore --list /tmp/predeploy.dump | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "pg_restore --list failed" }
+    Write-DeployLog "PG_DUMP_LIST=ok"
+
+    Invoke-Checked $Docker @("exec", $pgId, "sh", "-c", 'dropdb -U "$POSTGRES_USER" --if-exists imtahan_restore_verify && createdb -U "$POSTGRES_USER" imtahan_restore_verify')
+    & $Docker exec $pgId sh -c 'pg_restore -U "$POSTGRES_USER" -d imtahan_restore_verify --no-owner /tmp/predeploy.dump'
+    $restoreTables = (& $Docker exec $pgId sh -c 'psql -U "$POSTGRES_USER" -d imtahan_restore_verify -tAc "select count(*) from information_schema.tables where table_schema = ''public''"').Trim()
+    Write-DeployLog "RESTORE_PUBLIC_TABLES=$restoreTables"
+    if (-not $restoreTables -or [int]$restoreTables -lt 1) { throw "restore test failed" }
+    Invoke-Checked $Docker @("exec", $pgId, "sh", "-c", 'dropdb -U "$POSTGRES_USER" --if-exists imtahan_restore_verify')
+    Write-DeployLog "RESTORE_TEST=ok"
+
+    $minioDir = Join-Path $backupRoot "minio"
+    New-Item -ItemType Directory -Force -Path $minioDir | Out-Null
+    Invoke-Checked $Docker @("cp", "${minioId}:/data/.", $minioDir)
+    $minioBytes = (Get-ChildItem $minioDir -Recurse -File -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+    if (-not $minioBytes) { $minioBytes = 0 }
+    Write-DeployLog "MINIO_BACKUP_BYTES=$minioBytes"
+
+    if (-not (Test-Path (Join-Path $RepoRoot ".env"))) { throw ".env tapilmadi" }
+    Copy-Item (Join-Path $RepoRoot ".env") (Join-Path $backupRoot "env.copy")
+    Write-DeployLog "ENV_BACKUP_BYTES=$((Get-Item (Join-Path $backupRoot 'env.copy')).Length)"
+    if (Test-Path (Join-Path $RepoRoot "cloudflared")) {
+        Copy-Item (Join-Path $RepoRoot "cloudflared") (Join-Path $backupRoot "cloudflared") -Recurse
+        Write-DeployLog "CLOUDFLARED_BACKUP=ok"
+    }
+    Write-DeployLog "BACKUP_DIR=$backupRoot"
+    Write-DeployLog "PREDEPLOY_BACKUP_OK"
+}
+
+function Set-EnvFlag {
+    param([string[]]$Src, [string]$Key)
+    $found = $false
+    $next = foreach ($line in $Src) {
+        if ($line -match "^$Key=") { $found = $true; "$Key=true" } else { $line }
+    }
+    if (-not $found) { $next = @($next) + "$Key=true" }
+    return [string[]]$next
+}
+
+function Enable-LiveSalesFlags {
+    $envPath = Join-Path $RepoRoot ".env"
+    if (-not (Test-Path $envPath)) { throw ".env tapilmadi" }
+    $lines = [System.IO.File]::ReadAllLines($envPath)
+    $lines = Set-EnvFlag $lines "COURSE_EXAM_B2C_SALES_ENABLED"
+    $lines = Set-EnvFlag $lines "BOOKLET_COURSE_SALES_ENABLED"
+    $utf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllLines($envPath, $lines, $utf8)
+    Write-DeployLog "FLAGS_WRITTEN=COURSE_EXAM_B2C_SALES_ENABLED,BOOKLET_COURSE_SALES_ENABLED"
+
+    Invoke-Checked $Docker ($ComposeArgs + @("up", "-d", "--force-recreate", "--no-deps", "backend"))
+    Invoke-Checked $Docker ($ComposeArgs + @("up", "-d", "--force-recreate", "--no-deps", "worker", "celery-beat"))
 }
 
 if (-not (Test-Path $RepoRoot)) {
@@ -78,6 +189,8 @@ try {
         throw "Lokal tracked deyisiklik var. Evvel commit/stash et, sonra deploy et.`n$dirty"
     }
 
+    Invoke-LiveBackup
+
     Invoke-Checked $Git @("fetch", "origin", "master")
     Invoke-Checked $Git @("pull", "--ff-only", "origin", "master")
     $head = (& $Git rev-parse --short HEAD).Trim()
@@ -87,7 +200,7 @@ try {
     Write-DeployLog "compose up --build -d done"
 
     $healthy = $false
-    for ($i = 1; $i -le 30; $i++) {
+    for ($i = 1; $i -le 36; $i++) {
         try {
             $local = Invoke-WebRequest -Uri "http://127.0.0.1:3003/health" -UseBasicParsing -TimeoutSec 10
             if ($local.StatusCode -eq 200) {
@@ -102,6 +215,24 @@ try {
         throw "Lokal health ugursuz: http://127.0.0.1:3003/health"
     }
 
+    Enable-LiveSalesFlags
+
+    $healthy = $false
+    for ($i = 1; $i -le 36; $i++) {
+        try {
+            $local = Invoke-WebRequest -Uri "http://127.0.0.1:3003/health" -UseBasicParsing -TimeoutSec 10
+            if ($local.StatusCode -eq 200) {
+                $healthy = $true
+                break
+            }
+        } catch {
+            Start-Sleep -Seconds 5
+        }
+    }
+    if (-not $healthy) {
+        throw "Flag sonrasi lokal health ugursuz"
+    }
+
     $publicOk = $false
     try {
         $public = Invoke-WebRequest -Uri "https://bilik.sayt.cam/health" -UseBasicParsing -TimeoutSec 20
@@ -113,6 +244,15 @@ try {
     Write-DeployLog "health local=200 public=$(if ($publicOk) { '200' } else { 'fail' }) commit=$head"
     if (-not $publicOk) {
         throw "Lokal stack ayaga qalxdi, amma https://bilik.sayt.cam/health cavab vermedi"
+    }
+
+    $alembicAfter = & $Docker @ComposeArgs exec -T backend alembic current
+    Write-DeployLog "ALEMBIC_AFTER=$alembicAfter"
+    if ("$alembicAfter" -match "20261219_0057") {
+        $pub = Invoke-RestMethod -Uri "https://bilik.sayt.cam/api/settings/public" -TimeoutSec 30
+        Write-DeployLog "PUBLIC_B2C=$($pub.course_exam_b2c_sales_enabled) PUBLIC_BOOKLET=$($pub.booklet_course_sales_enabled)"
+        if (-not $pub.course_exam_b2c_sales_enabled) { throw "B2C flag public settings-de aktiv deyil" }
+        if (-not $pub.booklet_course_sales_enabled) { throw "booklet flag public settings-de aktiv deyil" }
     }
 
     Write-DeployLog "deploy ok"

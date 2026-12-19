@@ -1,6 +1,7 @@
 # Environment
 .env
 *.env.local
+backups/
 backend/.n22_pg_superpass.txt
 
 # N2.2 local portable Postgres (outside repo; keep secrets out of git)
