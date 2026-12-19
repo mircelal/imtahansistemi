@@ -5,6 +5,7 @@ export type PublicSettings = {
   has_logo: boolean;
   about_text: string;
   booklet_course_sales_enabled?: boolean;
+  course_exam_b2c_sales_enabled?: boolean;
 };
 
 export type AdminSettings = PublicSettings & {

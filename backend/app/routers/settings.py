@@ -77,6 +77,7 @@ async def public_settings(db: AsyncSession = Depends(get_db)):
         has_logo=bool(logo_key),
         about_text=await _about_text(db),
         booklet_course_sales_enabled=bool(_settings.booklet_course_sales_enabled),
+        course_exam_b2c_sales_enabled=bool(_settings.course_exam_b2c_sales_enabled),
     )
 
 
@@ -104,6 +105,7 @@ async def admin_settings(_: User = Depends(require_admin), db: AsyncSession = De
         about_text=await _about_text(db),
         scan_price_per_sheet=await _scan_price_per_sheet(db),
         booklet_course_sales_enabled=bool(_settings.booklet_course_sales_enabled),
+        course_exam_b2c_sales_enabled=bool(_settings.course_exam_b2c_sales_enabled),
     )
 
 
@@ -132,6 +134,7 @@ async def admin_update_settings(
         about_text=await _about_text(db),
         scan_price_per_sheet=await _scan_price_per_sheet(db),
         booklet_course_sales_enabled=bool(_settings.booklet_course_sales_enabled),
+        course_exam_b2c_sales_enabled=bool(_settings.course_exam_b2c_sales_enabled),
     )
 
 

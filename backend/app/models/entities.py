@@ -435,6 +435,61 @@ class BookletCourseEntitlement(Base):
     acquired_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class CourseExamListing(Base):
+    """N1: kursun entitlement etdiyi PDF imtahanının B2C listing-i."""
+
+    __tablename__ = "course_exam_listings"
+    __table_args__ = (
+        UniqueConstraint(
+            "course_id", "catalog_item_id", name="uq_course_exam_listings_course_item"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    catalog_item_id: Mapped[int] = mapped_column(
+        ForeignKey("booklet_catalog_items.id", ondelete="CASCADE"), index=True
+    )
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("exam_sessions.id", ondelete="CASCADE"), index=True
+    )
+    exam_type_slug: Mapped[str] = mapped_column(String(32), index=True)
+    default_price_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    currency: Mapped[str] = mapped_column(String(8), default="AZN")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class CourseExamListingGradePrice(Base):
+    """Listing üçün sinif üzrə fərdi qiymət; ümumi qiyməti əvəz edir."""
+
+    __tablename__ = "course_exam_listing_grade_prices"
+    __table_args__ = (
+        UniqueConstraint(
+            "listing_id",
+            "grade_level",
+            name="uq_course_exam_listing_grade_prices_listing_grade",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    listing_id: Mapped[int] = mapped_column(
+        ForeignKey("course_exam_listings.id", ondelete="CASCADE"), index=True
+    )
+    grade_level: Mapped[int] = mapped_column(Integer, index=True)
+    price_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
 class ExamScoringProfile(Base):
     """Yenidən istifadə olunan bal hesablama profili (DİM qrupları, buraxılış və s.)."""
 

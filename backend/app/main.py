@@ -15,6 +15,7 @@ from app.routers import (
     admin_ticket_orders,
     ai_brain,
     booklet_sales,
+    course_exam_sales,
     answer_sheet_presets,
     answer_sheet_stocks,
     answer_sheets,
@@ -79,6 +80,7 @@ app.include_router(question_media.router)
 app.include_router(question_bank.router)
 app.include_router(ai_brain.router)
 app.include_router(booklet_sales.router)
+app.include_router(course_exam_sales.router)
 app.include_router(exams.router)
 app.include_router(essay_grading.admin_router)
 app.include_router(essay_grading.teacher_router)

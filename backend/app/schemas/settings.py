@@ -14,6 +14,7 @@ class PublicSettingsOut(BaseModel):
     has_logo: bool
     about_text: str = ""
     booklet_course_sales_enabled: bool = False
+    course_exam_b2c_sales_enabled: bool = False
 
 
 class AdminSettingsOut(BaseModel):
@@ -22,6 +23,7 @@ class AdminSettingsOut(BaseModel):
     about_text: str = ""
     scan_price_per_sheet: float = 0.0
     booklet_course_sales_enabled: bool = False
+    course_exam_b2c_sales_enabled: bool = False
 
 
 class SettingsUpdate(BaseModel):

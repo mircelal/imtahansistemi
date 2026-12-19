@@ -14,6 +14,7 @@ import {
 } from "./coursePanelUtils";
 import BookletTab from "./tabs/BookletTab";
 import PdfBookletsTab from "./tabs/PdfBookletsTab";
+import ExamSalesTab from "./tabs/ExamSalesTab";
 import ExamsTab from "./tabs/ExamsTab";
 import OperatorsTab from "./tabs/OperatorsTab";
 import OverviewTab from "./tabs/OverviewTab";
@@ -44,6 +45,7 @@ export default function CoursePanelPage() {
     staleTime: 60_000,
   });
   const bookletSalesOn = Boolean(flagQ.data?.booklet_course_sales_enabled);
+  const examSalesOn = Boolean(flagQ.data?.course_exam_b2c_sales_enabled);
 
   const tabParam = params.get("tab") as CoursePanelTabId | null;
   const rawTab: CoursePanelTabId =
@@ -52,7 +54,9 @@ export default function CoursePanelPage() {
       ? tabParam
       : "overview";
   const activeTab: CoursePanelTabId =
-    rawTab === "pdf-booklets" && !bookletSalesOn ? "overview" : rawTab;
+    (rawTab === "pdf-booklets" && !bookletSalesOn) || (rawTab === "exam-sales" && !examSalesOn)
+      ? "overview"
+      : rawTab;
   const examRaw = params.get("exam");
   const examNum = examRaw != null ? Number(examRaw) : NaN;
   const preselectExamId = Number.isFinite(examNum) ? examNum : undefined;
@@ -69,8 +73,12 @@ export default function CoursePanelPage() {
 
   const moreTabs = useMemo(
     () =>
-      COURSE_PANEL_MORE_TABS.filter((t) => t.id !== "pdf-booklets" || bookletSalesOn),
-    [bookletSalesOn],
+      COURSE_PANEL_MORE_TABS.filter((t) => {
+        if (t.id === "pdf-booklets") return bookletSalesOn;
+        if (t.id === "exam-sales") return examSalesOn;
+        return true;
+      }),
+    [bookletSalesOn, examSalesOn],
   );
 
   const setTab = (tab: CoursePanelTabId, examId?: number) => {
@@ -220,6 +228,7 @@ export default function CoursePanelPage() {
             />
           )}
           {activeTab === "pdf-booklets" && <PdfBookletsTab courseId={courseId} />}
+          {activeTab === "exam-sales" && <ExamSalesTab courseId={courseId} />}
           {activeTab === "finance" && <FinanceTab courseId={courseId} dashboard={dashboard} />}
           {activeTab === "students" && <StudentsTab />}
           {activeTab === "results" && <ResultsTab courseId={courseId} />}
