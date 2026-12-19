@@ -1068,25 +1068,37 @@ async def confirm_order(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    order = await db.get(TicketOrder, order_id)
-    if order is None:
+    preview = await db.get(TicketOrder, order_id)
+    if preview is None:
         raise HTTPException(status_code=404, detail="Order not found")
-    ticket = await db.get(ExamTicket, order.ticket_id)
+    ticket = await db.get(ExamTicket, preview.ticket_id)
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket not found")
     await ensure_course_write(ticket.course_id, user, db)
+    if preview.payment_method == B2C_PAYMENT_METHOD:
+        raise HTTPException(status_code=409, detail="B2C bilet kassa ekranından idarə olunmur")
+    sid = preview.student_id
+    if sid is None:
+        sid = await resolve_student_for_order(
+            db, ticket.course_id, preview.buyer_name, preview.buyer_phone
+        )
+    # advisory → order FOR UPDATE (ləğv/check-in ilə eyni sıra)
+    order = await lock_order_for_student_exam(
+        db,
+        order_id=int(order_id),
+        student_id=sid,
+        exam_id=ticket.exam_id,
+        ticket_id=ticket.id,
+    )
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
     if order.status != TicketOrderStatus.PENDING:
         raise HTTPException(status_code=400, detail="Sifariş təsdiqlənə bilməz")
-    if order.payment_method == B2C_PAYMENT_METHOD:
-        raise HTTPException(status_code=409, detail="B2C bilet kassa ekranından idarə olunmur")
-    sid = order.student_id
-    if sid is None:
-        sid = await resolve_student_for_order(db, ticket.course_id, order.buyer_name, order.buyer_phone)
-        if sid is not None:
-            order.student_id = sid
+    if sid is not None:
+        order.student_id = int(sid)
     await guard_student_exam_participation(
         db,
-        student_id=sid,
+        student_id=order.student_id,
         exam_id=ticket.exam_id,
         ticket_id=ticket.id,
         ignore_order_id=order.id,

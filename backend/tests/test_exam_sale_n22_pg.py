@@ -81,6 +81,12 @@ async def _seed(Session) -> dict:
     tag = uuid.uuid4().hex[:8]
     now = datetime.utcnow()
     async with Session() as db:
+        # Migration downgrade application cədvəlini silir, ticket_orders qalır —
+        # serial yenidən 1-dən başlayanda idempotency_key toqquşmasın.
+        await db.execute(text("DELETE FROM ticket_orders WHERE idempotency_key LIKE 'course_exam_b2c:%'"))
+        await db.commit()
+
+    async with Session() as db:
         staff = User(
             email=f"n22-staff-{tag}@test.local",
             full_name="N22 Staff",
@@ -446,7 +452,7 @@ def test_pg_parallel_fulfillment_webhook_wallet_once():
                 order_id = order.id
                 await db.commit()
 
-            barrier = asyncio.Barrier(2)
+            barrier = asyncio.Barrier(4)
             outcomes: list[str] = []
 
             async def once():
@@ -461,8 +467,9 @@ def test_pg_parallel_fulfillment_webhook_wallet_once():
                         await db.rollback()
                         outcomes.append(f"err:{type(exc).__name__}")
 
-            await asyncio.gather(once(), once())
+            await asyncio.gather(once(), once(), once(), once())
             assert all(x == "paid" for x in outcomes)
+            assert len(outcomes) == 4
 
             async with Session() as db:
                 order = await db.get(TicketOrder, order_id)
@@ -602,6 +609,7 @@ def test_pg_fulfillment_hard_error_rolls_back_intent():
 def test_pg_lock_order_helper_uses_advisory_then_order():
     import inspect
 
+    from app.routers import tickets as tickets_router
     from app.services import exam_participation as part
     from app.services import payment_fulfillment as pf
 
@@ -611,3 +619,24 @@ def test_pg_lock_order_helper_uses_advisory_then_order():
     fsrc = inspect.getsource(pf._fulfill_ticket_order)
     assert fsrc.index("acquire_student_exam_lock") < fsrc.index("lock_ticket_order")
     assert fsrc.index("lock_ticket_order") < fsrc.index("order.status = TicketOrderStatus.CONFIRMED")
+    assert "lock_payment_intent" in inspect.getsource(pf.fulfill_intent)
+    csrc = inspect.getsource(tickets_router.confirm_order)
+    assert "lock_order_for_student_exam" in csrc
+    assert csrc.index("lock_order_for_student_exam") < csrc.index("order.status = TicketOrderStatus.CONFIRMED")
+
+
+@requires_n22_pg
+def test_pg15_not_provisioned_documented():
+    """PG15 ayrıca instance yoxdur (Docker yox, ikinci quraşdırma bu bağlanışda edilmədi)."""
+    import socket
+
+    s = socket.socket()
+    s.settimeout(0.4)
+    try:
+        pg15_open = s.connect_ex(("127.0.0.1", 55433)) == 0
+    except OSError:
+        pg15_open = False
+    finally:
+        s.close()
+    if not pg15_open:
+        pytest.skip("PostgreSQL 15 test instance (55433) əlçatan deyil — yoxlama PG17.5 / 55432-də aparılıb")

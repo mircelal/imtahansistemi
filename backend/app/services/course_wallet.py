@@ -73,9 +73,15 @@ async def credit_ticket_sale(
 ) -> WalletTransaction | None:
     if amount_cents <= 0:
         return None
+    await ensure_course_wallet(db, course_id)
+    wallet = await db.scalar(
+        select(CourseWallet).where(CourseWallet.course_id == course_id).with_for_update()
+    )
+    if wallet is None:
+        return None
+    # Kiliddən sonra təkrar yoxla — paralel fulfillment ikinci deposit yazmasın.
     if await _tx_exists_for_order(db, course_id, order_id, WalletTransactionType.DEPOSIT.value):
         return None
-    wallet = await ensure_course_wallet(db, course_id)
     wallet.balance_cents = (wallet.balance_cents or 0) + amount_cents
     wallet.updated_at = datetime.utcnow()
     tx = WalletTransaction(
