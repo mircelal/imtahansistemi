@@ -1,0 +1,42 @@
+name: Live frontend deploy
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: live-deploy
+  cancel-in-progress: false
+
+env:
+  LIVE_REPO: C:\laragon\www\imtahansistemi
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, Windows, imtahansistemi]
+    timeout-minutes: 40
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 1
+
+      - name: Fast-forward live repo
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $git = "C:\Program Files\Git\cmd\git.exe"
+          $target = (& $git rev-parse HEAD).Trim()
+          $dirty = & $git -C $env:LIVE_REPO status --porcelain --untracked-files=no
+          if ($dirty) { throw "Canli repoda tracked deyisiklik var:`n$dirty" }
+          & $git -C $env:LIVE_REPO fetch origin master
+          if ($LASTEXITCODE -ne 0) { throw "git fetch failed" }
+          & $git -C $env:LIVE_REPO merge --ff-only $target
+          if ($LASTEXITCODE -ne 0) { throw "Canli repo $target commit-ine fast-forward olunmadi" }
+          $live = (& $git -C $env:LIVE_REPO rev-parse HEAD).Trim()
+          if ($live -ne $target) { throw "Canli HEAD $live, gozlenilen $target" }
+          Write-Output "LIVE_HEAD=$live"
+
+      - name: Backup and rebuild frontend only
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LIVE_REPO\scripts\live-frontend-deploy.ps1"
