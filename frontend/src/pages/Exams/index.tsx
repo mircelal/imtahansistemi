@@ -3520,12 +3520,21 @@ function ExamsWizardPage() {
 
           {step === 2 && (
             <div className="space-y-5">
-              {examId != null && !isOnlineExam && !cavablarMode ? (
+              {examId != null && !isOnlineExam ? (
                 <ExamBookletUploadCard
                   examId={examId}
                   uploaded={Boolean(examQuery.data?.external_booklet_object_key)}
-                  hint="PDF-i buraya atın. Cavab açarı aşağıdadır."
-                  onChanged={() => queryClient.invalidateQueries({ queryKey: ["exam", examId] })}
+                  hint={
+                    cavablarMode
+                      ? `${examQuery.data?.title ?? "Bu imtahan"} üçün PDF yükləyin. Növ və sinfi yuxarıdan dəyişin.`
+                      : "PDF-i buraya atın. Cavab açarı aşağıdadır."
+                  }
+                  onChanged={() => {
+                    void queryClient.invalidateQueries({ queryKey: ["exam", examId] });
+                    if (sessionIdForBanner != null) {
+                      void queryClient.invalidateQueries({ queryKey: ["exam-session", sessionIdForBanner] });
+                    }
+                  }}
                 />
               ) : null}
               <div>
