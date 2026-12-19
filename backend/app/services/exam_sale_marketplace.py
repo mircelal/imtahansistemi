@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
@@ -11,6 +11,7 @@ from app.models.entities import (
     Course,
     CourseExamListing,
     Exam,
+    ExamB2cSaleCourse,
     ExamSaleApplication,
     ExamSession,
     Region,
@@ -18,9 +19,20 @@ from app.models.entities import (
 )
 from app.services.course_exam_listings import (
     exam_is_b2c_sellable,
+    exam_offered_to_course,
     list_grade_prices,
     resolve_listing_price,
 )
+
+
+def _listing_offered_to_course():
+    return or_(
+        Exam.b2c_sale_all_courses.is_(True),
+        exists().where(
+            ExamB2cSaleCourse.exam_id == Exam.id,
+            ExamB2cSaleCourse.course_id == CourseExamListing.course_id,
+        ),
+    )
 
 
 async def _region_name(db: AsyncSession, region_id: int | None) -> str | None:
@@ -46,6 +58,7 @@ def _active_listing_exists_subq():
             CourseExamListing.is_active.is_(True),
             Exam.is_active.is_(True),
             Exam.b2c_sale_published.is_(True),
+            _listing_offered_to_course(),
         )
         .distinct()
     )
@@ -99,6 +112,7 @@ async def list_marketplace_courses(
                 CourseExamListing.is_active.is_(True),
                 Exam.is_active.is_(True),
                 Exam.b2c_sale_published.is_(True),
+                _listing_offered_to_course(),
             )
         )
         out.append(
@@ -177,7 +191,7 @@ async def list_marketplace_listings(
 
     out: list[dict] = []
     for listing, session, exam in rows:
-        if not exam_is_b2c_sellable(exam):
+        if not exam_is_b2c_sellable(exam) or not await exam_offered_to_course(db, exam, int(course_id)):
             continue
         # Şagird yalnız öz sinfinə uyğun listing görür
         if int(exam.grade_level) != int(student.grade_level):
@@ -231,7 +245,7 @@ async def compare_listing_offers(
     if base is None or not base.is_active:
         raise HTTPException(status_code=404, detail="Listing tapılmadı")
     exam = await db.get(Exam, int(base.exam_id))
-    if not exam_is_b2c_sellable(exam):
+    if not exam_is_b2c_sellable(exam) or not await exam_offered_to_course(db, exam, int(base.course_id)):
         raise HTTPException(status_code=404, detail="Listing satıla bilməz")
     if student.grade_level is None:
         raise HTTPException(status_code=400, detail="Şagirdin sinfi təyin edilməyib")
@@ -253,6 +267,8 @@ async def compare_listing_offers(
 
     out: list[dict] = []
     for listing, course in rows:
+        if not await exam_offered_to_course(db, exam, int(course.id)):
+            continue
         grades = await list_grade_prices(db, int(listing.id))
         price, source = resolve_listing_price(
             float(listing.default_price_amount or 0), grades, int(student.grade_level)

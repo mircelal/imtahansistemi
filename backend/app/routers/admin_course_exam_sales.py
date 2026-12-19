@@ -125,7 +125,13 @@ async def admin_publish_exam(
     _: User = Depends(require_admin),
 ):
     _require_flag()
-    exam = await listing_svc.set_exam_b2c_published(db, exam_id, body.published)
+    exam = await listing_svc.set_exam_b2c_published(
+        db,
+        exam_id,
+        body.published,
+        all_courses=body.all_courses,
+        course_ids=body.course_ids,
+    )
     await db.commit()
     await db.refresh(exam)
     rows = await listing_svc.list_admin_sale_exams(db, session_id=exam.session_id)

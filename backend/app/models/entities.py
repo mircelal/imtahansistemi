@@ -467,6 +467,19 @@ class CourseExamListing(Base):
     )
 
 
+class ExamB2cSaleCourse(Base):
+    """Satışa yayımlanan imtahanın seçilmiş kursları. all_courses olanda boş qalır."""
+
+    __tablename__ = "exam_b2c_sale_courses"
+
+    exam_id: Mapped[int] = mapped_column(
+        ForeignKey("exams.id", ondelete="CASCADE"), primary_key=True
+    )
+    course_id: Mapped[int] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+
+
 class CourseExamListingGradePrice(Base):
     """Listing üçün sinif üzrə fərdi qiymət; ümumi qiyməti əvəz edir."""
 
@@ -684,6 +697,7 @@ class Exam(Base):
     seat_quota: Mapped[int | None] = mapped_column(Integer, nullable=True)
     resale_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     b2c_sale_published: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    b2c_sale_all_courses: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     delivery_mode: Mapped[str] = mapped_column(String(16), default=ExamDeliveryMode.IN_PERSON.value)
     venue: Mapped[str | None] = mapped_column(String(255), nullable=True)
     city: Mapped[str | None] = mapped_column(String(128), nullable=True)

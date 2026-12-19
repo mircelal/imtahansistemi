@@ -248,6 +248,7 @@ def _seed(db: AppDb, *, course_id=5, listing_active=True, grade=9, published=Tru
         course_id=None,
         resale_enabled=False,
         b2c_sale_published=published,
+        b2c_sale_all_courses=published,
     )
     db.listings[1] = listing
     db.catalog[11] = cat

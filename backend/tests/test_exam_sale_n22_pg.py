@@ -116,6 +116,7 @@ async def _seed(Session) -> dict:
             columns_count=1,
             grade_level=9,
             b2c_sale_published=True,
+            b2c_sale_all_courses=True,
         )
         db.add(exam)
         await db.flush()

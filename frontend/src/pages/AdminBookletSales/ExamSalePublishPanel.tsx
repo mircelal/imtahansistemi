@@ -3,7 +3,12 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteExamSession, getExamSession, listExamSessions } from "../../api/examSessions";
 import { deleteExam, uploadExternalBooklet } from "../../api/exams";
-import { listAdminSaleExams, patchAdminSaleExamPublish } from "../../api/adminExamPublish";
+import { listCourses } from "../../api/courses";
+import {
+  listAdminSaleExams,
+  patchAdminSaleExamPublish,
+  type AdminSalePublishScope,
+} from "../../api/adminExamPublish";
 import { getApiErrorMessage } from "../../api/answerSheets";
 import ExamSessionCreateForm from "../Exams/components/ExamSessionCreateForm";
 import {
@@ -21,6 +26,9 @@ export default function ExamSalePublishPanel() {
   const [sessionId, setSessionId] = useState<number | "">("");
   const [activeKind, setActiveKind] = useState<SessionExamKind | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [publishExamIds, setPublishExamIds] = useState<number[] | null>(null);
+  const [allCourses, setAllCourses] = useState(false);
+  const [coursePick, setCoursePick] = useState<Set<number>>(new Set());
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -36,6 +44,15 @@ export default function ExamSalePublishPanel() {
     enabled: sessionId !== "",
     retry: false,
   });
+  const coursesQ = useQuery({
+    queryKey: ["courses"],
+    queryFn: () => listCourses(),
+    enabled: publishExamIds !== null,
+  });
+  const courses = useMemo(
+    () => [...(coursesQ.data ?? [])].sort((a, b) => a.name.localeCompare(b.name, "az")),
+    [coursesQ.data],
+  );
 
   const groups = useMemo(
     () => groupChildrenByKind(detailQ.data?.children ?? []),
@@ -77,15 +94,16 @@ export default function ExamSalePublishPanel() {
   });
 
   const publishManyMut = useMutation({
-    mutationFn: async (examIds: number[]) => {
+    mutationFn: async ({ examIds, scope }: { examIds: number[]; scope: AdminSalePublishScope }) => {
       for (const examId of examIds) {
-        await patchAdminSaleExamPublish(examId, true);
+        await patchAdminSaleExamPublish(examId, true, scope);
       }
       return examIds.length;
     },
     onSuccess: async (count) => {
       setSelected(new Set());
-      setMsg(`${count} imtahan satışa yayımlandı`);
+      setPublishExamIds(null);
+      setMsg(count === 1 ? "İmtahan satışa yayımlandı" : `${count} imtahan satışa yayımlandı`);
       setErr(null);
       await refresh();
     },
@@ -101,6 +119,25 @@ export default function ExamSalePublishPanel() {
       if (next.has(examId)) next.delete(examId);
       else next.add(examId);
       return next;
+    });
+  };
+
+  const openPublish = (examIds: number[]) => {
+    setAllCourses(false);
+    setCoursePick(new Set());
+    setPublishExamIds(examIds);
+    setErr(null);
+  };
+
+  const confirmPublish = () => {
+    if (!publishExamIds?.length) return;
+    if (!allCourses && coursePick.size === 0) {
+      setErr("Ən azı bir kurs seçin");
+      return;
+    }
+    publishManyMut.mutate({
+      examIds: publishExamIds,
+      scope: { all_courses: allCourses, course_ids: allCourses ? [] : [...coursePick] },
     });
   };
 
@@ -237,7 +274,7 @@ export default function ExamSalePublishPanel() {
             type="button"
             size="sm"
             disabled={busy || selectedIds.length === 0}
-            onClick={() => publishManyMut.mutate(selectedIds)}
+            onClick={() => openPublish(selectedIds)}
           >
             Seçilənləri yayımla
           </Button>
@@ -245,7 +282,7 @@ export default function ExamSalePublishPanel() {
             type="button"
             size="sm"
             disabled={busy || sessionExamIds.length === 0}
-            onClick={() => publishManyMut.mutate(sessionExamIds)}
+            onClick={() => openPublish(sessionExamIds)}
           >
             Sessiyanı yayımla
           </Button>
@@ -314,7 +351,11 @@ export default function ExamSalePublishPanel() {
               <div className="flex gap-2">
                 <Badge variant={hasPdf ? "success" : "neutral"}>{hasPdf ? "PDF var" : "PDF yoxdur"}</Badge>
                 <Badge variant={isPublished ? "success" : "neutral"}>
-                  {isPublished ? "Satışda" : "Yayımlanmayıb"}
+                  {isPublished
+                    ? sale?.b2c_sale_all_courses
+                      ? "Bütün kurslar"
+                      : `${sale?.course_ids?.length ?? 0} kurs`
+                    : "Yayımlanmayıb"}
                 </Badge>
               </div>
             </div>
@@ -341,7 +382,11 @@ export default function ExamSalePublishPanel() {
                 type="button"
                 size="sm"
                 disabled={busy}
-                onClick={() => publishMut.mutate({ examId: exam.id, published: !isPublished })}
+                onClick={() =>
+                  isPublished
+                    ? publishMut.mutate({ examId: exam.id, published: false })
+                    : openPublish([exam.id])
+                }
               >
                 {isPublished ? "Satışdan çıxar" : "Satışa yayımla"}
               </Button>
@@ -360,6 +405,83 @@ export default function ExamSalePublishPanel() {
           </Card>
         );
       })}
+      {publishExamIds ? (
+        <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/30 p-4">
+          <Card padding="none" className="max-h-[80vh] w-full max-w-md space-y-3 overflow-auto p-4">
+            <p className="text-[16px] font-semibold text-[#1d1d1f]">Kurs seçin</p>
+            <p className="text-[13px] text-[#6e6e73]">
+              {publishExamIds.length} imtahan seçilmiş kurslara yayımlanacaq.
+            </p>
+            <label className="flex items-center gap-2 text-[14px] font-medium text-[#1d1d1f]">
+              <input
+                type="checkbox"
+                checked={allCourses}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setAllCourses(checked);
+                  setCoursePick(checked ? new Set(courses.map((course) => course.id)) : new Set());
+                }}
+              />
+              Hamısına yayımla
+            </label>
+            <div className="flex gap-3 text-[13px]">
+              <button
+                type="button"
+                className="font-medium text-[#007aff]"
+                onClick={() => {
+                  setAllCourses(true);
+                  setCoursePick(new Set(courses.map((course) => course.id)));
+                }}
+              >
+                Hamısını seç
+              </button>
+              <button
+                type="button"
+                className="text-[#6e6e73]"
+                onClick={() => {
+                  setAllCourses(false);
+                  setCoursePick(new Set());
+                }}
+              >
+                Təmizlə
+              </button>
+            </div>
+            {coursesQ.isLoading ? <p className="text-[13px] text-[#6e6e73]">Kurslar yüklənir</p> : null}
+            {coursesQ.isError ? <p className="text-[13px] text-[#ff3b30]">Kurslar yüklənmədi</p> : null}
+            <div className="space-y-2">
+              {courses.map((course) => (
+                <label key={course.id} className="flex items-center gap-2 text-[14px] text-[#1d1d1f]">
+                  <input
+                    type="checkbox"
+                    checked={allCourses || coursePick.has(course.id)}
+                    onChange={() => {
+                      setAllCourses(false);
+                      setCoursePick((prev) => {
+                        const next = new Set(allCourses ? courses.map((item) => item.id) : prev);
+                        if (next.has(course.id)) next.delete(course.id);
+                        else next.add(course.id);
+                        return next;
+                      });
+                    }}
+                  />
+                  <span>
+                    {course.name}
+                    {course.is_active ? "" : " · deaktiv"}
+                  </span>
+                </label>
+              ))}
+            </div>
+            <div className="flex gap-2">
+              <Button type="button" size="sm" disabled={busy} onClick={confirmPublish}>
+                Yayımla
+              </Button>
+              <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => setPublishExamIds(null)}>
+                Ləğv
+              </Button>
+            </div>
+          </Card>
+        </div>
+      ) : null}
     </div>
   );
 }

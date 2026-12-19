@@ -10,7 +10,14 @@ export type AdminSaleExam = {
   language_section: string | null;
   has_pdf: boolean;
   b2c_sale_published: boolean;
+  b2c_sale_all_courses: boolean;
+  course_ids: number[];
   is_active: boolean;
+};
+
+export type AdminSalePublishScope = {
+  all_courses: boolean;
+  course_ids: number[];
 };
 
 export async function listAdminSaleExams(params?: { session_id?: number; exam_type_slug?: string }) {
@@ -18,9 +25,15 @@ export async function listAdminSaleExams(params?: { session_id?: number; exam_ty
   return data;
 }
 
-export async function patchAdminSaleExamPublish(examId: number, published: boolean) {
+export async function patchAdminSaleExamPublish(
+  examId: number,
+  published: boolean,
+  scope?: AdminSalePublishScope,
+) {
   const { data } = await api.patch<AdminSaleExam>(`/api/admin/course-exam-sales/exams/${examId}/publish`, {
     published,
+    all_courses: scope?.all_courses ?? false,
+    course_ids: scope?.course_ids ?? [],
   });
   return data;
 }

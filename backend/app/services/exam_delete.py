@@ -9,6 +9,7 @@ from app.models.entities import (
     AnswerSheetTemplate,
     EssayGrade,
     Exam,
+    ExamB2cSaleCourse,
     ExamTicket,
     ManualCorrection,
     ScanResult,
@@ -34,6 +35,7 @@ async def purge_exams(db: AsyncSession, exam_ids: list[int]) -> None:
             await db.execute(delete(ScanResult).where(ScanResult.id.in_(result_ids)))
         await db.execute(delete(ScanSession).where(ScanSession.id.in_(session_ids)))
 
+    await db.execute(delete(ExamB2cSaleCourse).where(ExamB2cSaleCourse.exam_id.in_(exam_ids)))
     await db.execute(delete(AnswerSheetTemplate).where(AnswerSheetTemplate.exam_id.in_(exam_ids)))
     await db.execute(
         update(ExamTicket).where(ExamTicket.exam_id.in_(exam_ids)).values(exam_id=None)

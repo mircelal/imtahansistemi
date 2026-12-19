@@ -93,8 +93,12 @@ class AdminSaleExamOut(BaseModel):
     language_section: str | None = None
     has_pdf: bool = False
     b2c_sale_published: bool = False
+    b2c_sale_all_courses: bool = False
+    course_ids: list[int] = []
     is_active: bool = True
 
 
 class AdminSalePublishPatch(BaseModel):
     published: bool
+    all_courses: bool = False
+    course_ids: list[int] = []

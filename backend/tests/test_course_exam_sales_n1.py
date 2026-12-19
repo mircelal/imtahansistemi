@@ -174,6 +174,7 @@ def _exam(*, published: bool = True, pdf: str | None = "pdf/a.pdf") -> Exam:
         exam_category="buraxilis",
         is_active=True,
         b2c_sale_published=published,
+        b2c_sale_all_courses=published,
         external_booklet_object_key=pdf,
     )
 
