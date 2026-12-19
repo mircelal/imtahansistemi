@@ -10,6 +10,7 @@ import { uploadUserAvatar } from "../../api/users";
 import Button from "../../components/ui/Button";
 import PageHeader from "../../components/ui/PageHeader";
 import { hig } from "../../design/tokens";
+import CourseLocationFields from "../CoursePanel/CourseLocationFields";
 import { useAuthStore } from "../../store/authStore";
 
 type ManagerMode = "new" | "existing" | "self";
@@ -223,6 +224,8 @@ export default function CourseCreatePage() {
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [generatedOnce, setGeneratedOnce] = useState(false);
   const [showContacts, setShowContacts] = useState(false);
+  const [regionId, setRegionId] = useState<number | "">("");
+  const [areaId, setAreaId] = useState<number | "">("");
 
   const { register, handleSubmit, setValue, watch } = useForm<FormValues>({
     defaultValues: {
@@ -345,6 +348,8 @@ export default function CourseCreatePage() {
         phone: v.phone.trim() || null,
         email: v.email.trim() || null,
         map_url: v.map_url.trim() || null,
+        region_id: regionId === "" ? null : Number(regionId),
+        area_id: areaId === "" ? null : Number(areaId),
         initial_wallet_amount:
           walletAmt != null && Number.isFinite(walletAmt) && walletAmt > 0 ? walletAmt : null,
         manager_mode: mode,
@@ -450,6 +455,15 @@ export default function CourseCreatePage() {
             >
               {showContacts ? "Əlaqəni gizlət" : "Əlaqə məlumatı əlavə et"}
             </button>
+            <div className="mt-5">
+              <p className="hig-label mb-2">Yerləşmə (istəyə bağlı)</p>
+              <CourseLocationFields
+                regionId={regionId}
+                areaId={areaId}
+                onRegionChange={setRegionId}
+                onAreaChange={setAreaId}
+              />
+            </div>
             {showContacts ? (
               <div className="mt-4 grid gap-3 sm:grid-cols-2">
                 <div className="sm:col-span-2">

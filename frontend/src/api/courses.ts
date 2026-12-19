@@ -21,6 +21,8 @@ export type Course = {
   phone?: string | null;
   email?: string | null;
   map_url?: string | null;
+  region_id?: number | null;
+  area_id?: number | null;
 };
 
 export async function listCourses() {
@@ -115,6 +117,8 @@ export type CourseDashboard = {
   phone?: string | null;
   email?: string | null;
   map_url?: string | null;
+  region_id?: number | null;
+  area_id?: number | null;
   stats: CourseDashboardStats;
   exams_own: CourseDashboardExamBrief[];
   exams_platform_open: CourseDashboardPlatformExam[];
@@ -159,6 +163,8 @@ export type CourseSetupPayload = {
   phone?: string | null;
   email?: string | null;
   map_url?: string | null;
+  region_id?: number | null;
+  area_id?: number | null;
   initial_wallet_amount?: number | null;
   manager_mode: "new" | "existing" | "self";
   manager_user_id?: number;
@@ -198,6 +204,8 @@ export async function updateCourse(
     phone?: string | null;
     email?: string | null;
     map_url?: string | null;
+    region_id?: number | null;
+    area_id?: number | null;
   }
 ) {
   const { data } = await api.put<Course>(`/api/courses/${courseId}`, payload);

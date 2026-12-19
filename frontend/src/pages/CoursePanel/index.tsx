@@ -5,6 +5,7 @@ import { getCourseDashboard } from "../../api/courses";
 import { getPublicSettings } from "../../api/settings";
 import { useAuthStore } from "../../store/authStore";
 import CourseAdminEditSheet from "./CourseAdminEditSheet";
+import CourseLocationEditSheet from "./CourseLocationEditSheet";
 import CoursePanelHeader from "./CoursePanelHeader";
 import {
   COURSE_PANEL_MORE_TABS,
@@ -29,10 +30,12 @@ export default function CoursePanelPage() {
   const [params, setParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
   const isAdmin = user?.role === "admin";
+  const isManager = user?.role === "manager";
   const canManageOperators = user?.role === "admin" || user?.role === "manager";
   const canWriteBooklet =
     user?.role === "admin" || user?.role === "manager" || user?.role === "operator";
   const [editOpen, setEditOpen] = useState(false);
+  const [locationOpen, setLocationOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
 
   const flagQ = useQuery({
@@ -110,9 +113,18 @@ export default function CoursePanelPage() {
         isLoading={dashboardQ.isLoading}
         canEdit={isAdmin}
         onEdit={() => setEditOpen(true)}
+        canEditLocation={isManager}
+        onEditLocation={() => setLocationOpen(true)}
       />
       {isAdmin && editOpen && dashboard ? (
         <CourseAdminEditSheet courseId={courseId} dashboard={dashboard} onClose={closeEdit} />
+      ) : null}
+      {isManager && locationOpen && dashboard ? (
+        <CourseLocationEditSheet
+          courseId={courseId}
+          dashboard={dashboard}
+          onClose={() => setLocationOpen(false)}
+        />
       ) : null}
 
       <div className="relative">

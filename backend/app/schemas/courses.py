@@ -29,6 +29,8 @@ class CourseCreate(BaseModel):
     phone: str | None = Field(default=None, max_length=64)
     email: str | None = Field(default=None, max_length=255)
     map_url: str | None = Field(default=None, max_length=1024)
+    region_id: int | None = None
+    area_id: int | None = None
 
 
 class CourseUpdate(BaseModel):
@@ -46,6 +48,8 @@ class CourseUpdate(BaseModel):
     phone: str | None = Field(default=None, max_length=64)
     email: str | None = Field(default=None, max_length=255)
     map_url: str | None = Field(default=None, max_length=1024)
+    region_id: int | None = None
+    area_id: int | None = None
 
 
 class CourseOut(ORMModel):
@@ -66,6 +70,8 @@ class CourseOut(ORMModel):
     phone: str | None = None
     email: str | None = None
     map_url: str | None = None
+    region_id: int | None = None
+    area_id: int | None = None
 
 
 class CourseSetupManagerNew(BaseModel):
@@ -89,6 +95,8 @@ class CourseSetupRequest(BaseModel):
     phone: str | None = Field(default=None, max_length=64)
     email: str | None = Field(default=None, max_length=255)
     map_url: str | None = Field(default=None, max_length=1024)
+    region_id: int | None = None
+    area_id: int | None = None
     # Admin: yaradılandan dərhal sonra kisəyə mədaxil (AZN); backend qəpiyə çevirir
     initial_wallet_amount: float | None = Field(default=None, ge=0)
     manager_mode: Literal["new", "existing", "self"] = "new"
@@ -498,6 +506,8 @@ class CourseDashboardOut(BaseModel):
     phone: str | None = None
     email: str | None = None
     map_url: str | None = None
+    region_id: int | None = None
+    area_id: int | None = None
     stats: CourseDashboardStats
     exams_own: list[CourseDashboardExamBrief]
     exams_platform_open: list[CourseDashboardPlatformExam]

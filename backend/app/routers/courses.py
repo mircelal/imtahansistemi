@@ -138,6 +138,8 @@ def _course_out(row: Course) -> CourseOut:
         phone=getattr(row, "phone", None),
         email=getattr(row, "email", None),
         map_url=getattr(row, "map_url", None),
+        region_id=getattr(row, "region_id", None),
+        area_id=getattr(row, "area_id", None),
     )
 
 
@@ -161,7 +163,12 @@ async def create_course(
 ):
     """Yalnız administrator yeni kurs yaradır — menecer/kurs özü kurs aça bilməz."""
     data = payload.model_dump()
-    entity = Course(**data)
+    from app.services.course_location import resolve_course_location
+
+    region_id, area_id = await resolve_course_location(
+        db, region_id=data.pop("region_id", None), area_id=data.pop("area_id", None)
+    )
+    entity = Course(**data, region_id=region_id, area_id=area_id)
     db.add(entity)
     await db.commit()
     await db.refresh(entity)
@@ -235,6 +242,11 @@ async def setup_course(
         phone=(payload.phone or "").strip() or None,
         email=(payload.email or "").strip() or None,
         map_url=(payload.map_url or "").strip() or None,
+    )
+    from app.services.course_location import resolve_course_location
+
+    entity.region_id, entity.area_id = await resolve_course_location(
+        db, region_id=payload.region_id, area_id=payload.area_id
     )
     db.add(entity)
     await db.flush()
@@ -907,6 +919,15 @@ async def update_course(
             status_code=403,
             detail="Kurs icazələrini və yoxlama tarifini yalnız administrator dəyişə bilər",
         )
+    from app.services.course_location import (
+        LOCATION_FIELDS,
+        apply_course_location,
+        assert_can_edit_course_location,
+    )
+
+    if LOCATION_FIELDS.intersection(data):
+        assert_can_edit_course_location(user)
+        await apply_course_location(db, row, data)
     for key, value in data.items():
         setattr(row, key, value)
     await db.commit()

@@ -221,6 +221,8 @@ async def build_course_dashboard(db: AsyncSession, course: Course) -> CourseDash
         phone=getattr(course, "phone", None),
         email=getattr(course, "email", None),
         map_url=getattr(course, "map_url", None),
+        region_id=getattr(course, "region_id", None),
+        area_id=getattr(course, "area_id", None),
         stats=CourseDashboardStats(
             students_count=students_count,
             operators_count=operators_count,

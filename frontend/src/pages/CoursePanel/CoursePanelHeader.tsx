@@ -9,6 +9,8 @@ type Props = {
   isLoading: boolean;
   canEdit?: boolean;
   onEdit?: () => void;
+  canEditLocation?: boolean;
+  onEditLocation?: () => void;
 };
 
 export default function CoursePanelHeader({
@@ -17,6 +19,8 @@ export default function CoursePanelHeader({
   isLoading,
   canEdit = false,
   onEdit,
+  canEditLocation = false,
+  onEditLocation,
 }: Props) {
   const stats = dashboard?.stats;
 
@@ -62,6 +66,15 @@ export default function CoursePanelHeader({
               className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white"
             >
               Redaktə
+            </button>
+          ) : null}
+          {canEditLocation && dashboard ? (
+            <button
+              type="button"
+              onClick={onEditLocation}
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f]"
+            >
+              Yerləşmə
             </button>
           ) : null}
         </div>

@@ -9,6 +9,7 @@ import {
   type CourseDashboard,
 } from "../../api/courses";
 import { hig } from "../../design/tokens";
+import CourseLocationFields from "./CourseLocationFields";
 
 const fieldClass =
   "min-h-11 w-full rounded-[12px] border-0 bg-[#e8e8ed] px-3.5 text-[15px] text-[#1d1d1f] outline-none placeholder:text-[#8e8e93] focus:bg-white focus:ring-4 focus:ring-[#007aff]/20";
@@ -34,6 +35,8 @@ type FormState = {
   phone: string;
   email: string;
   map_url: string;
+  region_id: number | "";
+  area_id: number | "";
 };
 
 function fromDashboard(d: CourseDashboard): FormState {
@@ -54,6 +57,8 @@ function fromDashboard(d: CourseDashboard): FormState {
     phone: d.phone ?? "",
     email: d.email ?? "",
     map_url: d.map_url ?? "",
+    region_id: d.region_id ?? "",
+    area_id: d.area_id ?? "",
   };
 }
 
@@ -115,6 +120,8 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
         phone: form.phone.trim() || null,
         email: form.email.trim() || null,
         map_url: form.map_url.trim() || null,
+        region_id: form.region_id === "" ? null : Number(form.region_id),
+        area_id: form.area_id === "" ? null : Number(form.area_id),
       });
     },
     onSuccess: async () => {
@@ -410,6 +417,16 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
                 onChange={(e) => patch("map_url", e.target.value)}
               />
             </label>
+            <CourseLocationFields
+              regionId={form.region_id}
+              areaId={form.area_id}
+              disabled={saveMut.isPending}
+              onRegionChange={(id) => {
+                patch("region_id", id);
+                patch("area_id", "");
+              }}
+              onAreaChange={(id) => patch("area_id", id)}
+            />
           </fieldset>
 
           {error ? <p className="text-[14px] text-[#ff3b30]">{error}</p> : null}

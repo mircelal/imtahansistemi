@@ -90,6 +90,8 @@ class Settings(BaseSettings):
     booklet_course_sales_enabled: bool = False
     # M4: entitlement view token müddəti (dəqiqə)
     booklet_view_token_expire_minutes: int = 5
+    # N0+: B2C kurs imtahan satışı. Default OFF; N1+ mərhələlərində açılacaq.
+    course_exam_b2c_sales_enabled: bool = False
 
     @model_validator(mode="after")
     def _merge_public_url_alias(self) -> "Settings":

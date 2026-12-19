@@ -261,6 +261,13 @@ class Course(Base):
     phone: Mapped[str | None] = mapped_column(String(64), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     map_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    # N0: yerləşmə — mövcud kurslarda NULL; avtomatik təxmin yoxdur. Koordinat gələcək mərhələ.
+    region_id: Mapped[int | None] = mapped_column(
+        ForeignKey("regions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    area_id: Mapped[int | None] = mapped_column(
+        ForeignKey("areas.id", ondelete="SET NULL"), nullable=True, index=True
+    )
 
 
 class CourseOperator(Base):
