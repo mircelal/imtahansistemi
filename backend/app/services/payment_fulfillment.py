@@ -18,6 +18,7 @@ from app.models.entities import (
 )
 from app.services.course_wallet import amount_to_cents, credit_ticket_sale, credit_wallet_topup
 from app.services.ticket_split import apply_split_snapshot
+from app.services.exam_participation import guard_student_exam_participation
 from app.services.ticket_helpers import (
     confirmed_count_for_ticket,
     ensure_platform_seat_quota,
@@ -89,6 +90,16 @@ async def fulfill_intent(
             sid = await resolve_student_for_order(db, ticket.course_id, order.buyer_name, order.buyer_phone)
             if sid is not None:
                 order.student_id = sid
+        try:
+            await guard_student_exam_participation(
+                db,
+                student_id=order.student_id,
+                exam_id=ticket.exam_id,
+                ticket_id=ticket.id,
+                ignore_order_id=order.id,
+            )
+        except Exception as exc:
+            raise ValueError(str(getattr(exc, "detail", exc))) from exc
 
         line_total = float(ticket.price_amount) * order.quantity
         split = apply_split_snapshot(order, ticket, exam)

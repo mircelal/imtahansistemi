@@ -94,6 +94,14 @@ async def _confirm_free_ticket_checkout(
     """0 AZN bilet — ödəniş olmadan dərhal CONFIRMED + success URL."""
     now = datetime.utcnow()
     exam = await db.get(Exam, ticket.exam_id) if ticket.exam_id else None
+    from app.services.exam_participation import guard_student_exam_participation
+
+    await guard_student_exam_participation(
+        db,
+        student_id=order.student_id,
+        exam_id=ticket.exam_id,
+        ticket_id=ticket.id,
+    )
     order.status = TicketOrderStatus.CONFIRMED
     order.payment_method = order.payment_method or "free"
     db.add(order)
@@ -505,6 +513,14 @@ async def student_ticket_checkout(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     line_cents = amount_to_cents(float(ticket.price_amount) * qty)
+    from app.services.exam_participation import guard_student_exam_participation
+
+    await guard_student_exam_participation(
+        db,
+        student_id=user.linked_student_id,
+        exam_id=ticket.exam_id,
+        ticket_id=ticket.id,
+    )
     order = TicketOrder(
         ticket_id=ticket_id,
         buyer_name=user.full_name,

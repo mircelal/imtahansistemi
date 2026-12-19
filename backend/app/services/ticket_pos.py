@@ -558,6 +558,14 @@ async def create_in_person_order(
         language_section=language_section,
         foreign_language=foreign_language,
     )
+    from app.services.exam_participation import guard_student_exam_participation
+
+    await guard_student_exam_participation(
+        db,
+        student_id=student.id,
+        exam_id=ticket.exam_id,
+        ticket_id=ticket.id,
+    )
     await _assert_no_duplicate_sale(db, ticket=ticket, student_id=student.id)
 
     email = buyer_email or account.email

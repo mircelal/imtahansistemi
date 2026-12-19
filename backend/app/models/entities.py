@@ -510,6 +510,13 @@ class ExamSaleApplication(Base):
             unique=True,
             postgresql_where=text("status IN ('pending', 'confirmed')"),
         ),
+        Index(
+            "uq_exam_sale_applications_confirmed_student_exam",
+            "student_id",
+            "exam_id",
+            unique=True,
+            postgresql_where=text("status = 'confirmed'"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -532,6 +539,7 @@ class ExamSaleApplication(Base):
         String(16), default=ExamSaleApplicationStatus.PENDING.value, index=True
     )
     reject_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    cancel_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
     ticket_id: Mapped[int | None] = mapped_column(
         ForeignKey("exam_tickets.id", ondelete="SET NULL"), nullable=True, index=True
     )

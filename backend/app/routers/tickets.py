@@ -56,6 +56,7 @@ from app.services.ticket_helpers import (
     sale_grade_level,
     sale_language_section,
 )
+from app.services.exam_participation import B2C_PAYMENT_METHOD, guard_student_exam_participation
 from app.services.ticket_pos import (
     create_in_person_order,
     ensure_course_ticket_for_exam,
@@ -880,6 +881,12 @@ async def create_order(
             await ensure_platform_seat_quota(db, exam, payload.quantity)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await guard_student_exam_participation(
+        db,
+        student_id=payload.student_id,
+        exam_id=ticket.exam_id,
+        ticket_id=ticket.id,
+    )
     order = TicketOrder(
         ticket_id=ticket_id,
         buyer_name=payload.buyer_name,
@@ -979,7 +986,13 @@ async def create_bulk_orders(
     fallback_email = str(payload.buyer_email) if payload.buyer_email else f"kurs{ticket.course_id}@orders.local"
     order_ids: list[int] = []
     created_orders: list[TicketOrder] = []
-    for st in by_id.values():
+    for st in sorted(by_id.values(), key=lambda s: int(s.id)):
+        await guard_student_exam_participation(
+            db,
+            student_id=st.id,
+            exam_id=ticket.exam_id,
+            ticket_id=ticket.id,
+        )
         order = TicketOrder(
             ticket_id=ticket_id,
             buyer_name=st.full_name,
@@ -1034,7 +1047,12 @@ async def list_orders_for_ticket(
     await ensure_course_access(ticket.course_id, user, db)
     rows = (
         await db.scalars(
-            select(TicketOrder).where(TicketOrder.ticket_id == ticket_id).order_by(TicketOrder.id.desc())
+            select(TicketOrder)
+            .where(
+                TicketOrder.ticket_id == ticket_id,
+                TicketOrder.payment_method != B2C_PAYMENT_METHOD,
+            )
+            .order_by(TicketOrder.id.desc())
         )
     ).all()
     return [TicketOrderOut.model_validate(r) for r in rows]
@@ -1055,6 +1073,20 @@ async def confirm_order(
     await ensure_course_write(ticket.course_id, user, db)
     if order.status != TicketOrderStatus.PENDING:
         raise HTTPException(status_code=400, detail="Sifariş təsdiqlənə bilməz")
+    if order.payment_method == B2C_PAYMENT_METHOD:
+        raise HTTPException(status_code=409, detail="B2C bilet kassa ekranından idarə olunmur")
+    sid = order.student_id
+    if sid is None:
+        sid = await resolve_student_for_order(db, ticket.course_id, order.buyer_name, order.buyer_phone)
+        if sid is not None:
+            order.student_id = sid
+    await guard_student_exam_participation(
+        db,
+        student_id=sid,
+        exam_id=ticket.exam_id,
+        ticket_id=ticket.id,
+        ignore_order_id=order.id,
+    )
     if ticket.quota is not None:
         used = await confirmed_count_for_ticket(db, ticket.id)
         if used + order.quantity > ticket.quota:
@@ -1066,10 +1098,6 @@ async def confirm_order(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     order.status = TicketOrderStatus.CONFIRMED
-    if order.student_id is None:
-        sid = await resolve_student_for_order(db, ticket.course_id, order.buyer_name, order.buyer_phone)
-        if sid is not None:
-            order.student_id = sid
     split = apply_split_snapshot(order, ticket, exam)
     await credit_ticket_sale(
         db,
@@ -1103,6 +1131,11 @@ async def cancel_order(
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket not found")
     await ensure_course_write(ticket.course_id, user, db)
+    if order.payment_method == B2C_PAYMENT_METHOD:
+        raise HTTPException(
+            status_code=409,
+            detail="B2C bilet köhnə kassa ekranından ləğv edilə bilməz",
+        )
     if order.status == TicketOrderStatus.CANCELLED:
         raise HTTPException(status_code=400, detail="Artıq ləğv edilib")
     if order.status == TicketOrderStatus.CONFIRMED:

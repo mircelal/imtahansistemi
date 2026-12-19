@@ -15,6 +15,10 @@ class ExamSaleApplicationReject(BaseModel):
     reason: str | None = Field(default=None, max_length=512)
 
 
+class ExamSaleApplicationCancel(BaseModel):
+    reason: str | None = Field(default=None, max_length=512)
+
+
 class ExamSaleApplicationOut(BaseModel):
     id: int
     listing_id: int
@@ -30,6 +34,7 @@ class ExamSaleApplicationOut(BaseModel):
     currency: str
     status: str
     reject_reason: str | None = None
+    cancel_reason: str | None = None
     ticket_id: int | None = None
     ticket_order_id: int | None = None
     confirmed_at: datetime | None = None
@@ -38,6 +43,7 @@ class ExamSaleApplicationOut(BaseModel):
     rejected_by_id: int | None = None
     cancelled_at: datetime | None = None
     cancelled_by_id: int | None = None
+    checked_in_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     listing_title: str | None = None
@@ -55,3 +61,4 @@ class ExamSaleParticipantOut(BaseModel):
     currency: str
     ticket_order_id: int | None = None
     confirmed_at: datetime | None = None
+    checked_in_at: datetime | None = None

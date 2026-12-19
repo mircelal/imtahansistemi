@@ -207,6 +207,10 @@ def test_in_person_confirm_by_fin_credits_course_share_only():
     db.add = MagicMock()
     db.flush = AsyncMock(side_effect=_flush)
     db.get = AsyncMock(return_value=None)
+    db.scalar = AsyncMock(return_value=None)
+    db.scalars = AsyncMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+    db.execute = AsyncMock()
+    db.get_bind = MagicMock(return_value=MagicMock(dialect=MagicMock(name="sqlite")))
 
     async def _run():
         with (

@@ -123,11 +123,13 @@ export type ExamSaleApplication = {
   currency: string;
   status: string;
   reject_reason: string | null;
+  cancel_reason: string | null;
   ticket_id: number | null;
   ticket_order_id: number | null;
   confirmed_at: string | null;
   rejected_at: string | null;
   cancelled_at: string | null;
+  checked_in_at: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -144,6 +146,7 @@ export type ExamSaleParticipant = {
   currency: string;
   ticket_order_id: number | null;
   confirmed_at: string | null;
+  checked_in_at: string | null;
 };
 
 export async function listCourseExamApplications(courseId: number, status?: string) {
@@ -169,9 +172,10 @@ export async function rejectCourseExamApplication(applicationId: number, reason?
   return data;
 }
 
-export async function cancelCourseExamApplication(applicationId: number) {
+export async function cancelCourseExamApplication(applicationId: number, reason?: string) {
   const { data } = await api.post<ExamSaleApplication>(
     `/api/course-exam-sales/applications/${applicationId}/cancel`,
+    { reason: reason || null },
   );
   return data;
 }

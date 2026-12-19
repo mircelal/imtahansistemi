@@ -136,6 +136,11 @@ class AppDb:
             if 40 in self.apps:
                 return self.apps[40]
             return next(iter(self.apps.values()), None)
+        if "exam_sale_applications.status = 'confirmed'" in sql:
+            for app in self.apps.values():
+                if app.status == "confirmed":
+                    return app
+            return None
         if "exam_sale_applications" in sql:
             for app in self.apps.values():
                 if app.status in svc.ACTIVE_STATUSES:
@@ -146,6 +151,12 @@ class AppDb:
         if "ticket_orders" in sql:
             if "sum(" in sql.lower() or "coalesce" in sql.lower():
                 return 0
+            if "FOR UPDATE" in sql.upper():
+                return next(iter(self.orders.values()), None)
+            for order in self.orders.values():
+                status = order.status.value if hasattr(order.status, "value") else order.status
+                if status in ("pending", "confirmed"):
+                    return order.id
             return None
         return None
 
@@ -164,7 +175,12 @@ class AppDb:
             elif "exam_sale_applications.status" in sql and "'pending'" in sql:
                 rows = [r for r in rows if r.status == "pending"]
             return _ScalarResult(rows)
+        if "ticket_orders" in sql:
+            return _ScalarResult([])
         return _ScalarResult([])
+
+    async def execute(self, stmt, params=None):
+        return None
 
     def add(self, row):
         if getattr(row, "id", None) is None:
@@ -555,13 +571,17 @@ def test_reject_and_cancel_rules():
 def test_confirm_source_uses_lock_and_skips_kassa_wallet():
     src = inspect.getsource(svc.confirm_application)
     issue = inspect.getsource(svc.issue_b2c_ticket_order)
-    lock = inspect.getsource(svc.lock_application)
-    assert "with_for_update" in lock
+    lock = inspect.getsource(svc.confirm_application)
+    from app.services import exam_participation as part
+
+    assert "pg_advisory_xact_lock" in inspect.getsource(part.acquire_student_exam_lock)
+    assert "with_for_update" in inspect.getsource(part.lock_student_exam_applications)
+    assert "acquire_student_exam_lock" in lock
     assert "create_in_person_order(" not in src
     assert "create_in_person_order(" not in issue
     assert "credit_ticket_sale(" not in issue
     assert "course_exam_b2c" in issue
-    assert "_assert_no_duplicate_sale" in issue
+    assert "guard_student_exam_participation" in issue
 
 
 def test_staff_endpoints_check_course_scope():

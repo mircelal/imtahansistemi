@@ -277,6 +277,12 @@ function statusAz(status: string) {
   return status;
 }
 
+function cancelLabel(row: ExamSaleApplication) {
+  if (row.status !== "cancelled") return statusAz(row.status);
+  if (row.cancel_reason?.includes("başqa kurs")) return "Avtomatik ləğv — başqa kurs təsdiqləndi";
+  return "Ləğv edilib";
+}
+
 function ExamSaleApplicationsPanel({
   courseId,
   onMessage,
@@ -287,7 +293,7 @@ function ExamSaleApplicationsPanel({
   onError: (text: string) => void;
 }) {
   const qc = useQueryClient();
-  const [filter, setFilter] = useState<"pending" | "confirmed" | "rejected" | "all">("pending");
+  const [filter, setFilter] = useState<"pending" | "confirmed" | "rejected" | "cancelled" | "all">("pending");
   const [selected, setSelected] = useState<ExamSaleApplication | null>(null);
   const [reason, setReason] = useState("");
 
@@ -323,6 +329,7 @@ function ExamSaleApplicationsPanel({
             ["pending", "Yeni"],
             ["confirmed", "Təsdiqlənmiş"],
             ["rejected", "Rədd edilmiş"],
+            ["cancelled", "Ləğv edilmiş"],
             ["all", "Hamısı"],
           ] as const
         ).map(([id, label]) => (
@@ -352,7 +359,7 @@ function ExamSaleApplicationsPanel({
             <button type="button" className="text-left" onClick={() => setSelected(row)}>
               <p className="text-[15px] font-semibold text-[#1d1d1f]">{row.student_full_name}</p>
               <p className="text-[13px] text-[#6e6e73]">
-                {row.grade_level}-ci sinif · {row.price_amount.toFixed(2)} {row.currency} · {statusAz(row.status)}
+                {row.grade_level}-ci sinif · {row.price_amount.toFixed(2)} {row.currency} · {cancelLabel(row)}
               </p>
             </button>
             {row.status === "pending" ? (
@@ -402,6 +409,23 @@ function ExamSaleApplicationsPanel({
                   Ləğv et
                 </Button>
               </div>
+            ) : row.status === "confirmed" ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={Boolean(row.checked_in_at)}
+                onClick={() =>
+                  void cancelCourseExamApplication(row.id)
+                    .then(async () => {
+                      onMessage("Təsdiqlənmiş müraciət ləğv edildi");
+                      await refresh();
+                    })
+                    .catch((e) => onError(getApiErrorMessage(e) || "Ləğv edilmədi"))
+                }
+              >
+                {row.checked_in_at ? "Check-in olub" : "Təsdiqi ləğv et"}
+              </Button>
             ) : null}
           </Card>
         ))
@@ -412,8 +436,14 @@ function ExamSaleApplicationsPanel({
           <p className="text-[15px] font-semibold text-[#1d1d1f]">Müraciət detalları</p>
           <p className="text-[14px] text-[#1d1d1f]">{selected.student_full_name}</p>
           <p className="text-[13px] text-[#6e6e73]">
-            FIN: {selected.fin_code || "—"} · sinif {selected.grade_level} · {statusAz(selected.status)}
+            FIN: {selected.fin_code || "—"} · sinif {selected.grade_level} · {cancelLabel(selected)}
           </p>
+          {selected.cancel_reason ? (
+            <p className="text-[13px] text-[#6e6e73]">Ləğv səbəbi: {selected.cancel_reason}</p>
+          ) : null}
+          {selected.checked_in_at ? (
+            <p className="text-[13px] text-[#6e6e73]">Check-in: {selected.checked_in_at}</p>
+          ) : null}
           <p className="text-[13px] text-[#6e6e73]">
             Snapshot qiymət: {selected.price_amount.toFixed(2)} {selected.currency}
           </p>
@@ -444,6 +474,34 @@ function ExamSaleApplicationsPanel({
                 }
               >
                 Səbəblə rədd et
+              </Button>
+            </div>
+          ) : selected.status === "confirmed" ? (
+            <div className="flex flex-wrap items-end gap-2">
+              <input
+                className="min-h-11 flex-1 rounded-[12px] border-0 bg-[#e8e8ed] px-3 text-[15px]"
+                placeholder="Ləğv səbəbi (istəyə bağlı)"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                disabled={Boolean(selected.checked_in_at)}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={Boolean(selected.checked_in_at)}
+                onClick={() =>
+                  void cancelCourseExamApplication(selected.id, reason)
+                    .then(async () => {
+                      onMessage("Təsdiqlənmiş müraciət ləğv edildi");
+                      setSelected(null);
+                      setReason("");
+                      await refresh();
+                    })
+                    .catch((e) => onError(getApiErrorMessage(e) || "Ləğv edilmədi"))
+                }
+              >
+                {selected.checked_in_at ? "Check-in olub" : "Təsdiqi ləğv et"}
               </Button>
             </div>
           ) : null}

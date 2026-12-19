@@ -27,6 +27,7 @@ from app.schemas.course_exam_sales import (
     CourseExamResolvedPriceOut,
 )
 from app.schemas.exam_sale_applications import (
+    ExamSaleApplicationCancel,
     ExamSaleApplicationCreate,
     ExamSaleApplicationOut,
     ExamSaleApplicationReject,
@@ -246,8 +247,13 @@ async def resolve_price(
     )
 
 
-def _app_out(row: ExamSaleApplication, *, include_fin: bool) -> ExamSaleApplicationOut:
-    return ExamSaleApplicationOut(**app_svc.application_out_dict(row, include_fin=include_fin))
+async def _app_out(
+    db: AsyncSession, row: ExamSaleApplication, *, include_fin: bool
+) -> ExamSaleApplicationOut:
+    checked = await app_svc.application_checked_in_at(db, row)
+    return ExamSaleApplicationOut(
+        **app_svc.application_out_dict(row, include_fin=include_fin, checked_in_at=checked)
+    )
 
 
 async def _require_student(user: User, db: AsyncSession) -> Student:
@@ -277,7 +283,7 @@ async def create_application(
     row = await app_svc.create_application(db, listing_id=body.listing_id, user=user, student=student)
     await db.commit()
     await db.refresh(row)
-    return _app_out(row, include_fin=True)
+    return await _app_out(db, row, include_fin=True)
 
 
 @router.get("/applications/mine", response_model=list[ExamSaleApplicationOut])
@@ -287,27 +293,47 @@ async def list_my_applications(
 ):
     await _require_student(user, db)
     rows = await app_svc.list_student_applications(db, int(user.id))
-    return [_app_out(r, include_fin=True) for r in rows]
+    return [await _app_out(db, r, include_fin=True) for r in rows]
 
 
 @router.post("/applications/{application_id}/cancel", response_model=ExamSaleApplicationOut)
 async def cancel_application(
     application_id: int,
+    body: ExamSaleApplicationCancel | None = None,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     _require_flag()
     row = await _application_or_404(db, application_id)
-    if user.role == UserRole.STUDENT:
-        if int(row.user_id) != int(user.id):
-            raise HTTPException(status_code=403, detail="Forbidden")
-    else:
-        await _staff_course_write(int(row.course_id), user, db)
-    row = await app_svc.cancel_pending_application(db, application_id=application_id, actor=user)
-    await db.commit()
+    reason = body.reason if body else None
+    try:
+        if user.role == UserRole.STUDENT:
+            if int(row.user_id) != int(user.id):
+                raise HTTPException(status_code=403, detail="Forbidden")
+            if row.status == "confirmed":
+                raise HTTPException(
+                    status_code=403, detail="Təsdiqlənmiş müraciəti şagird ləğv edə bilməz"
+                )
+            row = await app_svc.cancel_pending_application(
+                db, application_id=application_id, actor=user, reason=reason
+            )
+        else:
+            await _staff_course_write(int(row.course_id), user, db)
+            if row.status == "confirmed":
+                row = await app_svc.cancel_confirmed_application(
+                    db, application_id=application_id, actor=user, reason=reason
+                )
+            else:
+                row = await app_svc.cancel_pending_application(
+                    db, application_id=application_id, actor=user, reason=reason
+                )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
     await db.refresh(row)
     include_fin = user.role != UserRole.STUDENT or int(row.user_id) == int(user.id)
-    return _app_out(row, include_fin=include_fin)
+    return await _app_out(db, row, include_fin=include_fin)
 
 
 @router.get("/courses/{course_id}/applications", response_model=list[ExamSaleApplicationOut])
@@ -319,7 +345,7 @@ async def list_course_applications(
 ):
     await _staff_course_read(course_id, user, db)
     rows = await app_svc.list_course_applications(db, course_id, status=status)
-    return [_app_out(r, include_fin=True) for r in rows]
+    return [await _app_out(db, r, include_fin=True) for r in rows]
 
 
 @router.get("/applications/{application_id}", response_model=ExamSaleApplicationOut)
@@ -333,9 +359,9 @@ async def get_application(
     if user.role == UserRole.STUDENT:
         if int(row.user_id) != int(user.id):
             raise HTTPException(status_code=403, detail="Forbidden")
-        return _app_out(row, include_fin=True)
+        return await _app_out(db, row, include_fin=True)
     await _staff_course_read(int(row.course_id), user, db)
-    return _app_out(row, include_fin=True)
+    return await _app_out(db, row, include_fin=True)
 
 
 @router.post("/applications/{application_id}/confirm", response_model=ExamSaleApplicationOut)
@@ -353,7 +379,7 @@ async def confirm_application(
         await db.rollback()
         raise
     await db.refresh(row)
-    return _app_out(row, include_fin=True)
+    return await _app_out(db, row, include_fin=True)
 
 
 @router.post("/applications/{application_id}/reject", response_model=ExamSaleApplicationOut)
@@ -371,7 +397,7 @@ async def reject_application(
     )
     await db.commit()
     await db.refresh(row)
-    return _app_out(row, include_fin=True)
+    return await _app_out(db, row, include_fin=True)
 
 
 @router.get("/courses/{course_id}/participants", response_model=list[ExamSaleParticipantOut])
@@ -383,20 +409,23 @@ async def list_participants(
 ):
     await _staff_course_read(course_id, user, db)
     rows = await app_svc.list_confirmed_participants(db, course_id, exam_id=exam_id)
-    return [
-        ExamSaleParticipantOut(
-            application_id=int(r.id),
-            course_id=int(r.course_id),
-            exam_id=int(r.exam_id),
-            student_id=int(r.student_id),
-            student_full_name=r.student_full_name,
-            fin_code=r.fin_code,
-            grade_level=int(r.grade_level),
-            price_amount=float(r.price_amount or 0),
-            currency=r.currency,
-            ticket_order_id=r.ticket_order_id,
-            confirmed_at=r.confirmed_at,
+    out: list[ExamSaleParticipantOut] = []
+    for r in rows:
+        out.append(
+            ExamSaleParticipantOut(
+                application_id=int(r.id),
+                course_id=int(r.course_id),
+                exam_id=int(r.exam_id),
+                student_id=int(r.student_id),
+                student_full_name=r.student_full_name,
+                fin_code=r.fin_code,
+                grade_level=int(r.grade_level),
+                price_amount=float(r.price_amount or 0),
+                currency=r.currency,
+                ticket_order_id=r.ticket_order_id,
+                confirmed_at=r.confirmed_at,
+                checked_in_at=await app_svc.application_checked_in_at(db, r),
+            )
         )
-        for r in rows
-    ]
+    return out
 
