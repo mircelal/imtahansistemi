@@ -207,11 +207,17 @@ function ruleForGrade(kind: ExamKind, grade: number, cfg: KindConfig): {
   };
 }
 
-type Props = {
-  onCancel?: () => void;
+type CreatedSession = {
+  session: { id: number };
+  children: { id: number }[];
 };
 
-export default function ExamSessionCreateForm({ onCancel }: Props) {
+type Props = {
+  onCancel?: () => void;
+  onCreated?: (created: CreatedSession) => void;
+};
+
+export default function ExamSessionCreateForm({ onCancel, onCreated }: Props) {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -332,6 +338,10 @@ export default function ExamSessionCreateForm({ onCancel }: Props) {
       setErr(null);
       await qc.invalidateQueries({ queryKey: ["exam-sessions"] });
       await qc.invalidateQueries({ queryKey: ["exams"] });
+      if (onCreated) {
+        onCreated(r);
+        return;
+      }
       const first = r.children[0];
       if (first) {
         navigate(`/exams/yarat?exam=${first.id}&wizardStep=2&session=${r.session.id}`, {
