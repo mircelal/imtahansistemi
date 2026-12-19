@@ -1,6 +1,7 @@
 # Environment
 .env
 *.env.local
+backups/
 
 # Cloudflare tunnel local TLS (generated)
 cloudflared/certs/*.pem
