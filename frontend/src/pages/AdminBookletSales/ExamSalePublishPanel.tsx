@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { getExamSession, listExamSessions } from "../../api/examSessions";
-import { uploadExternalBooklet } from "../../api/exams";
+import { deleteExamSession, getExamSession, listExamSessions } from "../../api/examSessions";
+import { deleteExam, uploadExternalBooklet } from "../../api/exams";
 import { listAdminSaleExams, patchAdminSaleExamPublish } from "../../api/adminExamPublish";
 import { getApiErrorMessage } from "../../api/answerSheets";
 import ExamSessionCreateForm from "../Exams/components/ExamSessionCreateForm";
@@ -20,6 +20,7 @@ export default function ExamSalePublishPanel() {
   const qc = useQueryClient();
   const [sessionId, setSessionId] = useState<number | "">("");
   const [activeKind, setActiveKind] = useState<SessionExamKind | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -75,6 +76,34 @@ export default function ExamSalePublishPanel() {
     onError: (e) => setErr(getApiErrorMessage(e) || "Yayımlanmadı"),
   });
 
+  const publishManyMut = useMutation({
+    mutationFn: async (examIds: number[]) => {
+      for (const examId of examIds) {
+        await patchAdminSaleExamPublish(examId, true);
+      }
+      return examIds.length;
+    },
+    onSuccess: async (count) => {
+      setSelected(new Set());
+      setMsg(`${count} imtahan satışa yayımlandı`);
+      setErr(null);
+      await refresh();
+    },
+    onError: (e) => setErr(getApiErrorMessage(e) || "Yayımlanmadı"),
+  });
+
+  const sessionExamIds = (detailQ.data?.children ?? []).map((exam) => exam.id);
+  const selectedIds = sessionExamIds.filter((id) => selected.has(id));
+
+  const toggleSelected = (examId: number) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(examId)) next.delete(examId);
+      else next.add(examId);
+      return next;
+    });
+  };
+
   const uploadMut = useMutation({
     mutationFn: ({ examId, file }: { examId: number; file: File }) => uploadExternalBooklet(examId, file),
     onSuccess: async () => {
@@ -85,9 +114,42 @@ export default function ExamSalePublishPanel() {
     onError: (e) => setErr(getApiErrorMessage(e) || "PDF yüklənmədi"),
   });
 
+  const deleteManyMut = useMutation({
+    mutationFn: async (examIds: number[]) => {
+      for (const examId of examIds) {
+        await deleteExam(examId);
+      }
+      return examIds.length;
+    },
+    onSuccess: async (count) => {
+      setSelected(new Set());
+      setMsg(`${count} imtahan silindi`);
+      setErr(null);
+      await refresh();
+    },
+    onError: (e) => setErr(getApiErrorMessage(e) || "Silinmədi"),
+  });
+
+  const deleteSessionMut = useMutation({
+    mutationFn: () => deleteExamSession(Number(sessionId)),
+    onSuccess: async () => {
+      setSessionId("");
+      setActiveKind(null);
+      setSelected(new Set());
+      setMsg("Sessiya silindi");
+      setErr(null);
+      await qc.invalidateQueries({ queryKey: ["exam-sessions"] });
+    },
+    onError: (e) => setErr(getApiErrorMessage(e) || "Sessiya silinmedi"),
+  });
+
+  const busy =
+    publishMut.isPending || publishManyMut.isPending || deleteManyMut.isPending || deleteSessionMut.isPending;
+
   const continueSession = (id: number) => {
     setSessionId(id);
     setActiveKind(null);
+    setSelected(new Set());
     setErr(null);
   };
 
@@ -149,6 +211,7 @@ export default function ExamSalePublishPanel() {
             onClick={() => {
               setSessionId("");
               setActiveKind(null);
+              setSelected(new Set());
               setMsg(null);
               setErr(null);
             }}
@@ -158,6 +221,57 @@ export default function ExamSalePublishPanel() {
         </div>
         {msg ? <p className="text-[14px] text-[#1d1d1f]">{msg}</p> : null}
         {err ? <p className="text-[14px] text-[#ff3b30]">{err}</p> : null}
+        <div className="flex flex-wrap items-center gap-3 text-[13px]">
+          <button
+            type="button"
+            className="font-medium text-[#007aff]"
+            onClick={() => setSelected(new Set(sessionExamIds))}
+          >
+            Hamısını seç
+          </button>
+          <button type="button" className="text-[#6e6e73]" onClick={() => setSelected(new Set())}>
+            Təmizlə
+          </button>
+          <span className="text-[#8e8e93]">{selectedIds.length} seçildi</span>
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy || selectedIds.length === 0}
+            onClick={() => publishManyMut.mutate(selectedIds)}
+          >
+            Seçilənləri yayımla
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={busy || sessionExamIds.length === 0}
+            onClick={() => publishManyMut.mutate(sessionExamIds)}
+          >
+            Sessiyanı yayımla
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="danger"
+            disabled={busy || selectedIds.length === 0}
+            onClick={() => {
+              if (window.confirm(`${selectedIds.length} imtahan silinsin?`)) deleteManyMut.mutate(selectedIds);
+            }}
+          >
+            Seçilənləri sil
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="danger"
+            disabled={busy}
+            onClick={() => {
+              if (window.confirm("Sessiya və bütün imtahanları silinsin?")) deleteSessionMut.mutate();
+            }}
+          >
+            Sessiyanı sil
+          </Button>
+        </div>
         <div className="flex flex-wrap gap-1.5">
           {groups.map(({ kind }) => (
             <button
@@ -183,12 +297,20 @@ export default function ExamSalePublishPanel() {
         return (
           <Card key={exam.id} padding="none" className="space-y-3 p-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <p className="text-[15px] font-semibold text-[#1d1d1f]">{exam.title}</p>
-                <p className="text-[13px] text-[#6e6e73]">
-                  {SESSION_EXAM_KIND_LABEL[activeGroup?.kind ?? "serbest_1"]} · {childPillLabel(exam)}
-                </p>
-              </div>
+              <label className="flex items-start gap-3">
+                <input
+                  className="mt-1"
+                  type="checkbox"
+                  checked={selected.has(exam.id)}
+                  onChange={() => toggleSelected(exam.id)}
+                />
+                <span>
+                  <span className="block text-[15px] font-semibold text-[#1d1d1f]">{exam.title}</span>
+                  <span className="block text-[13px] text-[#6e6e73]">
+                    {SESSION_EXAM_KIND_LABEL[activeGroup?.kind ?? "serbest_1"]} · {childPillLabel(exam)}
+                  </span>
+                </span>
+              </label>
               <div className="flex gap-2">
                 <Badge variant={hasPdf ? "success" : "neutral"}>{hasPdf ? "PDF var" : "PDF yoxdur"}</Badge>
                 <Badge variant={isPublished ? "success" : "neutral"}>
@@ -218,10 +340,21 @@ export default function ExamSalePublishPanel() {
               <Button
                 type="button"
                 size="sm"
-                disabled={publishMut.isPending}
+                disabled={busy}
                 onClick={() => publishMut.mutate({ examId: exam.id, published: !isPublished })}
               >
                 {isPublished ? "Satışdan çıxar" : "Satışa yayımla"}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="danger"
+                disabled={busy}
+                onClick={() => {
+                  if (window.confirm(`«${exam.title}» silinsin?`)) deleteManyMut.mutate([exam.id]);
+                }}
+              >
+                Sil
               </Button>
             </div>
           </Card>
