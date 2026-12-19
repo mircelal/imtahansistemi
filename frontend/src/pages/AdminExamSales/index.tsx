@@ -1,0 +1,414 @@
+import { useMemo, useState } from "react";
+import { Navigate } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import {
+  getAdminExamSaleStats,
+  listAdminExamSaleApplications,
+  listAdminExamSaleListings,
+} from "../../api/adminCourseExamSales";
+import { listCourses } from "../../api/courses";
+import { listExamSessions } from "../../api/examSessions";
+import { listRegions } from "../../api/regions";
+import { getPublicSettings } from "../../api/settings";
+import Badge from "../../components/ui/Badge";
+import EmptyState from "../../components/ui/EmptyState";
+import PageHeader from "../../components/ui/PageHeader";
+import { formatDateTime } from "../../utils/dateFormat";
+
+type TabId = "overview" | "listings" | "applications";
+
+function statusLabel(status: string) {
+  if (status === "pending") return "Gözləyir";
+  if (status === "confirmed") return "Təsdiqlənib";
+  if (status === "rejected") return "Rədd";
+  if (status === "cancelled") return "Ləğv";
+  return status;
+}
+
+function statusVariant(status: string): "success" | "warning" | "error" | "neutral" {
+  if (status === "confirmed") return "success";
+  if (status === "pending") return "warning";
+  if (status === "rejected") return "error";
+  return "neutral";
+}
+
+function money(n: number, currency = "AZN") {
+  return `${Number(n || 0).toFixed(2)} ${currency}`;
+}
+
+export default function AdminExamSalesPage() {
+  const [tab, setTab] = useState<TabId>("overview");
+  const [courseId, setCourseId] = useState<number | "">("");
+  const [sessionId, setSessionId] = useState<number | "">("");
+  const [regionId, setRegionId] = useState<number | "">("");
+  const [activeFilter, setActiveFilter] = useState<"all" | "active" | "inactive">("all");
+  const [appStatus, setAppStatus] = useState<string>("");
+  const [q, setQ] = useState("");
+  const [includeFin, setIncludeFin] = useState(false);
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
+
+  const flagQ = useQuery({
+    queryKey: ["settings", "public"],
+    queryFn: getPublicSettings,
+    staleTime: 60_000,
+  });
+  const flagOn = Boolean(flagQ.data?.course_exam_b2c_sales_enabled);
+
+  const coursesQ = useQuery({
+    queryKey: ["courses"],
+    queryFn: listCourses,
+    enabled: flagOn,
+  });
+  const sessionsQ = useQuery({
+    queryKey: ["exam-sessions"],
+    queryFn: () => listExamSessions(),
+    enabled: flagOn,
+  });
+  const regionsQ = useQuery({
+    queryKey: ["regions"],
+    queryFn: listRegions,
+    enabled: flagOn,
+  });
+
+  const statsQ = useQuery({
+    queryKey: ["admin-exam-sales-stats"],
+    queryFn: getAdminExamSaleStats,
+    enabled: flagOn,
+    retry: false,
+  });
+
+  const listingParams = useMemo(
+    () => ({
+      course_id: courseId === "" ? undefined : Number(courseId),
+      session_id: sessionId === "" ? undefined : Number(sessionId),
+      region_id: regionId === "" ? undefined : Number(regionId),
+      is_active:
+        activeFilter === "all" ? undefined : activeFilter === "active" ? true : false,
+      q: q.trim() || undefined,
+    }),
+    [courseId, sessionId, regionId, activeFilter, q],
+  );
+
+  const listingsQ = useQuery({
+    queryKey: ["admin-exam-sales-listings", listingParams],
+    queryFn: () => listAdminExamSaleListings(listingParams),
+    enabled: flagOn && tab === "listings",
+    retry: false,
+  });
+
+  const appParams = useMemo(
+    () => ({
+      status: appStatus || undefined,
+      course_id: courseId === "" ? undefined : Number(courseId),
+      session_id: sessionId === "" ? undefined : Number(sessionId),
+      region_id: regionId === "" ? undefined : Number(regionId),
+      q: q.trim() || undefined,
+      include_fin: includeFin || undefined,
+      date_from: dateFrom ? `${dateFrom}T00:00:00` : undefined,
+      date_to: dateTo ? `${dateTo}T23:59:59` : undefined,
+    }),
+    [appStatus, courseId, sessionId, regionId, q, includeFin, dateFrom, dateTo],
+  );
+
+  const appsQ = useQuery({
+    queryKey: ["admin-exam-sales-apps", appParams],
+    queryFn: () => listAdminExamSaleApplications(appParams),
+    enabled: flagOn && tab === "applications",
+    retry: false,
+  });
+
+  if (flagQ.isSuccess && !flagOn) {
+    return <Navigate to="/" replace />;
+  }
+
+  const stats = statsQ.data;
+  const tabs: { id: TabId; label: string }[] = [
+    { id: "overview", label: "Ümumi" },
+    { id: "listings", label: "Listinglər" },
+    { id: "applications", label: "Müraciətlər" },
+  ];
+
+  return (
+    <div className="page-container-wide space-y-6">
+      <PageHeader
+        title="B2C İmtahan Satışları"
+        subtitle="Kurs imtahan müraciətləri və listing monitorinqi. Kassa, resale və B2B PDF gəlirindən ayrıdır; təsdiq ödəniş sayılmır."
+      />
+
+      <nav aria-label="B2C bölmələri" className="flex h-11 max-w-lg gap-1 rounded-[12px] bg-[#e8e8ed] p-1">
+        {tabs.map((t) => {
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`min-h-9 flex-1 rounded-[10px] px-3 text-center text-[15px] font-semibold transition ${
+                active ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73] hover:bg-white/60"
+              }`}
+            >
+              {t.label}
+            </button>
+          );
+        })}
+      </nav>
+
+      {tab !== "overview" ? (
+        <div className="flex flex-wrap gap-3">
+          <input
+            className="min-h-10 min-w-[12rem] flex-1 rounded-xl border border-black/10 bg-white px-3 text-sm"
+            placeholder="Axtarış"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          <select
+            className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
+            value={courseId}
+            onChange={(e) => setCourseId(e.target.value ? Number(e.target.value) : "")}
+          >
+            <option value="">Bütün kurslar</option>
+            {(coursesQ.data ?? []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          <select
+            className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
+            value={sessionId}
+            onChange={(e) => setSessionId(e.target.value ? Number(e.target.value) : "")}
+          >
+            <option value="">Bütün sessiyalar</option>
+            {(sessionsQ.data ?? []).map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title}
+              </option>
+            ))}
+          </select>
+          <select
+            className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
+            value={regionId}
+            onChange={(e) => setRegionId(e.target.value ? Number(e.target.value) : "")}
+          >
+            <option value="">Bütün regionlar</option>
+            {(regionsQ.data ?? []).map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </select>
+          {tab === "listings" ? (
+            <select
+              className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
+              value={activeFilter}
+              onChange={(e) => setActiveFilter(e.target.value as typeof activeFilter)}
+            >
+              <option value="all">Aktiv + deaktiv</option>
+              <option value="active">Yalnız aktiv</option>
+              <option value="inactive">Yalnız deaktiv</option>
+            </select>
+          ) : null}
+          {tab === "applications" ? (
+            <>
+              <select
+                className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
+                value={appStatus}
+                onChange={(e) => setAppStatus(e.target.value)}
+              >
+                <option value="">Bütün statuslar</option>
+                <option value="pending">Pending</option>
+                <option value="confirmed">Confirmed</option>
+                <option value="rejected">Rejected</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+              <input
+                type="date"
+                className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                aria-label="Tarixdən"
+              />
+              <input
+                type="date"
+                className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                aria-label="Tarixədək"
+              />
+              <label className="flex items-center gap-2 text-sm text-[#6e6e73]">
+                <input
+                  type="checkbox"
+                  checked={includeFin}
+                  onChange={(e) => setIncludeFin(e.target.checked)}
+                />
+                FIN göstər
+              </label>
+            </>
+          ) : null}
+        </div>
+      ) : null}
+
+      {tab === "overview" ? (
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {[
+            ["Aktiv satışdakı imtahanlar", stats?.active_listings],
+            ["Satış edən kurslar", stats?.selling_courses],
+            ["Gələn müraciətlər", stats?.applications_total],
+            ["Təsdiqlənmiş iştirakçılar", stats?.confirmed_participants],
+            ["Pending", stats?.pending_applications],
+            ["Rejected", stats?.rejected_applications],
+            ["Cancelled", stats?.cancelled_applications],
+          ].map(([label, value]) => (
+            <div key={String(label)} className="rounded-2xl border border-black/5 bg-white p-4 shadow-sm">
+              <div className="text-sm text-[#6e6e73]">{label}</div>
+              <div className="mt-1 text-2xl font-semibold tabular-nums">{value ?? "—"}</div>
+            </div>
+          ))}
+          <div className="rounded-2xl border border-dashed border-black/10 bg-[#fafafa] p-4 sm:col-span-2 lg:col-span-3">
+            <p className="text-sm text-[#6e6e73]">
+              Mənbə: <code>{stats?.source ?? "course_exam_b2c"}</code>. Bu rəqəmlər kassa, resale və
+              B2B PDF satışlarına qarışdırılmır və gəlir kimi göstərilmir.
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {tab === "listings" ? (
+        listingsQ.isLoading ? (
+          <p className="text-sm text-[#6e6e73]">Yüklənir…</p>
+        ) : !(listingsQ.data ?? []).length ? (
+          <EmptyState title="Listing yoxdur" description="Filtrlərə uyğun listing tapılmadı." />
+        ) : (
+          <div className="overflow-x-auto rounded-2xl border border-black/5 bg-white">
+            <table className="min-w-full text-left text-sm">
+              <thead className="border-b border-black/5 text-[#6e6e73]">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Kurs</th>
+                  <th className="px-3 py-2 font-medium">İmtahan</th>
+                  <th className="px-3 py-2 font-medium">Sessiya</th>
+                  <th className="px-3 py-2 font-medium">Region</th>
+                  <th className="px-3 py-2 font-medium">Qiymət</th>
+                  <th className="px-3 py-2 font-medium">Sinif qiymətləri</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(listingsQ.data ?? []).map((row) => (
+                  <tr key={row.listing_id} className="border-b border-black/5 last:border-0">
+                    <td className="px-3 py-2">{row.course_name}</td>
+                    <td className="px-3 py-2">
+                      <div>{row.exam_title}</div>
+                      <div className="text-xs text-[#6e6e73]">{row.exam_type_slug}</div>
+                    </td>
+                    <td className="px-3 py-2">{row.session_title ?? row.session_id}</td>
+                    <td className="px-3 py-2">
+                      {[row.region_name, row.area_name].filter(Boolean).join(" / ") || "—"}
+                    </td>
+                    <td className="px-3 py-2 tabular-nums">
+                      {money(row.default_price_amount, row.currency)}
+                    </td>
+                    <td className="px-3 py-2 text-xs">
+                      {(row.grade_prices ?? []).length
+                        ? row.grade_prices
+                            .map((g) => `${g.grade_level}: ${money(g.resolved_price_amount, row.currency)}`)
+                            .join(", ")
+                        : "—"}
+                    </td>
+                    <td className="px-3 py-2">
+                      <div className="flex flex-wrap gap-1">
+                        <Badge variant={row.is_active ? "success" : "neutral"}>
+                          {row.is_active ? "Aktiv" : "Deaktiv"}
+                        </Badge>
+                        {!row.entitlement_valid ? (
+                          <Badge variant="error">Hüquq yox</Badge>
+                        ) : null}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : null}
+
+      {tab === "applications" ? (
+        appsQ.isLoading ? (
+          <p className="text-sm text-[#6e6e73]">Yüklənir…</p>
+        ) : !(appsQ.data ?? []).length ? (
+          <EmptyState title="Müraciət yoxdur" description="Filtrlərə uyğun müraciət tapılmadı." />
+        ) : (
+          <div className="overflow-x-auto rounded-2xl border border-black/5 bg-white">
+            <table className="min-w-full text-left text-sm">
+              <thead className="border-b border-black/5 text-[#6e6e73]">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Şagird</th>
+                  <th className="px-3 py-2 font-medium">Kurs / İmtahan</th>
+                  <th className="px-3 py-2 font-medium">Qiymət</th>
+                  <th className="px-3 py-2 font-medium">Status</th>
+                  <th className="px-3 py-2 font-medium">Tarix / icraçı</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(appsQ.data ?? []).map((row) => {
+                  const actor =
+                    row.status === "confirmed"
+                      ? row.confirmed_by_name
+                      : row.status === "rejected"
+                        ? row.rejected_by_name
+                        : row.status === "cancelled"
+                          ? row.cancelled_by_name
+                          : null;
+                  const when =
+                    row.status === "confirmed"
+                      ? row.confirmed_at
+                      : row.status === "rejected"
+                        ? row.rejected_at
+                        : row.status === "cancelled"
+                          ? row.cancelled_at
+                          : row.created_at;
+                  return (
+                    <tr key={row.id} className="border-b border-black/5 last:border-0">
+                      <td className="px-3 py-2">
+                        <div>{row.student_full_name}</div>
+                        <div className="text-xs text-[#6e6e73]">
+                          Sinif {row.grade_level}
+                          {includeFin && row.fin_code ? ` · FIN ${row.fin_code}` : ""}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2">
+                        <div>{row.course_name}</div>
+                        <div className="text-xs text-[#6e6e73]">
+                          {row.exam_title}
+                          {row.session_title ? ` · ${row.session_title}` : ""}
+                          {row.region_name ? ` · ${row.region_name}` : ""}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 tabular-nums">
+                        {money(row.price_amount, row.currency)}
+                      </td>
+                      <td className="px-3 py-2">
+                        <Badge variant={statusVariant(row.status)}>{statusLabel(row.status)}</Badge>
+                        {row.reject_reason || row.cancel_reason ? (
+                          <div className="mt-1 text-xs text-[#6e6e73]">
+                            {row.reject_reason || row.cancel_reason}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="px-3 py-2 text-xs text-[#6e6e73]">
+                        <div>{when ? formatDateTime(when) : "—"}</div>
+                        {actor ? <div>{actor}</div> : null}
+                        <div className="mt-1">mənbə: {row.source}</div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )
+      ) : null}
+    </div>
+  );
+}

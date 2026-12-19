@@ -10,6 +10,7 @@ from app.config import get_settings
 from app.limiter import limiter
 from app.middleware.request_logger import RequestLoggerMiddleware
 from app.routers import (
+    admin_course_exam_sales,
     admin_notifications,
     admin_storage,
     admin_ticket_orders,
@@ -81,6 +82,7 @@ app.include_router(question_bank.router)
 app.include_router(ai_brain.router)
 app.include_router(booklet_sales.router)
 app.include_router(course_exam_sales.router)
+app.include_router(admin_course_exam_sales.router)
 app.include_router(exams.router)
 app.include_router(essay_grading.admin_router)
 app.include_router(essay_grading.teacher_router)

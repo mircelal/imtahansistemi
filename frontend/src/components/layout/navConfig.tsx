@@ -103,6 +103,12 @@ export const adminBookletSalesNavItem: NavItem = {
   icon: <IconBook className="shrink-0" />,
 };
 
+export const adminExamSalesNavItem: NavItem = {
+  to: "/admin/exam-sales",
+  label: "B2C İmtahan Satışları",
+  icon: <IconDoc className="shrink-0" />,
+};
+
 export const adminNavItems: NavItem[] = [
   { to: "/admin/users", label: "İstifadəçilər", icon: <IconUsers className="shrink-0" /> },
   { to: "/admin/content", label: "Xəbərlər və elanlar", icon: <IconDoc className="shrink-0" /> },
@@ -115,6 +121,7 @@ export const adminNavItems: NavItem[] = [
 
 export type StaffNavOptions = {
   bookletCourseSalesEnabled?: boolean;
+  courseExamB2cSalesEnabled?: boolean;
 };
 
 export function getStaffNavGroups(
@@ -151,9 +158,17 @@ export function getStaffNavGroups(
         staffEssayGradingItem,
       ],
     };
-    const adminItems = options.bookletCourseSalesEnabled
-      ? [...adminNavItems.slice(0, -1), adminBookletSalesNavItem, adminNavItems[adminNavItems.length - 1]!]
-      : adminNavItems;
+    let adminItems = [...adminNavItems];
+    if (options.bookletCourseSalesEnabled || options.courseExamB2cSalesEnabled) {
+      const beforeSettings = adminNavItems.slice(0, -1);
+      const settings = adminNavItems[adminNavItems.length - 1]!;
+      adminItems = [
+        ...beforeSettings,
+        ...(options.bookletCourseSalesEnabled ? [adminBookletSalesNavItem] : []),
+        ...(options.courseExamB2cSalesEnabled ? [adminExamSalesNavItem] : []),
+        settings,
+      ];
+    }
     groups.push({ id: "admin", label: "Admin Paneli", items: adminItems });
   } else if (role === "manager") {
     groups[1] = {

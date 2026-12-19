@@ -21,6 +21,7 @@ type SidebarProps = {
   sidebarWidthPx: number;
   menuOpen: boolean;
   bookletCourseSalesEnabled?: boolean;
+  courseExamB2cSalesEnabled?: boolean;
 };
 
 function navItemActive(item: NavItem, pathname: string, search: string, routeActive: boolean) {
@@ -62,8 +63,12 @@ export default function Sidebar({
   sidebarWidthPx,
   menuOpen,
   bookletCourseSalesEnabled = false,
+  courseExamB2cSalesEnabled = false,
 }: SidebarProps) {
-  const navGroups = getNavGroupsForRole(user?.role, { bookletCourseSalesEnabled });
+  const navGroups = getNavGroupsForRole(user?.role, {
+    bookletCourseSalesEnabled,
+    courseExamB2cSalesEnabled,
+  });
   const { pathname, search } = useLocation();
 
   return (
