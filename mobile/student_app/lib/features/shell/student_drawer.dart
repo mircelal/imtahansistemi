@@ -141,9 +141,17 @@ class StudentDrawer extends ConsumerWidget {
                         icon: AppIcons.examsFill,
                         iconBg: const Color(0xFF007AFF),
                         label: 'İmtahanlar',
-                        selected: loc == '/exams' || (loc.startsWith('/exams/') && !onProfile && !onAbout),
+                        selected: loc == '/exams' || (loc.startsWith('/exams/') && !onProfile && !onAbout && !loc.contains('exam-market')),
                         onTap: () => closeThen(() => context.go('/exams')),
                       ),
+                      if (settings?.courseExamB2cSalesEnabled == true)
+                        _DrawerRow(
+                          icon: AppIcons.place,
+                          iconBg: const Color(0xFF0B5F5C),
+                          label: 'Kurs imtahanları',
+                          selected: loc.contains('/exam-market'),
+                          onTap: () => closeThen(() => context.go(examMarketPath)),
+                        ),
                       _DrawerRow(
                         icon: AppIcons.mapFill,
                         iconBg: const Color(0xFF34C759),

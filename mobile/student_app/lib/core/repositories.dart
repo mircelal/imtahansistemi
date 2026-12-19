@@ -283,6 +283,76 @@ class PortalRepository {
     final res = await _dio.get('/api/settings/public');
     return PublicSettings.fromJson(res.data as Map<String, dynamic>);
   }
+
+  Future<List<MarketplaceCourse>> marketplaceCourses({
+    String? q,
+    int? regionId,
+    int? areaId,
+  }) async {
+    final res = await _dio.get('/api/course-exam-sales/marketplace/courses', queryParameters: {
+      if (q != null && q.trim().isNotEmpty) 'q': q.trim(),
+      if (regionId != null) 'region_id': regionId,
+      if (areaId != null) 'area_id': areaId,
+    });
+    final list = res.data as List<dynamic>? ?? const [];
+    return list
+        .map((e) => MarketplaceCourse.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<MarketplaceListing>> marketplaceListings(int courseId) async {
+    final res = await _dio.get('/api/course-exam-sales/marketplace/courses/$courseId/listings');
+    final list = res.data as List<dynamic>? ?? const [];
+    return list
+        .map((e) => MarketplaceListing.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<MarketplaceListing>> marketplaceCompare(int listingId) async {
+    final res = await _dio.get('/api/course-exam-sales/marketplace/listings/$listingId/compare');
+    final list = res.data as List<dynamic>? ?? const [];
+    return list.map((e) {
+      final m = e as Map<String, dynamic>;
+      return MarketplaceListing(
+        listingId: m['listing_id'] as int,
+        courseId: m['course_id'] as int,
+        courseName: m['course_name'] as String? ?? '',
+        examId: m['exam_id'] as int,
+        examTitle: '',
+        examTypeSlug: '',
+        gradeLevel: 0,
+        priceAmount: (m['price_amount'] as num?)?.toDouble() ?? 0,
+        currency: m['currency'] as String? ?? 'AZN',
+        regionName: m['region_name'] as String?,
+        areaName: m['area_name'] as String?,
+        applicationStatus: m['application_status'] as String?,
+        priceSource: m['price_source'] as String?,
+      );
+    }).toList();
+  }
+
+  Future<ExamSaleApplication> createExamSaleApplication(int listingId) async {
+    final res = await _dio.post('/api/course-exam-sales/applications', data: {
+      'listing_id': listingId,
+    });
+    return ExamSaleApplication.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<List<ExamSaleApplication>> myExamSaleApplications() async {
+    final res = await _dio.get('/api/course-exam-sales/applications/mine');
+    final list = res.data as List<dynamic>? ?? const [];
+    return list
+        .map((e) => ExamSaleApplication.fromJson(e as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<ExamSaleApplication> cancelExamSaleApplication(int id, {String? reason}) async {
+    final res = await _dio.post(
+      '/api/course-exam-sales/applications/$id/cancel',
+      data: {if (reason != null && reason.isNotEmpty) 'reason': reason},
+    );
+    return ExamSaleApplication.fromJson(res.data as Map<String, dynamic>);
+  }
 }
 
 final homeFeedProvider = FutureProvider.autoDispose<HomeFeed>((ref) async {

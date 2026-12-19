@@ -8,6 +8,10 @@ import 'package:student_app/features/auth/onboarding_screen.dart';
 import 'package:student_app/features/auth/register_screen.dart';
 import 'package:student_app/features/auth/splash_screen.dart';
 import 'package:student_app/features/checkout/payment_return_screen.dart';
+import 'package:student_app/features/exam_market/exam_market_applications_screen.dart';
+import 'package:student_app/features/exam_market/exam_market_compare_screen.dart';
+import 'package:student_app/features/exam_market/exam_market_course_screen.dart';
+import 'package:student_app/features/exam_market/exam_market_screen.dart';
 import 'package:student_app/features/exams/exam_detail_screen.dart';
 import 'package:student_app/features/exams/exams_map_screen.dart';
 import 'package:student_app/features/exams/exams_screen.dart';
@@ -159,6 +163,28 @@ final routerProvider = Provider<GoRouter>((ref) {
               builder: (context, state) => const ExamsScreen(),
               routes: [
                 ..._tabOverlayRoutes(),
+                GoRoute(
+                  path: 'exam-market',
+                  builder: (context, state) => const ExamMarketScreen(),
+                  routes: [
+                    GoRoute(
+                      path: 'applications',
+                      builder: (context, state) => const ExamMarketApplicationsScreen(),
+                    ),
+                    GoRoute(
+                      path: 'courses/:courseId',
+                      builder: (context, state) => ExamMarketCourseScreen(
+                        courseId: int.parse(state.pathParameters['courseId']!),
+                      ),
+                    ),
+                    GoRoute(
+                      path: 'listings/:listingId/compare',
+                      builder: (context, state) => ExamMarketCompareScreen(
+                        listingId: int.parse(state.pathParameters['listingId']!),
+                      ),
+                    ),
+                  ],
+                ),
                 GoRoute(
                   path: ':id',
                   builder: (context, state) =>

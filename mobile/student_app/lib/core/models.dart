@@ -783,16 +783,180 @@ class PublicSettings {
     required this.systemName,
     required this.hasLogo,
     required this.aboutText,
+    this.courseExamB2cSalesEnabled = false,
   });
 
   final String systemName;
   final bool hasLogo;
   final String aboutText;
+  final bool courseExamB2cSalesEnabled;
 
   factory PublicSettings.fromJson(Map<String, dynamic> j) => PublicSettings(
         systemName: j['system_name'] as String? ?? 'bilgi',
         hasLogo: (j['has_logo'] as bool?) ?? false,
         aboutText: j['about_text'] as String? ?? '',
+        courseExamB2cSalesEnabled:
+            (j['course_exam_b2c_sales_enabled'] as bool?) ?? false,
+      );
+}
+
+class MarketplaceCourse {
+  MarketplaceCourse({
+    required this.courseId,
+    required this.courseName,
+    this.address,
+    this.regionId,
+    this.regionName,
+    this.areaId,
+    this.areaName,
+    this.activeListingCount = 0,
+  });
+
+  final int courseId;
+  final String courseName;
+  final String? address;
+  final int? regionId;
+  final String? regionName;
+  final int? areaId;
+  final String? areaName;
+  final int activeListingCount;
+
+  factory MarketplaceCourse.fromJson(Map<String, dynamic> j) => MarketplaceCourse(
+        courseId: j['course_id'] as int,
+        courseName: j['course_name'] as String? ?? '',
+        address: j['address'] as String?,
+        regionId: j['region_id'] as int?,
+        regionName: j['region_name'] as String?,
+        areaId: j['area_id'] as int?,
+        areaName: j['area_name'] as String?,
+        activeListingCount: (j['active_listing_count'] as int?) ?? 0,
+      );
+
+  String get placeLabel {
+    final parts = <String>[
+      if ((regionName ?? '').trim().isNotEmpty) regionName!.trim(),
+      if ((areaName ?? '').trim().isNotEmpty) areaName!.trim(),
+    ];
+    return parts.join(' · ');
+  }
+}
+
+class MarketplaceListing {
+  MarketplaceListing({
+    required this.listingId,
+    required this.courseId,
+    required this.courseName,
+    required this.examId,
+    required this.examTitle,
+    required this.examTypeSlug,
+    required this.gradeLevel,
+    required this.priceAmount,
+    required this.currency,
+    this.regionName,
+    this.areaName,
+    this.sessionTitle,
+    this.scheduledAt,
+    this.venue,
+    this.city,
+    this.applicationStatus,
+    this.priceSource,
+  });
+
+  final int listingId;
+  final int courseId;
+  final String courseName;
+  final int examId;
+  final String examTitle;
+  final String examTypeSlug;
+  final int gradeLevel;
+  final double priceAmount;
+  final String currency;
+  final String? regionName;
+  final String? areaName;
+  final String? sessionTitle;
+  final DateTime? scheduledAt;
+  final String? venue;
+  final String? city;
+  final String? applicationStatus;
+  final String? priceSource;
+
+  factory MarketplaceListing.fromJson(Map<String, dynamic> j) => MarketplaceListing(
+        listingId: j['listing_id'] as int,
+        courseId: j['course_id'] as int,
+        courseName: j['course_name'] as String? ?? '',
+        examId: j['exam_id'] as int,
+        examTitle: j['exam_title'] as String? ?? '',
+        examTypeSlug: j['exam_type_slug'] as String? ?? '',
+        gradeLevel: j['grade_level'] as int? ?? 0,
+        priceAmount: (j['price_amount'] as num?)?.toDouble() ?? 0,
+        currency: j['currency'] as String? ?? 'AZN',
+        regionName: j['region_name'] as String?,
+        areaName: j['area_name'] as String?,
+        sessionTitle: j['session_title'] as String?,
+        scheduledAt: j['scheduled_at'] != null
+            ? DateTime.tryParse(j['scheduled_at'] as String)
+            : null,
+        venue: j['venue'] as String?,
+        city: j['city'] as String?,
+        applicationStatus: j['application_status'] as String?,
+        priceSource: j['price_source'] as String?,
+      );
+}
+
+class ExamSaleApplication {
+  ExamSaleApplication({
+    required this.id,
+    required this.listingId,
+    required this.courseId,
+    required this.examId,
+    required this.status,
+    required this.priceAmount,
+    required this.currency,
+    required this.studentFullName,
+    required this.gradeLevel,
+    this.cancelReason,
+    this.rejectReason,
+    this.confirmedAt,
+    this.cancelledAt,
+    this.checkedInAt,
+  });
+
+  final int id;
+  final int listingId;
+  final int courseId;
+  final int examId;
+  final String status;
+  final double priceAmount;
+  final String currency;
+  final String studentFullName;
+  final int gradeLevel;
+  final String? cancelReason;
+  final String? rejectReason;
+  final DateTime? confirmedAt;
+  final DateTime? cancelledAt;
+  final DateTime? checkedInAt;
+
+  factory ExamSaleApplication.fromJson(Map<String, dynamic> j) => ExamSaleApplication(
+        id: j['id'] as int,
+        listingId: j['listing_id'] as int,
+        courseId: j['course_id'] as int,
+        examId: j['exam_id'] as int,
+        status: j['status'] as String? ?? '',
+        priceAmount: (j['price_amount'] as num?)?.toDouble() ?? 0,
+        currency: j['currency'] as String? ?? 'AZN',
+        studentFullName: j['student_full_name'] as String? ?? '',
+        gradeLevel: j['grade_level'] as int? ?? 0,
+        cancelReason: j['cancel_reason'] as String?,
+        rejectReason: j['reject_reason'] as String?,
+        confirmedAt: j['confirmed_at'] != null
+            ? DateTime.tryParse(j['confirmed_at'] as String)
+            : null,
+        cancelledAt: j['cancelled_at'] != null
+            ? DateTime.tryParse(j['cancelled_at'] as String)
+            : null,
+        checkedInAt: j['checked_in_at'] != null
+            ? DateTime.tryParse(j['checked_in_at'] as String)
+            : null,
       );
 }
 

@@ -15,6 +15,9 @@ String studentTabRoot(BuildContext context) {
   return '/home';
 }
 
+/// N3 marketplace routes live under the exams tab.
+const examMarketPath = '/exams/exam-market';
+
 void pushStudentProfile(BuildContext context) {
   context.push('${studentTabRoot(context)}/profile');
 }

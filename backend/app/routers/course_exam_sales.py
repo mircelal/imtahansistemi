@@ -33,8 +33,15 @@ from app.schemas.exam_sale_applications import (
     ExamSaleApplicationReject,
     ExamSaleParticipantOut,
 )
+from app.schemas.exam_sale_marketplace import (
+    MarketplaceCompareOut,
+    MarketplaceCourseDetailOut,
+    MarketplaceCourseOut,
+    MarketplaceListingOut,
+)
 from app.services import course_exam_listings as svc
 from app.services import exam_sale_applications as app_svc
+from app.services import exam_sale_marketplace as market_svc
 
 router = APIRouter(prefix="/api/course-exam-sales", tags=["course-exam-sales"])
 
@@ -254,6 +261,61 @@ async def _app_out(
     return ExamSaleApplicationOut(
         **app_svc.application_out_dict(row, include_fin=include_fin, checked_in_at=checked)
     )
+
+
+@router.get("/marketplace/courses", response_model=list[MarketplaceCourseOut])
+async def marketplace_courses(
+    q: str | None = Query(None, max_length=120),
+    region_id: int | None = Query(None),
+    area_id: int | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Şagird: region/ərazi və ya ad axtarışı ilə kurslar."""
+    await _require_student(user, db)
+    # Profil default-ları: caller preferred_* göndərir; boş q axtarışında region məcburi deyil
+    rows = await market_svc.list_marketplace_courses(
+        db, q=q, region_id=region_id, area_id=area_id
+    )
+    return [MarketplaceCourseOut(**r) for r in rows]
+
+
+@router.get("/marketplace/courses/{course_id}", response_model=MarketplaceCourseDetailOut)
+async def marketplace_course_detail(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _require_student(user, db)
+    return MarketplaceCourseDetailOut(**await market_svc.get_marketplace_course(db, course_id))
+
+
+@router.get(
+    "/marketplace/courses/{course_id}/listings",
+    response_model=list[MarketplaceListingOut],
+)
+async def marketplace_course_listings(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    student = await _require_student(user, db)
+    rows = await market_svc.list_marketplace_listings(db, course_id=course_id, student=student)
+    return [MarketplaceListingOut(**r) for r in rows]
+
+
+@router.get(
+    "/marketplace/listings/{listing_id}/compare",
+    response_model=list[MarketplaceCompareOut],
+)
+async def marketplace_compare_listing(
+    listing_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    student = await _require_student(user, db)
+    rows = await market_svc.compare_listing_offers(db, listing_id=listing_id, student=student)
+    return [MarketplaceCompareOut(**r) for r in rows]
 
 
 async def _require_student(user: User, db: AsyncSession) -> Student:

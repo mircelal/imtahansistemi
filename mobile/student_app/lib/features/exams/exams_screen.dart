@@ -6,8 +6,10 @@ import 'package:student_app/core/az_geo.dart';
 import 'package:student_app/core/date_format.dart';
 import 'package:student_app/design/page_layout.dart';
 import 'package:student_app/design/theme.dart';
+import 'package:student_app/core/repositories.dart';
 import 'package:student_app/features/auth/auth_controller.dart';
 import 'package:student_app/features/shell/main_shell.dart';
+import 'package:student_app/features/shell/student_nav.dart';
 
 class ExamsScreen extends ConsumerWidget {
   const ExamsScreen({super.key});
@@ -21,6 +23,7 @@ class ExamsScreen extends ConsumerWidget {
     final nearMe = ref.watch(useNearMeProvider);
     final exams = ref.watch(examsProvider);
     final areas = regionId == null ? null : ref.watch(areasProvider(regionId));
+    final b2cOn = ref.watch(publicSettingsProvider).asData?.value.courseExamB2cSalesEnabled ?? false;
 
     return Scaffold(
       appBar: studentAppBar(
@@ -36,6 +39,32 @@ class ExamsScreen extends ConsumerWidget {
       ),
       body: Column(
         children: [
+          if (b2cOn)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Material(
+                color: c.brandSoft,
+                borderRadius: BorderRadius.circular(12),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => context.push(examMarketPath),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Kurs imtahanları — qiymət müqayisəsi və müraciət',
+                            style: TextStyle(color: c.brand, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        Icon(Icons.chevron_right, color: c.brand, size: 20),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
             child: Column(
