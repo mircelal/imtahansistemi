@@ -107,3 +107,79 @@ export async function deleteCourseExamGradePrice(listingId: number, gradeLevel: 
   );
   return data;
 }
+
+export type ExamSaleApplication = {
+  id: number;
+  listing_id: number;
+  course_id: number;
+  catalog_item_id: number;
+  exam_id: number;
+  user_id: number;
+  student_id: number;
+  student_full_name: string;
+  fin_code: string | null;
+  grade_level: number;
+  price_amount: number;
+  currency: string;
+  status: string;
+  reject_reason: string | null;
+  ticket_id: number | null;
+  ticket_order_id: number | null;
+  confirmed_at: string | null;
+  rejected_at: string | null;
+  cancelled_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type ExamSaleParticipant = {
+  application_id: number;
+  course_id: number;
+  exam_id: number;
+  student_id: number;
+  student_full_name: string;
+  fin_code: string | null;
+  grade_level: number;
+  price_amount: number;
+  currency: string;
+  ticket_order_id: number | null;
+  confirmed_at: string | null;
+};
+
+export async function listCourseExamApplications(courseId: number, status?: string) {
+  const { data } = await api.get<ExamSaleApplication[]>(
+    `/api/course-exam-sales/courses/${courseId}/applications`,
+    { params: status ? { status } : undefined },
+  );
+  return data;
+}
+
+export async function confirmCourseExamApplication(applicationId: number) {
+  const { data } = await api.post<ExamSaleApplication>(
+    `/api/course-exam-sales/applications/${applicationId}/confirm`,
+  );
+  return data;
+}
+
+export async function rejectCourseExamApplication(applicationId: number, reason?: string) {
+  const { data } = await api.post<ExamSaleApplication>(
+    `/api/course-exam-sales/applications/${applicationId}/reject`,
+    { reason: reason || null },
+  );
+  return data;
+}
+
+export async function cancelCourseExamApplication(applicationId: number) {
+  const { data } = await api.post<ExamSaleApplication>(
+    `/api/course-exam-sales/applications/${applicationId}/cancel`,
+  );
+  return data;
+}
+
+export async function listCourseExamParticipants(courseId: number, examId?: number) {
+  const { data } = await api.get<ExamSaleParticipant[]>(
+    `/api/course-exam-sales/courses/${courseId}/participants`,
+    { params: examId != null ? { exam_id: examId } : undefined },
+  );
+  return data;
+}

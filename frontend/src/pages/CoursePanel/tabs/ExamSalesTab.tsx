@@ -8,7 +8,13 @@ import {
   listEligibleCourseExams,
   patchCourseExamListing,
   upsertCourseExamGradePrice,
+  cancelCourseExamApplication,
+  confirmCourseExamApplication,
+  listCourseExamApplications,
+  listCourseExamParticipants,
+  rejectCourseExamApplication,
   type CourseExamListing,
+  type ExamSaleApplication,
 } from "../../../api/courseExamSales";
 import { getPublicSettings } from "../../../api/settings";
 import { getApiErrorMessage } from "../../../api/answerSheets";
@@ -250,7 +256,216 @@ export default function ExamSalesTab({ courseId }: Props) {
           })}
         </section>
       )}
+
+      <ExamSaleApplicationsPanel
+        courseId={courseId}
+        onMessage={(text) => {
+          setMsg(text);
+          setErr(null);
+        }}
+        onError={(text) => setErr(text)}
+      />
     </div>
+  );
+}
+
+function statusAz(status: string) {
+  if (status === "pending") return "Gözləyir";
+  if (status === "confirmed") return "Təsdiqlənib";
+  if (status === "rejected") return "Rədd edilib";
+  if (status === "cancelled") return "Ləğv edilib";
+  return status;
+}
+
+function ExamSaleApplicationsPanel({
+  courseId,
+  onMessage,
+  onError,
+}: {
+  courseId: number;
+  onMessage: (text: string) => void;
+  onError: (text: string) => void;
+}) {
+  const qc = useQueryClient();
+  const [filter, setFilter] = useState<"pending" | "confirmed" | "rejected" | "all">("pending");
+  const [selected, setSelected] = useState<ExamSaleApplication | null>(null);
+  const [reason, setReason] = useState("");
+
+  const appsQ = useQuery({
+    queryKey: ["course-exam-applications", courseId, filter],
+    queryFn: () => listCourseExamApplications(courseId, filter === "all" ? undefined : filter),
+    retry: false,
+  });
+  const partsQ = useQuery({
+    queryKey: ["course-exam-participants", courseId],
+    queryFn: () => listCourseExamParticipants(courseId),
+    retry: false,
+  });
+
+  const refresh = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ["course-exam-applications", courseId] }),
+      qc.invalidateQueries({ queryKey: ["course-exam-participants", courseId] }),
+    ]);
+  };
+
+  return (
+    <section className="space-y-4">
+      <div className="rounded-[20px] bg-white px-5 py-4 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+        <h3 className="text-[17px] font-semibold text-[#1d1d1f]">Müraciətlər</h3>
+        <p className="mt-1 text-[14px] text-[#6e6e73]">
+          Yalnız təsdiqlənmiş müraciətlər yekun iştirakçı siyahısına düşür. Ödəniş sistemə yazılmır.
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {(
+          [
+            ["pending", "Yeni"],
+            ["confirmed", "Təsdiqlənmiş"],
+            ["rejected", "Rədd edilmiş"],
+            ["all", "Hamısı"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setFilter(id)}
+            className={`min-h-9 rounded-[10px] px-3 text-[13px] font-semibold ${
+              filter === id ? "bg-[#007aff] text-white" : "bg-[#e8e8ed] text-[#1d1d1f]"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {appsQ.isLoading ? (
+        <p className="text-[15px] text-[#6e6e73]">Yüklənir…</p>
+      ) : (appsQ.data ?? []).length === 0 ? (
+        <EmptyState title="Müraciət yoxdur" />
+      ) : (
+        (appsQ.data ?? []).map((row) => (
+          <Card
+            key={row.id}
+            padding="none"
+            className="flex flex-col gap-2 p-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <button type="button" className="text-left" onClick={() => setSelected(row)}>
+              <p className="text-[15px] font-semibold text-[#1d1d1f]">{row.student_full_name}</p>
+              <p className="text-[13px] text-[#6e6e73]">
+                {row.grade_level}-ci sinif · {row.price_amount.toFixed(2)} {row.currency} · {statusAz(row.status)}
+              </p>
+            </button>
+            {row.status === "pending" ? (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() =>
+                    void confirmCourseExamApplication(row.id)
+                      .then(async () => {
+                        onMessage("Müraciət təsdiqləndi");
+                        await refresh();
+                      })
+                      .catch((e) => onError(getApiErrorMessage(e) || "Təsdiqlənmədi"))
+                  }
+                >
+                  Təsdiq et
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() =>
+                    void rejectCourseExamApplication(row.id)
+                      .then(async () => {
+                        onMessage("Müraciət rədd edildi");
+                        await refresh();
+                      })
+                      .catch((e) => onError(getApiErrorMessage(e) || "Rədd edilmədi"))
+                  }
+                >
+                  Rədd et
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    void cancelCourseExamApplication(row.id)
+                      .then(async () => {
+                        onMessage("Müraciət ləğv edildi");
+                        await refresh();
+                      })
+                      .catch((e) => onError(getApiErrorMessage(e) || "Ləğv edilmədi"))
+                  }
+                >
+                  Ləğv et
+                </Button>
+              </div>
+            ) : null}
+          </Card>
+        ))
+      )}
+
+      {selected ? (
+        <Card padding="none" className="space-y-2 p-4">
+          <p className="text-[15px] font-semibold text-[#1d1d1f]">Müraciət detalları</p>
+          <p className="text-[14px] text-[#1d1d1f]">{selected.student_full_name}</p>
+          <p className="text-[13px] text-[#6e6e73]">
+            FIN: {selected.fin_code || "—"} · sinif {selected.grade_level} · {statusAz(selected.status)}
+          </p>
+          <p className="text-[13px] text-[#6e6e73]">
+            Snapshot qiymət: {selected.price_amount.toFixed(2)} {selected.currency}
+          </p>
+          {selected.ticket_order_id ? (
+            <p className="text-[13px] text-[#6e6e73]">Bilet sifarişi: #{selected.ticket_order_id}</p>
+          ) : null}
+          {selected.status === "pending" ? (
+            <div className="flex flex-wrap items-end gap-2">
+              <input
+                className="min-h-11 flex-1 rounded-[12px] border-0 bg-[#e8e8ed] px-3 text-[15px]"
+                placeholder="Rədd səbəbi (istəyə bağlı)"
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={() =>
+                  void rejectCourseExamApplication(selected.id, reason)
+                    .then(async () => {
+                      onMessage("Müraciət rədd edildi");
+                      setSelected(null);
+                      setReason("");
+                      await refresh();
+                    })
+                    .catch((e) => onError(getApiErrorMessage(e) || "Rədd edilmədi"))
+                }
+              >
+                Səbəblə rədd et
+              </Button>
+            </div>
+          ) : null}
+        </Card>
+      ) : null}
+
+      <div className="space-y-3">
+        <h3 className="text-[15px] font-semibold text-[#1d1d1f]">Yekun iştirakçı siyahısı</h3>
+        {(partsQ.data ?? []).length === 0 ? (
+          <EmptyState title="Təsdiqlənmiş iştirakçı yoxdur" />
+        ) : (
+          (partsQ.data ?? []).map((p) => (
+            <Card key={p.application_id} padding="none" className="p-4">
+              <p className="text-[15px] font-semibold text-[#1d1d1f]">{p.student_full_name}</p>
+              <p className="text-[13px] text-[#6e6e73]">
+                İmtahan #{p.exam_id} · {p.grade_level}-ci sinif · FIN {p.fin_code || "—"}
+              </p>
+            </Card>
+          ))
+        )}
+      </div>
+    </section>
   );
 }
 

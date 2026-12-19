@@ -188,7 +188,10 @@ def _course_sales_query(
         .outerjoin(Exam, Exam.id == ExamTicket.exam_id)
         .outerjoin(Student, Student.id == TicketOrder.student_id)
         .outerjoin(User, User.linked_student_id == Student.id)
-        .where(ExamTicket.course_id == course_id)
+        .where(
+            ExamTicket.course_id == course_id,
+            TicketOrder.payment_method != "course_exam_b2c",
+        )
         .order_by(TicketOrder.id.desc())
     )
     if status is not None:

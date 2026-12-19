@@ -139,6 +139,7 @@ async def build_course_dashboard(db: AsyncSession, course: Course) -> CourseDash
                 .where(
                     TicketOrder.ticket_id.in_(ticket_ids),
                     TicketOrder.status == TicketOrderStatus.PENDING,
+                    TicketOrder.payment_method != "course_exam_b2c",
                 )
             )
             or 0
@@ -149,6 +150,7 @@ async def build_course_dashboard(db: AsyncSession, course: Course) -> CourseDash
                 select(func.coalesce(func.sum(TicketOrder.quantity), 0)).where(
                     TicketOrder.ticket_id.in_(ticket_ids),
                     TicketOrder.status == TicketOrderStatus.CONFIRMED,
+                    TicketOrder.payment_method != "course_exam_b2c",
                     TicketOrder.created_at >= today_start,
                 )
             )

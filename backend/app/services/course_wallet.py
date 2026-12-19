@@ -428,6 +428,7 @@ async def course_revenue_stats(db: AsyncSession, course_id: int) -> dict:
             .where(
                 ExamTicket.course_id == course_id,
                 TicketOrder.status == TicketOrderStatus.CONFIRMED,
+                TicketOrder.payment_method != "course_exam_b2c",
             )
         )
     ).all()

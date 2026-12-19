@@ -52,7 +52,10 @@ async def build_admin_finance_overview(db: AsyncSession) -> dict:
             select(TicketOrder, ExamTicket, Exam)
             .join(ExamTicket, ExamTicket.id == TicketOrder.ticket_id)
             .outerjoin(Exam, Exam.id == ExamTicket.exam_id)
-            .where(TicketOrder.status == TicketOrderStatus.CONFIRMED)
+            .where(
+                TicketOrder.status == TicketOrderStatus.CONFIRMED,
+                TicketOrder.payment_method != "course_exam_b2c",
+            )
         )
     ).all()
     for order, ticket, exam in confirmed:

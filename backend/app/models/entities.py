@@ -1,7 +1,7 @@
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import JSON, Boolean, DateTime, Enum as SqlEnum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Enum as SqlEnum, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -484,6 +484,72 @@ class CourseExamListingGradePrice(Base):
     )
     grade_level: Mapped[int] = mapped_column(Integer, index=True)
     price_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class ExamSaleApplicationStatus(str, Enum):
+    PENDING = "pending"
+    CONFIRMED = "confirmed"
+    REJECTED = "rejected"
+    CANCELLED = "cancelled"
+
+
+class ExamSaleApplication(Base):
+    """N2: şagirdin B2C listing müraciəti. Qiymət/ad/sinif snapshot."""
+
+    __tablename__ = "exam_sale_applications"
+    __table_args__ = (
+        Index(
+            "uq_exam_sale_applications_active_student_course_exam",
+            "student_id",
+            "course_id",
+            "exam_id",
+            unique=True,
+            postgresql_where=text("status IN ('pending', 'confirmed')"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    listing_id: Mapped[int] = mapped_column(
+        ForeignKey("course_exam_listings.id", ondelete="RESTRICT"), index=True
+    )
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    catalog_item_id: Mapped[int] = mapped_column(
+        ForeignKey("booklet_catalog_items.id", ondelete="RESTRICT"), index=True
+    )
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="RESTRICT"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id", ondelete="CASCADE"), index=True)
+    student_full_name: Mapped[str] = mapped_column(String(255))
+    fin_code: Mapped[str | None] = mapped_column(String(7), nullable=True, index=True)
+    grade_level: Mapped[int] = mapped_column(Integer, index=True)
+    price_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    currency: Mapped[str] = mapped_column(String(8), default="AZN")
+    status: Mapped[str] = mapped_column(
+        String(16), default=ExamSaleApplicationStatus.PENDING.value, index=True
+    )
+    reject_reason: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    ticket_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exam_tickets.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    ticket_order_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ticket_orders.id", ondelete="SET NULL"), nullable=True, unique=True, index=True
+    )
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    confirmed_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    rejected_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    cancelled_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow

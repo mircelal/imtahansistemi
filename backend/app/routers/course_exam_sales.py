@@ -11,7 +11,9 @@ from app.deps import ensure_course_access, ensure_course_write, get_current_user
 from app.models.entities import (
     BookletCatalogItem,
     CourseExamListing,
+    ExamSaleApplication,
     ExamSession,
+    Student,
     User,
     UserRole,
 )
@@ -24,7 +26,14 @@ from app.schemas.course_exam_sales import (
     CourseExamListingPatch,
     CourseExamResolvedPriceOut,
 )
+from app.schemas.exam_sale_applications import (
+    ExamSaleApplicationCreate,
+    ExamSaleApplicationOut,
+    ExamSaleApplicationReject,
+    ExamSaleParticipantOut,
+)
 from app.services import course_exam_listings as svc
+from app.services import exam_sale_applications as app_svc
 
 router = APIRouter(prefix="/api/course-exam-sales", tags=["course-exam-sales"])
 
@@ -235,3 +244,159 @@ async def resolve_price(
         currency=row.currency,
         source=source,
     )
+
+
+def _app_out(row: ExamSaleApplication, *, include_fin: bool) -> ExamSaleApplicationOut:
+    return ExamSaleApplicationOut(**app_svc.application_out_dict(row, include_fin=include_fin))
+
+
+async def _require_student(user: User, db: AsyncSession) -> Student:
+    _require_flag()
+    if user.role != UserRole.STUDENT or user.linked_student_id is None:
+        raise HTTPException(status_code=403, detail="Bu əməliyyat yalnız şagird üçündür")
+    student = await db.get(Student, user.linked_student_id)
+    if student is None:
+        raise HTTPException(status_code=404, detail="Şagird qeydiyyatı tapılmadı")
+    return student
+
+
+async def _application_or_404(db: AsyncSession, application_id: int) -> ExamSaleApplication:
+    row = await db.get(ExamSaleApplication, application_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Müraciət tapılmadı")
+    return row
+
+
+@router.post("/applications", response_model=ExamSaleApplicationOut)
+async def create_application(
+    body: ExamSaleApplicationCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    student = await _require_student(user, db)
+    row = await app_svc.create_application(db, listing_id=body.listing_id, user=user, student=student)
+    await db.commit()
+    await db.refresh(row)
+    return _app_out(row, include_fin=True)
+
+
+@router.get("/applications/mine", response_model=list[ExamSaleApplicationOut])
+async def list_my_applications(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _require_student(user, db)
+    rows = await app_svc.list_student_applications(db, int(user.id))
+    return [_app_out(r, include_fin=True) for r in rows]
+
+
+@router.post("/applications/{application_id}/cancel", response_model=ExamSaleApplicationOut)
+async def cancel_application(
+    application_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_flag()
+    row = await _application_or_404(db, application_id)
+    if user.role == UserRole.STUDENT:
+        if int(row.user_id) != int(user.id):
+            raise HTTPException(status_code=403, detail="Forbidden")
+    else:
+        await _staff_course_write(int(row.course_id), user, db)
+    row = await app_svc.cancel_pending_application(db, application_id=application_id, actor=user)
+    await db.commit()
+    await db.refresh(row)
+    include_fin = user.role != UserRole.STUDENT or int(row.user_id) == int(user.id)
+    return _app_out(row, include_fin=include_fin)
+
+
+@router.get("/courses/{course_id}/applications", response_model=list[ExamSaleApplicationOut])
+async def list_course_applications(
+    course_id: int,
+    status: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _staff_course_read(course_id, user, db)
+    rows = await app_svc.list_course_applications(db, course_id, status=status)
+    return [_app_out(r, include_fin=True) for r in rows]
+
+
+@router.get("/applications/{application_id}", response_model=ExamSaleApplicationOut)
+async def get_application(
+    application_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    _require_flag()
+    row = await _application_or_404(db, application_id)
+    if user.role == UserRole.STUDENT:
+        if int(row.user_id) != int(user.id):
+            raise HTTPException(status_code=403, detail="Forbidden")
+        return _app_out(row, include_fin=True)
+    await _staff_course_read(int(row.course_id), user, db)
+    return _app_out(row, include_fin=True)
+
+
+@router.post("/applications/{application_id}/confirm", response_model=ExamSaleApplicationOut)
+async def confirm_application(
+    application_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    row = await _application_or_404(db, application_id)
+    await _staff_course_write(int(row.course_id), user, db)
+    try:
+        row = await app_svc.confirm_application(db, application_id=application_id, actor=user)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    await db.refresh(row)
+    return _app_out(row, include_fin=True)
+
+
+@router.post("/applications/{application_id}/reject", response_model=ExamSaleApplicationOut)
+async def reject_application(
+    application_id: int,
+    body: ExamSaleApplicationReject | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    row = await _application_or_404(db, application_id)
+    await _staff_course_write(int(row.course_id), user, db)
+    reason = body.reason if body else None
+    row = await app_svc.reject_application(
+        db, application_id=application_id, actor=user, reason=reason
+    )
+    await db.commit()
+    await db.refresh(row)
+    return _app_out(row, include_fin=True)
+
+
+@router.get("/courses/{course_id}/participants", response_model=list[ExamSaleParticipantOut])
+async def list_participants(
+    course_id: int,
+    exam_id: int | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _staff_course_read(course_id, user, db)
+    rows = await app_svc.list_confirmed_participants(db, course_id, exam_id=exam_id)
+    return [
+        ExamSaleParticipantOut(
+            application_id=int(r.id),
+            course_id=int(r.course_id),
+            exam_id=int(r.exam_id),
+            student_id=int(r.student_id),
+            student_full_name=r.student_full_name,
+            fin_code=r.fin_code,
+            grade_level=int(r.grade_level),
+            price_amount=float(r.price_amount or 0),
+            currency=r.currency,
+            ticket_order_id=r.ticket_order_id,
+            confirmed_at=r.confirmed_at,
+        )
+        for r in rows
+    ]
+
