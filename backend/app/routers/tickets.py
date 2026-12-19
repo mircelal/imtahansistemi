@@ -56,7 +56,11 @@ from app.services.ticket_helpers import (
     sale_grade_level,
     sale_language_section,
 )
-from app.services.exam_participation import B2C_PAYMENT_METHOD, guard_student_exam_participation
+from app.services.exam_participation import (
+    B2C_PAYMENT_METHOD,
+    guard_student_exam_participation,
+    lock_order_for_student_exam,
+)
 from app.services.ticket_pos import (
     create_in_person_order,
     ensure_course_ticket_for_exam,
@@ -1124,20 +1128,31 @@ async def cancel_order(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    order = await db.get(TicketOrder, order_id)
-    if order is None:
+    preview = await db.get(TicketOrder, order_id)
+    if preview is None:
         raise HTTPException(status_code=404, detail="Order not found")
-    ticket = await db.get(ExamTicket, order.ticket_id)
+    ticket = await db.get(ExamTicket, preview.ticket_id)
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket not found")
     await ensure_course_write(ticket.course_id, user, db)
-    if order.payment_method == B2C_PAYMENT_METHOD:
+    if preview.payment_method == B2C_PAYMENT_METHOD:
         raise HTTPException(
             status_code=409,
             detail="B2C bilet köhnə kassa ekranından ləğv edilə bilməz",
         )
+    order = await lock_order_for_student_exam(
+        db,
+        order_id=int(order_id),
+        student_id=preview.student_id,
+        exam_id=ticket.exam_id,
+        ticket_id=ticket.id,
+    )
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
     if order.status == TicketOrderStatus.CANCELLED:
         raise HTTPException(status_code=400, detail="Artıq ləğv edilib")
+    if order.checked_in_at is not None:
+        raise HTTPException(status_code=409, detail="Check-in olmuş bilet ləğv edilə bilməz")
     if order.status == TicketOrderStatus.CONFIRMED:
         exam = await db.get(Exam, ticket.exam_id) if ticket.exam_id else None
         split = snapshot_or_live(order, ticket, exam)
@@ -1234,13 +1249,22 @@ async def public_admit_check_in(
         order_id = parse_admit_token(token)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    order = await db.get(TicketOrder, order_id)
-    if order is None:
+    preview = await db.get(TicketOrder, order_id)
+    if preview is None:
         raise HTTPException(status_code=404, detail="Bilet tapılmadı")
-    ticket = await db.get(ExamTicket, order.ticket_id)
+    ticket = await db.get(ExamTicket, preview.ticket_id)
     if ticket is None:
         raise HTTPException(status_code=404, detail="Bilet tapılmadı")
     await ensure_course_access(ticket.course_id, user, db)
+    order = await lock_order_for_student_exam(
+        db,
+        order_id=int(order_id),
+        student_id=preview.student_id,
+        exam_id=ticket.exam_id,
+        ticket_id=ticket.id,
+    )
+    if order is None:
+        raise HTTPException(status_code=404, detail="Bilet tapılmadı")
     if order.status != TicketOrderStatus.CONFIRMED:
         raise HTTPException(status_code=409, detail="Bilet təsdiqlənmiş satış deyil. Giriş rədd edildi.")
     if order.checked_in_at is not None:

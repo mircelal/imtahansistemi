@@ -1,6 +1,11 @@
 # Environment
 .env
 *.env.local
+backend/.n22_pg_superpass.txt
+
+# N2.2 local portable Postgres (outside repo; keep secrets out of git)
+**/n22_test.pass
+**/init.pw
 
 # Cloudflare tunnel local TLS (generated)
 cloudflared/certs/*.pem

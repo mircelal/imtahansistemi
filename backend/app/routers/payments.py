@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -370,6 +370,24 @@ async def mock_complete(public_id: str, db: AsyncSession = Depends(get_db)):
     return PaymentIntentOut.model_validate(intent)
 
 
+@router.get("/api/admin/payments/manual-review", response_model=list[PaymentIntentOut])
+async def list_payment_manual_review(
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+    limit: int = Query(50, ge=1, le=200),
+):
+    """PSP pul tutub bilet verilməyən intent-lər — avtomatik refund yoxdur."""
+    rows = (
+        await db.scalars(
+            select(PaymentIntent)
+            .where(PaymentIntent.status == "needs_manual_review")
+            .order_by(PaymentIntent.id.desc())
+            .limit(limit)
+        )
+    ).all()
+    return [PaymentIntentOut.model_validate(r) for r in rows]
+
+
 @router.get("/api/admin/settings/payments", response_model=PaymentSettingsOut)
 async def get_payment_settings_admin(
     _: User = Depends(require_admin),
@@ -597,7 +615,7 @@ async def sync_payment_intent(public_id: str, db: AsyncSession = Depends(get_db)
     intent = await db.scalar(select(PaymentIntent).where(PaymentIntent.public_id == public_id))
     if intent is None:
         raise HTTPException(status_code=404, detail="Intent tapılmadı")
-    if intent.status == "paid":
+    if intent.status in {"paid", "needs_manual_review"}:
         return PaymentIntentOut.model_validate(intent)
     if not intent.external_id or intent.driver in {"offline", "mock"}:
         return PaymentIntentOut.model_validate(intent)

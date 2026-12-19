@@ -48,6 +48,7 @@ class PaymentIntentOut(ORMModel):
     course_id: int | None = None
     ticket_order_id: int | None = None
     buyer_email: str | None = None
+    meta: dict[str, Any] | None = None
     paid_at: datetime | None = None
     created_at: datetime
 

@@ -428,6 +428,7 @@ async def cancel_confirmed_application(
         raise HTTPException(status_code=409, detail="Yalnız təsdiqlənmiş müraciət bu yolla ləğv edilə bilər")
     order = None
     if row.ticket_order_id:
+        # Advisory artıq _lock_application_in_exam-də götürülüb; yalnız order kilidi.
         order = await lock_ticket_order(db, int(row.ticket_order_id))
     if order is not None and order.checked_in_at is not None:
         raise HTTPException(status_code=409, detail="Check-in olmuş bilet ləğv edilə bilməz")

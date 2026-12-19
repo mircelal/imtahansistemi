@@ -29,9 +29,12 @@ def _port_open(host: str, port: int, timeout: float = 0.8) -> bool:
         s.close()
 
 
-PG_READY = _port_open("127.0.0.1", 5432) or _port_open("127.0.0.1", 55432)
+import os
+
+_TEST_DB = (os.environ.get("TEST_DATABASE_URL") or "").strip()
+PG_READY = "55432" in _TEST_DB and "imtahan_n22_test" in _TEST_DB
 requires_pg = pytest.mark.skipif(
-    not PG_READY, reason="Real PostgreSQL 127.0.0.1:5432/55432 əlçatan deyil"
+    not PG_READY, reason="TEST_DATABASE_URL=...@127.0.0.1:55432/imtahan_n22_test tələb olunur"
 )
 
 
@@ -210,7 +213,9 @@ def test_kassa_paths_use_shared_lock_and_block_b2c_cancel():
     assert "guard_student_exam_participation" in inspect.getsource(tickets.confirm_order)
     assert "guard_student_exam_participation" in inspect.getsource(tickets.create_order)
     assert "guard_student_exam_participation" in inspect.getsource(tickets.create_bulk_orders)
-    assert "guard_student_exam_participation" in inspect.getsource(payment_fulfillment.fulfill_intent)
+    assert "guard_student_exam_participation" in inspect.getsource(
+        payment_fulfillment._fulfill_ticket_order
+    )
     cancel_src = inspect.getsource(tickets.cancel_order)
     assert "course_exam_b2c" in cancel_src or "B2C_PAYMENT_METHOD" in cancel_src
     assert "409" in cancel_src

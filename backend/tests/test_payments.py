@@ -71,10 +71,17 @@ def test_fulfill_wallet_topup_calls_credit_once():
     db = AsyncMock()
 
     async def _run():
-        with patch(
-            "app.services.payment_fulfillment.credit_wallet_topup",
-            new_callable=AsyncMock,
-        ) as credit:
+        with (
+            patch(
+                "app.services.payment_fulfillment.lock_payment_intent",
+                new_callable=AsyncMock,
+                return_value=intent,
+            ),
+            patch(
+                "app.services.payment_fulfillment.credit_wallet_topup",
+                new_callable=AsyncMock,
+            ) as credit,
+        ):
             credit.return_value = MagicMock()
             out = await fulfill_intent(db, intent, created_by=1)
             assert out.status == "paid"
@@ -132,6 +139,24 @@ def test_fulfill_ticket_order_confirms_and_credits():
     async def _run():
         with (
             patch(
+                "app.services.payment_fulfillment.lock_payment_intent",
+                new_callable=AsyncMock,
+                return_value=intent,
+            ),
+            patch(
+                "app.services.payment_fulfillment.lock_ticket_order",
+                new_callable=AsyncMock,
+                return_value=order,
+            ),
+            patch(
+                "app.services.payment_fulfillment.acquire_student_exam_lock",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "app.services.payment_fulfillment.guard_student_exam_participation",
+                new_callable=AsyncMock,
+            ),
+            patch(
                 "app.services.payment_fulfillment.credit_ticket_sale",
                 new_callable=AsyncMock,
             ) as credit,
@@ -147,10 +172,95 @@ def test_fulfill_ticket_order_confirms_and_credits():
             ),
         ):
             credit.return_value = MagicMock()
-            await fulfill_intent(db, intent, created_by=None)
-            assert intent.status == "paid"
+            out = await fulfill_intent(db, intent, created_by=None)
+            assert out.status == "paid"
             assert order.status == "confirmed"
             credit.assert_awaited_once()
+
+    asyncio.run(_run())
+
+
+def test_fulfill_duplicate_marks_manual_review_without_credit():
+    from fastapi import HTTPException
+
+    order = SimpleNamespace(
+        id=11,
+        ticket_id=5,
+        status="pending",
+        quantity=1,
+        student_id=7,
+        buyer_name="Ali",
+        buyer_phone="050",
+        payment_method="online",
+    )
+    ticket = SimpleNamespace(
+        id=5,
+        course_id=2,
+        exam_id=21,
+        quota=None,
+        price_amount=10.0,
+        title="Test bilet",
+    )
+    intent = SimpleNamespace(
+        id=9,
+        status="redirected",
+        purpose="ticket_order",
+        course_id=2,
+        amount_cents=1000,
+        ticket_order_id=11,
+        driver="mock",
+        paid_at=None,
+        updated_at=None,
+        meta={},
+    )
+
+    async def _get(model, pk):
+        name = getattr(model, "__name__", "")
+        if name == "TicketOrder":
+            return order
+        if name == "ExamTicket":
+            return ticket
+        return None
+
+    db = AsyncMock()
+    db.get = AsyncMock(side_effect=_get)
+
+    async def _run():
+        with (
+            patch(
+                "app.services.payment_fulfillment.lock_payment_intent",
+                new_callable=AsyncMock,
+                return_value=intent,
+            ),
+            patch(
+                "app.services.payment_fulfillment.lock_ticket_order",
+                new_callable=AsyncMock,
+                return_value=order,
+            ),
+            patch(
+                "app.services.payment_fulfillment.acquire_student_exam_lock",
+                new_callable=AsyncMock,
+            ),
+            patch(
+                "app.services.payment_fulfillment.guard_student_exam_participation",
+                new_callable=AsyncMock,
+                side_effect=HTTPException(status_code=400, detail="duplicate"),
+            ),
+            patch(
+                "app.services.payment_fulfillment.credit_ticket_sale",
+                new_callable=AsyncMock,
+            ) as credit,
+            patch(
+                "app.services.payment_fulfillment.confirmed_count_for_ticket",
+                new_callable=AsyncMock,
+                return_value=0,
+            ),
+        ):
+            out = await fulfill_intent(db, intent, created_by=None)
+            assert out.status == "needs_manual_review"
+            assert order.status == "cancelled"
+            assert out.meta["manual_review_reason"] == "duplicate"
+            credit.assert_not_awaited()
 
     asyncio.run(_run())
 
@@ -161,6 +271,16 @@ def test_mark_failed_skips_if_paid():
     async def _run():
         await mark_intent_failed(intent, "failed")
         assert intent.status == "paid"
+
+    asyncio.run(_run())
+
+
+def test_mark_failed_skips_manual_review():
+    intent = SimpleNamespace(status="needs_manual_review", updated_at=None)
+
+    async def _run():
+        await mark_intent_failed(intent, "failed")
+        assert intent.status == "needs_manual_review"
 
     asyncio.run(_run())
 

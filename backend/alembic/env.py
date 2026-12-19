@@ -1,4 +1,5 @@
 from logging.config import fileConfig
+import os
 
 from alembic import context
 from sqlalchemy import engine_from_config, pool
@@ -16,6 +17,10 @@ target_metadata = Base.metadata
 
 
 def _sync_db_url() -> str:
+    # N2.2 test harness: yalnız açıq test URL — canlı .env-ə fallback etmir.
+    override = (os.environ.get("TEST_SYNC_DATABASE_URL") or os.environ.get("ALEMBIC_DATABASE_URL") or "").strip()
+    if override:
+        return override
     return get_settings().sync_database_url
 
 

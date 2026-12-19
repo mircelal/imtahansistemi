@@ -1,0 +1,32 @@
+# N2.2: canlı stack-dən ayrı test PostgreSQL.
+# Canlı `postgres_data` volume-una toxunmur.
+#
+#   docker compose -f docker-compose.n22-test.yml up -d
+#   $env:TEST_DATABASE_URL = "postgresql+asyncpg://n22_test:n22_test_pass@127.0.0.1:55432/imtahan_n22_test"
+#   $env:TEST_SYNC_DATABASE_URL = "postgresql://n22_test:n22_test_pass@127.0.0.1:55432/imtahan_n22_test"
+#
+# Dayandırma (yalnız bu test volume):
+#   docker compose -f docker-compose.n22-test.yml down
+# Volume silmək lazımdırsa ayrıca və açıq razılıqla.
+
+services:
+  postgres-n22-test:
+    image: postgres:15-alpine
+    container_name: imtahan-n22-test-pg
+    ports:
+      - "55432:5432"
+    environment:
+      POSTGRES_DB: imtahan_n22_test
+      POSTGRES_USER: n22_test
+      POSTGRES_PASSWORD: n22_test_pass
+    volumes:
+      - n22_test_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U n22_test -d imtahan_n22_test"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  n22_test_pgdata:
+    name: imtahan_n22_test_pgdata

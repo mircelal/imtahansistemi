@@ -1,4 +1,12 @@
-"""Şagird + imtahan üzrə vahid iştirak kilidi. B2C və kassa eyni sıranı istifadə edir."""
+"""Şagird + imtahan üzrə vahid iştirak kilidi. B2C və kassa eyni sıranı istifadə edir.
+
+Kilid ardıcıllığı (bütün uyğun axınlar):
+1. PaymentIntent varsa — əvvəl intent FOR UPDATE (yalnız ödəniş axını).
+2. Şagird + imtahan advisory lock.
+3. B2C müraciət sətirləri id sırası ilə FOR UPDATE.
+4. TicketOrder FOR UPDATE.
+5. Sonra status dəyişiklikləri.
+"""
 
 from __future__ import annotations
 
@@ -6,10 +14,17 @@ from fastapi import HTTPException
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import ExamSaleApplication, ExamTicket, TicketOrder, TicketOrderStatus
+from app.models.entities import (
+    ExamSaleApplication,
+    ExamTicket,
+    PaymentIntent,
+    TicketOrder,
+    TicketOrderStatus,
+)
 
 B2C_PAYMENT_METHOD = "course_exam_b2c"
 AUTO_CANCEL_REASON = "Eyni imtahan üzrə başqa kurs müraciəti təsdiqləndi"
+MANUAL_REVIEW_STATUS = "needs_manual_review"
 _TICKET_LOCK_SPACE = 1_000_000_000
 
 
@@ -68,6 +83,25 @@ async def lock_ticket_order(db: AsyncSession, order_id: int) -> TicketOrder | No
     return await db.scalar(
         select(TicketOrder).where(TicketOrder.id == int(order_id)).with_for_update()
     )
+
+
+async def lock_payment_intent(db: AsyncSession, intent_id: int) -> PaymentIntent | None:
+    return await db.scalar(
+        select(PaymentIntent).where(PaymentIntent.id == int(intent_id)).with_for_update()
+    )
+
+
+async def lock_order_for_student_exam(
+    db: AsyncSession,
+    *,
+    order_id: int,
+    student_id: int | None,
+    exam_id: int | None,
+    ticket_id: int | None = None,
+) -> TicketOrder | None:
+    """Advisory lock (şagird varsa), sonra sifariş FOR UPDATE."""
+    await acquire_student_exam_lock(db, student_id, exam_id, ticket_id=ticket_id)
+    return await lock_ticket_order(db, order_id)
 
 
 async def find_active_exam_order(
