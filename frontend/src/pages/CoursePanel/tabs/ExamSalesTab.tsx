@@ -108,9 +108,9 @@ export default function ExamSalesTab({ courseId }: Props) {
   };
 
   const createMut = useMutation({
-    mutationFn: ({ catalogItemId, price }: { catalogItemId: number; price: number }) =>
+    mutationFn: ({ examId, price }: { examId: number; price: number }) =>
       createCourseExamListing(courseId, {
-        catalog_item_id: catalogItemId,
+        exam_id: examId,
         default_price_amount: price,
         is_active: true,
       }),
@@ -142,7 +142,7 @@ export default function ExamSalesTab({ courseId }: Props) {
       <div className="rounded-[20px] bg-white px-5 py-4 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
         <h2 className="text-[17px] font-semibold text-[#1d1d1f]">İmtahan satışları</h2>
         <p className="mt-1 text-[14px] text-[#6e6e73]">
-          Yalnız bu kursun əldə etdiyi PDF imtahanlar satışa çıxarıla bilər. Qiymətlər digər kurslarla paylaşılmır.
+          Adminin satışa yayımladığı imtahanlar burada görünür. PDF olmasa da satışa çıxarıla bilər. Qiymətlər digər kurslarla paylaşılmır.
         </p>
       </div>
 
@@ -187,24 +187,25 @@ export default function ExamSalesTab({ courseId }: Props) {
       </Card>
 
       {sessionId === "" || !examType ? (
-        <EmptyState title="Sessiya və imtahan növü seçin" description="Sonra entitlement olan PDF-lər görünəcək." />
+        <EmptyState title="Sessiya və imtahan növü seçin" description="Sonra satışa yayımlanmış imtahanlar görünəcək." />
       ) : eligibleQ.isLoading ? (
         <p className="text-[15px] text-[#6e6e73]">Yüklənir…</p>
       ) : visibleEligible.length === 0 ? (
-        <EmptyState title="Satışa uyğun PDF yoxdur" description="Bu sessiya və növ üzrə əldə edilmiş imtahan tapılmadı." />
+        <EmptyState title="Satışa uyğun imtahan yoxdur" description="Bu sessiya və növ üzrə yayımlanmış imtahan tapılmadı." />
       ) : (
         <section className="space-y-3">
-          <h3 className="text-[15px] font-semibold text-[#1d1d1f]">3–4. Entitlement olan imtahanlar</h3>
+          <h3 className="text-[15px] font-semibold text-[#1d1d1f]">3–4. Yayımlanmış imtahanlar</h3>
           {visibleEligible.map((item) => {
-            const listing = visibleListings.find((l) => l.catalog_item_id === item.catalog_item_id);
+            const listing = visibleListings.find((l) => l.exam_id === item.exam_id);
             return (
-              <Card key={item.catalog_item_id} padding="none" className="space-y-3 p-4">
+              <Card key={item.exam_id} padding="none" className="space-y-3 p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <p className="text-[15px] font-semibold text-[#1d1d1f]">{item.title}</p>
                     <p className="text-[13px] text-[#6e6e73]">
                       {item.grade_level}-ci sinif
                       {item.language_section ? ` · ${item.language_section}` : ""}
+                      {item.has_pdf ? " · PDF var" : " · PDF yoxdur"}
                     </p>
                   </div>
                   {item.listed ? <Badge variant="success">Listing var</Badge> : <Badge>Satışda deyil</Badge>}
@@ -216,9 +217,9 @@ export default function ExamSalesTab({ courseId }: Props) {
                       <input
                         className="min-h-11 w-32 rounded-[12px] border-0 bg-[#e8e8ed] px-3 text-[15px]"
                         inputMode="decimal"
-                        value={priceDraft[item.catalog_item_id] ?? "5"}
+                        value={priceDraft[item.exam_id] ?? "5"}
                         onChange={(e) =>
-                          setPriceDraft((prev) => ({ ...prev, [item.catalog_item_id]: e.target.value }))
+                          setPriceDraft((prev) => ({ ...prev, [item.exam_id]: e.target.value }))
                         }
                       />
                     </label>
@@ -227,12 +228,12 @@ export default function ExamSalesTab({ courseId }: Props) {
                       size="sm"
                       disabled={createMut.isPending}
                       onClick={() => {
-                        const raw = Number(priceDraft[item.catalog_item_id] ?? "5");
+                        const raw = Number(priceDraft[item.exam_id] ?? "5");
                         if (!Number.isFinite(raw) || raw < 0) {
                           setErr("Qiymət düzgün deyil");
                           return;
                         }
-                        createMut.mutate({ catalogItemId: item.catalog_item_id, price: raw });
+                        createMut.mutate({ examId: item.exam_id, price: raw });
                       }}
                     >
                       Satışa çıxar

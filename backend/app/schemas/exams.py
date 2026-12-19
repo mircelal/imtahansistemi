@@ -199,6 +199,7 @@ class ExamOut(ORMModel):
     ends_at: datetime | None = None
     seat_quota: int | None = None
     resale_enabled: bool = False
+    b2c_sale_published: bool = False
     delivery_mode: str = "in_person"
     venue: str | None = None
     city: str | None = None

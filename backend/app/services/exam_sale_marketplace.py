@@ -8,8 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
     Area,
-    BookletCatalogItem,
-    BookletCourseEntitlement,
     Course,
     CourseExamListing,
     Exam,
@@ -19,7 +17,7 @@ from app.models.entities import (
     Student,
 )
 from app.services.course_exam_listings import (
-    catalog_is_sellable,
+    exam_is_b2c_sellable,
     list_grade_prices,
     resolve_listing_price,
 )
@@ -40,23 +38,14 @@ async def _area_name(db: AsyncSession, area_id: int | None) -> str | None:
 
 
 def _active_listing_exists_subq():
-    """Aktiv listing + entitlement + satıla bilən katalog."""
+    """Aktiv listing + satışa yayımlanmış imtahan. PDF entitlement tələb olunmur."""
     return (
         select(CourseExamListing.course_id)
-        .join(
-            BookletCourseEntitlement,
-            (BookletCourseEntitlement.course_id == CourseExamListing.course_id)
-            & (BookletCourseEntitlement.catalog_item_id == CourseExamListing.catalog_item_id),
-        )
-        .join(
-            BookletCatalogItem,
-            BookletCatalogItem.id == CourseExamListing.catalog_item_id,
-        )
+        .join(Exam, Exam.id == CourseExamListing.exam_id)
         .where(
             CourseExamListing.is_active.is_(True),
-            BookletCatalogItem.is_published.is_(True),
-            BookletCatalogItem.object_key.isnot(None),
-            BookletCatalogItem.object_key != "",
+            Exam.is_active.is_(True),
+            Exam.b2c_sale_published.is_(True),
         )
         .distinct()
     )
@@ -104,21 +93,12 @@ async def list_marketplace_courses(
         listing_count = await db.scalar(
             select(func.count())
             .select_from(CourseExamListing)
-            .join(
-                BookletCourseEntitlement,
-                (BookletCourseEntitlement.course_id == CourseExamListing.course_id)
-                & (BookletCourseEntitlement.catalog_item_id == CourseExamListing.catalog_item_id),
-            )
-            .join(
-                BookletCatalogItem,
-                BookletCatalogItem.id == CourseExamListing.catalog_item_id,
-            )
+            .join(Exam, Exam.id == CourseExamListing.exam_id)
             .where(
                 CourseExamListing.course_id == int(c.id),
                 CourseExamListing.is_active.is_(True),
-                BookletCatalogItem.is_published.is_(True),
-                BookletCatalogItem.object_key.isnot(None),
-                BookletCatalogItem.object_key != "",
+                Exam.is_active.is_(True),
+                Exam.b2c_sale_published.is_(True),
             )
         )
         out.append(
@@ -184,18 +164,9 @@ async def list_marketplace_listings(
 
     rows = (
         await db.execute(
-            select(CourseExamListing, BookletCatalogItem, ExamSession, Exam)
-            .join(
-                BookletCourseEntitlement,
-                (BookletCourseEntitlement.course_id == CourseExamListing.course_id)
-                & (BookletCourseEntitlement.catalog_item_id == CourseExamListing.catalog_item_id),
-            )
-            .join(
-                BookletCatalogItem,
-                BookletCatalogItem.id == CourseExamListing.catalog_item_id,
-            )
+            select(CourseExamListing, ExamSession, Exam)
+            .join(Exam, Exam.id == CourseExamListing.exam_id)
             .outerjoin(ExamSession, ExamSession.id == CourseExamListing.session_id)
-            .outerjoin(Exam, Exam.id == BookletCatalogItem.exam_id)
             .where(
                 CourseExamListing.course_id == int(course_id),
                 CourseExamListing.is_active.is_(True),
@@ -205,13 +176,11 @@ async def list_marketplace_listings(
     ).all()
 
     out: list[dict] = []
-    for listing, cat, session, exam in rows:
-        if not catalog_is_sellable(cat):
-            continue
-        if exam is not None and not bool(exam.is_active):
+    for listing, session, exam in rows:
+        if not exam_is_b2c_sellable(exam):
             continue
         # Şagird yalnız öz sinfinə uyğun listing görür
-        if int(cat.grade_level) != int(student.grade_level):
+        if int(exam.grade_level) != int(student.grade_level):
             continue
         grades = await list_grade_prices(db, int(listing.id))
         price, source = resolve_listing_price(
@@ -221,7 +190,7 @@ async def list_marketplace_listings(
             db,
             student_id=int(student.id),
             course_id=int(course_id),
-            exam_id=int(cat.exam_id),
+            exam_id=int(exam.id),
         )
         out.append(
             {
@@ -232,13 +201,13 @@ async def list_marketplace_listings(
                 "region_name": await _region_name(db, course.region_id),
                 "area_id": course.area_id,
                 "area_name": await _area_name(db, course.area_id),
-                "catalog_item_id": int(cat.id),
-                "exam_id": int(cat.exam_id),
-                "exam_title": (exam.title if exam else None) or cat.title,
+                "catalog_item_id": int(listing.catalog_item_id) if listing.catalog_item_id else None,
+                "exam_id": int(exam.id),
+                "exam_title": exam.title,
                 "session_id": int(listing.session_id),
                 "session_title": session.title if session else None,
                 "exam_type_slug": listing.exam_type_slug,
-                "grade_level": int(cat.grade_level),
+                "grade_level": int(exam.grade_level),
                 "scheduled_at": exam.scheduled_at if exam else None,
                 "venue": (exam.venue if exam else None) or course.address,
                 "city": exam.city if exam else None,
@@ -261,25 +230,20 @@ async def compare_listing_offers(
     base = await db.get(CourseExamListing, int(listing_id))
     if base is None or not base.is_active:
         raise HTTPException(status_code=404, detail="Listing tapılmadı")
-    cat = await db.get(BookletCatalogItem, int(base.catalog_item_id))
-    if cat is None or not catalog_is_sellable(cat):
+    exam = await db.get(Exam, int(base.exam_id))
+    if not exam_is_b2c_sellable(exam):
         raise HTTPException(status_code=404, detail="Listing satıla bilməz")
     if student.grade_level is None:
         raise HTTPException(status_code=400, detail="Şagirdin sinfi təyin edilməyib")
-    if int(cat.grade_level) != int(student.grade_level):
+    if int(exam.grade_level) != int(student.grade_level):
         raise HTTPException(status_code=400, detail="İmtahan şagirdin sinfinə uyğun deyil")
 
     rows = (
         await db.execute(
             select(CourseExamListing, Course)
             .join(Course, Course.id == CourseExamListing.course_id)
-            .join(
-                BookletCourseEntitlement,
-                (BookletCourseEntitlement.course_id == CourseExamListing.course_id)
-                & (BookletCourseEntitlement.catalog_item_id == CourseExamListing.catalog_item_id),
-            )
             .where(
-                CourseExamListing.catalog_item_id == int(cat.id),
+                CourseExamListing.exam_id == int(exam.id),
                 CourseExamListing.is_active.is_(True),
                 Course.is_active.is_(True),
             )
@@ -297,7 +261,7 @@ async def compare_listing_offers(
             db,
             student_id=int(student.id),
             course_id=int(course.id),
-            exam_id=int(cat.exam_id),
+            exam_id=int(exam.id),
         )
         out.append(
             {
@@ -308,7 +272,7 @@ async def compare_listing_offers(
                 "region_name": await _region_name(db, course.region_id),
                 "area_id": course.area_id,
                 "area_name": await _area_name(db, course.area_id),
-                "exam_id": int(cat.exam_id),
+                "exam_id": int(exam.id),
                 "price_amount": float(price),
                 "currency": listing.currency or "AZN",
                 "price_source": source,

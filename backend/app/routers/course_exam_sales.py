@@ -12,6 +12,7 @@ from app.models.entities import (
     BookletCatalogItem,
     CourseExamListing,
     ExamSaleApplication,
+    Exam,
     ExamSession,
     Student,
     User,
@@ -78,7 +79,10 @@ async def _listing_or_404(db: AsyncSession, listing_id: int) -> CourseExamListin
 
 
 async def _listing_out(db: AsyncSession, row: CourseExamListing) -> CourseExamListingOut:
-    cat = await db.get(BookletCatalogItem, int(row.catalog_item_id))
+    exam = await db.get(Exam, int(row.exam_id)) if getattr(row, "exam_id", None) else None
+    cat = await db.get(BookletCatalogItem, int(row.catalog_item_id)) if row.catalog_item_id else None
+    if exam is None and cat is not None:
+        exam = await db.get(Exam, int(cat.exam_id))
     sess = await db.get(ExamSession, int(row.session_id))
     grades = await svc.list_grade_prices(db, int(row.id))
     grade_out: list[CourseExamGradePriceOut] = []
@@ -96,7 +100,8 @@ async def _listing_out(db: AsyncSession, row: CourseExamListing) -> CourseExamLi
     return CourseExamListingOut(
         id=int(row.id),
         course_id=int(row.course_id),
-        catalog_item_id=int(row.catalog_item_id),
+        exam_id=int(row.exam_id),
+        catalog_item_id=int(row.catalog_item_id) if row.catalog_item_id else None,
         session_id=int(row.session_id),
         exam_type_slug=row.exam_type_slug,
         default_price_amount=float(row.default_price_amount or 0),
@@ -105,10 +110,11 @@ async def _listing_out(db: AsyncSession, row: CourseExamListing) -> CourseExamLi
         created_by_id=row.created_by_id,
         created_at=row.created_at,
         updated_at=row.updated_at,
-        title=cat.title if cat else None,
-        grade_level=cat.grade_level if cat else None,
-        language_section=cat.language_section if cat else None,
+        title=(exam.title if exam else None) or (cat.title if cat else None),
+        grade_level=exam.grade_level if exam and exam.grade_level is not None else (cat.grade_level if cat else None),
+        language_section=(exam.language_section if exam else None) or (cat.language_section if cat else None),
         session_title=sess.title if sess else None,
+        has_pdf=bool(exam and (exam.external_booklet_object_key or "").strip()),
         grade_prices=grade_out,
         entitlement_valid=await svc.listing_entitlement_valid(db, row),
     )
@@ -155,6 +161,7 @@ async def create_listing(
     row = await svc.create_listing(
         db,
         course_id=course_id,
+        exam_id=body.exam_id,
         catalog_item_id=body.catalog_item_id,
         default_price_amount=body.default_price_amount,
         currency=body.currency,

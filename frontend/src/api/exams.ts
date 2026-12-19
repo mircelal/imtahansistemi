@@ -52,6 +52,7 @@ export type Exam = {
   content_mode?: "questions" | "answer_key_only" | string;
   capacity_matrix?: Record<string, { az?: number; rus?: number }>;
   external_booklet_object_key?: string | null;
+  b2c_sale_published?: boolean;
   essay_grading_status?: string;
   essay_results_submitted_at?: string | null;
 };

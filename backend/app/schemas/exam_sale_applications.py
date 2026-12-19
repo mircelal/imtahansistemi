@@ -23,7 +23,7 @@ class ExamSaleApplicationOut(BaseModel):
     id: int
     listing_id: int
     course_id: int
-    catalog_item_id: int
+    catalog_item_id: int | None = None
     exam_id: int
     user_id: int
     student_id: int

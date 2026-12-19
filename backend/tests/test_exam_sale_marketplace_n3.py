@@ -35,7 +35,8 @@ def test_marketplace_service_source_rules():
     assert "region_id.isnot(None)" in src or "isnot(None)" in src
     lsrc = inspect.getsource(m.list_marketplace_listings)
     assert "resolve_listing_price" in lsrc
-    assert "catalog_is_sellable" in lsrc
+    assert "exam_is_b2c_sellable" in lsrc
+    assert "b2c_sale_published" in inspect.getsource(m._active_listing_exists_subq)
     assert "grade_level" in lsrc
 
 

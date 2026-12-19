@@ -18,6 +18,7 @@ from app.models.entities import (
     BookletCourseEntitlement,
     CourseExamListing,
     CourseExamListingGradePrice,
+    Exam,
     UserRole,
 )
 from app.services import course_exam_listings as svc
@@ -67,6 +68,7 @@ def _ent(*, eid: int, course_id: int, catalog_item_id: int) -> BookletCourseEnti
 class SeqDb:
     def __init__(self):
         self.catalog: dict[int, BookletCatalogItem] = {}
+        self.exams: dict[int, Exam] = {}
         self.scalar_q: list = []
         self.added: list = []
         self.deleted: list = []
@@ -74,6 +76,8 @@ class SeqDb:
     async def get(self, model, pk):
         if model is BookletCatalogItem:
             return self.catalog.get(int(pk))
+        if model is Exam:
+            return self.exams.get(int(pk))
         return None
 
     async def scalar(self, _stmt):
@@ -132,8 +136,9 @@ def test_migration_0055_upgrade_downgrade():
 
 def test_models_unique_and_nullable_catalog_required():
     names = {c.name for c in CourseExamListing.__table__.constraints if getattr(c, "name", None)}
-    assert "uq_course_exam_listings_course_item" in names
-    assert CourseExamListing.__table__.c.catalog_item_id.nullable is False
+    assert "uq_course_exam_listings_course_exam" in names
+    assert CourseExamListing.__table__.c.catalog_item_id.nullable is True
+    assert CourseExamListing.__table__.c.exam_id.nullable is False
     gnames = {c.name for c in CourseExamListingGradePrice.__table__.constraints if getattr(c, "name", None)}
     assert "uq_course_exam_listing_grade_prices_listing_grade" in gnames
 
@@ -157,21 +162,39 @@ def test_default_price_change_keeps_grade_override():
     assert other == 6
 
 
-def test_entitled_course_can_list():
+def _exam(*, published: bool = True, pdf: str | None = "pdf/a.pdf") -> Exam:
+    return Exam(
+        id=101,
+        title="Buraxılış",
+        question_count=10,
+        options_per_question=5,
+        columns_count=2,
+        session_id=10,
+        grade_level=9,
+        exam_category="buraxilis",
+        is_active=True,
+        b2c_sale_published=published,
+        external_booklet_object_key=pdf,
+    )
+
+
+def test_published_exam_can_list_without_entitlement():
     db = SeqDb()
+    db.exams[101] = _exam()
     db.catalog[1] = _catalog()
-    db.scalar_q = [None, _ent(eid=1, course_id=5, catalog_item_id=1), None]
+    db.scalar_q = [db.catalog[1], None]
 
     async def run():
         row = await svc.create_listing(
             db,
             course_id=5,
-            catalog_item_id=1,
+            exam_id=101,
             default_price_amount=5,
             currency="AZN",
             created_by_id=9,
         )
         assert row.course_id == 5
+        assert row.exam_id == 101
         assert row.catalog_item_id == 1
         assert row.session_id == 10
         assert row.exam_type_slug == "buraxilis"
@@ -180,59 +203,36 @@ def test_entitled_course_can_list():
     asyncio.run(run())
 
 
-def test_course_without_entitlement_cannot_list():
+def test_exam_without_pdf_can_list():
     db = SeqDb()
-    db.catalog[1] = _catalog()
+    db.exams[101] = _exam(pdf=None)
     db.scalar_q = [None, None]
 
     async def run():
-        with pytest.raises(HTTPException) as ei:
-            await svc.create_listing(
-                db,
-                course_id=5,
-                catalog_item_id=1,
-                default_price_amount=5,
-                currency="AZN",
-                created_by_id=9,
-            )
-        assert ei.value.status_code == 403
+        row = await svc.create_listing(
+            db,
+            course_id=5,
+            exam_id=101,
+            default_price_amount=5,
+            currency="AZN",
+            created_by_id=9,
+        )
+        assert row.exam_id == 101
+        assert row.catalog_item_id is None
 
     asyncio.run(run())
 
 
-def test_cannot_list_another_courses_exam():
+def test_unpublished_exam_cannot_be_listed():
     db = SeqDb()
-    db.catalog[1] = _catalog()
-    # other course has entitlement; this course does not
-    db.scalar_q = [_ent(eid=2, course_id=8, catalog_item_id=1), None]
+    db.exams[101] = _exam(published=False)
 
     async def run():
         with pytest.raises(HTTPException) as ei:
             await svc.create_listing(
                 db,
                 course_id=5,
-                catalog_item_id=1,
-                default_price_amount=5,
-                currency="AZN",
-                created_by_id=9,
-            )
-        assert ei.value.status_code == 403
-        assert "başqa kurs" in ei.value.detail
-
-    asyncio.run(run())
-
-
-def test_unpublished_pdf_cannot_be_listed():
-    db = SeqDb()
-    db.catalog[1] = _catalog(published=False)
-    db.scalar_q = [None, _ent(eid=1, course_id=5, catalog_item_id=1)]
-
-    async def run():
-        with pytest.raises(HTTPException) as ei:
-            await svc.create_listing(
-                db,
-                course_id=5,
-                catalog_item_id=1,
+                exam_id=101,
                 default_price_amount=5,
                 currency="AZN",
                 created_by_id=9,
@@ -245,12 +245,12 @@ def test_unpublished_pdf_cannot_be_listed():
 def test_two_courses_can_list_same_exam_independently():
     async def one(course_id: int, price: float) -> CourseExamListing:
         db = SeqDb()
-        db.catalog[1] = _catalog()
-        db.scalar_q = [None, _ent(eid=course_id, course_id=course_id, catalog_item_id=1), None]
+        db.exams[101] = _exam()
+        db.scalar_q = [None, None]
         return await svc.create_listing(
             db,
             course_id=course_id,
-            catalog_item_id=1,
+            exam_id=101,
             default_price_amount=price,
             currency="AZN",
             created_by_id=1,
@@ -268,10 +268,11 @@ def test_two_courses_can_list_same_exam_independently():
 
 def test_duplicate_listing_rejected():
     db = SeqDb()
-    db.catalog[1] = _catalog()
+    db.exams[101] = _exam()
     existing = CourseExamListing(
         id=3,
         course_id=5,
+        exam_id=101,
         catalog_item_id=1,
         session_id=10,
         exam_type_slug="buraxilis",
@@ -281,14 +282,14 @@ def test_duplicate_listing_rejected():
         created_at=datetime.utcnow(),
         updated_at=datetime.utcnow(),
     )
-    db.scalar_q = [None, _ent(eid=1, course_id=5, catalog_item_id=1), existing]
+    db.scalar_q = [None, existing]
 
     async def run():
         with pytest.raises(HTTPException) as ei:
             await svc.create_listing(
                 db,
                 course_id=5,
-                catalog_item_id=1,
+                exam_id=101,
                 default_price_amount=5,
                 currency="AZN",
                 created_by_id=9,
@@ -303,6 +304,7 @@ def test_patch_default_does_not_touch_grade_rows():
     assert "CourseExamListingGradePrice" not in src
     listing = SimpleNamespace(
         course_id=5,
+        exam_id=101,
         catalog_item_id=1,
         default_price_amount=5.0,
         currency="AZN",

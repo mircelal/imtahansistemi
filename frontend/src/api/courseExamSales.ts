@@ -1,15 +1,16 @@
 import { api } from "./client";
 
 export type CourseExamEligible = {
-  catalog_item_id: number;
-  entitlement_id: number;
+  exam_id: number;
+  catalog_item_id: number | null;
+  entitlement_id: number | null;
   session_id: number;
   session_title: string | null;
-  exam_id: number;
   exam_type_slug: string;
   grade_level: number;
   language_section: string | null;
   title: string;
+  has_pdf: boolean;
   listing_id: number | null;
   listed: boolean;
 };
@@ -23,7 +24,8 @@ export type CourseExamGradePrice = {
 export type CourseExamListing = {
   id: number;
   course_id: number;
-  catalog_item_id: number;
+  exam_id: number;
+  catalog_item_id: number | null;
   session_id: number;
   exam_type_slug: string;
   default_price_amount: number;
@@ -36,6 +38,7 @@ export type CourseExamListing = {
   grade_level: number | null;
   language_section: string | null;
   session_title: string | null;
+  has_pdf: boolean;
   grade_prices: CourseExamGradePrice[];
   entitlement_valid: boolean;
 };
@@ -69,7 +72,7 @@ export async function listCourseExamListings(
 
 export async function createCourseExamListing(
   courseId: number,
-  payload: { catalog_item_id: number; default_price_amount: number; currency?: string; is_active?: boolean },
+  payload: { exam_id: number; default_price_amount: number; currency?: string; is_active?: boolean },
 ) {
   const { data } = await api.post<CourseExamListing>(
     `/api/course-exam-sales/courses/${courseId}/listings`,
@@ -112,7 +115,7 @@ export type ExamSaleApplication = {
   id: number;
   listing_id: number;
   course_id: number;
-  catalog_item_id: number;
+  catalog_item_id: number | null;
   exam_id: number;
   user_id: number;
   student_id: number;

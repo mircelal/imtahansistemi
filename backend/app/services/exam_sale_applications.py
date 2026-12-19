@@ -10,7 +10,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
-    BookletCatalogItem,
     CourseExamListing,
     Exam,
     ExamSaleApplication,
@@ -23,7 +22,7 @@ from app.models.entities import (
     UserRole,
 )
 from app.services.course_exam_listings import (
-    assert_course_can_list_catalog,
+    assert_listing_sellable,
     list_grade_prices,
     resolve_listing_price,
 )
@@ -118,26 +117,19 @@ async def create_application(
         raise HTTPException(status_code=404, detail="Listing tapılmadı")
     if not listing.is_active:
         raise HTTPException(status_code=400, detail="Listing deaktivdir")
-    _ent, cat = await assert_course_can_list_catalog(
-        db, course_id=int(listing.course_id), catalog_item_id=int(listing.catalog_item_id)
-    )
-    if int(cat.id) != int(listing.catalog_item_id):
-        raise HTTPException(status_code=400, detail="Listing kataloq elementi uyğun deyil")
-    exam = await db.get(Exam, int(cat.exam_id))
-    if exam is None:
-        raise HTTPException(status_code=400, detail="İmtahan tapılmadı")
+    exam = await assert_listing_sellable(db, listing)
     if student.grade_level is None:
         raise HTTPException(status_code=400, detail="Şagirdin sinfi təyin edilməyib")
-    if int(student.grade_level) != int(cat.grade_level):
+    if int(student.grade_level) != int(exam.grade_level):
         raise HTTPException(status_code=400, detail="İmtahan şagirdin sinfinə uyğun deyil")
-    await acquire_student_exam_lock(db, int(student.id), int(cat.exam_id))
-    await lock_student_exam_applications(db, student_id=int(student.id), exam_id=int(cat.exam_id))
-    if await find_confirmed_application(db, student_id=int(student.id), exam_id=int(cat.exam_id)):
+    await acquire_student_exam_lock(db, int(student.id), int(exam.id))
+    await lock_student_exam_applications(db, student_id=int(student.id), exam_id=int(exam.id))
+    if await find_confirmed_application(db, student_id=int(student.id), exam_id=int(exam.id)):
         raise HTTPException(
             status_code=409,
             detail="Bu imtahan üçün artıq təsdiqlənmiş müraciət var",
         )
-    if await find_active_exam_order(db, student_id=int(student.id), exam_id=int(cat.exam_id)):
+    if await find_active_exam_order(db, student_id=int(student.id), exam_id=int(exam.id)):
         raise HTTPException(
             status_code=409,
             detail="Bu imtahan üçün artıq aktiv bilet var",
@@ -146,7 +138,7 @@ async def create_application(
         db,
         student_id=int(student.id),
         course_id=int(listing.course_id),
-        exam_id=int(cat.exam_id),
+        exam_id=int(exam.id),
     )
     if existing is not None:
         raise HTTPException(
@@ -161,8 +153,8 @@ async def create_application(
     row = ExamSaleApplication(
         listing_id=int(listing.id),
         course_id=int(listing.course_id),
-        catalog_item_id=int(listing.catalog_item_id),
-        exam_id=int(cat.exam_id),
+        catalog_item_id=int(listing.catalog_item_id) if listing.catalog_item_id else None,
+        exam_id=int(exam.id),
         user_id=int(user.id),
         student_id=int(student.id),
         student_full_name=(student.full_name or user.full_name or "").strip() or "Şagird",
@@ -325,16 +317,9 @@ async def confirm_application(
     listing = await db.get(CourseExamListing, int(row.listing_id))
     if listing is None or not listing.is_active:
         raise HTTPException(status_code=400, detail="Listing aktiv deyil")
-    if int(listing.catalog_item_id) != int(row.catalog_item_id) or int(listing.course_id) != int(
-        row.course_id
-    ):
+    if int(listing.course_id) != int(row.course_id) or int(listing.exam_id) != int(row.exam_id):
         raise HTTPException(status_code=400, detail="Listing müraciətlə uyğun deyil")
-    cat = await db.get(BookletCatalogItem, int(row.catalog_item_id))
-    if cat is None or int(cat.exam_id) != int(row.exam_id):
-        raise HTTPException(status_code=400, detail="Listing imtahanla uyğun deyil")
-    await assert_course_can_list_catalog(
-        db, course_id=int(row.course_id), catalog_item_id=int(row.catalog_item_id)
-    )
+    await assert_listing_sellable(db, listing)
     await issue_b2c_ticket_order(db, application=row, actor=actor)
     now = datetime.utcnow()
     row.status = ExamSaleApplicationStatus.CONFIRMED.value

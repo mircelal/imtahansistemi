@@ -60,7 +60,7 @@ export type ExamSessionCreatePayload = {
   list_price_amount?: number;
   resale_enabled?: boolean;
   capacity_matrix?: Record<string, unknown>;
-  grades: SessionGradeSpec[];
+  grades?: SessionGradeSpec[];
   scoring_mode?:
     | "manual"
     | "buraxilis"

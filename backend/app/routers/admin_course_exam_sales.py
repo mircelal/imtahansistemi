@@ -11,11 +11,13 @@ from app.config import get_settings
 from app.database import get_db
 from app.deps import require_admin
 from app.models.entities import User
+from app.schemas.course_exam_sales import AdminSaleExamOut, AdminSalePublishPatch
 from app.schemas.exam_sale_admin import (
     ExamSaleAdminApplicationOut,
     ExamSaleAdminListingOut,
     ExamSaleAdminStatsOut,
 )
+from app.services import course_exam_listings as listing_svc
 from app.services import exam_sale_admin_monitor as mon
 
 router = APIRouter(prefix="/api/admin/course-exam-sales", tags=["admin-course-exam-sales"])
@@ -99,3 +101,35 @@ async def admin_exam_sale_applications(
         limit=limit,
     )
     return [ExamSaleAdminApplicationOut(**r) for r in rows]
+
+
+@router.get("/publish-exams", response_model=list[AdminSaleExamOut])
+async def admin_publish_exams(
+    session_id: int | None = Query(None),
+    exam_type_slug: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    _require_flag()
+    rows = await listing_svc.list_admin_sale_exams(
+        db, session_id=session_id, exam_type_slug=exam_type_slug
+    )
+    return [AdminSaleExamOut(**r) for r in rows]
+
+
+@router.patch("/exams/{exam_id}/publish", response_model=AdminSaleExamOut)
+async def admin_publish_exam(
+    exam_id: int,
+    body: AdminSalePublishPatch,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    _require_flag()
+    exam = await listing_svc.set_exam_b2c_published(db, exam_id, body.published)
+    await db.commit()
+    await db.refresh(exam)
+    rows = await listing_svc.list_admin_sale_exams(db, session_id=exam.session_id)
+    match = next((r for r in rows if int(r["exam_id"]) == int(exam.id)), None)
+    if match is None:
+        raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+    return AdminSaleExamOut(**match)

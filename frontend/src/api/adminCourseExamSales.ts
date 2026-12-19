@@ -25,7 +25,7 @@ export type ExamSaleAdminListing = {
   region_name?: string | null;
   area_id?: number | null;
   area_name?: string | null;
-  catalog_item_id: number;
+  catalog_item_id: number | null;
   exam_id?: number | null;
   exam_title?: string | null;
   session_id: number;

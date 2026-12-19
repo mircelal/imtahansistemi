@@ -960,7 +960,16 @@ async def upload_external_booklet(
     # Kurs PDF kataloqu (M2): exam_id üzrə upsert; mövcud upload cavabı dəyişmir
     from app.services.booklet_catalog import sync_catalog_from_exam
 
-    await sync_catalog_from_exam(db, exam, publish=True)
+    cat = await sync_catalog_from_exam(db, exam, publish=True)
+    if cat is not None:
+        from sqlalchemy import select
+        from app.models.entities import CourseExamListing
+
+        listings = (
+            await db.scalars(select(CourseExamListing).where(CourseExamListing.exam_id == int(exam.id)))
+        ).all()
+        for listing in listings:
+            listing.catalog_item_id = int(cat.id)
     await db.commit()
     return {"ok": True, "object_key": key, "bytes": len(raw)}
 

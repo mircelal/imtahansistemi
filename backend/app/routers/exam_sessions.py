@@ -404,7 +404,7 @@ async def create_session(
             continue
         seen.add(key)
         grades.append(g)
-    if not grades:
+    if not grades and not (payload.course_id is None and user.role == UserRole.ADMIN):
         raise HTTPException(status_code=400, detail="Ən azı bir sinif/bölmə seçin")
 
     cat = await normalize_exam_category(db, payload.exam_category)

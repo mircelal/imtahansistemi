@@ -115,6 +115,7 @@ async def _seed(Session) -> dict:
             options_per_question=5,
             columns_count=1,
             grade_level=9,
+            b2c_sale_published=True,
         )
         db.add(exam)
         await db.flush()
@@ -133,6 +134,7 @@ async def _seed(Session) -> dict:
 
         listing_a = CourseExamListing(
             course_id=course_a.id,
+            exam_id=exam.id,
             catalog_item_id=cat.id,
             session_id=session.id,
             exam_type_slug="blok",
@@ -144,6 +146,7 @@ async def _seed(Session) -> dict:
         )
         listing_b = CourseExamListing(
             course_id=course_b.id,
+            exam_id=exam.id,
             catalog_item_id=cat.id,
             session_id=session.id,
             exam_type_slug="blok",

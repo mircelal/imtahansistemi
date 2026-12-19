@@ -27,12 +27,13 @@ import {
   groupCatalogHierarchy,
   orderStatusAz,
 } from "../bookletSales/hierarchy";
+import ExamSalePublishPanel from "./ExamSalePublishPanel";
 
-type TabId = "catalog" | "offers" | "orders" | "entitlements";
+type TabId = "exam-sale" | "catalog" | "offers" | "orders" | "entitlements";
 
 export default function AdminBookletSalesPage() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<TabId>("catalog");
+  const [tab, setTab] = useState<TabId>("exam-sale");
   const [sessionFilter, setSessionFilter] = useState<number | "">("");
   const [typeFilter, setTypeFilter] = useState("");
   const [gradeFilter, setGradeFilter] = useState<number | "">("");
@@ -166,19 +167,27 @@ export default function AdminBookletSalesPage() {
   if (flagQ.isLoading) {
     return <p className="page-container-wide text-[15px] text-[#6e6e73]">Yüklənir…</p>;
   }
-  if (!flagQ.data?.booklet_course_sales_enabled) {
+  const bookletOn = Boolean(flagQ.data?.booklet_course_sales_enabled);
+  const b2cOn = Boolean(flagQ.data?.course_exam_b2c_sales_enabled);
+  if (!bookletOn && !b2cOn) {
     return <Navigate to="/" replace />;
   }
-  if (catalogQ.isError && isModuleDisabledError(catalogQ.error)) {
+  if (bookletOn && catalogQ.isError && isModuleDisabledError(catalogQ.error) && !b2cOn) {
     return <Navigate to="/" replace />;
   }
 
   const tabs: { id: TabId; label: string }[] = [
-    { id: "catalog", label: "Kataloq" },
-    { id: "offers", label: "Təkliflər" },
-    { id: "orders", label: "Sifarişlər" },
-    { id: "entitlements", label: "Əldə edilənlər" },
+    ...(b2cOn ? [{ id: "exam-sale" as const, label: "İmtahan satışı" }] : []),
+    ...(bookletOn
+      ? ([
+          { id: "catalog" as const, label: "Kataloq" },
+          { id: "offers" as const, label: "Təkliflər" },
+          { id: "orders" as const, label: "Sifarişlər" },
+          { id: "entitlements" as const, label: "Əldə edilənlər" },
+        ] as { id: TabId; label: string }[])
+      : []),
   ];
+  const activeTab = tabs.some((t) => t.id === tab) ? tab : (tabs[0]?.id ?? "catalog");
 
   return (
     <div className="page-container-wide space-y-5">
@@ -194,7 +203,7 @@ export default function AdminBookletSalesPage() {
             type="button"
             onClick={() => setTab(t.id)}
             className={`min-h-11 flex-1 whitespace-nowrap rounded-[10px] px-3 py-2 text-[13px] font-semibold ${
-              tab === t.id ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
+              activeTab === t.id ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
             }`}
           >
             {t.label}
@@ -209,7 +218,9 @@ export default function AdminBookletSalesPage() {
         <div className="rounded-[14px] bg-[#ff3b30]/10 px-4 py-3 text-[14px] text-[#1d1d1f]">{err}</div>
       ) : null}
 
-      {(tab === "orders" || tab === "entitlements" || tab === "offers") && (
+      {activeTab === "exam-sale" ? <ExamSalePublishPanel /> : null}
+
+      {(activeTab === "orders" || activeTab === "entitlements" || activeTab === "offers") && (
         <label className="flex flex-col gap-1 text-[13px] text-[#6e6e73] sm:max-w-xs">
           Kurs
           <select
@@ -227,7 +238,7 @@ export default function AdminBookletSalesPage() {
         </label>
       )}
 
-      {tab === "catalog" && (
+      {activeTab === "catalog" && (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-3">
             <FilterSelect
@@ -328,7 +339,7 @@ export default function AdminBookletSalesPage() {
         </div>
       )}
 
-      {tab === "offers" && (
+      {activeTab === "offers" && (
         <div className="space-y-3">
           {offersQ.isLoading ? (
             <p className="text-[15px] text-[#6e6e73]">Yüklənir…</p>
@@ -367,7 +378,7 @@ export default function AdminBookletSalesPage() {
         </div>
       )}
 
-      {tab === "orders" && (
+      {activeTab === "orders" && (
         <div className="space-y-3">
           {courseId === "" ? (
             <EmptyState title="Kurs seçin" description="Sifarişləri görmək üçün kurs seçin." />
@@ -398,7 +409,7 @@ export default function AdminBookletSalesPage() {
         </div>
       )}
 
-      {tab === "entitlements" && (
+      {activeTab === "entitlements" && (
         <div className="space-y-3">
           {courseId === "" ? (
             <EmptyState title="Kurs seçin" description="Əldə edilmiş PDF-ləri görmək üçün kurs seçin." />

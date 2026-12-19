@@ -4,19 +4,20 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class CourseExamEligibleOut(BaseModel):
-    catalog_item_id: int
-    entitlement_id: int
+    exam_id: int
+    catalog_item_id: int | None = None
+    entitlement_id: int | None = None
     session_id: int
     session_title: str | None = None
-    exam_id: int
     exam_type_slug: str
     grade_level: int
     language_section: str | None = None
     title: str
+    has_pdf: bool = False
     listing_id: int | None = None
     listed: bool = False
 
@@ -30,7 +31,8 @@ class CourseExamGradePriceOut(BaseModel):
 class CourseExamListingOut(BaseModel):
     id: int
     course_id: int
-    catalog_item_id: int
+    exam_id: int
+    catalog_item_id: int | None = None
     session_id: int
     exam_type_slug: str
     default_price_amount: float
@@ -43,15 +45,23 @@ class CourseExamListingOut(BaseModel):
     grade_level: int | None = None
     language_section: str | None = None
     session_title: str | None = None
+    has_pdf: bool = False
     grade_prices: list[CourseExamGradePriceOut] = Field(default_factory=list)
     entitlement_valid: bool = True
 
 
 class CourseExamListingCreate(BaseModel):
-    catalog_item_id: int
+    exam_id: int | None = None
+    catalog_item_id: int | None = None
     default_price_amount: float = Field(ge=0)
     currency: str = Field(default="AZN", max_length=8)
     is_active: bool = True
+
+    @model_validator(mode="after")
+    def need_exam_or_catalog(self):
+        if self.exam_id is None and self.catalog_item_id is None:
+            raise ValueError("exam_id və ya catalog_item_id lazımdır")
+        return self
 
 
 class CourseExamListingPatch(BaseModel):
@@ -71,3 +81,20 @@ class CourseExamResolvedPriceOut(BaseModel):
     price_amount: float
     currency: str
     source: str
+
+
+class AdminSaleExamOut(BaseModel):
+    exam_id: int
+    title: str
+    session_id: int | None = None
+    session_title: str | None = None
+    exam_type_slug: str
+    grade_level: int | None = None
+    language_section: str | None = None
+    has_pdf: bool = False
+    b2c_sale_published: bool = False
+    is_active: bool = True
+
+
+class AdminSalePublishPatch(BaseModel):
+    published: bool

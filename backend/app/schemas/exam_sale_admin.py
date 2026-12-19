@@ -34,7 +34,7 @@ class ExamSaleAdminListingOut(BaseModel):
     region_name: str | None = None
     area_id: int | None = None
     area_name: str | None = None
-    catalog_item_id: int
+    catalog_item_id: int | None = None
     exam_id: int | None = None
     exam_title: str | None = None
     session_id: int

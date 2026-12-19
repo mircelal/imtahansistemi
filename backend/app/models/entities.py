@@ -441,14 +441,15 @@ class CourseExamListing(Base):
     __tablename__ = "course_exam_listings"
     __table_args__ = (
         UniqueConstraint(
-            "course_id", "catalog_item_id", name="uq_course_exam_listings_course_item"
+            "course_id", "exam_id", name="uq_course_exam_listings_course_exam"
         ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
-    catalog_item_id: Mapped[int] = mapped_column(
-        ForeignKey("booklet_catalog_items.id", ondelete="CASCADE"), index=True
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="RESTRICT"), index=True)
+    catalog_item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("booklet_catalog_items.id", ondelete="SET NULL"), nullable=True, index=True
     )
     session_id: Mapped[int] = mapped_column(
         ForeignKey("exam_sessions.id", ondelete="CASCADE"), index=True
@@ -524,8 +525,8 @@ class ExamSaleApplication(Base):
         ForeignKey("course_exam_listings.id", ondelete="RESTRICT"), index=True
     )
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
-    catalog_item_id: Mapped[int] = mapped_column(
-        ForeignKey("booklet_catalog_items.id", ondelete="RESTRICT"), index=True
+    catalog_item_id: Mapped[int | None] = mapped_column(
+        ForeignKey("booklet_catalog_items.id", ondelete="RESTRICT"), nullable=True, index=True
     )
     exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="RESTRICT"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
@@ -682,6 +683,7 @@ class Exam(Base):
     ends_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, index=True)
     seat_quota: Mapped[int | None] = mapped_column(Integer, nullable=True)
     resale_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    b2c_sale_published: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     delivery_mode: Mapped[str] = mapped_column(String(16), default=ExamDeliveryMode.IN_PERSON.value)
     venue: Mapped[str | None] = mapped_column(String(255), nullable=True)
     city: Mapped[str | None] = mapped_column(String(128), nullable=True)

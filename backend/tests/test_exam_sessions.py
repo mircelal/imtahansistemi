@@ -45,9 +45,9 @@ def test_session_grade_spec_per_cell_question_count():
         SessionGradeSpec(grade_level=5, language_section="az", question_count=0)
 
 
-def test_session_create_requires_grades():
-    with pytest.raises(ValidationError):
-        ExamSessionCreate(title="Payız", grades=[])
+def test_session_create_allows_empty_grades_for_later_exams():
+    payload = ExamSessionCreate(title="Payız", grades=[])
+    assert payload.grades == []
 
 
 def _dedup_grades(grades: list[SessionGradeSpec]) -> list[SessionGradeSpec]:

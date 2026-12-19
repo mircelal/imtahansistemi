@@ -24,8 +24,9 @@ import EmptyState from "../../components/ui/EmptyState";
 import PageHeader from "../../components/ui/PageHeader";
 import { examTypeLabel } from "../bookletSales/hierarchy";
 import { formatDateTime } from "../../utils/dateFormat";
+import ExamSalePublishPanel from "../AdminBookletSales/ExamSalePublishPanel";
 
-type TabId = "overview" | "listings" | "applications";
+type TabId = "publish" | "overview" | "listings" | "applications";
 
 function statusLabel(status: string) {
   if (status === "pending") return "Gözləyir";
@@ -48,7 +49,7 @@ function money(n: number, currency = "AZN") {
 
 export default function AdminExamSalesPage() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<TabId>("overview");
+  const [tab, setTab] = useState<TabId>("publish");
   const [courseId, setCourseId] = useState<number | "">("");
   const [sessionId, setSessionId] = useState<number | "">("");
   const [regionId, setRegionId] = useState<number | "">("");
@@ -216,6 +217,7 @@ export default function AdminExamSalesPage() {
 
   const stats = statsQ.data;
   const tabs: { id: TabId; label: string }[] = [
+    { id: "publish", label: "Yarat və yayımla" },
     { id: "overview", label: "Ümumi" },
     { id: "listings", label: "Listinglər" },
     { id: "applications", label: "Müraciətlər" },
@@ -246,7 +248,9 @@ export default function AdminExamSalesPage() {
         })}
       </nav>
 
-      {tab !== "overview" ? (
+      {tab === "publish" ? <ExamSalePublishPanel /> : null}
+
+      {tab !== "overview" && tab !== "publish" ? (
         <div className="flex flex-wrap gap-3">
           <input
             className="min-h-10 min-w-[12rem] flex-1 rounded-xl border border-black/10 bg-white px-3 text-sm"

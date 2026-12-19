@@ -48,7 +48,7 @@ class ExamSessionCreate(BaseModel):
     list_price_currency: str = Field(default="AZN", max_length=8)
     resale_enabled: bool = True
     capacity_matrix: dict = Field(default_factory=dict)
-    grades: list[SessionGradeSpec] = Field(min_length=1, max_length=120)
+    grades: list[SessionGradeSpec] = Field(default_factory=list, max_length=120)
     use_dim_preset: bool = True
     scoring_mode: str = Field(
         default="manual",

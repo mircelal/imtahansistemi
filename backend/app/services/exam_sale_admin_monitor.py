@@ -9,7 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
     Area,
-    BookletCatalogItem,
     Course,
     CourseExamListing,
     Exam,
@@ -109,11 +108,10 @@ async def admin_list_listings(
     limit: int = 200,
 ) -> list[dict]:
     stmt = (
-        select(CourseExamListing, Course, BookletCatalogItem, ExamSession, Exam)
+        select(CourseExamListing, Course, ExamSession, Exam)
         .join(Course, Course.id == CourseExamListing.course_id)
-        .join(BookletCatalogItem, BookletCatalogItem.id == CourseExamListing.catalog_item_id)
         .outerjoin(ExamSession, ExamSession.id == CourseExamListing.session_id)
-        .outerjoin(Exam, Exam.id == BookletCatalogItem.exam_id)
+        .outerjoin(Exam, Exam.id == CourseExamListing.exam_id)
         .order_by(CourseExamListing.id.desc())
     )
     if course_id is not None:
@@ -121,7 +119,7 @@ async def admin_list_listings(
     if session_id is not None:
         stmt = stmt.where(CourseExamListing.session_id == int(session_id))
     if exam_id is not None:
-        stmt = stmt.where(BookletCatalogItem.exam_id == int(exam_id))
+        stmt = stmt.where(CourseExamListing.exam_id == int(exam_id))
     if region_id is not None:
         stmt = stmt.where(Course.region_id == int(region_id))
     if area_id is not None:
@@ -129,7 +127,7 @@ async def admin_list_listings(
     if exam_type_slug:
         stmt = stmt.where(CourseExamListing.exam_type_slug == exam_type_slug.strip())
     if grade_level is not None:
-        stmt = stmt.where(BookletCatalogItem.grade_level == int(grade_level))
+        stmt = stmt.where(Exam.grade_level == int(grade_level))
     if is_active is not None:
         stmt = stmt.where(CourseExamListing.is_active.is_(bool(is_active)))
     search = (q or "").strip()
@@ -138,14 +136,13 @@ async def admin_list_listings(
         stmt = stmt.where(
             or_(
                 Course.name.ilike(needle),
-                BookletCatalogItem.title.ilike(needle),
                 Exam.title.ilike(needle),
             )
         )
 
     rows = list((await db.execute(stmt.limit(max(1, min(int(limit), 500))))).all())
     out: list[dict] = []
-    for listing, course, cat, session, exam in rows:
+    for listing, course, session, exam in rows:
         grades = await list_grade_prices(db, int(listing.id))
         grade_out = []
         for g in grades:
@@ -168,13 +165,13 @@ async def admin_list_listings(
                 "region_name": await _region_name(db, course.region_id),
                 "area_id": course.area_id,
                 "area_name": await _area_name(db, course.area_id),
-                "catalog_item_id": int(cat.id),
-                "exam_id": int(cat.exam_id) if cat.exam_id is not None else None,
-                "exam_title": (exam.title if exam else None) or cat.title,
+                "catalog_item_id": int(listing.catalog_item_id) if listing.catalog_item_id else None,
+                "exam_id": int(listing.exam_id),
+                "exam_title": exam.title if exam else None,
                 "session_id": int(listing.session_id),
                 "session_title": session.title if session else None,
                 "exam_type_slug": listing.exam_type_slug,
-                "grade_level": int(cat.grade_level) if cat.grade_level is not None else None,
+                "grade_level": int(exam.grade_level) if exam and exam.grade_level is not None else None,
                 "default_price_amount": float(listing.default_price_amount or 0),
                 "currency": listing.currency or "AZN",
                 "is_active": bool(listing.is_active),

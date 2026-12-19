@@ -1,4 +1,4 @@
-"""N1: listing + sinif qiymətləri. B2B booklet axınına toxunmur."""
+"""N1: listing + sinif qiymətləri. B2B PDF entitlement ayrıca qalır."""
 
 from __future__ import annotations
 
@@ -13,8 +13,10 @@ from app.models.entities import (
     BookletCourseEntitlement,
     CourseExamListing,
     CourseExamListingGradePrice,
+    Exam,
     ExamSession,
 )
+from app.services.booklet_catalog import catalog_title_for, exam_type_slug_for
 
 GRADE_MIN = 1
 GRADE_MAX = 11
@@ -63,6 +65,7 @@ async def get_course_entitlement(
 
 
 def catalog_is_sellable(cat: BookletCatalogItem | None) -> bool:
+    """B2B PDF satışı: yalnız yayımlanmış PDF."""
     if cat is None:
         return False
     if not bool(cat.is_published):
@@ -72,10 +75,43 @@ def catalog_is_sellable(cat: BookletCatalogItem | None) -> bool:
     return True
 
 
+def exam_is_b2c_sellable(exam: Exam | None) -> bool:
+    if exam is None or not bool(exam.is_active):
+        return False
+    if not bool(getattr(exam, "b2c_sale_published", False)):
+        return False
+    if exam.session_id is None or exam.grade_level is None:
+        return False
+    return True
+
+
+async def catalog_for_exam(db: AsyncSession, exam_id: int) -> BookletCatalogItem | None:
+    return await db.scalar(
+        select(BookletCatalogItem).where(BookletCatalogItem.exam_id == int(exam_id))
+    )
+
+
+async def assert_exam_can_be_listed(db: AsyncSession, exam_id: int) -> Exam:
+    exam = await db.get(Exam, int(exam_id))
+    if not exam_is_b2c_sellable(exam):
+        raise HTTPException(status_code=400, detail="İmtahan satışa yayımlanmayıb")
+    return exam  # type: ignore[return-value]
+
+
+async def assert_listing_sellable(db: AsyncSession, listing: CourseExamListing) -> Exam:
+    exam_id = getattr(listing, "exam_id", None)
+    if exam_id is None and listing.catalog_item_id is not None:
+        cat = await db.get(BookletCatalogItem, int(listing.catalog_item_id))
+        exam_id = cat.exam_id if cat is not None else None
+    if exam_id is None:
+        raise HTTPException(status_code=400, detail="Listing imtahana bağlı deyil")
+    return await assert_exam_can_be_listed(db, int(exam_id))
+
+
 async def assert_course_can_list_catalog(
     db: AsyncSession, *, course_id: int, catalog_item_id: int
 ) -> tuple[BookletCourseEntitlement, BookletCatalogItem]:
-    """Yalnız bu kursun etibarlı entitlement-i olan PDF listing edilə bilər."""
+    """B2B PDF hüququ. B2C imtahan satışı bu yoxlamadan asılı deyil."""
     other = await db.scalar(
         select(BookletCourseEntitlement).where(
             BookletCourseEntitlement.catalog_item_id == int(catalog_item_id),
@@ -100,12 +136,21 @@ async def assert_course_can_list_catalog(
 
 async def listing_entitlement_valid(db: AsyncSession, listing: CourseExamListing) -> bool:
     try:
-        await assert_course_can_list_catalog(
-            db, course_id=int(listing.course_id), catalog_item_id=int(listing.catalog_item_id)
-        )
+        await assert_listing_sellable(db, listing)
         return True
     except HTTPException:
         return False
+
+
+async def get_listing_for_course_exam(
+    db: AsyncSession, *, course_id: int, exam_id: int
+) -> CourseExamListing | None:
+    return await db.scalar(
+        select(CourseExamListing).where(
+            CourseExamListing.course_id == int(course_id),
+            CourseExamListing.exam_id == int(exam_id),
+        )
+    )
 
 
 async def get_listing_for_course_item(
@@ -132,30 +177,47 @@ async def list_grade_prices(
     return list(rows)
 
 
+async def _resolve_exam_for_create(
+    db: AsyncSession, *, exam_id: int | None, catalog_item_id: int | None
+) -> tuple[Exam, BookletCatalogItem | None]:
+    cat = None
+    if exam_id is None and catalog_item_id is not None:
+        cat = await db.get(BookletCatalogItem, int(catalog_item_id))
+        if cat is None:
+            raise HTTPException(status_code=404, detail="Kataloq elementi tapılmadı")
+        exam_id = int(cat.exam_id)
+    if exam_id is None:
+        raise HTTPException(status_code=400, detail="exam_id lazımdır")
+    exam = await assert_exam_can_be_listed(db, int(exam_id))
+    if cat is None:
+        cat = await catalog_for_exam(db, int(exam.id))
+    return exam, cat
+
+
 async def create_listing(
     db: AsyncSession,
     *,
     course_id: int,
-    catalog_item_id: int,
     default_price_amount: float,
     currency: str,
     created_by_id: int | None,
     is_active: bool = True,
+    exam_id: int | None = None,
+    catalog_item_id: int | None = None,
 ) -> CourseExamListing:
-    _ent, cat = await assert_course_can_list_catalog(
-        db, course_id=course_id, catalog_item_id=catalog_item_id
+    exam, cat = await _resolve_exam_for_create(
+        db, exam_id=exam_id, catalog_item_id=catalog_item_id
     )
-    existing = await get_listing_for_course_item(
-        db, course_id=course_id, catalog_item_id=catalog_item_id
-    )
+    existing = await get_listing_for_course_exam(db, course_id=course_id, exam_id=int(exam.id))
     if existing is not None:
         raise HTTPException(status_code=409, detail="Bu imtahan artıq satışa çıxarılıb")
     now = datetime.utcnow()
     row = CourseExamListing(
         course_id=int(course_id),
-        catalog_item_id=int(catalog_item_id),
-        session_id=int(cat.session_id),
-        exam_type_slug=str(cat.exam_type_slug),
+        exam_id=int(exam.id),
+        catalog_item_id=int(cat.id) if cat is not None else None,
+        session_id=int(exam.session_id),
+        exam_type_slug=exam_type_slug_for(exam),
         default_price_amount=_assert_price(default_price_amount),
         currency=(currency or "AZN")[:8],
         is_active=bool(is_active),
@@ -177,14 +239,9 @@ async def patch_listing(
     is_active: bool | None = None,
 ) -> CourseExamListing:
     if is_active is True:
-        await assert_course_can_list_catalog(
-            db,
-            course_id=int(listing.course_id),
-            catalog_item_id=int(listing.catalog_item_id),
-        )
+        await assert_listing_sellable(db, listing)
     if default_price_amount is not None:
         listing.default_price_amount = _assert_price(default_price_amount)
-        # Fərdi sinif qiymətləri dəyişmir.
     if currency is not None:
         listing.currency = currency[:8]
     if is_active is not None:
@@ -259,7 +316,7 @@ async def list_course_listings(
     return list((await db.scalars(q)).all())
 
 
-async def list_eligible_catalog(
+async def list_eligible_exams(
     db: AsyncSession,
     course_id: int,
     *,
@@ -267,46 +324,101 @@ async def list_eligible_catalog(
     exam_type_slug: str | None = None,
 ) -> list[dict]:
     q = (
-        select(BookletCourseEntitlement, BookletCatalogItem, ExamSession, CourseExamListing)
-        .join(
-            BookletCatalogItem,
-            BookletCatalogItem.id == BookletCourseEntitlement.catalog_item_id,
-        )
-        .outerjoin(ExamSession, ExamSession.id == BookletCatalogItem.session_id)
+        select(Exam, ExamSession, CourseExamListing)
+        .outerjoin(ExamSession, ExamSession.id == Exam.session_id)
         .outerjoin(
             CourseExamListing,
-            (CourseExamListing.course_id == BookletCourseEntitlement.course_id)
-            & (CourseExamListing.catalog_item_id == BookletCourseEntitlement.catalog_item_id),
+            (CourseExamListing.course_id == int(course_id))
+            & (CourseExamListing.exam_id == Exam.id),
         )
-        .where(BookletCourseEntitlement.course_id == int(course_id))
-        .order_by(
-            BookletCatalogItem.session_id,
-            BookletCatalogItem.exam_type_slug,
-            BookletCatalogItem.grade_level,
-            BookletCatalogItem.id,
+        .where(
+            Exam.is_active.is_(True),
+            Exam.b2c_sale_published.is_(True),
+            Exam.session_id.isnot(None),
+            Exam.grade_level.isnot(None),
         )
+        .order_by(Exam.session_id, Exam.exam_category, Exam.grade_level, Exam.id)
     )
     if session_id is not None:
-        q = q.where(BookletCatalogItem.session_id == int(session_id))
-    if exam_type_slug:
-        q = q.where(BookletCatalogItem.exam_type_slug == exam_type_slug)
+        q = q.where(Exam.session_id == int(session_id))
     out: list[dict] = []
-    for ent, cat, sess, listing in (await db.execute(q)).all():
-        if not catalog_is_sellable(cat):
+    for exam, sess, listing in (await db.execute(q)).all():
+        slug = exam_type_slug_for(exam)
+        if exam_type_slug and slug != exam_type_slug:
+            continue
+        cat = await catalog_for_exam(db, int(exam.id))
+        out.append(
+            {
+                "exam_id": int(exam.id),
+                "catalog_item_id": int(cat.id) if cat is not None else None,
+                "entitlement_id": None,
+                "session_id": int(exam.session_id),
+                "session_title": sess.title if sess is not None else None,
+                "exam_type_slug": slug,
+                "grade_level": int(exam.grade_level),
+                "language_section": exam.language_section,
+                "title": catalog_title_for(exam),
+                "has_pdf": bool((exam.external_booklet_object_key or "").strip()),
+                "listing_id": int(listing.id) if listing is not None else None,
+                "listed": listing is not None,
+            }
+        )
+    return out
+
+
+async def list_eligible_catalog(
+    db: AsyncSession,
+    course_id: int,
+    *,
+    session_id: int | None = None,
+    exam_type_slug: str | None = None,
+) -> list[dict]:
+    return await list_eligible_exams(
+        db, course_id, session_id=session_id, exam_type_slug=exam_type_slug
+    )
+
+
+async def set_exam_b2c_published(db: AsyncSession, exam_id: int, published: bool) -> Exam:
+    exam = await db.get(Exam, int(exam_id))
+    if exam is None:
+        raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+    if published:
+        if exam.session_id is None or exam.grade_level is None:
+            raise HTTPException(status_code=400, detail="Sessiya və sinif olmadan satışa yayımlamaq olmaz")
+        if not bool(exam.is_active):
+            raise HTTPException(status_code=400, detail="Deaktiv imtahan satışa yayımlana bilməz")
+    exam.b2c_sale_published = bool(published)
+    await db.flush()
+    return exam
+
+
+async def list_admin_sale_exams(
+    db: AsyncSession,
+    *,
+    session_id: int | None = None,
+    exam_type_slug: str | None = None,
+) -> list[dict]:
+    q = select(Exam, ExamSession).outerjoin(ExamSession, ExamSession.id == Exam.session_id)
+    if session_id is not None:
+        q = q.where(Exam.session_id == int(session_id))
+    q = q.order_by(Exam.session_id, Exam.grade_level, Exam.id)
+    out: list[dict] = []
+    for exam, sess in (await db.execute(q)).all():
+        slug = exam_type_slug_for(exam)
+        if exam_type_slug and slug != exam_type_slug:
             continue
         out.append(
             {
-                "catalog_item_id": int(cat.id),
-                "entitlement_id": int(ent.id),
-                "session_id": int(cat.session_id),
+                "exam_id": int(exam.id),
+                "title": exam.title,
+                "session_id": exam.session_id,
                 "session_title": sess.title if sess is not None else None,
-                "exam_id": int(cat.exam_id),
-                "exam_type_slug": cat.exam_type_slug,
-                "grade_level": int(cat.grade_level),
-                "language_section": cat.language_section,
-                "title": cat.title,
-                "listing_id": int(listing.id) if listing is not None else None,
-                "listed": listing is not None,
+                "exam_type_slug": slug,
+                "grade_level": exam.grade_level,
+                "language_section": exam.language_section,
+                "has_pdf": bool((exam.external_booklet_object_key or "").strip()),
+                "b2c_sale_published": bool(exam.b2c_sale_published),
+                "is_active": bool(exam.is_active),
             }
         )
     return out

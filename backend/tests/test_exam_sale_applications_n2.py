@@ -214,6 +214,7 @@ def _seed(db: AppDb, *, course_id=5, listing_active=True, grade=9, published=Tru
     listing = CourseExamListing(
         id=1,
         course_id=course_id,
+        exam_id=21,
         catalog_item_id=11,
         session_id=3,
         exam_type_slug="buraxilis",
@@ -242,9 +243,11 @@ def _seed(db: AppDb, *, course_id=5, listing_active=True, grade=9, published=Tru
         options_per_question=5,
         columns_count=2,
         grade_level=9,
+        session_id=3,
         is_active=True,
         course_id=None,
         resale_enabled=False,
+        b2c_sale_published=published,
     )
     db.listings[1] = listing
     db.catalog[11] = cat
@@ -351,6 +354,7 @@ def test_other_course_can_apply_same_exam():
     other = CourseExamListing(
         id=2,
         course_id=8,
+        exam_id=21,
         catalog_item_id=11,
         session_id=3,
         exam_type_slug="buraxilis",
@@ -378,14 +382,14 @@ def test_other_course_can_apply_same_exam():
     asyncio.run(run())
 
 
-def test_missing_entitlement_blocks_create():
+def test_missing_entitlement_does_not_block_exam_application():
     db = AppDb()
     _listing, student, user = _seed(db, entitled=False)
 
     async def run():
-        with pytest.raises(HTTPException) as ei:
-            await svc.create_application(db, listing_id=1, user=user, student=student)
-        assert ei.value.status_code == 403
+        row = await svc.create_application(db, listing_id=1, user=user, student=student)
+        assert row.status == "pending"
+        assert row.exam_id == 21
 
     asyncio.run(run())
 
@@ -431,17 +435,15 @@ def test_confirm_creates_ticket_without_wallet_credit():
     asyncio.run(run())
 
 
-def test_confirm_fails_if_entitlement_revoked_and_stays_pending():
+def test_confirm_succeeds_without_pdf_entitlement():
     db = AppDb()
     _seed(db, entitled=False)
     row = _pending_app(db)
     actor = SimpleNamespace(id=3, role=UserRole.OPERATOR, full_name="Operator")
 
     async def run():
-        with pytest.raises(HTTPException):
-            await svc.confirm_application(db, application_id=40, actor=actor)
-        assert row.status == "pending"
-        assert row.ticket_order_id is None
+        confirmed = await svc.confirm_application(db, application_id=40, actor=actor)
+        assert confirmed.status == "confirmed"
 
     asyncio.run(run())
 
@@ -620,7 +622,21 @@ def test_b2c_orders_excluded_from_kassa_revenue_queries():
     assert "course_exam_b2c" in inspect.getsource(admin_ticket_orders.admin_courses_sales_overview)
 
 
-def test_unpublished_pdf_blocks_create():
+def test_application_without_pdf_catalog():
+    db = AppDb()
+    listing, student, user = _seed(db, entitled=False)
+    listing.catalog_item_id = None
+    db.catalog.clear()
+
+    async def run():
+        row = await svc.create_application(db, listing_id=1, user=user, student=student)
+        assert row.exam_id == 21
+        assert row.catalog_item_id is None
+
+    asyncio.run(run())
+
+
+def test_unpublished_exam_blocks_create():
     db = AppDb()
     _listing, student, user = _seed(db, published=False)
 
