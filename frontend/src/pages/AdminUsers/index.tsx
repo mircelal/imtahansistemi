@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link } from "react-router-dom";
 import axios from "axios";
-import { createAdminUser, deleteUser, listUsers } from "../../api/users";
+import { createAdminUser, deleteUser, listUsers, type AdminUser } from "../../api/users";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
 import PageHeader from "../../components/ui/PageHeader";
 import { getRoleLabel, type UserRole } from "../../design/tokens";
+import { useAuthStore } from "../../store/authStore";
 import { formatDate } from "../../utils/dateFormat";
 
 type FormValues = {
@@ -31,6 +33,8 @@ function toUserRole(role: string): UserRole {
 
 export default function AdminUsersPage() {
   const queryClient = useQueryClient();
+  const currentUserId = useAuthStore((s) => s.user?.id);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const { register, handleSubmit, reset } = useForm<FormValues>({
     defaultValues: { role: "operator" }
   });
@@ -46,14 +50,78 @@ export default function AdminUsersPage() {
   });
   const deleteMut = useMutation({
     mutationFn: deleteUser,
-    onSuccess: async () => {
+    onSuccess: async (_data, userId) => {
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(userId);
+        return next;
+      });
       await queryClient.invalidateQueries({ queryKey: ["admin-users"] });
       await queryClient.invalidateQueries({ queryKey: ["students"] });
+    }
+  });
+  const bulkDeleteMut = useMutation({
+    mutationFn: async (ids: number[]) => {
+      const errors: string[] = [];
+      const users = usersQuery.data ?? [];
+      for (const id of ids) {
+        try {
+          await deleteUser(id);
+        } catch (err) {
+          const name = users.find((u) => u.id === id)?.full_name ?? `#${id}`;
+          errors.push(`«${name}»: ${errMsg(err)}`);
+        }
+      }
+      if (errors.length) throw new Error(errors.join("\n"));
+    },
+    onSuccess: async () => {
+      setSelectedIds(new Set());
+      await queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      await queryClient.invalidateQueries({ queryKey: ["students"] });
+    },
+    onError: () => {
+      void queryClient.invalidateQueries({ queryKey: ["admin-users"] });
+      void queryClient.invalidateQueries({ queryKey: ["students"] });
     }
   });
 
   const staffUsers = (usersQuery.data ?? []).filter((u) => u.role !== "student");
   const studentUsers = (usersQuery.data ?? []).filter((u) => u.role === "student");
+  const busy = deleteMut.isPending || bulkDeleteMut.isPending;
+
+  const canSelect = (user: AdminUser) => user.id !== currentUserId;
+
+  const toggleOne = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const selectableIds = (rows: AdminUser[]) => rows.filter(canSelect).map((u) => u.id);
+
+  const allSelected = (rows: AdminUser[]) => {
+    const ids = selectableIds(rows);
+    return ids.length > 0 && ids.every((id) => selectedIds.has(id));
+  };
+
+  const toggleAll = (rows: AdminUser[]) => {
+    const ids = selectableIds(rows);
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (ids.length > 0 && ids.every((id) => next.has(id))) ids.forEach((id) => next.delete(id));
+      else ids.forEach((id) => next.add(id));
+      return next;
+    });
+  };
+
+  const confirmBulkDelete = () => {
+    const ids = Array.from(selectedIds).filter((id) => id !== currentUserId);
+    if (ids.length === 0) return;
+    if (window.confirm(`${ids.length} hesab silinsin?`)) bulkDeleteMut.mutate(ids);
+  };
 
   return (
     <div className="page-container">
@@ -111,6 +179,20 @@ export default function AdminUsersPage() {
         {createMut.isError ? <p className="px-5 pb-4 text-[15px] text-[#ff3b30]">{errMsg(createMut.error)}</p> : null}
       </details>
 
+      {selectedIds.size > 0 ? (
+        <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-[#f2f2f7] px-4 py-3">
+          <span className="text-[13px] text-[#6e6e73]">{selectedIds.size} seçildi</span>
+          <button
+            type="button"
+            className="ml-auto inline-flex min-h-10 items-center justify-center rounded-[10px] bg-[#ff3b30] px-3 text-[14px] font-semibold text-white disabled:opacity-40"
+            disabled={busy}
+            onClick={confirmBulkDelete}
+          >
+            {bulkDeleteMut.isPending ? "Silinir…" : "Seçilənləri sil"}
+          </button>
+        </div>
+      ) : null}
+
       <Card padding="none">
         <div className="px-5 py-4">
           <h2 className="text-[17px] font-semibold text-[#1d1d1f]">İşçi hesabları</h2>
@@ -126,6 +208,15 @@ export default function AdminUsersPage() {
             <table className="table-base">
               <thead className="table-head">
                 <tr>
+                  <th className="w-12 px-5 py-2.5">
+                    <input
+                      type="checkbox"
+                      className="h-5 w-5 accent-[#007aff]"
+                      checked={allSelected(staffUsers)}
+                      onChange={() => toggleAll(staffUsers)}
+                      aria-label="İşçi hesablarının hamısını seç"
+                    />
+                  </th>
                   <th className="px-5 py-2.5">ID</th>
                   <th className="px-5 py-2.5">Ad</th>
                   <th className="px-5 py-2.5">E-poçt</th>
@@ -137,6 +228,16 @@ export default function AdminUsersPage() {
               <tbody>
                 {staffUsers.map((u) => (
                   <tr key={u.id} className="border-t border-[rgb(60_60_67/0.12)]">
+                    <td className="px-5 py-3">
+                      <input
+                        type="checkbox"
+                        className="h-5 w-5 accent-[#007aff]"
+                        checked={selectedIds.has(u.id)}
+                        disabled={!canSelect(u) || busy}
+                        onChange={() => toggleOne(u.id)}
+                        aria-label={`${u.full_name} seç`}
+                      />
+                    </td>
                     <td className="px-5 py-3 font-mono text-[13px] text-[#6e6e73]">{u.id}</td>
                     <td className="px-5 py-3 font-medium text-[#1d1d1f]">{u.full_name}</td>
                     <td className="px-5 py-3 text-[#1d1d1f]">{u.email}</td>
@@ -152,7 +253,7 @@ export default function AdminUsersPage() {
                         variant="ghost"
                         size="sm"
                         className="text-[#ff3b30] hover:bg-[#ff3b30]/10 hover:text-[#d70015]"
-                        disabled={deleteMut.isPending}
+                        disabled={busy}
                         onClick={() => {
                           if (window.confirm(`${u.full_name} silinsin?`)) deleteMut.mutate(u.id);
                         }}
@@ -184,6 +285,15 @@ export default function AdminUsersPage() {
             <table className="table-base">
               <thead className="table-head">
                 <tr>
+                  <th className="w-12 px-5 py-2.5">
+                    <input
+                      type="checkbox"
+                      className="h-5 w-5 accent-[#007aff]"
+                      checked={allSelected(studentUsers)}
+                      onChange={() => toggleAll(studentUsers)}
+                      aria-label="Şagird kabinetlərinin hamısını seç"
+                    />
+                  </th>
                   <th className="px-5 py-2.5">E-poçt</th>
                   <th className="px-5 py-2.5">Ad</th>
                   <th className="px-5 py-2.5">Qeydiyyat ID</th>
@@ -193,6 +303,16 @@ export default function AdminUsersPage() {
               <tbody>
                 {studentUsers.map((u) => (
                   <tr key={u.id} className="border-t border-[rgb(60_60_67/0.12)]">
+                    <td className="px-5 py-3">
+                      <input
+                        type="checkbox"
+                        className="h-5 w-5 accent-[#007aff]"
+                        checked={selectedIds.has(u.id)}
+                        disabled={!canSelect(u) || busy}
+                        onChange={() => toggleOne(u.id)}
+                        aria-label={`${u.full_name} seç`}
+                      />
+                    </td>
                     <td className="px-5 py-3 text-[#1d1d1f]">{u.email}</td>
                     <td className="px-5 py-3 font-medium text-[#1d1d1f]">{u.full_name}</td>
                     <td className="px-5 py-3 font-mono text-[13px] text-[#6e6e73]">
@@ -212,7 +332,7 @@ export default function AdminUsersPage() {
                         variant="ghost"
                         size="sm"
                         className="text-[#ff3b30] hover:bg-[#ff3b30]/10 hover:text-[#d70015]"
-                        disabled={deleteMut.isPending}
+                        disabled={busy}
                         onClick={() => {
                           if (window.confirm(`${u.email} kabineti silinsin?`)) deleteMut.mutate(u.id);
                         }}
@@ -230,6 +350,11 @@ export default function AdminUsersPage() {
 
       {deleteMut.isError ? (
         <p className="text-[15px] text-[#ff3b30]">{errMsg(deleteMut.error)}</p>
+      ) : null}
+      {bulkDeleteMut.isError ? (
+        <p className="whitespace-pre-line text-[15px] text-[#ff3b30]">
+          {bulkDeleteMut.error instanceof Error ? bulkDeleteMut.error.message : "Hesablar silinmədi"}
+        </p>
       ) : null}
     </div>
   );
