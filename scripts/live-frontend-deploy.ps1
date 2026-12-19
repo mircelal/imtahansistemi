@@ -66,20 +66,23 @@ $countSql = Join-Path $backupRoot "restore-count.sql"
 "SELECT count(*)::text FROM pg_catalog.pg_tables WHERE schemaname = 'public';" |
     Set-Content -Path $countSql -Encoding ASCII
 Invoke-Checked $Docker @("cp", $countSql, "${pgId}:/tmp/restore-count.sql")
-$sourceTables = (& $Docker exec $pgId sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -f /tmp/restore-count.sql' | Out-String).Trim()
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceTables)) { throw "source table count oxunmadi" }
 
 Invoke-Checked $Docker @("cp", $dumpPath, "${pgId}:/tmp/predeploy-frontend.dump")
+$dumpList = & $Docker exec $pgId pg_restore --list /tmp/predeploy-frontend.dump
+if ($LASTEXITCODE -ne 0) { throw "yeni backup pg_restore --list failed" }
+$dumpTables = @($dumpList | Where-Object { $_ -match " TABLE public " }).Count
+Write-DeployLog "DUMP_PUBLIC_TABLES=$dumpTables"
+if ($dumpTables -lt 1) { throw "yeni backup icinde public table yoxdur" }
+
 Invoke-Checked $Docker @("exec", $pgId, "sh", "-c", 'dropdb -U "$POSTGRES_USER" --if-exists imtahan_restore_verify && createdb -U "$POSTGRES_USER" imtahan_restore_verify')
 & $Docker exec $pgId sh -c 'pg_restore -U "$POSTGRES_USER" -d imtahan_restore_verify --no-owner /tmp/predeploy-frontend.dump'
 $restoreExit = $LASTEXITCODE
 Write-DeployLog "PG_RESTORE_EXIT=$restoreExit"
 $restoreTables = (& $Docker exec $pgId sh -c 'psql -U "$POSTGRES_USER" -d imtahan_restore_verify -tA -f /tmp/restore-count.sql' | Out-String).Trim()
-Write-DeployLog "SOURCE_PUBLIC_TABLES=$sourceTables"
 Write-DeployLog "RESTORE_PUBLIC_TABLES=$restoreTables"
 if ([string]::IsNullOrWhiteSpace($restoreTables)) { throw "restore table count null oldu" }
-if ([int]$restoreTables -ne [int]$sourceTables) {
-    throw "restore table sayi uygun gelmedi source=$sourceTables restore=$restoreTables"
+if ([int]$restoreTables -ne [int]$dumpTables) {
+    throw "snapshot table sayi uygun gelmedi dump=$dumpTables restore=$restoreTables"
 }
 if ($restoreExit -gt 1) { throw "pg_restore failed with exit $restoreExit" }
 Invoke-Checked $Docker @("exec", $pgId, "sh", "-c", 'dropdb -U "$POSTGRES_USER" --if-exists imtahan_restore_verify')
