@@ -1,5 +1,6 @@
 import csv
 import uuid
+from datetime import datetime
 from io import StringIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
@@ -41,6 +42,7 @@ from app.models.entities import (
     UserRole,
     WalletTransaction,
 )
+from app.security import revoke_all_user_refresh_tokens
 from app.services.exam_delete import purge_exams
 from app.schemas.auth import UserOut
 from app.schemas.courses import (
@@ -940,6 +942,7 @@ async def delete_course(course_id: int, db: AsyncSession = Depends(get_db), user
     if user.role == UserRole.OPERATOR:
         raise HTTPException(status_code=403, detail="Kursu yalnız administrator və ya menecer silə bilər")
     row = await ensure_course_write(course_id, user, db)
+    manager_id = int(row.manager_id)
 
     try:
         # Biletlər + sifarişlər
@@ -1001,6 +1004,20 @@ async def delete_course(course_id: int, db: AsyncSession = Depends(get_db), user
         )
 
         await db.delete(row)
+        await db.flush()
+        remaining = await db.scalar(select(Course.id).where(Course.manager_id == manager_id).limit(1))
+        manager = await db.get(User, manager_id)
+        if (
+            remaining is None
+            and manager is not None
+            and manager.deleted_at is None
+            and manager.role == UserRole.MANAGER
+        ):
+            manager.deleted_at = datetime.utcnow()
+            manager.email = f"deleted+{manager.id}@deleted.local"
+            manager.fin_code = None
+            manager.phone = None
+            await revoke_all_user_refresh_tokens(db, int(manager.id))
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()

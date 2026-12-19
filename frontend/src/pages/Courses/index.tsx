@@ -308,7 +308,9 @@ export default function CoursesPage() {
   const confirmBulkDelete = () => {
     const ids = Array.from(selectedIds);
     if (ids.length === 0) return;
-    if (window.confirm(`${ids.length} kurs silinsin?`)) deleteMutation.mutate(ids);
+    if (window.confirm(`${ids.length} kurs silinsin? Menecerin başqa kursu yoxdursa hesabı da silinəcək.`)) {
+      deleteMutation.mutate(ids);
+    }
   };
 
   return (

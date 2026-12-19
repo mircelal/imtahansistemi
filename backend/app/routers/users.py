@@ -25,7 +25,7 @@ _AVATAR_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 
 @router.get("/", response_model=list[UserOut])
 async def list_users(_: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
-    rows = (await db.scalars(select(User).order_by(User.id.desc()))).all()
+    rows = (await db.scalars(select(User).where(User.deleted_at.is_(None)).order_by(User.id.desc()))).all()
     return [UserOut.model_validate(u) for u in rows]
 
 
