@@ -10,7 +10,7 @@ concurrency:
 env:
   LIVE_REPO: C:\laragon\www\imtahansistemi
   # scripts/live-deploy.ps1 dəyişəndə bu hash eyni commit-də yenilənməlidir (CRLF variantı).
-  LIVE_DEPLOY_SHA256: D57A1023DD6272A65FEE78416B41898ADDCC41541BBACA341BC72293607F3819
+  LIVE_DEPLOY_SHA256: 2B8DC7AF9296C431F9FDF1BF30D2223CD3B5A928819212406041E13695C40DA1
 
 jobs:
   deploy:

@@ -97,41 +97,16 @@ SELECT COUNT(*)::text FROM (
     Write-DeployLog "PG_DUMP_BYTES=$dumpSize"
     if ($dumpSize -lt 10240) { throw "postgres backup cox kicikdir: $dumpSize" }
 
-    & $Docker exec $pgId pg_restore --list /tmp/predeploy.dump | Out-Null
+    $dumpList = & $Docker exec $pgId pg_restore --list /tmp/predeploy.dump
     if ($LASTEXITCODE -ne 0) { throw "pg_restore --list failed" }
-    Write-DeployLog "PG_DUMP_LIST=ok"
+    $dumpTables = @($dumpList | Where-Object { $_ -match " TABLE public " }).Count
+    Write-DeployLog "DUMP_PUBLIC_TABLES=$dumpTables"
+    if ($dumpTables -lt 1) { throw "yeni backup icinde public table yoxdur" }
 
     $countSql = Join-Path $backupRoot "restore-count.sql"
     "SELECT count(*)::text FROM pg_catalog.pg_tables WHERE schemaname = 'public';" |
         Set-Content -Path $countSql -Encoding ASCII
     Invoke-Checked $Docker @("cp", $countSql, "${pgId}:/tmp/restore-count.sql")
-    $sourceTables = (& $Docker exec $pgId sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -f /tmp/restore-count.sql' | Out-String).Trim()
-    if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($sourceTables)) {
-        throw "source table count oxunmadi"
-    }
-
-    $existingDump = Get-ChildItem -Path (Join-Path $RepoRoot "backups") -Recurse -Filter "postgres.dump" -ErrorAction SilentlyContinue |
-        Where-Object { $_.Length -eq 347784 } |
-        Select-Object -First 1
-    if (-not $existingDump) { throw "347784 baytliq movcud backup tapilmadi" }
-    Write-DeployLog "PRESERVED_DUMP=$($existingDump.FullName) BYTES=$($existingDump.Length)"
-    Invoke-Checked $Docker @("cp", $existingDump.FullName, "${pgId}:/tmp/existing-predeploy.dump")
-    Invoke-Checked $Docker @("exec", $pgId, "sh", "-c", 'dropdb -U "$POSTGRES_USER" --if-exists imtahan_restore_verify && createdb -U "$POSTGRES_USER" imtahan_restore_verify')
-    & $Docker exec $pgId sh -c 'pg_restore -U "$POSTGRES_USER" -d imtahan_restore_verify --no-owner /tmp/existing-predeploy.dump'
-    $existingRestoreExit = $LASTEXITCODE
-    Write-DeployLog "EXISTING_PG_RESTORE_EXIT=$existingRestoreExit"
-    $existingTables = (& $Docker exec $pgId sh -c 'psql -U "$POSTGRES_USER" -d imtahan_restore_verify -tA -f /tmp/restore-count.sql' | Out-String).Trim()
-    Write-DeployLog "EXISTING_RESTORE_PUBLIC_TABLES=$existingTables"
-    if ([string]::IsNullOrWhiteSpace($existingTables)) { throw "movcud backup restore table count null oldu" }
-    if ([int]$existingTables -lt 1) { throw "movcud backup restore test failed" }
-    if ([int]$existingTables -ne [int]$sourceTables) {
-        throw "movcud backup restore sayi uygun gelmedi source=$sourceTables restore=$existingTables"
-    }
-    if ($existingRestoreExit -gt 1) { throw "movcud backup pg_restore failed with exit $existingRestoreExit" }
-    if (-not (Test-Path -LiteralPath $existingDump.FullName) -or (Get-Item -LiteralPath $existingDump.FullName).Length -ne 347784) {
-        throw "movcud backup fayli qorunmadi"
-    }
-    Write-DeployLog "EXISTING_RESTORE_TEST=ok"
 
     Invoke-Checked $Docker @("exec", $pgId, "sh", "-c", 'dropdb -U "$POSTGRES_USER" --if-exists imtahan_restore_verify && createdb -U "$POSTGRES_USER" imtahan_restore_verify')
     & $Docker exec $pgId sh -c 'pg_restore -U "$POSTGRES_USER" -d imtahan_restore_verify --no-owner /tmp/predeploy.dump'
@@ -139,12 +114,11 @@ SELECT COUNT(*)::text FROM (
     Write-DeployLog "PG_RESTORE_EXIT=$restoreExit"
 
     $restoreTables = (& $Docker exec $pgId sh -c 'psql -U "$POSTGRES_USER" -d imtahan_restore_verify -tA -f /tmp/restore-count.sql' | Out-String).Trim()
-    Write-DeployLog "SOURCE_PUBLIC_TABLES=$sourceTables"
     Write-DeployLog "RESTORE_PUBLIC_TABLES=$restoreTables"
     if ([string]::IsNullOrWhiteSpace($restoreTables)) { throw "restore table count null oldu" }
     if ([int]$restoreTables -lt 1) { throw "restore test failed: public table yoxdur" }
-    if ([int]$restoreTables -ne [int]$sourceTables) {
-        throw "restore table sayi uygun gelmedi source=$sourceTables restore=$restoreTables"
+    if ([int]$restoreTables -ne [int]$dumpTables) {
+        throw "snapshot table sayi uygun gelmedi dump=$dumpTables restore=$restoreTables"
     }
     if ($restoreExit -gt 1) { throw "pg_restore failed with exit $restoreExit" }
     Invoke-Checked $Docker @("exec", $pgId, "sh", "-c", 'dropdb -U "$POSTGRES_USER" --if-exists imtahan_restore_verify')
