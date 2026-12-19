@@ -7,11 +7,54 @@ concurrency:
   group: live-deploy
   cancel-in-progress: false
 
+env:
+  LIVE_REPO: C:\laragon\www\imtahansistemi
+  # scripts/live-deploy.ps1 dəyişəndə bu hash eyni commit-də yenilənməlidir (CRLF variantı).
+  LIVE_DEPLOY_SHA256: D57A1023DD6272A65FEE78416B41898ADDCC41541BBACA341BC72293607F3819
+
 jobs:
   deploy:
-    runs-on: [self-hosted, imtahansistemi]
+    runs-on: [self-hosted, Windows, imtahansistemi]
     timeout-minutes: 90
     steps:
-      - name: Pull master and rebuild live Docker stack
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 1
+
+      - name: Fast-forward live repo to the checked-out commit
         shell: powershell
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File "C:\laragon\www\imtahansistemi\scripts\live-deploy.ps1"
+        run: |
+          $ErrorActionPreference = "Stop"
+          $git = "C:\Program Files\Git\cmd\git.exe"
+          $target = (& $git rev-parse HEAD).Trim()
+          $dirty = & $git -C $env:LIVE_REPO status --porcelain --untracked-files=no
+          if ($dirty) { throw "Canli repoda tracked deyisiklik var:`n$dirty" }
+          & $git -C $env:LIVE_REPO fetch origin master
+          if ($LASTEXITCODE -ne 0) { throw "git fetch failed" }
+          & $git -C $env:LIVE_REPO merge --ff-only $target
+          if ($LASTEXITCODE -ne 0) { throw "Canli repo $target commit-ine fast-forward olunmadi" }
+          $live = (& $git -C $env:LIVE_REPO rev-parse HEAD).Trim()
+          if ($live -ne $target) { throw "Canli HEAD $live, gozlenilen $target" }
+          Write-Output "LIVE_HEAD=$live"
+
+      - name: Install and verify deploy script
+        shell: powershell
+        run: |
+          $ErrorActionPreference = "Stop"
+          $src = Join-Path $env:GITHUB_WORKSPACE "scripts\live-deploy.ps1"
+          $dst = Join-Path $env:LIVE_REPO "scripts\live-deploy.ps1"
+          $text = [System.IO.File]::ReadAllText($src).Replace("`r`n", "`n").Replace("`n", "`r`n")
+          [System.IO.File]::WriteAllText($dst, $text, (New-Object System.Text.UTF8Encoding $false))
+          $hash = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash
+          Write-Output "LIVE_DEPLOY_SHA256=$hash"
+          if ($hash -ne $env:LIVE_DEPLOY_SHA256) {
+            throw "live-deploy.ps1 hash uygun deyil: $hash (gozlenilen $env:LIVE_DEPLOY_SHA256). Deploy dayandirildi."
+          }
+          $dirty = & "C:\Program Files\Git\cmd\git.exe" -C $env:LIVE_REPO status --porcelain --untracked-files=no
+          if ($dirty) { throw "Skript kopyalandiqdan sonra canli repo tracked deyisiklik gosterir:`n$dirty" }
+
+      - name: Backup, rebuild and enable flags
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File "$env:LIVE_REPO\scripts\live-deploy.ps1"
