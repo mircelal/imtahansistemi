@@ -60,6 +60,8 @@ class ExamSaleAdminApplicationOut(BaseModel):
     course_name: str | None = None
     region_id: int | None = None
     region_name: str | None = None
+    area_id: int | None = None
+    area_name: str | None = None
     exam_id: int
     exam_title: str | None = None
     session_id: int | None = None

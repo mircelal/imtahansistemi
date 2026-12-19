@@ -1,18 +1,28 @@
 import { useMemo, useState } from "react";
 import { Navigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getAdminExamSaleStats,
   listAdminExamSaleApplications,
   listAdminExamSaleListings,
+  type ExamSaleAdminListing,
 } from "../../api/adminCourseExamSales";
+import { getApiErrorMessage } from "../../api/answerSheets";
 import { listCourses } from "../../api/courses";
+import {
+  cancelCourseExamApplication,
+  confirmCourseExamApplication,
+  patchCourseExamListing,
+  rejectCourseExamApplication,
+} from "../../api/courseExamSales";
 import { listExamSessions } from "../../api/examSessions";
-import { listRegions } from "../../api/regions";
+import { listAreas, listRegions } from "../../api/regions";
 import { getPublicSettings } from "../../api/settings";
 import Badge from "../../components/ui/Badge";
+import Button from "../../components/ui/Button";
 import EmptyState from "../../components/ui/EmptyState";
 import PageHeader from "../../components/ui/PageHeader";
+import { examTypeLabel } from "../bookletSales/hierarchy";
 import { formatDateTime } from "../../utils/dateFormat";
 
 type TabId = "overview" | "listings" | "applications";
@@ -37,16 +47,21 @@ function money(n: number, currency = "AZN") {
 }
 
 export default function AdminExamSalesPage() {
+  const qc = useQueryClient();
   const [tab, setTab] = useState<TabId>("overview");
   const [courseId, setCourseId] = useState<number | "">("");
   const [sessionId, setSessionId] = useState<number | "">("");
   const [regionId, setRegionId] = useState<number | "">("");
+  const [areaId, setAreaId] = useState<number | "">("");
+  const [examType, setExamType] = useState("");
+  const [gradeLevel, setGradeLevel] = useState<number | "">("");
   const [activeFilter, setActiveFilter] = useState<"all" | "active" | "inactive">("all");
   const [appStatus, setAppStatus] = useState<string>("");
   const [q, setQ] = useState("");
   const [includeFin, setIncludeFin] = useState(false);
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [actionErr, setActionErr] = useState<string | null>(null);
 
   const flagQ = useQuery({
     queryKey: ["settings", "public"],
@@ -70,6 +85,11 @@ export default function AdminExamSalesPage() {
     queryFn: listRegions,
     enabled: flagOn,
   });
+  const areasQ = useQuery({
+    queryKey: ["areas", regionId],
+    queryFn: () => listAreas(Number(regionId)),
+    enabled: flagOn && regionId !== "",
+  });
 
   const statsQ = useQuery({
     queryKey: ["admin-exam-sales-stats"],
@@ -83,11 +103,14 @@ export default function AdminExamSalesPage() {
       course_id: courseId === "" ? undefined : Number(courseId),
       session_id: sessionId === "" ? undefined : Number(sessionId),
       region_id: regionId === "" ? undefined : Number(regionId),
+      area_id: areaId === "" ? undefined : Number(areaId),
+      exam_type_slug: examType || undefined,
+      grade_level: gradeLevel === "" ? undefined : Number(gradeLevel),
       is_active:
         activeFilter === "all" ? undefined : activeFilter === "active" ? true : false,
       q: q.trim() || undefined,
     }),
-    [courseId, sessionId, regionId, activeFilter, q],
+    [courseId, sessionId, regionId, areaId, examType, gradeLevel, activeFilter, q],
   );
 
   const listingsQ = useQuery({
@@ -103,12 +126,13 @@ export default function AdminExamSalesPage() {
       course_id: courseId === "" ? undefined : Number(courseId),
       session_id: sessionId === "" ? undefined : Number(sessionId),
       region_id: regionId === "" ? undefined : Number(regionId),
+      area_id: areaId === "" ? undefined : Number(areaId),
       q: q.trim() || undefined,
       include_fin: includeFin || undefined,
       date_from: dateFrom ? `${dateFrom}T00:00:00` : undefined,
       date_to: dateTo ? `${dateTo}T23:59:59` : undefined,
     }),
-    [appStatus, courseId, sessionId, regionId, q, includeFin, dateFrom, dateTo],
+    [appStatus, courseId, sessionId, regionId, areaId, q, includeFin, dateFrom, dateTo],
   );
 
   const appsQ = useQuery({
@@ -117,6 +141,74 @@ export default function AdminExamSalesPage() {
     enabled: flagOn && tab === "applications",
     retry: false,
   });
+
+  const sellingQ = useQuery({
+    queryKey: ["admin-exam-sales-selling"],
+    queryFn: () => listAdminExamSaleListings({ is_active: true, limit: 500 }),
+    enabled: flagOn && tab === "overview",
+    retry: false,
+  });
+
+  const invalidateSales = async () => {
+    await Promise.all([
+      qc.invalidateQueries({ queryKey: ["admin-exam-sales-stats"] }),
+      qc.invalidateQueries({ queryKey: ["admin-exam-sales-listings"] }),
+      qc.invalidateQueries({ queryKey: ["admin-exam-sales-apps"] }),
+      qc.invalidateQueries({ queryKey: ["admin-exam-sales-selling"] }),
+    ]);
+  };
+
+  const listingMut = useMutation({
+    mutationFn: ({ id, is_active }: { id: number; is_active: boolean }) =>
+      patchCourseExamListing(id, { is_active }),
+    onSuccess: async () => {
+      setActionErr(null);
+      await invalidateSales();
+    },
+    onError: (e) => setActionErr(getApiErrorMessage(e)),
+  });
+  const confirmMut = useMutation({
+    mutationFn: (id: number) => confirmCourseExamApplication(id),
+    onSuccess: async () => {
+      setActionErr(null);
+      await invalidateSales();
+    },
+    onError: (e) => setActionErr(getApiErrorMessage(e)),
+  });
+  const rejectMut = useMutation({
+    mutationFn: (id: number) => rejectCourseExamApplication(id, "Admin rəddi"),
+    onSuccess: async () => {
+      setActionErr(null);
+      await invalidateSales();
+    },
+    onError: (e) => setActionErr(getApiErrorMessage(e)),
+  });
+  const cancelMut = useMutation({
+    mutationFn: (id: number) => cancelCourseExamApplication(id, "Admin ləğvi"),
+    onSuccess: async () => {
+      setActionErr(null);
+      await invalidateSales();
+    },
+    onError: (e) => setActionErr(getApiErrorMessage(e)),
+  });
+
+  const sellingCourses = useMemo(() => {
+    const map = new Map<
+      number,
+      { course_id: number; course_name: string; region: string; listings: ExamSaleAdminListing[] }
+    >();
+    for (const row of sellingQ.data ?? []) {
+      const cur = map.get(row.course_id) ?? {
+        course_id: row.course_id,
+        course_name: row.course_name ?? `Kurs ${row.course_id}`,
+        region: [row.region_name, row.area_name].filter(Boolean).join(" / "),
+        listings: [],
+      };
+      cur.listings.push(row);
+      map.set(row.course_id, cur);
+    }
+    return [...map.values()].sort((a, b) => a.course_name.localeCompare(b.course_name));
+  }, [sellingQ.data]);
 
   if (flagQ.isSuccess && !flagOn) {
     return <Navigate to="/" replace />;
@@ -189,7 +281,10 @@ export default function AdminExamSalesPage() {
           <select
             className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
             value={regionId}
-            onChange={(e) => setRegionId(e.target.value ? Number(e.target.value) : "")}
+            onChange={(e) => {
+              setRegionId(e.target.value ? Number(e.target.value) : "");
+              setAreaId("");
+            }}
           >
             <option value="">Bütün regionlar</option>
             {(regionsQ.data ?? []).map((r) => (
@@ -198,16 +293,55 @@ export default function AdminExamSalesPage() {
               </option>
             ))}
           </select>
+          <select
+            className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
+            value={areaId}
+            onChange={(e) => setAreaId(e.target.value ? Number(e.target.value) : "")}
+            disabled={regionId === ""}
+          >
+            <option value="">Bütün ərazilər</option>
+            {(areasQ.data ?? []).map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
           {tab === "listings" ? (
-            <select
-              className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
-              value={activeFilter}
-              onChange={(e) => setActiveFilter(e.target.value as typeof activeFilter)}
-            >
-              <option value="all">Aktiv + deaktiv</option>
-              <option value="active">Yalnız aktiv</option>
-              <option value="inactive">Yalnız deaktiv</option>
-            </select>
+            <>
+              <select
+                className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
+                value={examType}
+                onChange={(e) => setExamType(e.target.value)}
+              >
+                <option value="">Bütün növlər</option>
+                <option value="buraxilis">Buraxılış</option>
+                <option value="blok">Blok</option>
+                <option value="dim">DİM</option>
+                <option value="qebul">Qəbul</option>
+                <option value="custom">Digər</option>
+              </select>
+              <select
+                className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
+                value={gradeLevel}
+                onChange={(e) => setGradeLevel(e.target.value ? Number(e.target.value) : "")}
+              >
+                <option value="">Bütün siniflər</option>
+                {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((g) => (
+                  <option key={g} value={g}>
+                    {g}-ci sinif
+                  </option>
+                ))}
+              </select>
+              <select
+                className="min-h-10 rounded-xl border border-black/10 bg-white px-3 text-sm"
+                value={activeFilter}
+                onChange={(e) => setActiveFilter(e.target.value as typeof activeFilter)}
+              >
+                <option value="all">Aktiv + deaktiv</option>
+                <option value="active">Yalnız aktiv</option>
+                <option value="inactive">Yalnız deaktiv</option>
+              </select>
+            </>
           ) : null}
           {tab === "applications" ? (
             <>
@@ -274,6 +408,39 @@ export default function AdminExamSalesPage() {
         </div>
       ) : null}
 
+      {tab === "overview" ? (
+        sellingQ.isLoading ? (
+          <p className="text-sm text-[#6e6e73]">Satış edən kurslar yüklənir…</p>
+        ) : !sellingCourses.length ? (
+          <EmptyState title="Aktiv satış yoxdur" description="Hazırda imtahan satışı aparan kurs yoxdur." />
+        ) : (
+          <div className="space-y-3">
+            <h2 className="text-base font-semibold">Satış edən kurslar</h2>
+            {sellingCourses.map((c) => (
+              <div key={c.course_id} className="rounded-2xl border border-black/5 bg-white p-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <div className="font-semibold">{c.course_name}</div>
+                  <div className="text-sm text-[#6e6e73]">{c.region || "Yerləşmə yoxdur"}</div>
+                </div>
+                <div className="mt-2 space-y-1 text-sm">
+                  {c.listings.map((row) => (
+                    <div key={row.listing_id} className="flex flex-wrap justify-between gap-2 text-[#3a3a3c]">
+                      <span>
+                        {row.session_title ?? row.session_id} · {examTypeLabel(row.exam_type_slug)} ·{" "}
+                        {row.grade_level ?? "—"}-ci sinif · {row.exam_title}
+                      </span>
+                      <span className="tabular-nums">{money(row.default_price_amount, row.currency)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      ) : null}
+
+      {actionErr ? <p className="text-sm text-[#ff3b30]">{actionErr}</p> : null}
+
       {tab === "listings" ? (
         listingsQ.isLoading ? (
           <p className="text-sm text-[#6e6e73]">Yüklənir…</p>
@@ -291,6 +458,7 @@ export default function AdminExamSalesPage() {
                   <th className="px-3 py-2 font-medium">Qiymət</th>
                   <th className="px-3 py-2 font-medium">Sinif qiymətləri</th>
                   <th className="px-3 py-2 font-medium">Status</th>
+                  <th className="px-3 py-2 font-medium">Müdaxilə</th>
                 </tr>
               </thead>
               <tbody>
@@ -325,6 +493,18 @@ export default function AdminExamSalesPage() {
                         ) : null}
                       </div>
                     </td>
+                    <td className="px-3 py-2">
+                      <Button
+                        size="sm"
+                        variant={row.is_active ? "danger" : "secondary"}
+                        disabled={listingMut.isPending}
+                        onClick={() =>
+                          listingMut.mutate({ id: row.listing_id, is_active: !row.is_active })
+                        }
+                      >
+                        {row.is_active ? "Deaktiv et" : "Aktiv et"}
+                      </Button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -348,6 +528,7 @@ export default function AdminExamSalesPage() {
                   <th className="px-3 py-2 font-medium">Qiymət</th>
                   <th className="px-3 py-2 font-medium">Status</th>
                   <th className="px-3 py-2 font-medium">Tarix / icraçı</th>
+                  <th className="px-3 py-2 font-medium">Müdaxilə</th>
                 </tr>
               </thead>
               <tbody>
@@ -383,6 +564,7 @@ export default function AdminExamSalesPage() {
                           {row.exam_title}
                           {row.session_title ? ` · ${row.session_title}` : ""}
                           {row.region_name ? ` · ${row.region_name}` : ""}
+                          {row.area_name ? ` / ${row.area_name}` : ""}
                         </div>
                       </td>
                       <td className="px-3 py-2 tabular-nums">
@@ -400,6 +582,39 @@ export default function AdminExamSalesPage() {
                         <div>{when ? formatDateTime(when) : "—"}</div>
                         {actor ? <div>{actor}</div> : null}
                         <div className="mt-1">mənbə: {row.source}</div>
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="flex flex-wrap gap-1">
+                          {row.status === "pending" ? (
+                            <>
+                              <Button
+                                size="sm"
+                                disabled={confirmMut.isPending}
+                                onClick={() => confirmMut.mutate(row.id)}
+                              >
+                                Təsdiq
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                disabled={rejectMut.isPending}
+                                onClick={() => rejectMut.mutate(row.id)}
+                              >
+                                Rədd
+                              </Button>
+                            </>
+                          ) : null}
+                          {row.status === "pending" || row.status === "confirmed" ? (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              disabled={cancelMut.isPending}
+                              onClick={() => cancelMut.mutate(row.id)}
+                            >
+                              Ləğv
+                            </Button>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   );

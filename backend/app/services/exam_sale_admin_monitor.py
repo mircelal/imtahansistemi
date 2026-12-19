@@ -101,6 +101,9 @@ async def admin_list_listings(
     session_id: int | None = None,
     exam_id: int | None = None,
     region_id: int | None = None,
+    area_id: int | None = None,
+    exam_type_slug: str | None = None,
+    grade_level: int | None = None,
     is_active: bool | None = None,
     q: str | None = None,
     limit: int = 200,
@@ -121,6 +124,12 @@ async def admin_list_listings(
         stmt = stmt.where(BookletCatalogItem.exam_id == int(exam_id))
     if region_id is not None:
         stmt = stmt.where(Course.region_id == int(region_id))
+    if area_id is not None:
+        stmt = stmt.where(Course.area_id == int(area_id))
+    if exam_type_slug:
+        stmt = stmt.where(CourseExamListing.exam_type_slug == exam_type_slug.strip())
+    if grade_level is not None:
+        stmt = stmt.where(BookletCatalogItem.grade_level == int(grade_level))
     if is_active is not None:
         stmt = stmt.where(CourseExamListing.is_active.is_(bool(is_active)))
     search = (q or "").strip()
@@ -187,6 +196,7 @@ async def admin_list_applications(
     exam_id: int | None = None,
     session_id: int | None = None,
     region_id: int | None = None,
+    area_id: int | None = None,
     date_from: datetime | None = None,
     date_to: datetime | None = None,
     q: str | None = None,
@@ -211,6 +221,8 @@ async def admin_list_applications(
         stmt = stmt.where(CourseExamListing.session_id == int(session_id))
     if region_id is not None:
         stmt = stmt.where(Course.region_id == int(region_id))
+    if area_id is not None:
+        stmt = stmt.where(Course.area_id == int(area_id))
     if date_from is not None:
         stmt = stmt.where(ExamSaleApplication.created_at >= date_from)
     if date_to is not None:
@@ -238,6 +250,8 @@ async def admin_list_applications(
                 "course_name": course.name if course else None,
                 "region_id": course.region_id if course else None,
                 "region_name": await _region_name(db, course.region_id if course else None),
+                "area_id": course.area_id if course else None,
+                "area_name": await _area_name(db, course.area_id if course else None),
                 "exam_id": int(app.exam_id),
                 "exam_title": exam.title if exam else None,
                 "session_id": int(listing.session_id) if listing else None,

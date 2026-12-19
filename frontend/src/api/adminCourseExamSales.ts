@@ -49,6 +49,8 @@ export type ExamSaleAdminApplication = {
   course_name?: string | null;
   region_id?: number | null;
   region_name?: string | null;
+  area_id?: number | null;
+  area_name?: string | null;
   exam_id: number;
   exam_title?: string | null;
   session_id?: number | null;
@@ -88,6 +90,9 @@ export async function listAdminExamSaleListings(params: {
   session_id?: number;
   exam_id?: number;
   region_id?: number;
+  area_id?: number;
+  exam_type_slug?: string;
+  grade_level?: number;
   is_active?: boolean;
   q?: string;
   limit?: number;
@@ -104,6 +109,7 @@ export async function listAdminExamSaleApplications(params: {
   exam_id?: number;
   session_id?: number;
   region_id?: number;
+  area_id?: number;
   date_from?: string;
   date_to?: string;
   q?: string;

@@ -40,6 +40,11 @@ def test_monitor_source_is_b2c_not_revenue():
     asrc = inspect.getsource(mon.admin_list_applications)
     assert "include_fin" in asrc
     assert "confirmed_by" in asrc or "confirmed_by_id" in asrc
+    assert "area_id" in asrc
+    lsrc = inspect.getsource(mon.admin_list_listings)
+    assert "area_id" in lsrc
+    assert "exam_type_slug" in lsrc
+    assert "grade_level" in lsrc
 
 
 def test_ticket_orders_exclude_b2c():
