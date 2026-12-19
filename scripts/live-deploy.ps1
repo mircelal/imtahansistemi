@@ -59,24 +59,30 @@ function Invoke-LiveBackup {
         Write-DeployLog "ALEMBIC_BEFORE=unavailable"
     }
 
-    $sqlPath = Join-Path $backupRoot "preflight.sql"
-    @'
-SELECT CASE
-  WHEN to_regclass('public.exam_sale_applications') IS NULL THEN 'NO_TABLE'
-  ELSE (
-    SELECT COUNT(*)::text FROM (
-      SELECT 1
-      FROM exam_sale_applications
-      WHERE status = 'confirmed'
-      GROUP BY student_id, exam_id
-      HAVING COUNT(*) > 1
-    ) d
-  )
-END;
-'@ | Set-Content -Path $sqlPath -Encoding ASCII
-    Invoke-Checked $Docker @("cp", $sqlPath, "${pgId}:/tmp/preflight.sql")
-    $dup = (& $Docker exec $pgId sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -f /tmp/preflight.sql').Trim()
-    if ($LASTEXITCODE -ne 0) { throw "duplicate preflight failed" }
+    $tableSql = Join-Path $backupRoot "preflight-table.sql"
+    "SELECT CASE WHEN to_regclass('public.exam_sale_applications') IS NULL THEN 'NO_TABLE' ELSE 'HAS_TABLE' END;" |
+        Set-Content -Path $tableSql -Encoding ASCII
+    Invoke-Checked $Docker @("cp", $tableSql, "${pgId}:/tmp/preflight-table.sql")
+    $tableState = (& $Docker exec $pgId sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -f /tmp/preflight-table.sql' | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $tableState) { throw "duplicate preflight table check failed" }
+    $dup = "NO_TABLE"
+    if ($tableState -eq "HAS_TABLE") {
+        $dupSql = Join-Path $backupRoot "preflight-dupes.sql"
+        @'
+SELECT COUNT(*)::text FROM (
+  SELECT 1
+  FROM exam_sale_applications
+  WHERE status = 'confirmed'
+  GROUP BY student_id, exam_id
+  HAVING COUNT(*) > 1
+) d;
+'@ | Set-Content -Path $dupSql -Encoding ASCII
+        Invoke-Checked $Docker @("cp", $dupSql, "${pgId}:/tmp/preflight-dupes.sql")
+        $dup = (& $Docker exec $pgId sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tA -f /tmp/preflight-dupes.sql' | Out-String).Trim()
+        if ($LASTEXITCODE -ne 0 -or -not $dup) { throw "duplicate preflight failed" }
+    } elseif ($tableState -ne "NO_TABLE") {
+        throw "duplicate preflight unexpected result"
+    }
     Write-DeployLog "CONFIRMED_DUPES=$dup"
     if ($dup -ne "NO_TABLE" -and $dup -ne "0") {
         throw "0057 dayandi: confirmed duplicate sayi $dup. Melumat deyisdirilmedi."
