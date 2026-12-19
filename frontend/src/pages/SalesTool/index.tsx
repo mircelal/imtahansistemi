@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getExamSession,
@@ -64,7 +65,14 @@ function tariffLine(plan: SalesFeePlan): string {
  */
 export default function SalesToolPage() {
   const qc = useQueryClient();
+  const [params] = useSearchParams();
   const [sessionId, setSessionId] = useState<number | "">("");
+
+  useEffect(() => {
+    const raw = params.get("session");
+    const id = raw ? Number(raw) : NaN;
+    if (Number.isFinite(id) && id > 0) setSessionId(id);
+  }, [params]);
   const [msg, setMsg] = useState<{ text: string; tone: "ok" | "err" } | null>(null);
   const [previewTickets, setPreviewTickets] = useState(10);
   const [previewScans, setPreviewScans] = useState(10);

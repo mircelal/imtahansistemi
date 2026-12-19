@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteExamSession, getExamSession, listExamSessions } from "../../api/examSessions";
 import { deleteExam, uploadExternalBooklet } from "../../api/exams";
@@ -22,6 +22,7 @@ import Button from "../../components/ui/Button";
 import Badge from "../../components/ui/Badge";
 
 export default function ExamSalePublishPanel() {
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const [sessionId, setSessionId] = useState<number | "">("");
   const [activeKind, setActiveKind] = useState<SessionExamKind | null>(null);
@@ -106,6 +107,7 @@ export default function ExamSalePublishPanel() {
       setMsg(count === 1 ? "İmtahan satışa yayımlandı" : `${count} imtahan satışa yayımlandı`);
       setErr(null);
       await refresh();
+      navigate(sessionId !== "" ? `/sales-tools?session=${sessionId}` : "/sales-tools");
     },
     onError: (e) => setErr(getApiErrorMessage(e) || "Yayımlanmadı"),
   });
