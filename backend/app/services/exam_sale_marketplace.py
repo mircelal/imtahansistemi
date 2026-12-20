@@ -304,22 +304,20 @@ async def compare_listing_offers(
 async def listing_prices_for_linked_student(
     db: AsyncSession, linked_student_id: int | None
 ) -> dict[int, float]:
-    """Şagirdin kursundakı aktiv satış qiyməti. Menecerin saxladığı qiymət."""
+    """Menecerin saxladığı aktiv satış qiyməti. Kursu olmayan şagird də görür."""
     if linked_student_id is None:
         return {}
     student = await db.get(Student, int(linked_student_id))
-    if student is None or student.course_id is None:
+    if student is None:
         return {}
-    rows = (
-        await db.execute(
-            select(CourseExamListing, Exam)
-            .join(Exam, Exam.id == CourseExamListing.exam_id)
-            .where(
-                CourseExamListing.course_id == int(student.course_id),
-                CourseExamListing.is_active.is_(True),
-            )
-        )
-    ).all()
+    stmt = (
+        select(CourseExamListing, Exam)
+        .join(Exam, Exam.id == CourseExamListing.exam_id)
+        .where(CourseExamListing.is_active.is_(True))
+    )
+    if student.course_id is not None:
+        stmt = stmt.where(CourseExamListing.course_id == int(student.course_id))
+    rows = (await db.execute(stmt)).all()
     listing_ids = [int(listing.id) for listing, _exam in rows]
     grade_map: dict[int, list[CourseExamListingGradePrice]] = {lid: [] for lid in listing_ids}
     if listing_ids:
@@ -335,7 +333,7 @@ async def listing_prices_for_linked_student(
     out: dict[int, float] = {}
     for listing, exam in rows:
         if not exam_is_b2c_sellable(exam) or not await exam_offered_to_course(
-            db, exam, int(student.course_id)
+            db, exam, int(listing.course_id)
         ):
             continue
         if (
@@ -350,7 +348,10 @@ async def listing_prices_for_linked_student(
             grade_map.get(int(listing.id), []),
             grade,
         )
-        out[int(exam.id)] = float(price)
+        exam_id = int(exam.id)
+        price = float(price)
+        if exam_id not in out or price < out[exam_id]:
+            out[exam_id] = price
     return out
 
 
