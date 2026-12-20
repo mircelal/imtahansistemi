@@ -87,38 +87,6 @@ function Chip({
   );
 }
 
-function Segmented({
-  value,
-  onChange,
-  items,
-}: {
-  value: View;
-  onChange: (v: View) => void;
-  items: Array<{ id: View; label: string; count: number }>;
-}) {
-  return (
-    <div role="tablist" className="inline-flex w-full rounded-[11px] bg-[#e8e8ed] p-0.5 sm:w-auto">
-      {items.map((it) => (
-        <button
-          key={it.id}
-          type="button"
-          role="tab"
-          aria-selected={value === it.id}
-          onClick={() => onChange(it.id)}
-          className={`flex-1 rounded-[9px] px-4 py-1.5 text-[13px] font-semibold transition sm:flex-none ${
-            value === it.id ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73] hover:text-[#1d1d1f]"
-          }`}
-        >
-          {it.label}
-          <span className={`ml-1.5 tabular-nums ${value === it.id ? "text-[#6e6e73]" : "text-[#8e8e93]"}`}>
-            {it.count}
-          </span>
-        </button>
-      ))}
-    </div>
-  );
-}
-
 function StatusPill({ life }: { life: Lifecycle }) {
   return (
     <span className={`inline-flex shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${LIFE_PILL[life]}`}>
@@ -618,7 +586,7 @@ export default function ExamListPage() {
   const standaloneCount = standalone.length;
   const listBusy = examsQuery.isLoading || sessionsQuery.isLoading;
   const loadError = examsQuery.isError || sessionsQuery.isError;
-  const totalAll = (examsQuery.data?.length ?? 0) + (sessionsQuery.data?.length ?? 0);
+  const totalAll = sessionsQuery.data?.length ?? 0;
 
   const filtersActive =
     searching || lifeFilter !== "all" || readyFilter !== "all" || courseParam !== "" || showDemo || hideInactive;
@@ -683,21 +651,15 @@ export default function ExamListPage() {
   }
 
   const showSessions = view === "all" || view === "sessions";
-  const showExams = view === "all" || view === "exams";
   const sessionsLimit = view === "sessions" ? Math.max(limits.sessions, 30) : limits.sessions;
   const examsLimit = view === "exams" ? Math.max(limits.exams, 30) : limits.exams;
-  const otherViewHits = view === "sessions" ? standaloneCount : view === "exams" ? sessionCount : 0;
-  const nothing = !listBusy && sessionCount === 0 && standaloneCount === 0;
-  const visibleNothing =
-    (view === "all" && nothing) ||
-    (view === "sessions" && !listBusy && sessionCount === 0) ||
-    (view === "exams" && !listBusy && standaloneCount === 0);
+  const visibleNothing = !listBusy && sessionCount === 0;
 
   const subtitle = listBusy
     ? "Yüklənir…"
     : filtersActive
-      ? `${sessionCount} sessiya · ${standaloneCount} tək imtahan uyğun gəlir`
-      : `${sessionsQuery.data?.length ?? 0} sessiya · ${standalone.length} tək imtahan`;
+      ? `${sessionCount} sessiya uyğun gəlir`
+      : `${sessionsQuery.data?.length ?? 0} sessiya`;
 
   return (
     <div className="page-container-wide space-y-5">
@@ -760,16 +722,6 @@ export default function ExamListPage() {
             </kbd>
           )}
         </div>
-
-        <Segmented
-          value={view}
-          onChange={(v) => patch({ view: v })}
-          items={[
-            { id: "all", label: "Hamısı", count: sessionCount + standaloneCount },
-            { id: "sessions", label: "Sessiyalar", count: sessionCount },
-            { id: "exams", label: "Tək imtahanlar", count: standaloneCount },
-          ]}
-        />
 
         <div className="-mx-1 flex items-center gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <Chip active={lifeFilter === "all"} onClick={() => patch({ status: null })}>
@@ -944,23 +896,8 @@ export default function ExamListPage() {
           <p className="text-[17px] font-semibold text-[#1d1d1f]">
             {searching ? `«${qUrl}» tapılmadı` : "Bu filtrlərə uyğun imtahan yoxdur"}
           </p>
-          <p className="mt-1 text-[14px] text-[#6e6e73]">
-            {otherViewHits > 0
-              ? view === "sessions"
-                ? `Tək imtahanlarda ${otherViewHits} nəticə var.`
-                : `Sessiyalarda ${otherViewHits} nəticə var.`
-              : "Yazılışı yoxlayın və ya filtrləri sıfırlayın."}
-          </p>
+          <p className="mt-1 text-[14px] text-[#6e6e73]">Yazılışı yoxlayın və ya filtrləri sıfırlayın.</p>
           <div className="mt-4 flex flex-wrap justify-center gap-2">
-            {otherViewHits > 0 && (
-              <button
-                type="button"
-                className="rounded-full bg-[#1d1d1f] px-4 py-2 text-[14px] font-semibold text-white"
-                onClick={() => patch({ view: view === "sessions" ? "exams" : "sessions" })}
-              >
-                {view === "sessions" ? "Tək imtahanlara bax" : "Sessiyalara bax"}
-              </button>
-            )}
             {filtersActive && (
               <button type="button" className="rounded-full bg-[#e8e8ed] px-4 py-2 text-[14px] font-semibold" onClick={resetAll}>
                 Sıfırla
@@ -1003,46 +940,6 @@ export default function ExamListPage() {
         </section>
       )}
 
-      {!listBusy && showExams && standaloneCount > 0 && (
-        <section className="space-y-2.5" aria-label="Tək imtahanlar">
-          {view === "all" && <SectionTitle title="Tək imtahanlar" count={standaloneCount} hint="Sessiyaya bağlı olmayanlar" />}
-          <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
-            {standalone.slice(0, examsLimit).map((e) => {
-              const badge =
-                e.grade_level != null ? `${e.grade_level}-ci sinif${langLabel(e.language_section) ? ` · ${langLabel(e.language_section)}` : ""}` : null;
-              const price = e.list_price_amount != null && Number(e.list_price_amount) > 0 ? `${e.list_price_amount} AZN` : null;
-              const editable = mayEditExam(e);
-              return (
-                <ExamRow
-                  key={e.id}
-                  exam={e}
-                  title={e.title}
-                  tokens={tokens}
-                  meta={[
-                    courseName(e.course_id),
-                    e.scheduled_at ? formatDateTime(e.scheduled_at) : `Yaradılıb ${formatDate(e.created_at)}`,
-                    badge,
-                    price,
-                    `#${e.id}`,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                  onOpen={() => openExam(e)}
-                  canEdit={editable}
-                  onSell={() => startSell(e)}
-                  selected={selectedIds.has(e.id)}
-                  onToggleSelect={editable ? () => toggleSelect(e.id) : undefined}
-                />
-              );
-            })}
-          </div>
-          <MoreButton
-            shown={Math.min(examsLimit, standaloneCount)}
-            total={standaloneCount}
-            onMore={() => setLimits((l) => ({ ...l, exams: Math.max(l.exams, examsLimit) + PAGE_STEP }))}
-          />
-        </section>
-      )}
       {sell ? (
         <KassaSaleDialog courseId={sell.courseId} examId={sell.examId} onClose={() => setSell(null)} />
       ) : null}
