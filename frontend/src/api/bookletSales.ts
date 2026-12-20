@@ -193,4 +193,40 @@ export async function openBookletPdfViewer(entitlementId: number) {
   window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
 }
 
+export type CourseBooklet = {
+  exam_id: number;
+  title: string;
+  session_id: number | null;
+  session_title: string | null;
+  exam_type_slug: string;
+  grade_level: number | null;
+  language_section: string | null;
+};
+
+export async function listCourseBooklets(courseId: number) {
+  const { data } = await api.get<CourseBooklet[]>("/api/course-booklets", {
+    params: { course_id: courseId },
+  });
+  return data;
+}
+
+/** Tab klikdə dərhal açılır ki, PDF hazırlanana qədər pop-up bloklanmasın. */
+export async function openCourseBookletViewer(courseId: number, examId: number) {
+  const w = window.open("", "_blank");
+  if (!w) throw new Error("Brauzer pop-up blokladı — icazə verin");
+  try {
+    const { data } = await api.get<Blob>(`/api/course-booklets/${examId}/view`, {
+      params: { course_id: courseId },
+      responseType: "blob",
+    });
+    const blob = await assertPdfBlob(data, "PDF açıla bilmədi");
+    const url = URL.createObjectURL(blob);
+    w.location.href = url;
+    window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
+  } catch (e) {
+    w.close();
+    throw e;
+  }
+}
+
 export { isModuleDisabledError };
