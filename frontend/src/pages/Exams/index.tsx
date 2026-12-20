@@ -458,7 +458,6 @@ function ExamsWizardPage() {
   const templateParam = searchParams.get("tpl");
   /** Online / AI / tək — alət və ya köhnə link; əks halda Cavablar sessiyası */
   const useSingleExamForm =
-    createIntent === "online" ||
     createIntent === "questions" ||
     kindParam === "single" ||
     Boolean(templateParam) ||
@@ -479,7 +478,7 @@ function ExamsWizardPage() {
   /** AI ilə sual / AI Beyni yalnız administrator üçündür. */
   useEffect(() => {
     if (user?.role === "admin") return;
-    if (createIntent !== "questions" && createIntent !== "online") return;
+    if (createIntent !== "questions") return;
     const next = new URLSearchParams(searchParams);
     next.set("kind", "single");
     next.set("intent", "booklet");
@@ -2019,10 +2018,10 @@ function ExamsWizardPage() {
                 ? `№${examId}${examQuery.data?.title ? ` · ${examQuery.data.title}` : ""}`
                 : showCreateChooser
                   ? "AI ilə sual, hazır kitabça və ya onlayn — yolu seçin."
-                  : useSessionForm
-                    ? "Ad və sinifləri seçin, sonra davam edin."
-                    : createIntent === "online"
-                      ? "Onlayn — suallar və müddət."
+                  : createIntent === "online"
+                    ? "Onlayn — növləri, müddəti və vaxtı seçin, sonra suallar."
+                    : useSessionForm
+                      ? "Ad və sinifləri seçin, sonra davam edin."
                       : createIntent === "questions"
                         ? "AI Beyni və imtahan yaratma."
                         : "Hazır kitabça — açar və cavab kartı."}
@@ -2698,8 +2697,11 @@ function ExamsWizardPage() {
 
       {step === 0 && examId == null && useSessionForm && (
         <ExamSessionCreateForm
+          key={createIntent === "online" ? "online" : "in_person"}
+          online={createIntent === "online"}
           onCancel={() => {
-            setSearchParams({}, { replace: true });
+            if (createIntent === "online") navigate("/exams");
+            else setSearchParams({}, { replace: true });
           }}
         />
       )}

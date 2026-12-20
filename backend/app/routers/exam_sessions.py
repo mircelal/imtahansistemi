@@ -34,6 +34,7 @@ from app.schemas.exam_sessions import (
     ExamSessionUpdate,
     SessionGradeSpec,
 )
+from app.routers.exams import _validate_exam_window
 from app.schemas.exams import ExamListRowOut, ExamOut
 from app.services.answer_key_excel import (
     apply_rows_to_exam,
@@ -212,6 +213,7 @@ async def _build_child_exam(
     answer_sheet_preset_id: int | None,
     exam_category: str,
     scoring_mode: str = "manual",
+    duration_minutes: int | None = None,
 ) -> Exam:
     mode = (session.delivery_mode or "in_person").strip().lower()
     preset_id = None if mode == "online" else answer_sheet_preset_id
@@ -319,6 +321,7 @@ async def _build_child_exam(
         list_price_amount=float(session.list_price_amount or 0),
         list_price_currency=session.list_price_currency or "AZN",
         content_mode=cm,
+        duration_minutes=duration_minutes if mode in ("online", "hybrid") else None,
         capacity_matrix={},
         answer_sheet_preset_id=preset_id,
         created_by_id=user.id,
@@ -412,20 +415,28 @@ async def create_session(
     if not grades and not (payload.course_id is None and user.role == UserRole.ADMIN):
         raise HTTPException(status_code=400, detail="Ən azı bir sinif/bölmə seçin")
 
+    delivery_mode = (payload.delivery_mode or "in_person").strip().lower()
+    scheduled_at = as_utc_naive(payload.scheduled_at)
+    ends_at = as_utc_naive(payload.ends_at)
+    if delivery_mode in ("online", "hybrid"):
+        _validate_exam_window(scheduled_at, ends_at, delivery_mode=delivery_mode)
+        if payload.duration_minutes is None:
+            raise HTTPException(status_code=400, detail="Onlayn imtahan üçün müddət (dəqiqə) mütləqdir")
+
     cat = await normalize_exam_category(db, payload.exam_category)
     session = ExamSession(
         title=payload.title.strip(),
         description=payload.description,
         course_id=payload.course_id,
-        scheduled_at=as_utc_naive(payload.scheduled_at),
-        ends_at=as_utc_naive(payload.ends_at),
+        scheduled_at=scheduled_at,
+        ends_at=ends_at,
         venue=payload.venue,
         city=payload.city,
         region_id=payload.region_id,
         area_id=payload.area_id,
         venue_id=payload.venue_id,
         exam_category=cat,
-        delivery_mode=(payload.delivery_mode or "in_person").strip().lower(),
+        delivery_mode=delivery_mode,
         list_price_amount=float(payload.list_price_amount or 0),
         list_price_currency=payload.list_price_currency or "AZN",
         resale_enabled=bool(payload.resale_enabled) if payload.course_id is None else False,
@@ -452,6 +463,7 @@ async def create_session(
             answer_sheet_preset_id=payload.answer_sheet_preset_id,
             exam_category=cat,
             scoring_mode=payload.scoring_mode,
+            duration_minutes=payload.duration_minutes,
         )
         children.append(child)
 
@@ -546,6 +558,7 @@ async def add_children(
             answer_sheet_preset_id=preset,
             exam_category=session.exam_category,
             scoring_mode=_inherited_scoring_mode(first, payload.scoring_mode),
+            duration_minutes=first.duration_minutes if first else None,
         )
         created.append(child)
     await db.commit()

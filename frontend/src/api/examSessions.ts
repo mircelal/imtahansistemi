@@ -74,6 +74,7 @@ export type ExamSessionCreatePayload = {
   columns_count?: number;
   content_mode?: "questions" | "answer_key_only";
   answer_sheet_preset_id?: number | null;
+  duration_minutes?: number | null;
 };
 
 export async function listExamSessions(courseId?: number) {

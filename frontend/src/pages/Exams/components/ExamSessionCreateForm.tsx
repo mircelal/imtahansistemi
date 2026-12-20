@@ -5,6 +5,7 @@ import { listCourses } from "../../../api/courses";
 import { getApiErrorMessage } from "../../../api/answerSheets";
 import { createExamSession, type SessionGradeSpec } from "../../../api/examSessions";
 import { useAuthStore } from "../../../store/authStore";
+import { bakuDatetimeLocalToIso } from "../../../utils/dateFormat";
 import {
   examInput,
   examLabel,
@@ -215,9 +216,11 @@ type CreatedSession = {
 type Props = {
   onCancel?: () => void;
   onCreated?: (created: CreatedSession) => void;
+  /** Onlayn sessiya: hər uşaq imtahan onlayn olur, müddət və vaxt pəncərəsi tələb olunur. */
+  online?: boolean;
 };
 
-export default function ExamSessionCreateForm({ onCancel, onCreated }: Props) {
+export default function ExamSessionCreateForm({ onCancel, onCreated, online = false }: Props) {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const qc = useQueryClient();
@@ -226,7 +229,10 @@ export default function ExamSessionCreateForm({ onCancel, onCreated }: Props) {
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
   const courses = coursesQ.data ?? [];
 
-  const [title, setTitle] = useState("Payız imtahanı");
+  const [title, setTitle] = useState(online ? "Onlayn imtahan" : "Payız imtahanı");
+  const [durationMin, setDurationMin] = useState(90);
+  const [startsAt, setStartsAt] = useState("");
+  const [endsAt, setEndsAt] = useState("");
   const [courseId, setCourseId] = useState<number | "">("");
   const [kinds, setKinds] = useState<Set<ExamKind>>(new Set());
   const [configs, setConfigs] = useState<Record<ExamKind, KindConfig>>(defaultConfigs);
@@ -319,19 +325,30 @@ export default function ExamSessionCreateForm({ onCancel, onCreated }: Props) {
       if (!canUmumi && (courseId === "" || courseId == null)) {
         throw new Error("Kurs seçin");
       }
+      if (online) {
+        if (!Number.isFinite(durationMin) || durationMin < 1) throw new Error("Müddət (dəqiqə) mütləqdir");
+        if (!startsAt || !endsAt) throw new Error("Başlama və bitmə vaxtı mütləqdir");
+      }
       const first = gradesPayload[0];
       return createExamSession({
         title: title.trim(),
         course_id: canUmumi ? null : Number(courseId),
         exam_category: sessionCategory,
-        delivery_mode: "in_person",
+        delivery_mode: online ? "online" : "in_person",
         grades: gradesPayload,
         scoring_mode: first.scoring_mode ?? "manual",
         use_dim_preset: Boolean(first.use_dim_preset),
         question_count: first.question_count ?? 60,
         options_per_question: first.options_per_question ?? 5,
         columns_count: 4,
-        content_mode: "answer_key_only",
+        content_mode: online ? "questions" : "answer_key_only",
+        ...(online
+          ? {
+              duration_minutes: durationMin,
+              scheduled_at: bakuDatetimeLocalToIso(startsAt),
+              ends_at: bakuDatetimeLocalToIso(endsAt),
+            }
+          : {}),
       });
     },
     onSuccess: async (r) => {
@@ -344,7 +361,7 @@ export default function ExamSessionCreateForm({ onCancel, onCreated }: Props) {
       }
       const first = r.children[0];
       if (first) {
-        navigate(`/exams/yarat?exam=${first.id}&wizardStep=2&session=${r.session.id}`, {
+        navigate(`/exams/yarat?exam=${first.id}&wizardStep=${online ? 1 : 2}&session=${r.session.id}`, {
           replace: true,
         });
       } else {
@@ -614,6 +631,43 @@ export default function ExamSessionCreateForm({ onCancel, onCreated }: Props) {
                   </div>
                 );
               })}
+            </div>
+          ) : null}
+
+          {online ? (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className={examLabel}>
+                Müddət (dəqiqə)
+                <input
+                  className={examInput}
+                  type="number"
+                  min={1}
+                  max={600}
+                  required
+                  value={durationMin}
+                  onChange={(e) => setDurationMin(Number(e.target.value))}
+                />
+              </label>
+              <label className={examLabel}>
+                Başlama
+                <input
+                  className={examInput}
+                  type="datetime-local"
+                  required
+                  value={startsAt}
+                  onChange={(e) => setStartsAt(e.target.value)}
+                />
+              </label>
+              <label className={examLabel}>
+                Bitmə
+                <input
+                  className={examInput}
+                  type="datetime-local"
+                  required
+                  value={endsAt}
+                  onChange={(e) => setEndsAt(e.target.value)}
+                />
+              </label>
             </div>
           ) : null}
 

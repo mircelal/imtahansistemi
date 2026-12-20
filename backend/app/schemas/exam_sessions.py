@@ -60,6 +60,7 @@ class ExamSessionCreate(BaseModel):
     columns_count: int = Field(default=4, ge=1, le=6)
     content_mode: str = Field(default="questions", max_length=32)
     answer_sheet_preset_id: int | None = None
+    duration_minutes: int | None = Field(default=None, ge=1, le=600)
 
 
 class ExamSessionChildrenAdd(BaseModel):

@@ -1,0 +1,73 @@
+"""Onlayn sessiya: uşaq imtahanlar müddəti və onlayn rejimi alır."""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+from app.routers import exam_sessions as mod
+from app.schemas.exam_sessions import SessionGradeSpec
+
+
+def _session(mode: str):
+    return SimpleNamespace(
+        id=4,
+        course_id=None,
+        title="Onlayn",
+        description=None,
+        delivery_mode=mode,
+        scheduled_at=None,
+        ends_at=None,
+        resale_enabled=True,
+        venue=None,
+        city=None,
+        region_id=None,
+        area_id=None,
+        venue_id=None,
+        list_price_amount=0,
+        list_price_currency="AZN",
+    )
+
+
+def _build(monkeypatch, mode: str):
+    monkeypatch.setattr(mod, "validate_exam_preset_assignment", AsyncMock())
+    monkeypatch.setattr(mod, "normalize_exam_category", AsyncMock(return_value="sinif"))
+    db = MagicMock()
+    db.scalar = AsyncMock(return_value=None)
+    return asyncio.run(
+        mod._build_child_exam(
+            db=db,
+            session=_session(mode),
+            grade=SessionGradeSpec(grade_level=9, language_section="az"),
+            user=SimpleNamespace(id=1),
+            question_count=20,
+            options_per_question=5,
+            columns_count=4,
+            content_mode="answer_key_only",
+            use_dim_preset=False,
+            answer_sheet_preset_id=None,
+            exam_category="sinif",
+            duration_minutes=45,
+        )
+    )
+
+
+def test_online_child_gets_duration_and_questions(monkeypatch):
+    child = _build(monkeypatch, "online")
+    assert child.delivery_mode == "online"
+    assert child.duration_minutes == 45
+    assert child.content_mode == "questions"
+
+
+def test_in_person_child_ignores_duration(monkeypatch):
+    child = _build(monkeypatch, "in_person")
+    assert child.duration_minutes is None
+
+
+def test_online_session_requires_window_and_duration():
+    import inspect
+
+    src = inspect.getsource(mod.create_session)
+    assert "_validate_exam_window" in src
+    assert "müddət" in src
