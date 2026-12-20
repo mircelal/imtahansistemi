@@ -1156,3 +1156,180 @@ class OnlineSessions {
             .toList(),
       );
 }
+
+DateTime? _dt(Object? v) => v is String ? DateTime.tryParse(v) : null;
+
+class SelfCheckExam {
+  SelfCheckExam({
+    required this.examId,
+    required this.title,
+    this.sittingAt,
+    required this.available,
+    this.availableFrom,
+    required this.hasAnswerKey,
+  });
+
+  final int examId;
+  final String title;
+  final DateTime? sittingAt;
+  final bool available;
+  final DateTime? availableFrom;
+  final bool hasAnswerKey;
+
+  factory SelfCheckExam.fromJson(Map<String, dynamic> j) => SelfCheckExam(
+        examId: j['exam_id'] as int,
+        title: (j['title'] as String?) ?? 'İmtahan',
+        sittingAt: _dt(j['sitting_at']),
+        available: j['available'] == true,
+        availableFrom: _dt(j['available_from']),
+        hasAnswerKey: j['has_answer_key'] == true,
+      );
+}
+
+class SelfCheckExams {
+  SelfCheckExams({required this.exams, required this.note});
+
+  final List<SelfCheckExam> exams;
+  final String note;
+
+  factory SelfCheckExams.fromJson(Map<String, dynamic> j) => SelfCheckExams(
+        exams: ((j['exams'] as List?) ?? [])
+            .map((e) => SelfCheckExam.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        note: (j['note'] as String?) ?? '',
+      );
+}
+
+class SelfCheckQuestion {
+  SelfCheckQuestion({required this.n, required this.type});
+
+  final int n;
+  final String type;
+
+  bool get isEssay => type == 'essay';
+  bool get isChoice => type == 'mcq' || type == 'tf';
+}
+
+class SelfCheckForm {
+  SelfCheckForm({
+    required this.examId,
+    required this.title,
+    required this.variants,
+    required this.options,
+    required this.questions,
+    required this.essayAiLeft,
+    required this.note,
+  });
+
+  final int examId;
+  final String title;
+  final List<String> variants;
+  final List<String> options;
+  final List<SelfCheckQuestion> questions;
+  final int essayAiLeft;
+  final String note;
+
+  factory SelfCheckForm.fromJson(Map<String, dynamic> j) => SelfCheckForm(
+        examId: j['exam_id'] as int,
+        title: (j['title'] as String?) ?? 'İmtahan',
+        variants: ((j['variants'] as List?) ?? []).map((e) => '$e').toList(),
+        options: ((j['options'] as List?) ?? []).map((e) => '$e').toList(),
+        questions: ((j['questions'] as List?) ?? [])
+            .map((e) => SelfCheckQuestion(
+                  n: (e as Map<String, dynamic>)['n'] as int,
+                  type: (e['type'] as String?) ?? 'mcq',
+                ))
+            .toList(),
+        essayAiLeft: (j['essay_ai_left'] as int?) ?? 0,
+        note: (j['note'] as String?) ?? '',
+      );
+}
+
+class SelfCheckRead {
+  SelfCheckRead({this.variant, required this.answers});
+
+  final String? variant;
+  final Map<String, String> answers;
+
+  factory SelfCheckRead.fromJson(Map<String, dynamic> j) => SelfCheckRead(
+        variant: j['variant'] as String?,
+        answers: ((j['answers'] as Map?) ?? {}).map((k, v) => MapEntry('$k', '${v ?? ''}')),
+      );
+}
+
+class SelfCheckQuestionResult {
+  SelfCheckQuestionResult({
+    required this.n,
+    required this.type,
+    required this.answer,
+    required this.status,
+    required this.earned,
+    required this.max,
+    this.note,
+  });
+
+  final int n;
+  final String type;
+  final String answer;
+  final String status;
+  final double earned;
+  final double max;
+  final String? note;
+
+  factory SelfCheckQuestionResult.fromJson(Map<String, dynamic> j) => SelfCheckQuestionResult(
+        n: j['n'] as int,
+        type: (j['type'] as String?) ?? 'mcq',
+        answer: (j['answer'] as String?) ?? '',
+        status: (j['status'] as String?) ?? 'blank',
+        earned: (j['earned'] as num?)?.toDouble() ?? 0,
+        max: (j['max'] as num?)?.toDouble() ?? 0,
+        note: j['note'] as String?,
+      );
+}
+
+class SelfCheckSubject {
+  SelfCheckSubject({required this.code, required this.earned, required this.max});
+
+  final String code;
+  final double earned;
+  final double max;
+}
+
+class SelfCheckResult {
+  SelfCheckResult({
+    required this.score,
+    required this.maxScore,
+    required this.subjects,
+    required this.questions,
+    required this.essayAiUsed,
+    required this.essayAiLeft,
+    required this.note,
+  });
+
+  final double score;
+  final double maxScore;
+  final List<SelfCheckSubject> subjects;
+  final List<SelfCheckQuestionResult> questions;
+  final bool essayAiUsed;
+  final int essayAiLeft;
+  final String note;
+
+  factory SelfCheckResult.fromJson(Map<String, dynamic> j) => SelfCheckResult(
+        score: (j['score'] as num?)?.toDouble() ?? 0,
+        maxScore: (j['max_score'] as num?)?.toDouble() ?? 0,
+        subjects: ((j['subjects'] as List?) ?? []).map((e) {
+          final m = e as Map<String, dynamic>;
+          return SelfCheckSubject(
+            code: '${m['code']}',
+            earned: (m['earned'] as num?)?.toDouble() ?? 0,
+            max: (m['max'] as num?)?.toDouble() ?? 0,
+          );
+        }).toList(),
+        questions: ((j['questions'] as List?) ?? [])
+            .map((e) => SelfCheckQuestionResult.fromJson(e as Map<String, dynamic>))
+            .toList(),
+        essayAiUsed: j['essay_ai_used'] == true,
+        essayAiLeft: (j['essay_ai_left'] as int?) ?? 0,
+        note: (j['note'] as String?) ?? '',
+      );
+}

@@ -10,6 +10,8 @@ abstract final class AppIcons {
   static const examsFill = CupertinoIcons.book_fill;
   static const online = CupertinoIcons.device_laptop;
   static const onlineFill = CupertinoIcons.device_laptop;
+  static const selfCheck = CupertinoIcons.camera_viewfinder;
+  static const selfCheckFill = CupertinoIcons.camera_viewfinder;
   static const map = CupertinoIcons.map;
   static const mapFill = CupertinoIcons.map_fill;
   static const tickets = CupertinoIcons.ticket;

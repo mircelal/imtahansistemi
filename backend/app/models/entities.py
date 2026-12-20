@@ -469,6 +469,24 @@ class CourseExamListing(Base):
     )
 
 
+class StudentSelfCheck(Base):
+    """Şagirdin öz kitabçasına görə yoxlaması; rəsmi nəticə deyil."""
+
+    __tablename__ = "student_self_checks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id", ondelete="CASCADE"))
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"))
+    variant: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    answers: Mapped[dict] = mapped_column(JSON, default=dict)
+    essay_ai_used: Mapped[bool] = mapped_column(Boolean, default=False)
+    essay_scores: Mapped[dict] = mapped_column(JSON, default=dict)
+    score: Mapped[float] = mapped_column(Float, default=0.0)
+    max_score: Mapped[float] = mapped_column(Float, default=0.0)
+    breakdown: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class ExamB2cSaleCourse(Base):
     """Satışa yayımlanan imtahanın seçilmiş kursları. all_courses olanda boş qalır."""
 

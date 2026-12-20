@@ -400,6 +400,44 @@ class OnlineExamRepository {
     return OnlineSessions.fromJson(res.data as Map<String, dynamic>);
   }
 
+  Future<SelfCheckExams> selfCheckExams() async {
+    final res = await _dio.get('/api/student/self-check/exams');
+    return SelfCheckExams.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<SelfCheckForm> selfCheckForm(int examId) async {
+    final res = await _dio.get('/api/student/self-check/exams/$examId');
+    return SelfCheckForm.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<SelfCheckRead> selfCheckRead(int examId, List<(List<int>, String)> images) async {
+    final form = FormData();
+    for (final (i, (bytes, name)) in images.indexed) {
+      final png = name.toLowerCase().endsWith('.png');
+      form.files.add(MapEntry(
+        'files',
+        MultipartFile.fromBytes(bytes,
+            filename: 'sehife-${i + 1}.${png ? 'png' : 'jpg'}',
+            contentType: MediaType('image', png ? 'png' : 'jpeg')),
+      ));
+    }
+    final res = await _dio.post(
+      '/api/student/self-check/exams/$examId/read',
+      data: form,
+      options: Options(receiveTimeout: const Duration(minutes: 3), sendTimeout: const Duration(minutes: 2)),
+    );
+    return SelfCheckRead.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<SelfCheckResult> selfCheck(int examId, {String? variant, required Map<String, String> answers}) async {
+    final res = await _dio.post(
+      '/api/student/self-check/exams/$examId/check',
+      data: {'variant': variant, 'answers': answers},
+      options: Options(receiveTimeout: const Duration(minutes: 3)),
+    );
+    return SelfCheckResult.fromJson(res.data as Map<String, dynamic>);
+  }
+
   Future<OnlineExamAccess> access(int examId) async {
     final res = await _dio.get('/api/student/online-exams/$examId/access');
     return OnlineExamAccess.fromJson(res.data as Map<String, dynamic>);

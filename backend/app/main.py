@@ -48,6 +48,7 @@ from app.routers import (
     settings as settings_router,
     student_marketplace,
     student_portal,
+    student_self_check,
     students_admin,
     tickets,
     users,
@@ -81,6 +82,7 @@ app.include_router(dashboard.router)
 app.include_router(questions.router)
 app.include_router(online_booklet.router)
 app.include_router(course_booklets.router)
+app.include_router(student_self_check.router)
 app.include_router(question_media.router)
 app.include_router(question_bank.router)
 app.include_router(ai_brain.router)

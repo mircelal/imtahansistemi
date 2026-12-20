@@ -41,6 +41,11 @@ class MainShell extends StatelessWidget {
             label: 'Onlayn',
           ),
           NavigationDestination(
+            icon: Icon(AppIcons.selfCheck),
+            selectedIcon: Icon(AppIcons.selfCheckFill),
+            label: 'Yoxlama',
+          ),
+          NavigationDestination(
             icon: Icon(AppIcons.map),
             selectedIcon: Icon(AppIcons.mapFill),
             label: 'Xəritə',
