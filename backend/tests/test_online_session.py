@@ -65,6 +65,34 @@ def test_in_person_child_ignores_duration(monkeypatch):
     assert child.duration_minutes is None
 
 
+def test_online_child_gets_kind_format(monkeypatch):
+    monkeypatch.setattr(mod, "validate_exam_preset_assignment", AsyncMock())
+    monkeypatch.setattr(mod, "normalize_exam_category", AsyncMock(return_value="monitorinq"))
+    monkeypatch.setattr(mod, "scoring_profile_id_by_slug", AsyncMock(return_value=None))
+    db = MagicMock()
+    db.scalar = AsyncMock(return_value=None)
+    child = asyncio.run(
+        mod._build_child_exam(
+            db=db,
+            session=_session("online"),
+            grade=SessionGradeSpec(grade_level=6, language_section="az"),
+            user=SimpleNamespace(id=1),
+            question_count=20,
+            options_per_question=5,
+            columns_count=4,
+            content_mode="questions",
+            use_dim_preset=False,
+            answer_sheet_preset_id=None,
+            exam_category="monitorinq",
+            scoring_mode="monitorinq_6",
+            duration_minutes=60,
+        )
+    )
+    assert child.delivery_mode == "online"
+    assert child.question_count == 60
+    assert (child.grading_config or {}).get("subjects")
+
+
 def test_online_session_requires_window_and_duration():
     import inspect
 

@@ -99,6 +99,7 @@ import ExamWizardGuide from "./components/ExamWizardGuide";
 import ExamStepSubNav from "./components/ExamStepSubNav";
 import ExamAnswerSheetStep from "./components/ExamAnswerSheetStep";
 import ExamBookletUploadCard from "./components/ExamBookletUploadCard";
+import OnlineBookletImportCard from "./components/OnlineBookletImportCard";
 import BlokQebulByGrade, { type GradeQebulSelection } from "./components/BlokQebulByGrade";
 import QuestionKindList from "./components/QuestionKindList";
 import ExamSubjectCodeSelect, {
@@ -3524,6 +3525,16 @@ function ExamsWizardPage() {
 
           {step === 2 && (
             <div className="space-y-5">
+              {examId != null && isOnlineExam ? (
+                <OnlineBookletImportCard
+                  examId={examId}
+                  questionCount={plannedQuestionCount}
+                  onImported={async () => {
+                    await queryClient.invalidateQueries({ queryKey: ["questions", examId] });
+                    await readinessQuery.refetch();
+                  }}
+                />
+              ) : null}
               {examId != null && !isOnlineExam ? (
                 <ExamBookletUploadCard
                   examId={examId}

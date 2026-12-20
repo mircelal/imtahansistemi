@@ -1080,3 +1080,79 @@ class StudentProfile {
     );
   }
 }
+
+class OnlineKindExam {
+  OnlineKindExam({required this.examId, this.gradeLevel, this.languageSection});
+
+  final int examId;
+  final int? gradeLevel;
+  final String? languageSection;
+
+  factory OnlineKindExam.fromJson(Map<String, dynamic> j) => OnlineKindExam(
+        examId: j['exam_id'] as int,
+        gradeLevel: j['grade_level'] as int?,
+        languageSection: j['language_section'] as String?,
+      );
+}
+
+class OnlineKind {
+  OnlineKind({required this.label, required this.exams});
+
+  final String label;
+  final List<OnlineKindExam> exams;
+
+  factory OnlineKind.fromJson(Map<String, dynamic> j) => OnlineKind(
+        label: j['label'] as String,
+        exams: ((j['exams'] as List?) ?? [])
+            .map((e) => OnlineKindExam.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}
+
+class OnlineSession {
+  OnlineSession({
+    this.sessionId,
+    required this.title,
+    this.scheduledAt,
+    this.endsAt,
+    this.durationMinutes,
+    required this.lifecycleStatus,
+    required this.kinds,
+  });
+
+  final int? sessionId;
+  final String title;
+  final DateTime? scheduledAt;
+  final DateTime? endsAt;
+  final int? durationMinutes;
+  final String lifecycleStatus;
+  final List<OnlineKind> kinds;
+
+  factory OnlineSession.fromJson(Map<String, dynamic> j) => OnlineSession(
+        sessionId: j['session_id'] as int?,
+        title: j['title'] as String,
+        scheduledAt: j['scheduled_at'] != null ? DateTime.tryParse(j['scheduled_at'] as String) : null,
+        endsAt: j['ends_at'] != null ? DateTime.tryParse(j['ends_at'] as String) : null,
+        durationMinutes: j['duration_minutes'] as int?,
+        lifecycleStatus: (j['lifecycle_status'] as String?) ?? 'scheduled',
+        kinds: ((j['kinds'] as List?) ?? [])
+            .map((e) => OnlineKind.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}
+
+class OnlineSessions {
+  OnlineSessions({this.studentGrade, this.studentLanguage, required this.sessions});
+
+  final int? studentGrade;
+  final String? studentLanguage;
+  final List<OnlineSession> sessions;
+
+  factory OnlineSessions.fromJson(Map<String, dynamic> j) => OnlineSessions(
+        studentGrade: j['student_grade'] as int?,
+        studentLanguage: j['student_language'] as String?,
+        sessions: ((j['sessions'] as List?) ?? [])
+            .map((e) => OnlineSession.fromJson(e as Map<String, dynamic>))
+            .toList(),
+      );
+}

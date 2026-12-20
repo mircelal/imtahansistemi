@@ -17,6 +17,7 @@ import 'package:student_app/features/exams/exams_map_screen.dart';
 import 'package:student_app/features/exams/exams_screen.dart';
 import 'package:student_app/features/exams/online_exam_lobby_screen.dart';
 import 'package:student_app/features/exams/online_exam_player_screen.dart';
+import 'package:student_app/features/online/online_sessions_screen.dart';
 import 'package:student_app/features/home/feed_detail_screen.dart';
 import 'package:student_app/features/home/home_screen.dart';
 import 'package:student_app/features/notifications/notifications_screen.dart';
@@ -204,6 +205,20 @@ final routerProvider = Provider<GoRouter>((ref) {
                       ),
                     ),
                   ],
+                ),
+              ],
+            ),
+          ]),
+          StatefulShellBranch(routes: [
+            GoRoute(
+              path: '/online',
+              builder: (context, state) => const OnlineSessionsScreen(),
+              routes: [
+                ..._tabOverlayRoutes(),
+                GoRoute(
+                  path: ':id',
+                  builder: (context, state) =>
+                      OnlineExamLobbyScreen(examId: int.parse(state.pathParameters['id']!)),
                 ),
               ],
             ),

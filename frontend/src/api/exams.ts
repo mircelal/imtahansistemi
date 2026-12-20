@@ -461,6 +461,20 @@ export async function downloadExamBookletCover(
   downloadBlob(res.data, `imtahan-${examId}-v${v}-kitabc-qapaq.pdf`);
 }
 
+export type OnlineBookletImportResult = { created: number; updated: number; warnings: string[] };
+
+/** Onlayn imtahan: kitabça PDF → növün formatında suallar (AI ilə oxunur). */
+export async function importOnlineBooklet(examId: number, file: File) {
+  const fd = new FormData();
+  fd.append("file", file);
+  const { data } = await api.post<OnlineBookletImportResult>(
+    `/api/exams/${examId}/questions/online-booklet`,
+    fd,
+    { timeout: 600_000 },
+  );
+  return data;
+}
+
 export async function uploadExternalBooklet(
   examId: number,
   file: File,

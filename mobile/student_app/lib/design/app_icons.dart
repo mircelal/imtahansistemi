@@ -8,6 +8,8 @@ abstract final class AppIcons {
   static const homeFill = CupertinoIcons.house_fill;
   static const exams = CupertinoIcons.book;
   static const examsFill = CupertinoIcons.book_fill;
+  static const online = CupertinoIcons.device_laptop;
+  static const onlineFill = CupertinoIcons.device_laptop;
   static const map = CupertinoIcons.map;
   static const mapFill = CupertinoIcons.map_fill;
   static const tickets = CupertinoIcons.ticket;

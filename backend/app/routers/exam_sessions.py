@@ -234,7 +234,7 @@ async def _build_child_exam(
             status_code=400,
             detail="scoring_mode: manual | buraxilis | monitorinq_iv | monitorinq_vi | monitorinq_4 | monitorinq_6",
         )
-    rule = None if mode in ("online", "hybrid") else resolve_score_rule(
+    rule = resolve_score_rule(
         score_rule_slug=grade.score_rule_slug,
         exam_category=effective_category,
         grade_level=grade.grade_level,
@@ -254,7 +254,7 @@ async def _build_child_exam(
         child_category = str(updates.get("exam_category") or effective_category)
         profile_id = await scoring_profile_id_by_slug(db, rule.slug)
         validate_grading_config(grading_config, qc)
-    elif effective_dim and mode_key == "manual" and mode not in ("online", "hybrid"):
+    elif effective_dim and mode_key == "manual":
         dim = apply_dim_exam_fields(
             grading_policy=grading_policy,
             question_count=qc,

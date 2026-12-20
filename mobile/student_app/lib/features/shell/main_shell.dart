@@ -36,6 +36,11 @@ class MainShell extends StatelessWidget {
             label: 'İmtahanlar',
           ),
           NavigationDestination(
+            icon: Icon(AppIcons.online),
+            selectedIcon: Icon(AppIcons.onlineFill),
+            label: 'Onlayn',
+          ),
+          NavigationDestination(
             icon: Icon(AppIcons.map),
             selectedIcon: Icon(AppIcons.mapFill),
             label: 'Xəritə',

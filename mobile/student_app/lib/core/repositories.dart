@@ -395,6 +395,11 @@ class OnlineExamRepository {
   final Ref _ref;
   Dio get _dio => _ref.read(dioProvider);
 
+  Future<OnlineSessions> sessions() async {
+    final res = await _dio.get('/api/student/online-sessions');
+    return OnlineSessions.fromJson(res.data as Map<String, dynamic>);
+  }
+
   Future<OnlineExamAccess> access(int examId) async {
     final res = await _dio.get('/api/student/online-exams/$examId/access');
     return OnlineExamAccess.fromJson(res.data as Map<String, dynamic>);

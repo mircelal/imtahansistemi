@@ -31,6 +31,7 @@ from app.routers import (
     exams,
     essay_grading,
     finance,
+    online_booklet,
     online_exams,
     operator_tickets,
     payments,
@@ -77,6 +78,7 @@ app.include_router(users.router)
 app.include_router(courses.router)
 app.include_router(dashboard.router)
 app.include_router(questions.router)
+app.include_router(online_booklet.router)
 app.include_router(question_media.router)
 app.include_router(question_bank.router)
 app.include_router(ai_brain.router)

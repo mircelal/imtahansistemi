@@ -58,3 +58,9 @@ class QuestionOut(ORMModel):
 class QuestionImportResult(BaseModel):
     imported: int
     skipped: int = 0
+
+
+class OnlineBookletImportResult(BaseModel):
+    created: int
+    updated: int
+    warnings: list[str] = []

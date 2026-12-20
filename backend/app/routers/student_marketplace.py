@@ -218,6 +218,120 @@ async def list_student_exams(
     return out
 
 
+class OnlineKindExamOut(BaseModel):
+    exam_id: int
+    grade_level: int | None = None
+    language_section: str | None = None
+
+
+class OnlineKindOut(BaseModel):
+    label: str
+    exams: list[OnlineKindExamOut]
+
+
+class OnlineSessionOut(BaseModel):
+    session_id: int | None = None
+    title: str
+    scheduled_at: datetime | None = None
+    ends_at: datetime | None = None
+    duration_minutes: int | None = None
+    lifecycle_status: str
+    kinds: list[OnlineKindOut]
+
+
+class OnlineSessionsOut(BaseModel):
+    student_grade: int | None = None
+    student_language: str | None = None
+    sessions: list[OnlineSessionOut]
+
+
+def _kind_label(exam: Exam, session_title: str | None) -> str:
+    """Uşaq imtahan adından növ: «Sessiya — 6-monitorinq · 6-ci sinif (Az)» → «6-monitorinq»."""
+    title = exam.title or ""
+    if session_title and title.startswith(f"{session_title} — "):
+        rest = title[len(session_title) + 3 :]
+        if " · " in rest:
+            return rest.split(" · ", 1)[0].strip()
+    return (exam.exam_category or "İmtahan").strip()
+
+
+def group_online_sessions(
+    exams: list[Exam],
+    session_titles: dict[int, str],
+    *,
+    now: datetime,
+) -> list[OnlineSessionOut]:
+    groups: dict[tuple[str, int], OnlineSessionOut] = {}
+    for exam in exams:
+        life = exam_lifecycle_status(exam, now=now)
+        if life not in ("scheduled", "live"):
+            continue
+        sid = exam.session_id
+        stitle = session_titles.get(sid) if sid else None
+        key = ("s", sid) if sid else ("e", exam.id)
+        grp = groups.get(key)
+        if grp is None:
+            grp = OnlineSessionOut(
+                session_id=sid,
+                title=stitle or exam.title,
+                scheduled_at=exam.scheduled_at,
+                ends_at=exam.ends_at,
+                duration_minutes=exam.duration_minutes,
+                lifecycle_status=life,
+                kinds=[],
+            )
+            groups[key] = grp
+        if life == "live":
+            grp.lifecycle_status = "live"
+        label = _kind_label(exam, stitle) if sid else exam.title
+        kind = next((k for k in grp.kinds if k.label == label), None)
+        if kind is None:
+            kind = OnlineKindOut(label=label, exams=[])
+            grp.kinds.append(kind)
+        kind.exams.append(
+            OnlineKindExamOut(
+                exam_id=exam.id,
+                grade_level=exam.grade_level,
+                language_section=exam.language_section,
+            )
+        )
+    return list(groups.values())
+
+
+@router.get("/online-sessions", response_model=OnlineSessionsOut)
+async def list_online_sessions(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Tətbiqin «Onlayn» bölməsi: sessiya → növ → sinif/dil üzrə imtahan."""
+    from app.models.entities import ExamSession, Student
+
+    await _require_student(user)
+    exams = (
+        await db.scalars(
+            select(Exam)
+            .where(
+                Exam.course_id.is_(None),
+                Exam.is_active.is_(True),
+                Exam.delivery_mode.in_(("online", "hybrid")),
+            )
+            .order_by(Exam.scheduled_at.nulls_last(), Exam.id)
+        )
+    ).all()
+    sids = {e.session_id for e in exams if e.session_id}
+    titles = (
+        {s.id: s.title for s in (await db.scalars(select(ExamSession).where(ExamSession.id.in_(sids)))).all()}
+        if sids
+        else {}
+    )
+    student = await db.get(Student, user.linked_student_id) if user.linked_student_id else None
+    return OnlineSessionsOut(
+        student_grade=student.grade_level if student else None,
+        student_language=student.language_section if student else None,
+        sessions=group_online_sessions(list(exams), titles, now=datetime.utcnow()),
+    )
+
+
 @router.get("/exams/{exam_id}", response_model=StudentExamDetail)
 async def get_student_exam(
     exam_id: int,
