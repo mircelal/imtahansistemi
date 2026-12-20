@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { listCourses } from "../../api/courses";
+import { listEligibleCourseExams } from "../../api/courseExamSales";
+import { useAuthStore } from "../../store/authStore";
+import { examTypeLabel } from "../bookletSales/hierarchy";
 import {
   getExamSession,
   listExamSessions,
@@ -64,6 +68,52 @@ function tariffLine(plan: SalesFeePlan): string {
  * Alət: Satış — üç rejimli platforma tarifi (sessiya üzrə).
  */
 export default function SalesToolPage() {
+  const role = useAuthStore((s) => s.user?.role);
+  if (role === "manager" || role === "operator") return <ManagerSalesPage />;
+  return <AdminSalesToolPage />;
+}
+
+function ManagerSalesPage() {
+  const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
+  const courseId = coursesQ.data?.[0]?.id;
+  const eligibleQ = useQuery({
+    queryKey: ["course-exam-eligible", courseId],
+    queryFn: () => listEligibleCourseExams(courseId as number),
+    enabled: courseId != null,
+    retry: false,
+  });
+  const exams = useMemo(() => {
+    return [...(eligibleQ.data ?? [])].sort((a, b) => b.session_id - a.session_id || b.exam_id - a.exam_id);
+  }, [eligibleQ.data]);
+
+  return (
+    <div className="page-container-wide space-y-5">
+      <PageHeader title="Satış" subtitle="Adminin kursunuza yayımladığı imtahanlar və tarif." />
+      <Card className="space-y-3">
+        {coursesQ.isLoading || eligibleQ.isLoading ? (
+          <p className="text-[14px] text-[#6e6e73]">Yüklənir…</p>
+        ) : exams.length === 0 ? (
+          <p className="text-[14px] text-[#6e6e73]">Satışa yayımlanmış imtahan yoxdur.</p>
+        ) : (
+          <ul className="divide-y divide-[#f2f2f7]">
+            {exams.map((exam) => (
+              <li key={exam.exam_id} className="py-3">
+                <p className="text-[15px] font-medium text-[#1d1d1f]">{exam.title}</p>
+                <p className="text-[13px] text-[#6e6e73]">
+                  {exam.session_title || `Sessiya #${exam.session_id}`}
+                  {` · ${examTypeLabel(exam.exam_type_slug)}`}
+                  {` · Admin tarifi: ${Number(exam.list_price_amount ?? 0).toFixed(2)} ${exam.list_price_currency || "AZN"}`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function AdminSalesToolPage() {
   const qc = useQueryClient();
   const [params] = useSearchParams();
   const [sessionId, setSessionId] = useState<number | "">("");

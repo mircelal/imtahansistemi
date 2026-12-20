@@ -41,12 +41,15 @@ export default function OverviewTab({ dashboard, onGoSales, onGoSalesList }: Pro
   const summary = summaryQ.data;
 
   const sellRows = [
-    ...exams_platform_open.slice(0, 6).map((e) => ({
-      id: e.id,
-      title: e.title,
-      meta: formatExamDt(e.scheduled_at),
-      kind: "platform" as const,
-    })),
+    ...[...exams_platform_open]
+      .sort((a, b) => b.id - a.id)
+      .slice(0, 6)
+      .map((e) => ({
+        id: e.id,
+        title: e.title,
+        meta: `${formatExamDt(e.scheduled_at)} · Adminə ödəniş: ${Number(e.list_price_amount).toFixed(2)} ${e.list_price_currency || "AZN"}`,
+        kind: "platform" as const,
+      })),
     ...exams_own.slice(0, 4).map((e) => ({
       id: e.id,
       title: e.title,

@@ -2,7 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { listCourses } from "../../../api/courses";
+import { listEligibleCourseExams } from "../../../api/courseExamSales";
 import { listKassaExams } from "../../../api/tickets";
+import { examTypeLabel } from "../../bookletSales/hierarchy";
 import { KassaSaleDialog } from "../../CoursePanel/tabs/CourseKassaPanel";
 import { useAuthStore } from "../../../store/authStore";
 import { Area, AreaChart, ResponsiveContainer, Tooltip } from "recharts";
@@ -80,6 +82,16 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
     queryFn: () => listKassaExams(sellCourseId as number),
     enabled: canSell && sellCourseId != null && tab === "satish",
   });
+  const showPublished = userRole === "manager" || userRole === "operator";
+  const publishedQ = useQuery({
+    queryKey: ["course-exam-eligible", sellCourseId],
+    queryFn: () => listEligibleCourseExams(sellCourseId as number),
+    enabled: showPublished && sellCourseId != null,
+    retry: false,
+  });
+  const publishedExams = useMemo(() => {
+    return [...(publishedQ.data ?? [])].sort((a, b) => b.session_id - a.session_id || b.exam_id - a.exam_id);
+  }, [publishedQ.data]);
   const sellableExams = useMemo(() => {
     const needle = sellQ.trim().toLowerCase();
     return (kassaQ.data ?? [])
@@ -276,6 +288,34 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
 
       {tab === "baxis" ? (
         <>
+      {showPublished ? (
+        <section className={hig.card} aria-label="Satışa yayımlanan imtahanlar">
+          <div className="px-5 py-4">
+            <h2 className="text-[17px] font-semibold text-[#1d1d1f]">Satışa yayımlanan imtahanlar</h2>
+            <p className="text-[13px] text-[#6e6e73]">Adminin bu kursa açdığı imtahanlar və tarif</p>
+          </div>
+          {publishedQ.isLoading ? (
+            <p className="border-t border-[#f2f2f7] px-5 py-4 text-[15px] text-[#6e6e73]">Yüklənir…</p>
+          ) : publishedExams.length === 0 ? (
+            <p className="border-t border-[#f2f2f7] px-5 py-5 text-[15px] text-[#6e6e73]">
+              Satışa yayımlanmış imtahan yoxdur.
+            </p>
+          ) : (
+            <ul className="max-h-[min(50vh,420px)] divide-y divide-[#f2f2f7] overflow-y-auto border-t border-[#f2f2f7]">
+              {publishedExams.map((exam) => (
+                <li key={exam.exam_id} className="px-5 py-3">
+                  <p className="truncate text-[15px] font-medium text-[#1d1d1f]">{exam.title}</p>
+                  <p className="text-[13px] text-[#6e6e73]">
+                    {exam.session_title || `Sessiya #${exam.session_id}`}
+                    {` · ${examTypeLabel(exam.exam_type_slug)}`}
+                    {` · Admin tarifi: ${Number(exam.list_price_amount ?? 0).toFixed(2)} ${exam.list_price_currency || "AZN"}`}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      ) : null}
       {/* One calm overview card */}
       <section className={hig.card} aria-label="Ümumi baxış">
         <div className="grid gap-0 lg:grid-cols-2">

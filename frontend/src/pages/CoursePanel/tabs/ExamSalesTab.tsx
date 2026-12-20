@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createCourseExamListing,
@@ -13,6 +13,7 @@ import {
   listCourseExamApplications,
   listCourseExamParticipants,
   rejectCourseExamApplication,
+  type CourseExamEligible,
   type CourseExamListing,
   type ExamSaleApplication,
 } from "../../../api/courseExamSales";
@@ -28,6 +29,11 @@ import { examTypeLabel } from "../../bookletSales/hierarchy";
 type Props = { courseId: number };
 
 const GRADES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+function defaultSalePrice(item: CourseExamEligible) {
+  const admin = Number(item.list_price_amount ?? 0);
+  return admin > 0 ? String(admin) : "5";
+}
 
 function canManageExamSales(role: string | undefined) {
   return role === "admin" || role === "manager" || role === "operator";
@@ -72,7 +78,7 @@ export default function ExamSalesTab({ courseId }: Props) {
         map.set(row.session_id, row.session_title || `Sessiya #${row.session_id}`);
       }
     }
-    return [...map.entries()].sort((a, b) => a[0] - b[0]);
+    return [...map.entries()].sort((a, b) => b[0] - a[0]);
   }, [eligibleQ.data]);
 
   const types = useMemo(() => {
@@ -83,6 +89,18 @@ export default function ExamSalesTab({ courseId }: Props) {
     }
     return [...set].sort();
   }, [eligibleQ.data, sessionId]);
+
+  const primedSession = useRef(false);
+  useEffect(() => {
+    if (primedSession.current || sessionId !== "" || sessions.length === 0) return;
+    primedSession.current = true;
+    setSessionId(sessions[0][0]);
+  }, [sessionId, sessions]);
+
+  useEffect(() => {
+    if (sessionId === "" || examType !== "" || types.length !== 1) return;
+    setExamType(types[0]);
+  }, [sessionId, examType, types]);
 
   const visibleEligible = useMemo(() => {
     return (eligibleQ.data ?? []).filter((row) => {
@@ -163,7 +181,7 @@ export default function ExamSalesTab({ courseId }: Props) {
             <option value="">Seçin</option>
             {sessions.map(([id, title]) => (
               <option key={id} value={id}>
-                {title}
+                {title} · #{id}
               </option>
             ))}
           </select>
@@ -204,6 +222,7 @@ export default function ExamSalesTab({ courseId }: Props) {
                     <p className="text-[15px] font-semibold text-[#1d1d1f]">{item.title}</p>
                     <p className="text-[13px] text-[#6e6e73]">
                       {item.session_title || `Sessiya #${item.session_id}`}
+                      {` · ${examTypeLabel(item.exam_type_slug)}`}
                       {` · ${item.grade_level}-ci sinif`}
                       {item.language_section ? ` · ${item.language_section}` : ""}
                       {item.has_pdf ? " · PDF var" : " · PDF yoxdur"}
@@ -221,7 +240,7 @@ export default function ExamSalesTab({ courseId }: Props) {
                       <input
                         className="min-h-11 w-32 rounded-[12px] border-0 bg-[#e8e8ed] px-3 text-[15px]"
                         inputMode="decimal"
-                        value={priceDraft[item.exam_id] ?? "5"}
+                        value={priceDraft[item.exam_id] ?? defaultSalePrice(item)}
                         onChange={(e) =>
                           setPriceDraft((prev) => ({ ...prev, [item.exam_id]: e.target.value }))
                         }
@@ -232,7 +251,7 @@ export default function ExamSalesTab({ courseId }: Props) {
                       size="sm"
                       disabled={createMut.isPending}
                       onClick={() => {
-                        const raw = Number(priceDraft[item.exam_id] ?? "5");
+                        const raw = Number(priceDraft[item.exam_id] ?? defaultSalePrice(item));
                         if (!Number.isFinite(raw) || raw < 0) {
                           setErr("Qiymət düzgün deyil");
                           return;
