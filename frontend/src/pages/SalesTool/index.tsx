@@ -82,31 +82,63 @@ function ManagerSalesPage() {
     enabled: courseId != null,
     retry: false,
   });
+  const [sessionId, setSessionId] = useState<number | null>(null);
   const exams = useMemo(() => {
     return [...(eligibleQ.data ?? [])].sort((a, b) => b.session_id - a.session_id || b.exam_id - a.exam_id);
   }, [eligibleQ.data]);
+  const sessions = useMemo(() => {
+    const map = new Map<number, { title: string; count: number }>();
+    for (const exam of exams) {
+      const current = map.get(exam.session_id);
+      if (current) current.count += 1;
+      else map.set(exam.session_id, { title: exam.session_title || `Sessiya #${exam.session_id}`, count: 1 });
+    }
+    return [...map.entries()];
+  }, [exams]);
+  const sessionExams = exams.filter((exam) => exam.session_id === sessionId);
+  const selectedTitle = sessions.find(([id]) => id === sessionId)?.[1].title;
 
   return (
     <div className="page-container-wide space-y-5">
-      <PageHeader title="Satış" subtitle="Adminin kursunuza yayımladığı imtahanlar və tarif." />
+      <PageHeader title="Satış" subtitle="Əvvəl sessiyanı seçin. Sonra həmin sessiyanın imtahanları görünür." />
       <Card className="space-y-3">
         {coursesQ.isLoading || eligibleQ.isLoading ? (
           <p className="text-[14px] text-[#6e6e73]">Yüklənir…</p>
-        ) : exams.length === 0 ? (
+        ) : sessions.length === 0 ? (
           <p className="text-[14px] text-[#6e6e73]">Satışa yayımlanmış imtahan yoxdur.</p>
-        ) : (
+        ) : sessionId == null ? (
           <ul className="divide-y divide-[#f2f2f7]">
-            {exams.map((exam) => (
-              <li key={exam.exam_id} className="py-3">
-                <p className="text-[15px] font-medium text-[#1d1d1f]">{exam.title}</p>
-                <p className="text-[13px] text-[#6e6e73]">
-                  {exam.session_title || `Sessiya #${exam.session_id}`}
-                  {` · ${examTypeLabel(exam.exam_type_slug)}`}
-                  {` · Admin tarifi: ${Number(exam.list_price_amount ?? 0).toFixed(2)} ${exam.list_price_currency || "AZN"}`}
-                </p>
+            {sessions.map(([id, session]) => (
+              <li key={id}>
+                <button
+                  type="button"
+                  className="flex min-h-11 w-full items-center justify-between py-3 text-left"
+                  onClick={() => setSessionId(id)}
+                >
+                  <span className="text-[15px] font-medium text-[#1d1d1f]">{session.title}</span>
+                  <span className="text-[13px] text-[#6e6e73]">{session.count} imtahan</span>
+                </button>
               </li>
             ))}
           </ul>
+        ) : (
+          <div className="space-y-3">
+            <button type="button" className="text-[14px] font-medium text-[#007aff]" onClick={() => setSessionId(null)}>
+              Sessiyalar
+            </button>
+            <p className="text-[15px] font-semibold text-[#1d1d1f]">{selectedTitle}</p>
+            <ul className="divide-y divide-[#f2f2f7]">
+              {sessionExams.map((exam) => (
+                <li key={exam.exam_id} className="py-3">
+                  <p className="text-[15px] font-medium text-[#1d1d1f]">{exam.title}</p>
+                  <p className="text-[13px] text-[#6e6e73]">
+                    {examTypeLabel(exam.exam_type_slug)}
+                    {` · Admin tarifi: ${Number(exam.list_price_amount ?? 0).toFixed(2)} ${exam.list_price_currency || "AZN"}`}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </Card>
     </div>
