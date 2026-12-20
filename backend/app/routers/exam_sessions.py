@@ -575,6 +575,16 @@ async def update_session(
     for k, v in data.items():
         setattr(session, k, v)
 
+    tariff_keys = {"list_price_amount", "list_price_currency", "resale_enabled", "capacity_matrix"}
+    if session.course_id is None and tariff_keys.intersection(data):
+        children = (await db.scalars(select(Exam).where(Exam.session_id == session_id))).all()
+        for ch in children:
+            if ch.course_id is not None:
+                continue
+            ch.list_price_amount = float(session.list_price_amount or 0)
+            ch.list_price_currency = session.list_price_currency or "AZN"
+            ch.resale_enabled = bool(session.resale_enabled)
+
     if propagate:
         children = (await db.scalars(select(Exam).where(Exam.session_id == session_id))).all()
         for ch in children:

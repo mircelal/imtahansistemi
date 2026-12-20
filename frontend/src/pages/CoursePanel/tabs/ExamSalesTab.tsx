@@ -203,9 +203,13 @@ export default function ExamSalesTab({ courseId }: Props) {
                   <div>
                     <p className="text-[15px] font-semibold text-[#1d1d1f]">{item.title}</p>
                     <p className="text-[13px] text-[#6e6e73]">
-                      {item.grade_level}-ci sinif
+                      {item.session_title || `Sessiya #${item.session_id}`}
+                      {` · ${item.grade_level}-ci sinif`}
                       {item.language_section ? ` · ${item.language_section}` : ""}
                       {item.has_pdf ? " · PDF var" : " · PDF yoxdur"}
+                    </p>
+                    <p className="text-[13px] text-[#6e6e73]">
+                      Admin tarifi: {Number(item.list_price_amount ?? 0).toFixed(2)} {item.list_price_currency || "AZN"}
                     </p>
                   </div>
                   {item.listed ? <Badge variant="success">Listing var</Badge> : <Badge>Satışda deyil</Badge>}

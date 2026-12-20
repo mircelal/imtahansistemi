@@ -10,6 +10,8 @@ export type CourseExamEligible = {
   grade_level: number;
   language_section: string | null;
   title: string;
+  list_price_amount?: number;
+  list_price_currency?: string;
   has_pdf: boolean;
   listing_id: number | null;
   listed: boolean;

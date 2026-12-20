@@ -17,6 +17,8 @@ class CourseExamEligibleOut(BaseModel):
     grade_level: int
     language_section: str | None = None
     title: str
+    list_price_amount: float = 0
+    list_price_currency: str = "AZN"
     has_pdf: bool = False
     listing_id: int | None = None
     listed: bool = False

@@ -390,6 +390,8 @@ async def list_eligible_exams(
                 "grade_level": int(exam.grade_level),
                 "language_section": exam.language_section,
                 "title": catalog_title_for(exam),
+                "list_price_amount": float(exam.list_price_amount or 0),
+                "list_price_currency": exam.list_price_currency or "AZN",
                 "has_pdf": bool((exam.external_booklet_object_key or "").strip()),
                 "listing_id": int(listing.id) if listing is not None else None,
                 "listed": listing is not None,
