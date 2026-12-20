@@ -21,6 +21,7 @@ from app.schemas.question_bank import (
 from app.services.ai_question_generate import generate_questions
 from app.services.answer_key_from_question import ensure_answer_key_from_question
 from app.services.bank_question_options import normalize_bank_options
+from app.services.course_menu import owner_clause, staff_menu_course
 from app.services.dim_exam_models import list_dim_models, resolve_dim_context
 from app.services.html_sanitize import sanitize_question_html
 from app.services.question_bank_norm import normalize_difficulty
@@ -28,10 +29,40 @@ from app.services.question_bank_norm import normalize_difficulty
 router = APIRouter(prefix="/api/question-bank", tags=["question-bank"])
 
 
-def _require_bank_editor(user: User) -> None:
-    """Qlobal sual bazası yalnız platform administratoruna aiddir — kursa aid deyil."""
+_BANK_KEYS = ("question_bank",)
+
+
+def _require_admin(user: User) -> None:
     if user.role != UserRole.ADMIN:
-        raise HTTPException(status_code=403, detail="Sual bazası yalnız administratora açıqdır")
+        raise HTTPException(status_code=403, detail="Bu funksiya yalnız administratora açıqdır")
+
+
+async def _bank_scope(
+    db: AsyncSession, user: User, course_id: int | None, keys: tuple[str, ...] = _BANK_KEYS
+) -> int | None:
+    """Admin → platforma bazası (None); kurs heyəti → yalnız öz kursunun bazası."""
+    course = await staff_menu_course(db, user, keys, course_id)
+    return None if course is None else course.id
+
+
+async def _scoped_subject(
+    db: AsyncSession, subject_id: int, scope: int | None, *, require_active: bool = True
+) -> BankSubject:
+    sub = await db.get(BankSubject, subject_id)
+    if sub is None or sub.course_id != scope:
+        raise HTTPException(status_code=400, detail="Seçilmiş fənn tapılmadı")
+    if require_active and not sub.is_active:
+        raise HTTPException(status_code=400, detail="Bu fənn qeyri-aktivdir")
+    return sub
+
+
+async def _scoped_question(db: AsyncSession, bank_id: int, scope: int | None) -> BankQuestion:
+    row = await db.scalar(
+        _stmt_bank_list_base().where(BankQuestion.id == bank_id, owner_clause(BankQuestion.course_id, scope))
+    )
+    if row is None:
+        raise HTTPException(status_code=404, detail="Sual tapılmadı")
+    return row
 
 
 def _bank_question_out(row: BankQuestion) -> BankQuestionOut:
@@ -71,9 +102,14 @@ async def list_bank_subjects(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
     active_only: bool = False,
+    course_id: int | None = None,
 ):
-    _require_bank_editor(user)
-    stmt = select(BankSubject).order_by(BankSubject.sort_order.asc(), BankSubject.name.asc())
+    scope = await _bank_scope(db, user, course_id)
+    stmt = (
+        select(BankSubject)
+        .where(owner_clause(BankSubject.course_id, scope))
+        .order_by(BankSubject.sort_order.asc(), BankSubject.name.asc())
+    )
     if active_only:
         stmt = stmt.where(BankSubject.is_active.is_(True))
     rows = (await db.scalars(stmt)).all()
@@ -85,14 +121,20 @@ async def create_bank_subject(
     payload: BankSubjectCreate,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    course_id: int | None = None,
 ):
-    _require_bank_editor(user)
+    scope = await _bank_scope(db, user, course_id)
     sc = (payload.short_code.strip()[:32] if payload.short_code else None) or None
     if sc:
-        taken = await db.scalar(select(BankSubject.id).where(BankSubject.short_code == sc))
+        taken = await db.scalar(
+            select(BankSubject.id).where(
+                BankSubject.short_code == sc, owner_clause(BankSubject.course_id, scope)
+            )
+        )
         if taken is not None:
             raise HTTPException(status_code=400, detail="Bu qısa kod artıq mövcuddur")
     row = BankSubject(
+        course_id=scope,
         name=payload.name.strip(),
         short_code=sc,
         description=(payload.description or "").strip() or None,
@@ -111,10 +153,11 @@ async def update_bank_subject(
     payload: BankSubjectUpdate,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    course_id: int | None = None,
 ):
-    _require_bank_editor(user)
+    scope = await _bank_scope(db, user, course_id)
     row = await db.get(BankSubject, subject_id)
-    if row is None:
+    if row is None or row.course_id != scope:
         raise HTTPException(status_code=404, detail="Fənn tapılmadı")
     data = payload.model_dump(exclude_unset=True)
     if "short_code" in data:
@@ -124,6 +167,7 @@ async def update_bank_subject(
                 select(BankSubject.id).where(
                     BankSubject.short_code == data["short_code"],
                     BankSubject.id != subject_id,
+                    owner_clause(BankSubject.course_id, scope),
                 )
             )
             if clash is not None:
@@ -142,10 +186,11 @@ async def delete_bank_subject(
     subject_id: int,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    course_id: int | None = None,
 ):
-    _require_bank_editor(user)
+    scope = await _bank_scope(db, user, course_id)
     row = await db.get(BankSubject, subject_id)
-    if row is None:
+    if row is None or row.course_id != scope:
         raise HTTPException(status_code=404, detail="Fənn tapılmadı")
     n = await db.scalar(select(func.count()).select_from(BankQuestion).where(BankQuestion.subject_id == subject_id))
     if int(n or 0) > 0:
@@ -164,7 +209,7 @@ async def delete_bank_subject(
 @router.get("/ai/dim-models")
 async def ai_dim_models(user: User = Depends(get_current_user)):
     """DİM buraxılış/qəbul modelləri — AI sual generasiyası üçün kataloq."""
-    _require_bank_editor(user)
+    _require_admin(user)
     return {"models": list_dim_models()}
 
 
@@ -185,7 +230,7 @@ async def ai_generate_questions(
     file: UploadFile | None = File(None),
 ):
     """Prompt / mətn / PDF / şəkil → draft suallar (DB-yə yazmır)."""
-    _require_bank_editor(user)
+    _require_admin(user)
     try:
         qt = QuestionType(str(qtype or "mcq").strip().lower())
     except ValueError as exc:
@@ -193,9 +238,7 @@ async def ai_generate_questions(
 
     subject_name: str | None = None
     if subject_id is not None:
-        sub = await db.get(BankSubject, subject_id)
-        if sub is None:
-            raise HTTPException(status_code=400, detail="Seçilmiş fənn tapılmadı")
+        sub = await _scoped_subject(db, subject_id, None, require_active=False)
         subject_name = sub.name
 
     dim_ctx = None
@@ -234,14 +277,11 @@ async def ai_commit_questions(
     user: User = Depends(get_current_user),
 ):
     """Seçilmiş draft-ları banka yazır; opsional exam_id ilə imtahana da əlavə edir."""
-    _require_bank_editor(user)
+    _require_admin(user)
+    scope = None
 
     if payload.subject_id is not None:
-        sub = await db.get(BankSubject, payload.subject_id)
-        if sub is None:
-            raise HTTPException(status_code=400, detail="Seçilmiş fənn tapılmadı")
-        if not sub.is_active:
-            raise HTTPException(status_code=400, detail="Bu fənn qeyri-aktivdir")
+        await _scoped_subject(db, payload.subject_id, scope)
 
     if payload.exam_id is not None:
         await ensure_exam_content_write(payload.exam_id, user, db)
@@ -261,6 +301,7 @@ async def ai_commit_questions(
             meta = dict(item.metadata or {})
             meta.setdefault("source", "ai")
             row = BankQuestion(
+                course_id=scope,
                 subject_id=payload.subject_id,
                 difficulty=normalize_difficulty(item.difficulty),
                 qtype=item.qtype,
@@ -373,9 +414,11 @@ async def list_bank_questions(
     search: str | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    course_id: int | None = None,
 ):
-    _require_bank_editor(user)
+    scope = await _bank_scope(db, user, course_id)
     filters = _bank_list_filters(subject_id, difficulty, qtype, search)
+    filters.append(owner_clause(BankQuestion.course_id, scope))
     count_stmt = select(func.count()).select_from(BankQuestion)
     for f in filters:
         count_stmt = count_stmt.where(f)
@@ -399,17 +442,15 @@ async def create_bank_question(
     payload: BankQuestionCreate,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    course_id: int | None = None,
 ):
-    _require_bank_editor(user)
+    scope = await _bank_scope(db, user, course_id)
     if payload.subject_id is not None:
-        sub = await db.get(BankSubject, payload.subject_id)
-        if sub is None:
-            raise HTTPException(status_code=400, detail="Seçilmiş fənn tapılmadı")
-        if not sub.is_active:
-            raise HTTPException(status_code=400, detail="Bu fənn qeyri-aktivdir")
+        await _scoped_subject(db, payload.subject_id, scope)
     opts = normalize_bank_options(payload.qtype, payload.options)
     meta = payload.metadata if payload.metadata is not None else {}
     row = BankQuestion(
+        course_id=scope,
         subject_id=payload.subject_id,
         difficulty=normalize_difficulty(payload.difficulty),
         qtype=payload.qtype,
@@ -436,14 +477,10 @@ async def get_bank_question(
     bank_id: int,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    course_id: int | None = None,
 ):
-    _require_bank_editor(user)
-    row = await db.scalar(
-        select(BankQuestion).options(selectinload(BankQuestion.subject_ref)).where(BankQuestion.id == bank_id)
-    )
-    if row is None:
-        raise HTTPException(status_code=404, detail="Sual tapılmadı")
-    return _bank_question_out(row)
+    scope = await _bank_scope(db, user, course_id)
+    return _bank_question_out(await _scoped_question(db, bank_id, scope))
 
 
 @router.put("/{bank_id}", response_model=BankQuestionOut)
@@ -452,13 +489,10 @@ async def update_bank_question(
     payload: BankQuestionUpdate,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    course_id: int | None = None,
 ):
-    _require_bank_editor(user)
-    row = await db.scalar(
-        select(BankQuestion).options(selectinload(BankQuestion.subject_ref)).where(BankQuestion.id == bank_id)
-    )
-    if row is None:
-        raise HTTPException(status_code=404, detail="Sual tapılmadı")
+    scope = await _bank_scope(db, user, course_id)
+    row = await _scoped_question(db, bank_id, scope)
     data = payload.model_dump(exclude_unset=True)
     if "metadata" in data:
         data["metadata_json"] = data.pop("metadata")
@@ -473,11 +507,7 @@ async def update_bank_question(
     if "subject_id" in data:
         sid = data["subject_id"]
         if sid is not None:
-            sub = await db.get(BankSubject, sid)
-            if sub is None:
-                raise HTTPException(status_code=400, detail="Seçilmiş fənn tapılmadı")
-            if not sub.is_active:
-                raise HTTPException(status_code=400, detail="Bu fənn qeyri-aktivdir")
+            await _scoped_subject(db, sid, scope)
 
     if "stem" in data and data["stem"] is not None:
         data["stem"] = sanitize_question_html(str(data["stem"]))
@@ -497,11 +527,10 @@ async def delete_bank_question(
     bank_id: int,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    course_id: int | None = None,
 ):
-    _require_bank_editor(user)
-    row = await db.get(BankQuestion, bank_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Sual tapılmadı")
+    scope = await _bank_scope(db, user, course_id)
+    row = await _scoped_question(db, bank_id, scope)
     n = await db.scalar(select(func.count()).select_from(Question).where(Question.bank_question_id == bank_id))
     if int(n or 0) > 0:
         raise HTTPException(

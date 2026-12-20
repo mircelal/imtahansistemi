@@ -23,9 +23,13 @@ router = APIRouter(prefix="/api/exams", tags=["questions"])
 
 
 def _require_bank_editor(user: User) -> None:
-    """Qlobal sual bazası yalnız platform administratoruna aiddir — kursa aid deyil."""
+    """İmtahana bazadan sual seçmək yalnız platform administratoruna aiddir."""
     if user.role != UserRole.ADMIN:
         raise HTTPException(status_code=403, detail="Sual bazası yalnız administratora açıqdır")
+
+
+def _bank_row_stmt(bank_id: int):
+    return select(BankQuestion).options(selectinload(BankQuestion.subject_ref)).where(BankQuestion.id == bank_id)
 
 
 def _can_write_global_bank(user: User) -> bool:
@@ -69,7 +73,9 @@ async def _resolve_bank_subject_id(
         code = subject_short_code.strip()
         if not code:
             return None
-        sid = await db.scalar(select(BankSubject.id).where(BankSubject.short_code == code))
+        sid = await db.scalar(
+            select(BankSubject.id).where(BankSubject.short_code == code, BankSubject.course_id.is_(None))
+        )
         if sid is None:
             raise HTTPException(status_code=400, detail=f"Fənn kodu tapılmadı: {code}")
         sub = await db.get(BankSubject, int(sid))
@@ -279,9 +285,7 @@ async def create_question_from_bank(
     )
     if exists is not None:
         raise HTTPException(status_code=400, detail="order_index already exists for this exam")
-    bank = await db.scalar(
-        select(BankQuestion).options(selectinload(BankQuestion.subject_ref)).where(BankQuestion.id == payload.bank_question_id)
-    )
+    bank = await db.scalar(_bank_row_stmt(payload.bank_question_id))
     if bank is None:
         raise HTTPException(status_code=404, detail="Bazada sual tapılmadı")
     meta = dict(bank.metadata_json or {})
@@ -348,9 +352,7 @@ async def create_questions_from_bank_bulk(
             errors.append(f"#{bid}: sıra {next_order} artıq doludur")
             next_order += 1
             continue
-        bank = await db.scalar(
-            select(BankQuestion).options(selectinload(BankQuestion.subject_ref)).where(BankQuestion.id == bid)
-        )
+        bank = await db.scalar(_bank_row_stmt(bid))
         if bank is None:
             skipped += 1
             errors.append(f"#{bid}: bazada tapılmadı")

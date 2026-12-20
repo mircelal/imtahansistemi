@@ -46,6 +46,7 @@ export type ExamScoringProfile = {
   description: string | null;
   formula_config: ScoringProfileFormulaConfig;
   is_builtin: boolean;
+  course_id?: number | null;
   is_active: boolean;
   created_at: string;
   created_by_id: number | null;

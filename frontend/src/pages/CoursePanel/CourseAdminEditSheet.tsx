@@ -10,6 +10,7 @@ import {
 } from "../../api/courses";
 import { hig } from "../../design/tokens";
 import CourseLocationFields from "./CourseLocationFields";
+import CourseMenuPermissionsField from "./CourseMenuPermissionsField";
 
 const fieldClass =
   "min-h-11 w-full rounded-[12px] border-0 bg-[#e8e8ed] px-3.5 text-[15px] text-[#1d1d1f] outline-none placeholder:text-[#8e8e93] focus:bg-white focus:ring-4 focus:ring-[#007aff]/20";
@@ -80,11 +81,13 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
   const [error, setError] = useState<string | null>(null);
   const [logoBusy, setLogoBusy] = useState(false);
   const [capBusy, setCapBusy] = useState(false);
+  const [menuPerms, setMenuPerms] = useState<string[]>(() => dashboard.menu_permissions ?? []);
   const holdFormUntil = useRef(0);
 
   useEffect(() => {
     if (Date.now() < holdFormUntil.current) return;
     setForm(fromDashboard(dashboard));
+    setMenuPerms(dashboard.menu_permissions ?? []);
   }, [dashboard]);
 
   const staffQ = useQuery({
@@ -157,6 +160,26 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
       ]);
     } catch (e) {
       patch(key, prev);
+      setError(errMsg(e));
+    } finally {
+      setCapBusy(false);
+    }
+  }
+
+  async function saveMenuPermissions(next: string[]) {
+    const prev = menuPerms;
+    setMenuPerms(next);
+    setError(null);
+    setCapBusy(true);
+    holdFormUntil.current = Date.now() + 2000;
+    try {
+      await updateCourse(courseId, { menu_permissions: next });
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["course-dashboard", courseId] }),
+        qc.invalidateQueries({ queryKey: ["courses"] }),
+      ]);
+    } catch (e) {
+      setMenuPerms(prev);
       setError(errMsg(e));
     } finally {
       setCapBusy(false);
@@ -337,6 +360,17 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
                 />
               </label>
             ))}
+          </fieldset>
+
+          <fieldset className="space-y-2">
+            <legend className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[#6e6e73]">
+              Menyu icazələri
+            </legend>
+            <CourseMenuPermissionsField
+              value={menuPerms}
+              disabled={capBusy}
+              onChange={(next) => void saveMenuPermissions(next)}
+            />
           </fieldset>
 
           <div className="grid gap-3 sm:grid-cols-2">

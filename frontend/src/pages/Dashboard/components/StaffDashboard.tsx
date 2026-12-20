@@ -11,6 +11,7 @@ import { Area, AreaChart, ResponsiveContainer, Tooltip } from "recharts";
 import type { DashboardQuickAction, PlatformDashboard } from "../../../api/dashboard";
 import { hig } from "../../../design/tokens";
 import PageHeader from "../../../components/ui/PageHeader";
+import { useCourseMenuPermissions } from "../../../components/layout/courseMenu";
 import { formatDt, formatShortDate, sessionStatusLabel } from "../dashboardFormat";
 import DashboardKpiRadial from "./DashboardKpiRadial";
 
@@ -53,7 +54,10 @@ function formatCompact(n: number) {
 
 export default function StaffDashboard({ data, userName, userRole }: Props) {
   const role = useAuthStore((s) => s.user?.role);
-  const canSell = role === "admin" || role === "manager" || role === "operator";
+  const menu = useCourseMenuPermissions();
+  const canSell =
+    role === "admin" ||
+    ((role === "manager" || role === "operator") && Boolean(menu.allowed?.has("ticket_sell")));
   const [params, setParams] = useSearchParams();
   const tab: DashTab = params.get("tab") === "satish" && canSell ? "satish" : "baxis";
   const setTab = (next: DashTab) => {

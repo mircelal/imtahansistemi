@@ -89,6 +89,7 @@ from app.services.course_booklet import (
     validate_and_build_entry,
 )
 from app.services.course_dashboard import build_course_dashboard, list_platform_exams_for_course
+from app.services.course_menu import normalize_menu_permissions
 from app.services.course_wallet import (
     adjust_wallet_balance,
     amount_to_cents,
@@ -114,6 +115,7 @@ _ADMIN_ONLY_COURSE_CAPS = frozenset(
         "can_create_own_exams",
         "can_check_answers",
         "can_design_sheets",
+        "menu_permissions",
         "scan_price_cents",
         "booklet_mode",
         "booklet_unit_price",
@@ -133,6 +135,7 @@ def _course_out(row: Course) -> CourseOut:
         can_create_own_exams=bool(getattr(row, "can_create_own_exams", True)),
         can_check_answers=bool(getattr(row, "can_check_answers", True)),
         can_design_sheets=bool(getattr(row, "can_design_sheets", True)),
+        menu_permissions=normalize_menu_permissions(getattr(row, "menu_permissions", None)),
         scan_price_cents=getattr(row, "scan_price_cents", None),
         booklet_mode=getattr(row, "booklet_mode", None) or "anonymous",
         booklet_unit_price=float(getattr(row, "booklet_unit_price", 0) or 0),
@@ -237,6 +240,7 @@ async def setup_course(
         can_create_own_exams=can_own,
         can_check_answers=can_check,
         can_design_sheets=can_design,
+        menu_permissions=normalize_menu_permissions(payload.menu_permissions),
         scan_price_cents=scan_price,
         booklet_mode=booklet_mode,
         booklet_unit_price=booklet_unit_price,
@@ -930,6 +934,8 @@ async def update_course(
     if LOCATION_FIELDS.intersection(data):
         assert_can_edit_course_location(user)
         await apply_course_location(db, row, data)
+    if "menu_permissions" in data:
+        data["menu_permissions"] = normalize_menu_permissions(data["menu_permissions"])
     for key, value in data.items():
         setattr(row, key, value)
     await db.commit()

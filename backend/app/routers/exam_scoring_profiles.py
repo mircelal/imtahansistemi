@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.deps import ensure_exam_write, get_current_user
 from app.models.entities import ExamScoringProfile, User, UserRole
+from app.services.course_menu import owner_clause, staff_course_ids, staff_menu_course
 from app.schemas.exam_scoring_profiles import (
     ApplyScoringProfileRequest,
     ExamScoringProfileCreate,
@@ -34,16 +35,31 @@ def _require_staff(user: User) -> None:
         raise HTTPException(status_code=403, detail="Bu əməliyyat üçün icazə yoxdur")
 
 
-def _require_write_staff(user: User) -> None:
-    """Hesablama profillərinin CRUD-u yalnız admin — kurs heyəti səhifəni görmür."""
-    if user.role != UserRole.ADMIN:
-        raise HTTPException(status_code=403, detail="Hesablama profillərini yalnız administrator idarə edir")
+async def _write_scope(db: AsyncSession, user: User, course_id: int | None) -> int | None:
+    """Admin → platforma profilləri (None); kurs heyəti → yalnız öz kursunun profilləri."""
+    course = await staff_menu_course(db, user, "scoring", course_id)
+    return None if course is None else course.id
+
+
+async def _owned_profile(db: AsyncSession, profile_id: int, scope: int | None) -> ExamScoringProfile:
+    row = await db.get(ExamScoringProfile, profile_id)
+    if row is None or row.course_id != scope:
+        raise HTTPException(status_code=404, detail="Profil tapılmadı")
+    return row
+
+
+async def _can_read_profile(db: AsyncSession, user: User, row: ExamScoringProfile) -> bool:
+    if user.role == UserRole.ADMIN or row.course_id is None:
+        return True
+    return int(row.course_id) in await staff_course_ids(db, user)
 
 
 @router.get("/", response_model=list[ExamScoringProfileOut])
 async def list_scoring_profiles(
     category: str | None = Query(None),
     active_only: bool = Query(True),
+    owned_only: bool = Query(False),
+    course_id: int | None = Query(None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -54,6 +70,13 @@ async def list_scoring_profiles(
     if n:
         await db.commit()
     stmt = select(ExamScoringProfile).order_by(ExamScoringProfile.is_builtin.desc(), ExamScoringProfile.name.asc())
+    if owned_only:
+        stmt = stmt.where(owner_clause(ExamScoringProfile.course_id, await _write_scope(db, user, course_id)))
+    elif user.role != UserRole.ADMIN:
+        own_ids = await staff_course_ids(db, user)
+        stmt = stmt.where(
+            or_(ExamScoringProfile.course_id.is_(None), ExamScoringProfile.course_id.in_(own_ids or [-1]))
+        )
     if active_only:
         stmt = stmt.where(ExamScoringProfile.is_active.is_(True))
     if category:
@@ -76,7 +99,7 @@ async def get_scoring_profile(
 ):
     _require_staff(user)
     row = await db.get(ExamScoringProfile, profile_id)
-    if row is None:
+    if row is None or not await _can_read_profile(db, user, row):
         raise HTTPException(status_code=404, detail="Profil tapılmadı")
     return ExamScoringProfileOut.model_validate(row)
 
@@ -84,11 +107,13 @@ async def get_scoring_profile(
 @router.post("/", response_model=ExamScoringProfileOut)
 async def create_scoring_profile(
     payload: ExamScoringProfileCreate,
+    course_id: int | None = Query(None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    _require_write_staff(user)
+    scope = await _write_scope(db, user, course_id)
     entity = ExamScoringProfile(
+        course_id=scope,
         name=payload.name.strip(),
         category=await normalize_exam_category(db, payload.category),
         description=payload.description,
@@ -107,13 +132,11 @@ async def create_scoring_profile(
 async def update_scoring_profile(
     profile_id: int,
     payload: ExamScoringProfileUpdate,
+    course_id: int | None = Query(None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    _require_write_staff(user)
-    row = await db.get(ExamScoringProfile, profile_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Profil tapılmadı")
+    row = await _owned_profile(db, profile_id, await _write_scope(db, user, course_id))
     if row.is_builtin:
         raise HTTPException(status_code=400, detail="Sistem (DİM) profilləri redaktə olunmur — klonlayın")
     data = payload.model_dump(exclude_unset=True)
@@ -131,14 +154,16 @@ async def update_scoring_profile(
 @router.post("/{profile_id}/clone", response_model=ExamScoringProfileOut)
 async def clone_scoring_profile(
     profile_id: int,
+    course_id: int | None = Query(None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    _require_write_staff(user)
+    scope = await _write_scope(db, user, course_id)
     src = await db.get(ExamScoringProfile, profile_id)
-    if src is None:
+    if src is None or not await _can_read_profile(db, user, src):
         raise HTTPException(status_code=404, detail="Profil tapılmadı")
     entity = ExamScoringProfile(
+        course_id=scope,
         name=f"{src.name} (klon)",
         category=src.category,
         description=src.description,
@@ -156,13 +181,11 @@ async def clone_scoring_profile(
 @router.delete("/{profile_id}")
 async def delete_scoring_profile(
     profile_id: int,
+    course_id: int | None = Query(None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    _require_write_staff(user)
-    row = await db.get(ExamScoringProfile, profile_id)
-    if row is None:
-        raise HTTPException(status_code=404, detail="Profil tapılmadı")
+    row = await _owned_profile(db, profile_id, await _write_scope(db, user, course_id))
     if row.is_builtin:
         raise HTTPException(status_code=400, detail="Sistem (DİM) profilləri silinmir")
     row.is_active = False
@@ -181,7 +204,7 @@ async def apply_scoring_profile_to_exam(
     exam = await ensure_exam_write(exam_id, user, db)
     assert_exam_content_editable(exam)
     profile = await db.get(ExamScoringProfile, profile_id)
-    if profile is None or not profile.is_active:
+    if profile is None or not profile.is_active or profile.course_id not in (None, exam.course_id):
         raise HTTPException(status_code=404, detail="Profil tapılmadı")
 
     fc = canonical_formula_config(dict(profile.formula_config or {}))

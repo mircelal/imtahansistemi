@@ -11,6 +11,7 @@ import Button from "../../components/ui/Button";
 import PageHeader from "../../components/ui/PageHeader";
 import { hig } from "../../design/tokens";
 import CourseLocationFields from "../CoursePanel/CourseLocationFields";
+import CourseMenuPermissionsField from "../CoursePanel/CourseMenuPermissionsField";
 import { useAuthStore } from "../../store/authStore";
 
 type ManagerMode = "new" | "existing" | "self";
@@ -226,6 +227,7 @@ export default function CourseCreatePage() {
   const [showContacts, setShowContacts] = useState(false);
   const [regionId, setRegionId] = useState<number | "">("");
   const [areaId, setAreaId] = useState<number | "">("");
+  const [menuPerms, setMenuPerms] = useState<string[]>([]);
 
   const { register, handleSubmit, setValue, watch } = useForm<FormValues>({
     defaultValues: {
@@ -339,6 +341,7 @@ export default function CourseCreatePage() {
         can_create_own_exams: isAdmin ? asBool(v.can_create_own_exams) : false,
         can_check_answers: isAdmin ? asBool(v.can_check_answers) : false,
         can_design_sheets: isAdmin ? asBool(v.can_design_sheets) : false,
+        menu_permissions: isAdmin ? menuPerms : [],
         scan_price_cents: Number.isFinite(scanCents as number) ? scanCents : null,
         booklet_mode: isAdmin ? v.booklet_mode : "anonymous",
         booklet_unit_price: isAdmin
@@ -688,6 +691,11 @@ export default function CourseCreatePage() {
                     />
                   </div>
                 ))}
+              </div>
+
+              <h3 className="mt-6 text-[17px] font-semibold tracking-tight text-[#1d1d1f]">Menyu icazələri</h3>
+              <div className="mt-3">
+                <CourseMenuPermissionsField value={menuPerms} onChange={setMenuPerms} />
               </div>
             </section>
           ) : null}

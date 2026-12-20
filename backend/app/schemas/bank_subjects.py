@@ -23,6 +23,7 @@ class BankSubjectUpdate(BaseModel):
 
 class BankSubjectOut(ORMModel):
     id: int
+    course_id: int | None = None
     name: str
     short_code: str | None
     description: str | None

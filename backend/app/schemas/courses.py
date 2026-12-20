@@ -41,6 +41,7 @@ class CourseUpdate(BaseModel):
     can_create_own_exams: bool | None = None
     can_check_answers: bool | None = None
     can_design_sheets: bool | None = None
+    menu_permissions: list[str] | None = None
     scan_price_cents: int | None = Field(default=None, ge=0)
     booklet_mode: BookletMode | None = None
     booklet_unit_price: float | None = Field(default=None, ge=0)
@@ -63,6 +64,7 @@ class CourseOut(ORMModel):
     can_create_own_exams: bool = True
     can_check_answers: bool = True
     can_design_sheets: bool = True
+    menu_permissions: list[str] = Field(default_factory=list)
     scan_price_cents: int | None = None
     booklet_mode: BookletMode = "anonymous"
     booklet_unit_price: float = 0.0
@@ -88,6 +90,7 @@ class CourseSetupRequest(BaseModel):
     can_create_own_exams: bool = True
     can_check_answers: bool = True
     can_design_sheets: bool = True
+    menu_permissions: list[str] = Field(default_factory=list)
     scan_price_cents: int | None = Field(default=None, ge=0)
     booklet_mode: BookletMode = "anonymous"
     booklet_unit_price: float = Field(default=0.0, ge=0)
@@ -499,6 +502,7 @@ class CourseDashboardOut(BaseModel):
     can_create_own_exams: bool = True
     can_check_answers: bool = True
     can_design_sheets: bool = True
+    menu_permissions: list[str] = Field(default_factory=list)
     scan_price_cents: int | None = None
     booklet_mode: BookletMode = "anonymous"
     booklet_unit_price: float = 0.0

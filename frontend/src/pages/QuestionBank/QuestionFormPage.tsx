@@ -36,14 +36,15 @@ export default function QuestionFormPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const qc = useQueryClient();
   const user = useAuthStore((s) => s.user);
-  const canEdit = user?.role === "admin" || user?.role === "manager";
+  const canEdit = user?.role === "admin" || user?.role === "manager" || user?.role === "operator";
 
   const [subjectsOpen, setSubjectsOpen] = useState(false);
-  const [aiOpen, setAiOpen] = useState(searchParams.get("ai") === "1");
+  const isAdmin = user?.role === "admin";
+  const [aiOpen, setAiOpen] = useState(isAdmin && searchParams.get("ai") === "1");
 
   useEffect(() => {
     if (searchParams.get("ai") === "1") {
-      setAiOpen(true);
+      setAiOpen(isAdmin);
       const next = new URLSearchParams(searchParams);
       next.delete("ai");
       setSearchParams(next, { replace: true });
@@ -119,7 +120,7 @@ export default function QuestionFormPage() {
             <Button type="button" variant="secondary" onClick={() => navigate("/question-bank")}>
               Siyahı
             </Button>
-            {isNew ? (
+            {isNew && isAdmin ? (
               <Button type="button" variant="secondary" onClick={() => setAiOpen(true)}>
                 AI ilə hazırla
               </Button>
@@ -130,7 +131,7 @@ export default function QuestionFormPage() {
 
       {subjectsOpen ? <SubjectsModal onClose={() => setSubjectsOpen(false)} /> : null}
 
-      {aiOpen ? (
+      {aiOpen && isAdmin ? (
         <AiQuestionGenerator
           subjects={subjects}
           onClose={() => setAiOpen(false)}

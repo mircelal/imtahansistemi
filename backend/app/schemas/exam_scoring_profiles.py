@@ -23,6 +23,7 @@ class ExamScoringProfileUpdate(BaseModel):
 
 class ExamScoringProfileOut(ORMModel):
     id: int
+    course_id: int | None = None
     name: str
     category: str
     description: str | None = None

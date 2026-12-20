@@ -5,6 +5,7 @@ import {
   IconChevronSidebar,
   IconLogout
 } from "../icons";
+import { useCourseMenuPermissions } from "./courseMenu";
 import { getNavGroupsForRole } from "./navConfig";
 import SidebarUserCard from "./SidebarUserCard";
 import PoweredByMirTech from "../PoweredByMirTech";
@@ -65,9 +66,11 @@ export default function Sidebar({
   bookletCourseSalesEnabled = false,
   courseExamB2cSalesEnabled = false,
 }: SidebarProps) {
+  const menu = useCourseMenuPermissions();
   const navGroups = getNavGroupsForRole(user?.role, {
     bookletCourseSalesEnabled,
     courseExamB2cSalesEnabled,
+    menuPermissions: menu.allowed,
   });
   const { pathname, search } = useLocation();
 

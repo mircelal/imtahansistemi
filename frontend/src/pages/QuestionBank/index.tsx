@@ -14,7 +14,7 @@ export default function QuestionBankPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user);
-  const canEdit = user?.role === "admin" || user?.role === "manager";
+  const canEdit = user?.role === "admin" || user?.role === "manager" || user?.role === "operator";
 
   const [filterSubjectId, setFilterSubjectId] = useState<number | "">("");
   const [filterDiff, setFilterDiff] = useState("");

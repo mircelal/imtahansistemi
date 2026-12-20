@@ -26,6 +26,7 @@ import {
   type ScoringFormulaPreset,
 } from "../../api/scoringFormulaPresets";
 import PageHeader from "../../components/ui/PageHeader";
+import { useAuthStore } from "../../store/authStore";
 
 const emptyParams = (): FormulaDefaultParams => ({
   closed_coeff: 1,
@@ -277,7 +278,9 @@ function SubjectRows({
 
 export default function ExamScoringProfilesPage() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<Tab>("types");
+  const isAdmin = useAuthStore((s) => s.user?.role) === "admin";
+  const [tab, setTab] = useState<Tab>(isAdmin ? "types" : "profiles");
+  const canEditProfile = (p: ExamScoringProfile) => !p.is_builtin && (isAdmin || p.course_id != null);
   const [msg, setMsg] = useState<string | null>(null);
 
   const typesQuery = useQuery({
@@ -589,7 +592,9 @@ export default function ExamScoringProfilesPage() {
             ["formulas", "Formulalar"],
             ["docs", "Sənəd"],
           ] as const
-        ).map(([id, label]) => (
+        )
+          .filter(([id]) => isAdmin || id === "profiles" || id === "docs")
+          .map(([id, label]) => (
           <button
             key={id}
             type="button"
@@ -603,7 +608,7 @@ export default function ExamScoringProfilesPage() {
         ))}
       </div>
 
-      {tab === "types" ? (
+      {tab === "types" && isAdmin ? (
         <>
           <div className="flex justify-end">
             <button
@@ -903,13 +908,13 @@ export default function ExamScoringProfilesPage() {
                         </span>
                       ) : (
                         <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
-                          Sizin
+                          {canEditProfile(p) ? "Sizin" : "Platforma"}
                         </span>
                       )}
                     </td>
                     <td className="px-2 py-2">
                       <div className="flex flex-wrap gap-2">
-                        {!p.is_builtin ? (
+                        {canEditProfile(p) ? (
                           <button
                             type="button"
                             className="text-xs font-medium text-indigo-700 hover:underline"
@@ -926,7 +931,7 @@ export default function ExamScoringProfilesPage() {
                         >
                           Klonla
                         </button>
-                        {!p.is_builtin ? (
+                        {canEditProfile(p) ? (
                           <button
                             type="button"
                             className="text-xs font-medium text-red-700 hover:underline"
@@ -950,7 +955,7 @@ export default function ExamScoringProfilesPage() {
         </>
       ) : null}
 
-      {tab === "formulas" ? (
+      {tab === "formulas" && isAdmin ? (
         <>
           <div className="flex justify-end">
             <button

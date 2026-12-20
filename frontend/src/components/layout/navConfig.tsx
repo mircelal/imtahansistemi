@@ -20,6 +20,9 @@ export type NavItem = {
   end?: boolean;
   label: string;
   icon: ReactNode;
+  /** Kurs heyəti üçün admin icazəsi (courseMenu.ts). Yoxdursa həmişə görünür. */
+  menuKey?: string;
+  adminOnly?: boolean;
 };
 
 export type NavGroup = {
@@ -50,10 +53,10 @@ export const studentNavGroups: NavGroup[] = [
 
 export const staffMainNavItems: NavItem[] = [
   { to: "/", end: true, label: "İdarə paneli", icon: <IconHome className="shrink-0" /> },
-  { to: "/courses", label: "Kurslar", icon: <IconBook className="shrink-0" /> },
-  { to: "/students", label: "Şagirdlər", icon: <IconStudent className="shrink-0" /> },
-  { to: "/?tab=satish", label: "Bilet sat", icon: <IconTicket className="shrink-0" /> },
-  { to: "/exams", label: "Cavablar", icon: <IconDoc className="shrink-0" /> },
+  { to: "/courses", label: "Kurslar", icon: <IconBook className="shrink-0" />, menuKey: "courses" },
+  { to: "/students", label: "Şagirdlər", icon: <IconStudent className="shrink-0" />, menuKey: "students" },
+  { to: "/?tab=satish", label: "Bilet sat", icon: <IconTicket className="shrink-0" />, menuKey: "ticket_sell" },
+  { to: "/exams", label: "Cavablar", icon: <IconDoc className="shrink-0" />, menuKey: "answers" },
 ];
 
 /** AI ilə sual — Ana Bölmələr (admin) */
@@ -61,40 +64,60 @@ export const staffAiQuestionsItem: NavItem = {
   to: "/exams/yarat?intent=questions",
   label: "AI ilə sual yarat",
   icon: <IconBank className="shrink-0" />,
+  adminOnly: true,
 };
 
 export const staffToolsNavItems: NavItem[] = [
-  { to: "/scan", label: "Skan", icon: <IconScan className="shrink-0" /> },
-  { to: "/reports", label: "Nəticələr", icon: <IconChart className="shrink-0" /> },
-  { to: "/bilet-yoxla", label: "Bilet yoxla", icon: <IconQr className="shrink-0" /> },
-  { to: "/exam-structure", label: "İmtahan quruluşu", icon: <IconSliders className="shrink-0" /> },
-  { to: "/question-booklets", label: "Sual kitabçaları", icon: <IconBook className="shrink-0" /> },
-  { to: "/sales-tools", label: "Satış", icon: <IconTicket className="shrink-0" /> },
-  { to: "/exams/yarat?intent=online", label: "Online imtahan", icon: <IconDoc className="shrink-0" /> },
+  { to: "/scan", label: "Skan", icon: <IconScan className="shrink-0" />, menuKey: "scan" },
+  { to: "/reports", label: "Nəticələr", icon: <IconChart className="shrink-0" />, menuKey: "reports" },
+  { to: "/bilet-yoxla", label: "Bilet yoxla", icon: <IconQr className="shrink-0" />, menuKey: "ticket_check" },
+  {
+    to: "/exam-structure",
+    label: "İmtahan quruluşu",
+    icon: <IconSliders className="shrink-0" />,
+    menuKey: "exam_structure",
+  },
+  {
+    to: "/question-booklets",
+    label: "Sual kitabçaları",
+    icon: <IconBook className="shrink-0" />,
+    menuKey: "question_booklets",
+  },
+  { to: "/sales-tools", label: "Satış", icon: <IconTicket className="shrink-0" />, menuKey: "sales" },
+  {
+    to: "/exams/yarat?intent=online",
+    label: "Online imtahan",
+    icon: <IconDoc className="shrink-0" />,
+    adminOnly: true,
+  },
 ];
 
 export const staffAnswerSheetItem: NavItem = {
   to: "/designer",
   label: "Cavab vərəqi",
   icon: <IconLayout className="shrink-0" />,
+  menuKey: "answer_sheet",
 };
 
 export const staffQuestionBankItem: NavItem = {
   to: "/question-bank",
   label: "Sual bazası",
-  icon: <IconBank className="shrink-0" />
+  icon: <IconBank className="shrink-0" />,
+  menuKey: "question_bank",
 };
 
 export const staffScoringProfilesItem: NavItem = {
   to: "/scoring-profiles",
   label: "Hesablama",
   icon: <IconSliders className="shrink-0" />,
+  menuKey: "scoring",
 };
 
 export const staffEssayGradingItem: NavItem = {
   to: "/yoxlama",
   label: "Açıq sual yoxlaması",
-  icon: <IconDoc className="shrink-0" />
+  icon: <IconDoc className="shrink-0" />,
+  menuKey: "essay_grading",
 };
 
 export const adminBookletSalesNavItem: NavItem = {
@@ -122,12 +145,38 @@ export const adminNavItems: NavItem[] = [
 export type StaffNavOptions = {
   bookletCourseSalesEnabled?: boolean;
   courseExamB2cSalesEnabled?: boolean;
+  /** Menecer/operator: admin kursa açdığı menyular. Verilməyibsə köhnə standart menyu. */
+  menuPermissions?: Set<string> | null;
 };
+
+function courseStaffNavGroups(role: string, allowed: Set<string>): NavGroup[] {
+  const visible = (item: NavItem) => !item.adminOnly && (!item.menuKey || allowed.has(item.menuKey));
+  const tools = staffToolsNavItems.map((item) =>
+    role === "operator" && item.to === "/reports" ? { ...item, to: "/courses" } : item,
+  );
+  return [
+    { id: "main", label: "Ana Bölmələr", items: staffMainNavItems.filter(visible) },
+    {
+      id: "tools",
+      label: "Alətlər",
+      items: [
+        ...tools,
+        staffAnswerSheetItem,
+        staffQuestionBankItem,
+        staffScoringProfilesItem,
+        staffEssayGradingItem,
+      ].filter(visible),
+    },
+  ].filter((group) => group.items.length > 0);
+}
 
 export function getStaffNavGroups(
   role: string | undefined,
   options: StaffNavOptions = {},
 ): NavGroup[] {
+  if ((role === "manager" || role === "operator") && options.menuPermissions) {
+    return courseStaffNavGroups(role, options.menuPermissions);
+  }
   const tools =
     role === "operator"
       ? staffToolsNavItems.map((item) =>

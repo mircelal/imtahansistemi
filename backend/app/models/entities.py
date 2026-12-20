@@ -252,6 +252,8 @@ class Course(Base):
     can_create_own_exams: Mapped[bool] = mapped_column(Boolean, default=True)
     can_check_answers: Mapped[bool] = mapped_column(Boolean, default=True)
     can_design_sheets: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Menecer/operatora açıq menyu açarları (app.services.course_menu.MENU_KEYS)
+    menu_permissions: Mapped[list] = mapped_column(JSON, default=list)
     # Boşdursa qlobal scan.price_per_sheet_cents; doludursa kursun öz tarifi (qəpik)
     scan_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # Kitabça qeydiyyatı: named | anonymous — eyni anda yalnız biri
@@ -583,6 +585,9 @@ class ExamScoringProfile(Base):
 
     __tablename__ = "exam_scoring_profiles"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int | None] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     name: Mapped[str] = mapped_column(String(255))
     category: Mapped[str] = mapped_column(String(32), index=True, default=ExamCategory.CUSTOM.value)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -876,8 +881,11 @@ class BankSubject(Base):
 
     __tablename__ = "bank_subjects"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int | None] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     name: Mapped[str] = mapped_column(String(255), index=True)
-    short_code: Mapped[str | None] = mapped_column(String(32), nullable=True, unique=True, index=True)
+    short_code: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -891,6 +899,9 @@ class BankQuestion(Base):
 
     __tablename__ = "bank_questions"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int | None] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     subject_id: Mapped[int | None] = mapped_column(
         ForeignKey("bank_subjects.id", ondelete="SET NULL"), nullable=True, index=True
     )

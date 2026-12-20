@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { me } from "../../api/auth";
 import { getPublicSettings } from "../../api/settings";
+import CourseMenuRoute, { ExamWizardMenuRoute } from "../CourseMenuRoute";
 import AdminRoute from "../AdminRoute";
 import CourseStaffRoute from "../CourseStaffRoute";
 import StaffRoute from "../StaffRoute";
@@ -207,7 +208,7 @@ export default function AppShell() {
             path="/yoxlama"
             element={
               <TeacherRoute>
-                <TeacherGradingQueuePage />
+                <CourseMenuRoute menuKey="essay_grading"><TeacherGradingQueuePage /></CourseMenuRoute>
               </TeacherRoute>
             }
           />
@@ -215,7 +216,7 @@ export default function AppShell() {
             path="/yoxlama/yekun"
             element={
               <TeacherRoute>
-                <TeacherGradingQueuePage done />
+                <CourseMenuRoute menuKey="essay_grading"><TeacherGradingQueuePage done /></CourseMenuRoute>
               </TeacherRoute>
             }
           />
@@ -223,7 +224,7 @@ export default function AppShell() {
             path="/yoxlama/:examId"
             element={
               <TeacherRoute>
-                <TeacherGradingExamPage />
+                <CourseMenuRoute menuKey="essay_grading"><TeacherGradingExamPage /></CourseMenuRoute>
               </TeacherRoute>
             }
           />
@@ -231,7 +232,7 @@ export default function AppShell() {
             path="/yoxlama/:examId/cavab/:itemId"
             element={
               <TeacherRoute>
-                <TeacherGradingItemPage />
+                <CourseMenuRoute menuKey="essay_grading"><TeacherGradingItemPage /></CourseMenuRoute>
               </TeacherRoute>
             }
           />
@@ -272,7 +273,7 @@ export default function AppShell() {
             path="/courses"
             element={
               <CourseStaffRoute>
-                <CoursesPage />
+                <CourseMenuRoute menuKey="courses"><CoursesPage /></CourseMenuRoute>
               </CourseStaffRoute>
             }
           />
@@ -288,7 +289,7 @@ export default function AppShell() {
             path="/courses/:courseId"
             element={
               <CourseStaffRoute>
-                <CoursePanelPage />
+                <CourseMenuRoute menuKey="courses"><CoursePanelPage /></CourseMenuRoute>
               </CourseStaffRoute>
             }
           />
@@ -296,7 +297,7 @@ export default function AppShell() {
             path="/students"
             element={
               <CourseStaffRoute>
-                <StudentsPage />
+                <CourseMenuRoute menuKey="students"><StudentsPage /></CourseMenuRoute>
               </CourseStaffRoute>
             }
           />
@@ -304,7 +305,7 @@ export default function AppShell() {
             path="/exams"
             element={
               <StaffRoute>
-                <ExamsPage />
+                <CourseMenuRoute menuKey="answers"><ExamsPage /></CourseMenuRoute>
               </StaffRoute>
             }
           />
@@ -312,7 +313,7 @@ export default function AppShell() {
             path="/exams/yarat"
             element={
               <StaffRoute>
-                <ExamsPage />
+                <ExamWizardMenuRoute><ExamsPage /></ExamWizardMenuRoute>
               </StaffRoute>
             }
           />
@@ -335,40 +336,40 @@ export default function AppShell() {
           <Route
             path="/question-bank"
             element={
-              <AdminRoute>
+              <CourseMenuRoute menuKey="question_bank">
                 <QuestionBankPage />
-              </AdminRoute>
+              </CourseMenuRoute>
             }
           />
           <Route
             path="/question-bank/new"
             element={
-              <AdminRoute>
+              <CourseMenuRoute menuKey="question_bank">
                 <QuestionFormPage />
-              </AdminRoute>
+              </CourseMenuRoute>
             }
           />
           <Route
             path="/question-bank/:bankId"
             element={
-              <AdminRoute>
+              <CourseMenuRoute menuKey="question_bank">
                 <QuestionFormPage />
-              </AdminRoute>
+              </CourseMenuRoute>
             }
           />
           <Route
             path="/scoring-profiles"
             element={
-              <AdminRoute>
+              <CourseMenuRoute menuKey="scoring">
                 <ExamScoringProfilesPage />
-              </AdminRoute>
+              </CourseMenuRoute>
             }
           />
           <Route
             path="/designer"
             element={
               <CourseStaffRoute>
-                <AnswerSheetDesignerPage />
+                <CourseMenuRoute menuKey="answer_sheet"><AnswerSheetDesignerPage /></CourseMenuRoute>
               </CourseStaffRoute>
             }
           />
@@ -377,7 +378,7 @@ export default function AppShell() {
             path="/exam-structure"
             element={
               <StaffRoute>
-                <ExamStructurePage />
+                <CourseMenuRoute menuKey="exam_structure"><ExamStructurePage /></CourseMenuRoute>
               </StaffRoute>
             }
           />
@@ -385,7 +386,7 @@ export default function AppShell() {
             path="/question-booklets"
             element={
               <StaffRoute>
-                <QuestionBookletsPage />
+                <CourseMenuRoute menuKey="question_booklets"><QuestionBookletsPage /></CourseMenuRoute>
               </StaffRoute>
             }
           />
@@ -393,7 +394,7 @@ export default function AppShell() {
             path="/sales-tools"
             element={
               <StaffRoute>
-                <SalesToolPage />
+                <CourseMenuRoute menuKey="sales"><SalesToolPage /></CourseMenuRoute>
               </StaffRoute>
             }
           />
@@ -401,7 +402,7 @@ export default function AppShell() {
             path="/scan"
             element={
               <CourseStaffRoute>
-                <ScanPanelPage />
+                <CourseMenuRoute menuKey="scan"><ScanPanelPage /></CourseMenuRoute>
               </CourseStaffRoute>
             }
           />
@@ -409,7 +410,7 @@ export default function AppShell() {
             path="/bilet-yoxla"
             element={
               <CourseStaffRoute>
-                <TicketCheckPage />
+                <CourseMenuRoute menuKey="ticket_check"><TicketCheckPage /></CourseMenuRoute>
               </CourseStaffRoute>
             }
           />
@@ -417,7 +418,7 @@ export default function AppShell() {
             path="/reports"
             element={
               <StaffRoute>
-                <ReportsPage />
+                <CourseMenuRoute menuKey="reports"><ReportsPage /></CourseMenuRoute>
               </StaffRoute>
             }
           />

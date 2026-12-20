@@ -14,6 +14,7 @@ export type Course = {
   can_create_own_exams?: boolean;
   can_check_answers?: boolean;
   can_design_sheets?: boolean;
+  menu_permissions?: string[];
   scan_price_cents?: number | null;
   booklet_mode?: BookletMode;
   booklet_unit_price?: number;
@@ -110,6 +111,7 @@ export type CourseDashboard = {
   can_create_own_exams?: boolean;
   can_check_answers?: boolean;
   can_design_sheets?: boolean;
+  menu_permissions?: string[];
   scan_price_cents?: number | null;
   booklet_mode?: BookletMode;
   booklet_unit_price?: number;
@@ -156,6 +158,7 @@ export type CourseSetupPayload = {
   can_create_own_exams?: boolean;
   can_check_answers?: boolean;
   can_design_sheets?: boolean;
+  menu_permissions?: string[];
   scan_price_cents?: number | null;
   booklet_mode?: BookletMode;
   booklet_unit_price?: number;
@@ -197,6 +200,7 @@ export async function updateCourse(
     can_create_own_exams?: boolean;
     can_check_answers?: boolean;
     can_design_sheets?: boolean;
+    menu_permissions?: string[];
     scan_price_cents?: number | null;
     booklet_mode?: BookletMode;
     booklet_unit_price?: number;

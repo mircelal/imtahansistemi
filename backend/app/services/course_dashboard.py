@@ -25,6 +25,7 @@ from app.schemas.courses import (
     CourseDashboardStats,
     CourseDashboardTicketBrief,
 )
+from app.services.course_menu import normalize_menu_permissions
 from app.services.ticket_helpers import enrich_tickets, exam_has_ended, platform_exam_confirmed_totals
 from app.services.course_wallet import (
     course_revenue_stats,
@@ -216,6 +217,7 @@ async def build_course_dashboard(db: AsyncSession, course: Course) -> CourseDash
         can_create_own_exams=bool(getattr(course, "can_create_own_exams", True)),
         can_check_answers=bool(getattr(course, "can_check_answers", True)),
         can_design_sheets=bool(getattr(course, "can_design_sheets", True)),
+        menu_permissions=normalize_menu_permissions(getattr(course, "menu_permissions", None)),
         scan_price_cents=getattr(course, "scan_price_cents", None),
         booklet_mode=getattr(course, "booklet_mode", None) or "anonymous",
         booklet_unit_price=float(getattr(course, "booklet_unit_price", 0) or 0),
