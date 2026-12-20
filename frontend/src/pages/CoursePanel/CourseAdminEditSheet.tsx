@@ -113,9 +113,6 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
         description: form.description.trim() || null,
         is_active: form.is_active,
         manager_id: form.manager_id,
-        can_create_own_exams: form.can_create_own_exams,
-        can_check_answers: form.can_check_answers,
-        can_design_sheets: form.can_design_sheets,
         scan_price_cents,
         booklet_mode: form.booklet_mode,
         booklet_unit_price: bookletPrice,
@@ -334,33 +331,6 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
               ))}
             </select>
           </label>
-
-          <fieldset className="space-y-2">
-            <legend className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[#6e6e73]">
-              İcazələr
-            </legend>
-            {(
-              [
-                ["can_create_own_exams", "Öz imtahanı təşkil etsin"],
-                ["can_check_answers", "Cavab yoxlaması (skan)"],
-                ["can_design_sheets", "Cavab kartı dizaynı"],
-              ] as const
-            ).map(([key, label]) => (
-              <label
-                key={key}
-                className="flex min-h-11 items-center justify-between gap-3 rounded-[12px] bg-[#f2f2f7] px-3.5"
-              >
-                <span className="text-[15px] text-[#1d1d1f]">{label}</span>
-                <input
-                  type="checkbox"
-                  className="h-5 w-5 accent-[#007aff]"
-                  checked={form[key]}
-                  disabled={capBusy}
-                  onChange={(e) => void saveFlag(key, e.target.checked)}
-                />
-              </label>
-            ))}
-          </fieldset>
 
           <fieldset className="space-y-2">
             <legend className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[#6e6e73]">

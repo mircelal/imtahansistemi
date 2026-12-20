@@ -89,7 +89,7 @@ from app.services.course_booklet import (
     validate_and_build_entry,
 )
 from app.services.course_dashboard import build_course_dashboard, list_platform_exams_for_course
-from app.services.course_menu import normalize_menu_permissions
+from app.services.course_menu import caps_from_menu, normalize_menu_permissions
 from app.services.course_wallet import (
     adjust_wallet_balance,
     amount_to_cents,
@@ -227,6 +227,12 @@ async def setup_course(
     can_own = payload.can_create_own_exams
     can_check = payload.can_check_answers
     can_design = payload.can_design_sheets
+    menu_perms = normalize_menu_permissions(payload.menu_permissions)
+    if "menu_permissions" in payload.model_fields_set:
+        caps = caps_from_menu(menu_perms)
+        can_own = caps["can_create_own_exams"]
+        can_check = caps["can_check_answers"]
+        can_design = caps["can_design_sheets"]
     scan_price = payload.scan_price_cents
     is_active = bool(payload.is_active)
     initial_wallet = payload.initial_wallet_amount
@@ -240,7 +246,7 @@ async def setup_course(
         can_create_own_exams=can_own,
         can_check_answers=can_check,
         can_design_sheets=can_design,
-        menu_permissions=normalize_menu_permissions(payload.menu_permissions),
+        menu_permissions=menu_perms,
         scan_price_cents=scan_price,
         booklet_mode=booklet_mode,
         booklet_unit_price=booklet_unit_price,
@@ -936,6 +942,7 @@ async def update_course(
         await apply_course_location(db, row, data)
     if "menu_permissions" in data:
         data["menu_permissions"] = normalize_menu_permissions(data["menu_permissions"])
+        data.update(caps_from_menu(data["menu_permissions"]))
     for key, value in data.items():
         setattr(row, key, value)
     await db.commit()

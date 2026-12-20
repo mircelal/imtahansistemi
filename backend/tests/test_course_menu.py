@@ -7,7 +7,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.models.entities import UserRole
-from app.services.course_menu import normalize_menu_permissions, staff_menu_course
+from app.services.course_menu import caps_from_menu, normalize_menu_permissions, staff_menu_course
 
 
 class _FakeDb:
@@ -25,6 +25,15 @@ def _run(coro):
 def test_normalize_drops_unknown_and_keeps_order():
     assert normalize_menu_permissions(["scoring", "x", "scan", "scan", "ai_questions"]) == ["scan", "scoring"]
     assert normalize_menu_permissions(None) == []
+
+
+def test_caps_follow_menu():
+    assert caps_from_menu(["scan", "answer_sheet"]) == {
+        "can_create_own_exams": False,
+        "can_check_answers": True,
+        "can_design_sheets": True,
+    }
+    assert not any(caps_from_menu([]).values())
 
 
 def test_admin_is_platform_scope():

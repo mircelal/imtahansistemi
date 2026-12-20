@@ -35,6 +35,16 @@ def normalize_menu_permissions(raw: object) -> list[str]:
     return [k for k in MENU_KEYS if k in seen]
 
 
+def caps_from_menu(menu_permissions: list[str]) -> dict[str, bool]:
+    """Kurs hüquqları menyu icazələrindən gəlir — ayrıca açar yoxdur."""
+    perms = set(menu_permissions)
+    return {
+        "can_create_own_exams": "answers" in perms,
+        "can_check_answers": "scan" in perms,
+        "can_design_sheets": "answer_sheet" in perms,
+    }
+
+
 def course_allows(course: object, key: str) -> bool:
     return key in normalize_menu_permissions(getattr(course, "menu_permissions", None))
 

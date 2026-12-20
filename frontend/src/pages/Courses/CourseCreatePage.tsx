@@ -12,11 +12,10 @@ import PageHeader from "../../components/ui/PageHeader";
 import { hig } from "../../design/tokens";
 import CourseLocationFields from "../CoursePanel/CourseLocationFields";
 import CourseMenuPermissionsField from "../CoursePanel/CourseMenuPermissionsField";
+import { COURSE_MENU_GROUPS } from "../../components/layout/courseMenu";
 import { useAuthStore } from "../../store/authStore";
 
 type ManagerMode = "new" | "existing" | "self";
-
-type CapPreset = "full" | "exam_only" | "check_only" | "reseller" | "custom";
 
 type FormValues = {
   name: string;
@@ -44,64 +43,6 @@ type FormValues = {
 const fieldClass =
   "min-h-11 w-full rounded-[12px] border-0 bg-[#e8e8ed] px-3.5 text-[17px] text-[#1d1d1f] outline-none placeholder:text-[#8e8e93] focus:bg-white focus:ring-4 focus:ring-[#007aff]/20";
 
-const CAP_PRESETS: {
-  id: Exclude<CapPreset, "custom">;
-  title: string;
-  blurb: string;
-  flags: Pick<FormValues, "can_create_own_exams" | "can_check_answers" | "can_design_sheets">;
-}[] = [
-  {
-    id: "full",
-    title: "Tam paket",
-    blurb: "Öz imtahanı, yoxlama və cavab kartı dizaynı.",
-    flags: { can_create_own_exams: true, can_check_answers: true, can_design_sheets: true },
-  },
-  {
-    id: "exam_only",
-    title: "İmtahan təşkilatçısı",
-    blurb: "İmtahan və kart dizaynı açıq; skanı admin və ya qrantla.",
-    flags: { can_create_own_exams: true, can_check_answers: false, can_design_sheets: true },
-  },
-  {
-    id: "check_only",
-    title: "Yoxlama məntəqəsi",
-    blurb: "Yalnız cavab yoxlaması — imtahan yaratmır, dizayn etmir.",
-    flags: { can_create_own_exams: false, can_check_answers: true, can_design_sheets: false },
-  },
-  {
-    id: "reseller",
-    title: "Bilet satıcısı",
-    blurb: "Yalnız platform imtahanına bilet satır; skan və dizayn bağlı.",
-    flags: { can_create_own_exams: false, can_check_answers: false, can_design_sheets: false },
-  },
-];
-
-const CAP_TOGGLES: {
-  key: "can_create_own_exams" | "can_check_answers" | "can_design_sheets";
-  title: string;
-  desc: string;
-  hint: string;
-}[] = [
-  {
-    key: "can_create_own_exams",
-    title: "Öz imtahanı təşkil etsin",
-    desc: "Kurs daxili imtahan və sessiya yarada bilir.",
-    hint: "Bağlıdırsa admin kurs üçün imtahanı özü quraşdırır.",
-  },
-  {
-    key: "can_check_answers",
-    title: "Cavab yoxlaması (OMR skan)",
-    desc: "Öz imtahanının cavab kartlarını skan edib yoxlayır.",
-    hint: "Platform imtahanı üçün ayrıca qrant da lazımdır.",
-  },
-  {
-    key: "can_design_sheets",
-    title: "Cavab kartı dizaynı",
-    desc: "Öz şablon və stok kart yaradıb redaktə edir.",
-    hint: "Bağlıdırsa admin hazır kart təyin edə bilər.",
-  },
-];
-
 function apiError(err: unknown): string {
   if (err instanceof Error && !axios.isAxiosError(err)) return err.message;
   if (axios.isAxiosError(err)) {
@@ -121,19 +62,6 @@ function asBool(v: unknown): boolean {
   if (typeof v === "boolean") return v;
   if (v === "true" || v === "1" || v === 1) return true;
   return false;
-}
-
-function matchPreset(v: FormValues): CapPreset {
-  for (const p of CAP_PRESETS) {
-    if (
-      p.flags.can_create_own_exams === asBool(v.can_create_own_exams) &&
-      p.flags.can_check_answers === asBool(v.can_check_answers) &&
-      p.flags.can_design_sheets === asBool(v.can_design_sheets)
-    ) {
-      return p.id;
-    }
-  }
-  return "custom";
 }
 
 function PhotoWell({
@@ -256,7 +184,6 @@ export default function CourseCreatePage() {
 
   const managerMode = watch("manager_mode");
   const watched = watch();
-  const activePreset = useMemo(() => matchPreset(watched), [watched]);
 
   useEffect(() => {
     if (!logoFile) {
@@ -295,15 +222,6 @@ export default function CourseCreatePage() {
   const managerCandidates = (staffQ.data ?? []).filter(
     (u) => u.role === "manager" || u.role === "admin",
   );
-
-  const applyPreset = (id: CapPreset) => {
-    const preset = CAP_PRESETS.find((p) => p.id === id);
-    if (!preset) return;
-    const opts = { shouldDirty: true, shouldTouch: true } as const;
-    setValue("can_create_own_exams", preset.flags.can_create_own_exams, opts);
-    setValue("can_check_answers", preset.flags.can_check_answers, opts);
-    setValue("can_design_sheets", preset.flags.can_design_sheets, opts);
-  };
 
   const effectiveScanPrice = useMemo(() => {
     const raw = watched.scan_price_azn.trim();
@@ -388,11 +306,9 @@ export default function CourseCreatePage() {
     return <Navigate to="/courses" replace />;
   }
 
-  const openCaps = [
-    asBool(watched.can_create_own_exams) ? "İmtahan" : null,
-    asBool(watched.can_check_answers) ? "Yoxlama" : null,
-    asBool(watched.can_design_sheets) ? "Dizayn" : null,
-  ].filter(Boolean);
+  const openCaps = COURSE_MENU_GROUPS.flatMap((g) => g.items)
+    .filter((item) => menuPerms.includes(item.key))
+    .map((item) => item.label);
 
   return (
     <div className="page-container-wide pb-16">
@@ -630,71 +546,11 @@ export default function CourseCreatePage() {
           {/* Capabilities — admin only */}
           {isAdmin ? (
             <section className={`${hig.card} p-5 sm:p-6`}>
-              <p className={hig.kicker}>3 · Funksiya icazələri</p>
+              <p className={hig.kicker}>3 · Menyu icazələri</p>
               <h2 className="mt-1 text-[20px] font-semibold tracking-tight text-[#1d1d1f]">
                 Nə edə bilər?
               </h2>
-              <p className="mt-2 text-[14px] leading-snug text-[#6e6e73]">
-                Hazır paket seçin və ya hər funksiyanı ayrıca açın. Bilet satışı həmişə mümkündür;
-                platform imtahanına skan üçün sonra qrant verilir.
-              </p>
-
-              <div className="mt-5 grid gap-2 sm:grid-cols-2">
-                {CAP_PRESETS.map((p) => {
-                  const selected = activePreset === p.id;
-                  return (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => applyPreset(p.id)}
-                      className={`rounded-[16px] border px-4 py-3 text-left transition ${
-                        selected
-                          ? "border-[#007aff] bg-[#007aff]/08 ring-2 ring-[#007aff]/25"
-                          : "border-transparent bg-[#f2f2f7] hover:bg-[#e8e8ed]"
-                      }`}
-                    >
-                      <p className="text-[15px] font-semibold text-[#1d1d1f]">{p.title}</p>
-                      <p className="mt-1 text-[13px] leading-snug text-[#6e6e73]">{p.blurb}</p>
-                    </button>
-                  );
-                })}
-                <div
-                  className={`rounded-[16px] border px-4 py-3 text-left ${
-                    activePreset === "custom"
-                      ? "border-[#007aff] bg-[#007aff]/08 ring-2 ring-[#007aff]/25"
-                      : "border-transparent bg-[#f2f2f7]"
-                  }`}
-                >
-                  <p className="text-[15px] font-semibold text-[#1d1d1f]">Fərdi</p>
-                  <p className="mt-1 text-[13px] leading-snug text-[#6e6e73]">
-                    Aşağıdakı açarlarla öz kombinasiyanızı seçin.
-                  </p>
-                </div>
-              </div>
-
-              <div className="mt-5 overflow-hidden rounded-[16px] bg-[#f2f2f7]">
-                {CAP_TOGGLES.map((t, i) => (
-                  <div
-                    key={t.key}
-                    className={`flex items-start gap-3 px-4 py-3.5 ${
-                      i > 0 ? "border-t border-[rgb(60_60_67/0.12)]" : ""
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[15px] font-semibold text-[#1d1d1f]">{t.title}</p>
-                      <p className="mt-0.5 text-[13px] leading-snug text-[#6e6e73]">{t.desc}</p>
-                      <p className="mt-1 text-[12px] text-[#86868b]">{t.hint}</p>
-                    </div>
-                    <CapSwitch
-                      checked={asBool(watched[t.key])}
-                      onChange={(n) => setValue(t.key, n, { shouldDirty: true, shouldTouch: true })}
-                    />
-                  </div>
-                ))}
-              </div>
-
-              <h3 className="mt-6 text-[17px] font-semibold tracking-tight text-[#1d1d1f]">Menyu icazələri</h3>
-              <div className="mt-3">
+              <div className="mt-4">
                 <CourseMenuPermissionsField value={menuPerms} onChange={setMenuPerms} />
               </div>
             </section>
@@ -849,11 +705,11 @@ export default function CourseCreatePage() {
               {isAdmin ? (
                 <>
                   <div>
-                    <dt className="text-[#6e6e73]">Açıq funksiyalar</dt>
+                    <dt className="text-[#6e6e73]">Açıq menyular</dt>
                     <dd className="mt-1.5 flex flex-wrap gap-1.5">
                       {openCaps.length === 0 ? (
                         <span className="rounded-full bg-[#f2f2f7] px-2.5 py-1 text-[12px] font-medium text-[#6e6e73]">
-                          Yalnız bilet
+                          Yalnız idarə paneli
                         </span>
                       ) : (
                         openCaps.map((c) => (
