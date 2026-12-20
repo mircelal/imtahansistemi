@@ -213,7 +213,6 @@ export async function listCourseBooklets(courseId: number) {
 /** Tab klikdə dərhal açılır ki, PDF hazırlanana qədər pop-up bloklanmasın. */
 export async function openCourseBookletViewer(courseId: number, examId: number) {
   const w = window.open("", "_blank");
-  if (!w) throw new Error("Brauzer pop-up blokladı — icazə verin");
   try {
     const { data } = await api.get<Blob>(`/api/course-booklets/${examId}/view`, {
       params: { course_id: courseId },
@@ -221,10 +220,18 @@ export async function openCourseBookletViewer(courseId: number, examId: number) 
     });
     const blob = await assertPdfBlob(data, "PDF açıla bilmədi");
     const url = URL.createObjectURL(blob);
-    w.location.href = url;
+    if (w) {
+      w.location.href = url;
+    } else {
+      const a = document.createElement("a");
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.click();
+    }
     window.setTimeout(() => URL.revokeObjectURL(url), 120_000);
   } catch (e) {
-    w.close();
+    w?.close();
     throw e;
   }
 }
