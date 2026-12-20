@@ -457,12 +457,7 @@ function AdminSalesToolPage() {
             </Button>
 
             {detailQ.data?.course_id == null ? (
-              <SessionCoursesPanel
-                key={sessionId}
-                sessionId={Number(sessionId)}
-                generalTicket={plan.mode === "scan_only" ? 0 : plan.per_ticket_amount}
-                generalScan={plan.mode === "ticket" ? 0 : plan.per_scan_amount}
-              />
+              <SessionCoursesPanel key={sessionId} sessionId={Number(sessionId)} />
             ) : null}
           </>
         )}

@@ -6,22 +6,11 @@ import { getApiErrorMessage } from "../../api/answerSheets";
 import Button from "../../components/ui/Button";
 import Badge from "../../components/ui/Badge";
 
-const inputCls =
-  "min-h-10 w-full rounded-[10px] border-0 bg-white px-3 text-[14px] outline-none focus:ring-4 focus:ring-[#007aff]/20";
-
-function parseAmount(raw: string): number | null {
-  if (raw.trim() === "") return null;
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : null;
-}
-
 type Props = {
   sessionId: number;
-  generalTicket: number;
-  generalScan: number;
 };
 
-export default function SessionCoursesPanel({ sessionId, generalTicket, generalScan }: Props) {
+export default function SessionCoursesPanel({ sessionId }: Props) {
   const qc = useQueryClient();
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
   const rowsQ = useQuery({
@@ -37,7 +26,11 @@ export default function SessionCoursesPanel({ sessionId, generalTicket, generalS
   const available = courses.filter((c) => !rows.some((r) => r.course_id === c.id));
 
   const saveMut = useMutation({
-    mutationFn: () => putSessionCourses(sessionId, rows),
+    mutationFn: () =>
+      putSessionCourses(
+        sessionId,
+        rows.map((r) => ({ course_id: r.course_id, per_ticket_amount: null, per_scan_amount: null })),
+      ),
     onSuccess: async () => {
       setDraft(null);
       await qc.invalidateQueries({ queryKey: ["exam-session-courses", sessionId] });
@@ -45,11 +38,6 @@ export default function SessionCoursesPanel({ sessionId, generalTicket, generalS
     },
     onError: (e) => setMsg({ text: getApiErrorMessage(e), tone: "err" }),
   });
-
-  const patch = (courseId: number, change: Partial<SessionCourse>) => {
-    setMsg(null);
-    setDraft(rows.map((r) => (r.course_id === courseId ? { ...r, ...change } : r)));
-  };
 
   return (
     <div className="space-y-3 rounded-[14px] bg-[#f2f2f7] px-4 py-3">
@@ -60,8 +48,8 @@ export default function SessionCoursesPanel({ sessionId, generalTicket, generalS
         </Badge>
       </div>
       <p className="text-[12px] text-[#6e6e73]">
-        Kurs seçilməyibsə bütün kurslar ümumi tariflə satır. Seçilibsə yalnız onlar satır; məbləğ boşdursa ümumi
-        tarif tətbiq olunur.
+        Kurs seçilməyibsə bütün kurslar satır. Seçilibsə yalnız onlar satır. Hər iki halda yuxarıdakı ümumi tarif
+        tətbiq olunur.
       </p>
 
       {rowsQ.isLoading ? (
@@ -75,33 +63,9 @@ export default function SessionCoursesPanel({ sessionId, generalTicket, generalS
               {rows.map((r) => (
                 <div
                   key={r.course_id}
-                  className="grid items-end gap-2 rounded-[12px] bg-white/60 p-2 sm:grid-cols-[1fr_9rem_9rem_auto]"
+                  className="flex items-center justify-between gap-2 rounded-[12px] bg-white/60 p-2"
                 >
-                  <p className="self-center text-[14px] font-medium text-[#1d1d1f]">{nameOf(r)}</p>
-                  <label className="text-[11px] font-medium text-[#6e6e73]">
-                    Bilet (AZN)
-                    <input
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      className={inputCls}
-                      placeholder={`Ümumi: ${generalTicket}`}
-                      value={r.per_ticket_amount ?? ""}
-                      onChange={(e) => patch(r.course_id, { per_ticket_amount: parseAmount(e.target.value) })}
-                    />
-                  </label>
-                  <label className="text-[11px] font-medium text-[#6e6e73]">
-                    Skan (AZN)
-                    <input
-                      type="number"
-                      min={0}
-                      step="0.01"
-                      className={inputCls}
-                      placeholder={`Ümumi: ${generalScan}`}
-                      value={r.per_scan_amount ?? ""}
-                      onChange={(e) => patch(r.course_id, { per_scan_amount: parseAmount(e.target.value) })}
-                    />
-                  </label>
+                  <p className="text-[14px] font-medium text-[#1d1d1f]">{nameOf(r)}</p>
                   <button
                     type="button"
                     className="min-h-10 rounded-[10px] px-3 text-[13px] font-medium text-[#d70015] hover:bg-white"
