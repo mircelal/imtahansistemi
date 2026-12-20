@@ -10,6 +10,7 @@ from app.models.entities import (
     Area,
     Course,
     CourseExamListing,
+    CourseExamListingGradePrice,
     Exam,
     ExamB2cSaleCourse,
     ExamSaleApplication,
@@ -298,3 +299,63 @@ async def compare_listing_offers(
         )
     out.sort(key=lambda x: (x["price_amount"], x["course_name"]))
     return out
+
+
+async def listing_prices_for_linked_student(
+    db: AsyncSession, linked_student_id: int | None
+) -> dict[int, float]:
+    """Şagirdin kursundakı aktiv satış qiyməti. Menecerin saxladığı qiymət."""
+    if linked_student_id is None:
+        return {}
+    student = await db.get(Student, int(linked_student_id))
+    if student is None or student.course_id is None:
+        return {}
+    rows = (
+        await db.execute(
+            select(CourseExamListing, Exam)
+            .join(Exam, Exam.id == CourseExamListing.exam_id)
+            .where(
+                CourseExamListing.course_id == int(student.course_id),
+                CourseExamListing.is_active.is_(True),
+            )
+        )
+    ).all()
+    listing_ids = [int(listing.id) for listing, _exam in rows]
+    grade_map: dict[int, list[CourseExamListingGradePrice]] = {lid: [] for lid in listing_ids}
+    if listing_ids:
+        grade_rows = (
+            await db.scalars(
+                select(CourseExamListingGradePrice).where(
+                    CourseExamListingGradePrice.listing_id.in_(listing_ids)
+                )
+            )
+        ).all()
+        for grade_row in grade_rows:
+            grade_map.setdefault(int(grade_row.listing_id), []).append(grade_row)
+    out: dict[int, float] = {}
+    for listing, exam in rows:
+        if not exam_is_b2c_sellable(exam) or not await exam_offered_to_course(
+            db, exam, int(student.course_id)
+        ):
+            continue
+        if (
+            student.grade_level is not None
+            and exam.grade_level is not None
+            and int(exam.grade_level) != int(student.grade_level)
+        ):
+            continue
+        grade = int(student.grade_level or exam.grade_level or 0)
+        price, _source = resolve_listing_price(
+            float(listing.default_price_amount or 0),
+            grade_map.get(int(listing.id), []),
+            grade,
+        )
+        out[int(exam.id)] = float(price)
+    return out
+
+
+async def listing_price_for_linked_student(
+    db: AsyncSession, linked_student_id: int | None, exam_id: int
+) -> float | None:
+    prices = await listing_prices_for_linked_student(db, linked_student_id)
+    return prices.get(int(exam_id))

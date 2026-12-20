@@ -132,7 +132,7 @@ function ManagerSalesPage() {
   const saveMut = useMutation({
     mutationFn: async ({ exam, price }: { exam: CourseExamEligible; price: number }) => {
       const listing = (listingsQ.data ?? []).find((row) => row.exam_id === exam.exam_id);
-      if (listing) return patchCourseExamListing(listing.id, { default_price_amount: price });
+      if (listing) return patchCourseExamListing(listing.id, { default_price_amount: price, is_active: true });
       return createCourseExamListing(courseId as number, {
         exam_id: exam.exam_id,
         default_price_amount: price,

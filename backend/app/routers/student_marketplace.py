@@ -21,6 +21,7 @@ from app.models.entities import (
     UserRole,
 )
 from app.services.exam_lifecycle import exam_lifecycle_status
+from app.services.exam_sale_marketplace import listing_prices_for_linked_student
 from app.services.ticket_helpers import enrich_ticket
 
 router = APIRouter(prefix="/api/student", tags=["student-marketplace"])
@@ -123,6 +124,7 @@ async def list_student_exams(
     user: User = Depends(get_current_user),
 ):
     await _require_student(user)
+    sale_prices = await listing_prices_for_linked_student(db, user.linked_student_id)
     now = datetime.utcnow()
     q = select(Exam).where(
         Exam.course_id.is_(None),
@@ -163,9 +165,17 @@ async def list_student_exams(
             continue
         tickets = await _active_tickets_for_exam(db, exam.id)
         is_online = (exam.delivery_mode or "").lower() in ("online", "hybrid")
-        if not tickets and not (exam.resale_enabled or exam.list_price_amount > 0 or is_online):
+        sale_price = sale_prices.get(int(exam.id))
+        if sale_price is None and not tickets and not (
+            exam.resale_enabled or exam.list_price_amount > 0 or is_online
+        ):
             continue
         prices = [float(t.price_amount) for t in tickets] if tickets else None
+        shown_price = (
+            float(sale_price)
+            if sale_price is not None
+            else (min(prices) if prices else (float(exam.list_price_amount) if exam.list_price_amount else None))
+        )
         reg = regions.get(exam.region_id) if exam.region_id else None
         area = areas.get(exam.area_id) if exam.area_id else None
         venue = venues.get(exam.venue_id) if exam.venue_id else None
@@ -192,13 +202,11 @@ async def list_student_exams(
                 area_name=area.name if area else None,
                 venue_id=exam.venue_id,
                 venue_name=venue.name if venue else None,
-                list_price_amount=float(exam.list_price_amount or 0),
+                list_price_amount=float(sale_price if sale_price is not None else (exam.list_price_amount or 0)),
                 list_price_currency=exam.list_price_currency or "AZN",
                 exam_category=exam.exam_category,
                 duration_minutes=exam.duration_minutes,
-                min_ticket_price=min(prices) if prices else (
-                    float(exam.list_price_amount) if exam.list_price_amount else None
-                ),
+                min_ticket_price=shown_price,
                 tickets_available=len(tickets),
                 latitude=lat,
                 longitude=lng,
@@ -243,6 +251,13 @@ async def get_student_exam(
     area = await db.get(Area, exam.area_id) if exam.area_id else None
     venue = await db.get(ExamVenue, exam.venue_id) if exam.venue_id else None
     prices = [float(t.price_amount) for t in tickets]
+    sale_prices = await listing_prices_for_linked_student(db, user.linked_student_id)
+    sale_price = sale_prices.get(int(exam.id))
+    shown_price = (
+        float(sale_price)
+        if sale_price is not None
+        else (min(prices) if prices else None)
+    )
     lat, lng = _coords_for_exam(exam, reg, venue)
     return StudentExamDetail(
         id=exam.id,
@@ -260,11 +275,11 @@ async def get_student_exam(
         area_name=area.name if area else None,
         venue_id=exam.venue_id,
         venue_name=venue.name if venue else None,
-        list_price_amount=float(exam.list_price_amount or 0),
+        list_price_amount=float(sale_price if sale_price is not None else (exam.list_price_amount or 0)),
         list_price_currency=exam.list_price_currency or "AZN",
         exam_category=exam.exam_category,
         duration_minutes=exam.duration_minutes,
-        min_ticket_price=min(prices) if prices else None,
+        min_ticket_price=shown_price,
         tickets_available=len(tickets),
         tickets=ticket_outs,
         seat_quota=exam.seat_quota,
