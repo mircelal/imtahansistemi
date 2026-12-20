@@ -12,11 +12,11 @@ export default function CourseMenuRoute({ menuKey, children }: { menuKey: string
   return <>{children}</>;
 }
 
-/** /exams/yarat: AI ilə sual və online imtahan yalnız admin üçündür. */
+/** /exams/yarat: AI ilə sual yalnız admin üçündür. */
 export function ExamWizardMenuRoute({ children }: { children: ReactNode }) {
   const [params] = useSearchParams();
   const { allowed } = useCourseMenuPermissions();
   const intent = params.get("intent");
-  if (allowed && (intent === "questions" || intent === "online")) return <Navigate to="/" replace />;
+  if (allowed && intent === "questions") return <Navigate to="/" replace />;
   return <>{children}</>;
 }

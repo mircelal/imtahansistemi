@@ -47,7 +47,6 @@ from app.services.online_exam import (
     ensure_entitled,
     ensure_free_enrollment,
     exam_is_free,
-    student_sale_price,
     get_attempt_for_user,
     is_online_exam,
     leave_limit_exceeded,
@@ -109,14 +108,10 @@ async def online_exam_access(
     now = datetime.utcnow()
     phase = window_phase(exam, now)
     tmin = await _ticket_min(db, exam.id)
-    listed = await student_sale_price(db, exam, user)
-    list_price = float(listed if listed is not None else (exam.list_price_amount or 0))
-    free = list_price <= 0 if listed is not None else exam_is_free(exam, tmin)
+    free = exam_is_free(exam, tmin)
+    list_price = float(exam.list_price_amount or 0)
     has_paid_tickets = tmin is not None and tmin > 0
-    if listed is not None:
-        payment_path = "list_price" if list_price > 0 else "free"
-        price = list_price
-    elif list_price > 0:
+    if list_price > 0:
         payment_path = "list_price"
         price = list_price
     elif has_paid_tickets:
@@ -231,9 +226,8 @@ async def online_exam_enroll(
     await _require_student(user)
     exam = await _load_online_exam(db, exam_id)
     tmin = await _ticket_min(db, exam.id)
-    listed = await student_sale_price(db, exam, user)
-    list_price = float(listed if listed is not None else (exam.list_price_amount or 0))
-    free = list_price <= 0 if listed is not None else exam_is_free(exam, tmin)
+    free = exam_is_free(exam, tmin)
+    list_price = float(exam.list_price_amount or 0)
 
     existing = await db.scalar(
         select(OnlineExamEnrollment).where(

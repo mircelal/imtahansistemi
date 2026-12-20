@@ -48,13 +48,6 @@ def exam_is_free(exam: Exam, ticket_min_price: float | None = None) -> bool:
     return True
 
 
-async def student_sale_price(db: AsyncSession, exam: Exam, user: User) -> float | None:
-    """Menecerin şagirdə təyin etdiyi qiymət. Listing yoxdursa None."""
-    from app.services.exam_sale_marketplace import listing_price_for_linked_student
-
-    return await listing_price_for_linked_student(db, user.linked_student_id, int(exam.id))
-
-
 def exam_start_notify_phase(scheduled_at: datetime, now: datetime | None = None) -> str | None:
     """soon (~15 dəq əvvəl) | starting (başlama anı) | None."""
     now = now or datetime.utcnow()
@@ -228,9 +221,7 @@ async def ensure_entitled(db: AsyncSession, exam: Exam, user: User) -> None:
     if await has_confirmed_ticket(db, exam, user):
         return
     tmin = await _ticket_min_price(db, exam.id)
-    listed = await student_sale_price(db, exam, user)
-    free = listed <= 0 if listed is not None else exam_is_free(exam, tmin)
-    if free:
+    if exam_is_free(exam, tmin):
         raise PermissionError("Əvvəlcə qeydiyyatdan keçin")
     raise PermissionError("Ödəniş və ya qeydiyyat tələb olunur")
 
@@ -238,9 +229,7 @@ async def ensure_entitled(db: AsyncSession, exam: Exam, user: User) -> None:
 async def ensure_free_enrollment(db: AsyncSession, exam: Exam, user: User) -> OnlineExamEnrollment | None:
     """Ödənişsiz online imtahan üçün avtomatik confirmed enrollment."""
     tmin = await _ticket_min_price(db, exam.id)
-    listed = await student_sale_price(db, exam, user)
-    free = listed <= 0 if listed is not None else exam_is_free(exam, tmin)
-    if not free:
+    if not exam_is_free(exam, tmin):
         return None
     existing = await db.scalar(
         select(OnlineExamEnrollment).where(

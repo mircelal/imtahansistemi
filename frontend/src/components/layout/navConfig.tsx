@@ -88,7 +88,6 @@ export const staffToolsNavItems: NavItem[] = [
     to: "/exams/yarat?intent=online",
     label: "Online imtahan",
     icon: <IconDoc className="shrink-0" />,
-    adminOnly: true,
   },
 ];
 
