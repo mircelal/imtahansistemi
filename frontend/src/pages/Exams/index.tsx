@@ -665,6 +665,8 @@ function ExamsWizardPage() {
     user?.role === "admin" &&
     ((examQuery.data?.delivery_mode || watch("delivery_mode") || "in_person") === "online" ||
       (examQuery.data?.delivery_mode || watch("delivery_mode")) === "hybrid");
+  /** Onlayn sessiya imtahanı Cavablar kimi formatla açılır, amma suallar olmadan başlaya bilmir. */
+  const cavablarStepsOnly = cavablarMode && !isOnlineExam;
 
   const formulaPresetsQuery = useQuery({
     queryKey: ["scoring-formula-presets", "exam-grading"],
@@ -1273,7 +1275,7 @@ function ExamsWizardPage() {
     if (examId == null && next > 0) return false;
     if (next === 0) return true;
     // Cavablar: Fənn (1) və Kart (3) yoxdur — birbaşa Açar (2)
-    if (cavablarMode && (next === 1 || next === 3)) return false;
+    if (cavablarStepsOnly && (next === 1 || next === 3)) return false;
     if (next === 1) return examId != null;
     const answerKeyOnly =
       (examQuery.data?.content_mode || readiness?.content_mode || "questions") === "answer_key_only";
@@ -1836,7 +1838,7 @@ function ExamsWizardPage() {
     (!answerKeyOnlyMode && bookletDownloadReady);
 
   function continueWizard() {
-    if (cavablarMode) {
+    if (cavablarStepsOnly) {
       if (step === 0) goToWizardStep(2);
       return;
     }
@@ -2040,7 +2042,7 @@ function ExamsWizardPage() {
           stepAllowed={(i) => wizardStepAllowed(i, readinessQuery.data)}
           hideSheetStep={isOnlineExam}
           answerKeyOnlyMode={answerKeyOnlyMode}
-          cavablarMode={cavablarMode}
+          cavablarMode={cavablarStepsOnly}
           pending={wizardModePending}
           showDescription={examId == null}
         />
@@ -3499,7 +3501,7 @@ function ExamsWizardPage() {
             />
           ) : null}
 
-          {step === 1 && !cavablarMode && (
+          {step === 1 && !cavablarStepsOnly && (
             <div className="flex flex-col gap-2 border-t border-slate-100 pt-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <p className="text-sm text-slate-600">

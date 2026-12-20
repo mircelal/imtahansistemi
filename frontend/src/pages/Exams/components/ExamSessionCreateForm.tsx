@@ -361,7 +361,7 @@ export default function ExamSessionCreateForm({ onCancel, onCreated, online = fa
       }
       const first = r.children[0];
       if (first) {
-        navigate(`/exams/yarat?exam=${first.id}&wizardStep=${online ? 1 : 2}&session=${r.session.id}`, {
+        navigate(`/exams/yarat?exam=${first.id}&wizardStep=2&session=${r.session.id}`, {
           replace: true,
         });
       } else {
