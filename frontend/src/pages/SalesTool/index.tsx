@@ -2,7 +2,13 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listCourses } from "../../api/courses";
-import { listEligibleCourseExams } from "../../api/courseExamSales";
+import {
+  createCourseExamListing,
+  listCourseExamListings,
+  listEligibleCourseExams,
+  patchCourseExamListing,
+  type CourseExamEligible,
+} from "../../api/courseExamSales";
 import { useAuthStore } from "../../store/authStore";
 import { examTypeLabel } from "../bookletSales/hierarchy";
 import {
@@ -73,7 +79,15 @@ export default function SalesToolPage() {
   return <AdminSalesToolPage />;
 }
 
+function adminPriceText(exams: CourseExamEligible[]) {
+  const currency = exams[0]?.list_price_currency || "AZN";
+  const prices = [...new Set(exams.map((exam) => Number(exam.list_price_amount ?? 0).toFixed(2)))];
+  if (prices.length === 0) return `0.00 ${currency}`;
+  return `${prices.join(" / ")} ${currency}`;
+}
+
 function ManagerSalesPage() {
+  const qc = useQueryClient();
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
   const courseId = coursesQ.data?.[0]?.id;
   const eligibleQ = useQuery({
@@ -82,25 +96,65 @@ function ManagerSalesPage() {
     enabled: courseId != null,
     retry: false,
   });
+  const listingsQ = useQuery({
+    queryKey: ["course-exam-listings", courseId],
+    queryFn: () => listCourseExamListings(courseId as number),
+    enabled: courseId != null,
+    retry: false,
+  });
   const [sessionId, setSessionId] = useState<number | null>(null);
+  const [priceDraft, setPriceDraft] = useState<Record<number, string>>({});
+  const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const exams = useMemo(() => {
     return [...(eligibleQ.data ?? [])].sort((a, b) => b.session_id - a.session_id || b.exam_id - a.exam_id);
   }, [eligibleQ.data]);
   const sessions = useMemo(() => {
-    const map = new Map<number, { title: string; count: number }>();
+    const map = new Map<number, { title: string; count: number; price: string }>();
     for (const exam of exams) {
       const current = map.get(exam.session_id);
       if (current) current.count += 1;
-      else map.set(exam.session_id, { title: exam.session_title || `Sessiya #${exam.session_id}`, count: 1 });
+      else {
+        map.set(exam.session_id, {
+          title: exam.session_title || `Sessiya #${exam.session_id}`,
+          count: 1,
+          price: "",
+        });
+      }
+    }
+    for (const [id, session] of map) {
+      session.price = adminPriceText(exams.filter((exam) => exam.session_id === id));
     }
     return [...map.entries()];
   }, [exams]);
   const sessionExams = exams.filter((exam) => exam.session_id === sessionId);
-  const selectedTitle = sessions.find(([id]) => id === sessionId)?.[1].title;
+  const selected = sessions.find(([id]) => id === sessionId)?.[1];
+  const saveMut = useMutation({
+    mutationFn: async ({ exam, price }: { exam: CourseExamEligible; price: number }) => {
+      const listing = (listingsQ.data ?? []).find((row) => row.exam_id === exam.exam_id);
+      if (listing) return patchCourseExamListing(listing.id, { default_price_amount: price });
+      return createCourseExamListing(courseId as number, {
+        exam_id: exam.exam_id,
+        default_price_amount: price,
+        is_active: true,
+      });
+    },
+    onSuccess: async () => {
+      setMsg("Şagird satış qiyməti saxlanıldı");
+      setErr(null);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["course-exam-eligible", courseId] }),
+        qc.invalidateQueries({ queryKey: ["course-exam-listings", courseId] }),
+      ]);
+    },
+    onError: (e) => setErr(getApiErrorMessage(e) || "Qiymət saxlanılmadı"),
+  });
 
   return (
     <div className="page-container-wide space-y-5">
       <PageHeader title="Satış" subtitle="Əvvəl sessiyanı seçin. Sonra həmin sessiyanın imtahanları görünür." />
+      {msg ? <div className="rounded-[14px] bg-[#34c759]/12 px-4 py-3 text-[14px]">{msg}</div> : null}
+      {err ? <div className="rounded-[14px] bg-[#ff3b30]/10 px-4 py-3 text-[14px]">{err}</div> : null}
       <Card className="space-y-3">
         {coursesQ.isLoading || eligibleQ.isLoading ? (
           <p className="text-[14px] text-[#6e6e73]">Yüklənir…</p>
@@ -112,11 +166,13 @@ function ManagerSalesPage() {
               <li key={id}>
                 <button
                   type="button"
-                  className="flex min-h-11 w-full items-center justify-between py-3 text-left"
+                  className="flex min-h-11 w-full items-center justify-between gap-3 py-3 text-left"
                   onClick={() => setSessionId(id)}
                 >
                   <span className="text-[15px] font-medium text-[#1d1d1f]">{session.title}</span>
-                  <span className="text-[13px] text-[#6e6e73]">{session.count} imtahan</span>
+                  <span className="text-[13px] text-[#6e6e73]">
+                    Admin tarifi: {session.price} · {session.count} imtahan
+                  </span>
                 </button>
               </li>
             ))}
@@ -126,17 +182,54 @@ function ManagerSalesPage() {
             <button type="button" className="text-[14px] font-medium text-[#007aff]" onClick={() => setSessionId(null)}>
               Sessiyalar
             </button>
-            <p className="text-[15px] font-semibold text-[#1d1d1f]">{selectedTitle}</p>
+            <p className="text-[15px] font-semibold text-[#1d1d1f]">
+              {selected?.title}
+              {selected ? ` · Admin tarifi: ${selected.price}` : ""}
+            </p>
             <ul className="divide-y divide-[#f2f2f7]">
-              {sessionExams.map((exam) => (
-                <li key={exam.exam_id} className="py-3">
-                  <p className="text-[15px] font-medium text-[#1d1d1f]">{exam.title}</p>
-                  <p className="text-[13px] text-[#6e6e73]">
-                    {examTypeLabel(exam.exam_type_slug)}
-                    {` · Admin tarifi: ${Number(exam.list_price_amount ?? 0).toFixed(2)} ${exam.list_price_currency || "AZN"}`}
-                  </p>
-                </li>
-              ))}
+              {sessionExams.map((exam) => {
+                const listing = (listingsQ.data ?? []).find((row) => row.exam_id === exam.exam_id);
+                const fallback = listing
+                  ? String(listing.default_price_amount)
+                  : String(Number(exam.list_price_amount ?? 0) || "");
+                return (
+                  <li key={exam.exam_id} className="space-y-2 py-3">
+                    <p className="text-[15px] font-medium text-[#1d1d1f]">{exam.title}</p>
+                    <p className="text-[13px] text-[#6e6e73]">
+                      {examTypeLabel(exam.exam_type_slug)}
+                      {` · Admin tarifi: ${Number(exam.list_price_amount ?? 0).toFixed(2)} ${exam.list_price_currency || "AZN"}`}
+                    </p>
+                    <div className="flex flex-wrap items-end gap-2">
+                      <label className="block">
+                        <span className="mb-1 block text-[13px] text-[#6e6e73]">Şagirdə satış qiyməti (AZN)</span>
+                        <input
+                          className="min-h-11 w-32 rounded-[12px] border-0 bg-[#e8e8ed] px-3 text-[15px]"
+                          inputMode="decimal"
+                          value={priceDraft[exam.exam_id] ?? fallback}
+                          onChange={(e) =>
+                            setPriceDraft((prev) => ({ ...prev, [exam.exam_id]: e.target.value }))
+                          }
+                        />
+                      </label>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={saveMut.isPending}
+                        onClick={() => {
+                          const raw = Number(priceDraft[exam.exam_id] ?? fallback);
+                          if (!Number.isFinite(raw) || raw < 0) {
+                            setErr("Qiymət düzgün deyil");
+                            return;
+                          }
+                          saveMut.mutate({ exam, price: raw });
+                        }}
+                      >
+                        Qiyməti saxla
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}
