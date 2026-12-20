@@ -31,11 +31,12 @@ def assert_price_floor(
     exam: Exam | None,
     *,
     allow_below: bool = False,
+    list_price: float | None = None,
 ) -> None:
     """Kurslar üçün rəsmi qiymət floor; admin `allow_below=True` ilə keçə bilər."""
     if allow_below:
         return
-    list_p = exam_list_price(exam)
+    list_p = exam_list_price(exam) if list_price is None else max(0.0, float(list_price))
     if list_p > 0 and float(price_amount) + 1e-9 < list_p:
         raise HTTPException(
             status_code=400,
@@ -43,10 +44,12 @@ def assert_price_floor(
         )
 
 
-def compute_split(ticket: ExamTicket, exam: Exam | None, quantity: int) -> TicketSplit:
+def compute_split(
+    ticket: ExamTicket, exam: Exam | None, quantity: int, *, list_price: float | None = None
+) -> TicketSplit:
     qty = max(1, int(quantity))
     unit = round(float(ticket.price_amount or 0), 2)
-    list_p = round(exam_list_price(exam), 2)
+    list_p = round(exam_list_price(exam) if list_price is None else max(0.0, float(list_price)), 2)
     # Endirim (unit < list) platform payından düşür; artım kursa gedir.
     platform = round(min(unit, list_p) * qty, 2) if list_p > 0 else 0.0
     if list_p <= 0:
@@ -65,8 +68,10 @@ def compute_split(ticket: ExamTicket, exam: Exam | None, quantity: int) -> Ticke
     )
 
 
-def apply_split_snapshot(order: TicketOrder, ticket: ExamTicket, exam: Exam | None) -> TicketSplit:
-    split = compute_split(ticket, exam, order.quantity)
+def apply_split_snapshot(
+    order: TicketOrder, ticket: ExamTicket, exam: Exam | None, *, list_price: float | None = None
+) -> TicketSplit:
+    split = compute_split(ticket, exam, order.quantity, list_price=list_price)
     order.unit_price_amount = split.unit_price
     order.list_price_amount = split.list_price
     order.platform_amount = split.platform_amount

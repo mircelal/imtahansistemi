@@ -19,6 +19,7 @@ from app.models.entities import (
     WalletTransaction,
     WalletTransactionType,
 )
+from app.services.session_courses import course_scan_price_cents, course_scan_price_cents_sync
 
 KEY_SCAN_PRICE_PER_SHEET_CENTS = "scan.price_per_sheet_cents"
 
@@ -236,6 +237,9 @@ async def resolve_scan_price_for_billing(
         )
     if grant is not None and grant.scan_price_cents is not None:
         return max(0, int(grant.scan_price_cents)), "grant"
+    session_price = await course_scan_price_cents(db, exam_id, billing_course_id)
+    if session_price is not None:
+        return session_price, "session"
     if course is not None and getattr(course, "scan_price_cents", None) is not None:
         return max(0, int(course.scan_price_cents)), "course"
     return await get_scan_price_cents(db), "global"
@@ -356,6 +360,9 @@ def resolve_scan_price_cents_sync(db, *, billing_course_id: int, exam_id: int | 
         )
     if grant is not None and grant.scan_price_cents is not None:
         return max(0, int(grant.scan_price_cents)), "grant"
+    session_price = course_scan_price_cents_sync(db, exam_id, billing_course_id)
+    if session_price is not None:
+        return session_price, "session"
     if course is not None and getattr(course, "scan_price_cents", None) is not None:
         return max(0, int(course.scan_price_cents)), "course"
     return get_scan_price_cents_sync(db), "global"

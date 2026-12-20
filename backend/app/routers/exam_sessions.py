@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +20,7 @@ from app.models.entities import (
     CourseOperator,
     Exam,
     ExamSession,
+    ExamSessionCourse,
     Question,
     User,
     UserRole,
@@ -46,6 +50,7 @@ from app.services.exam_lifecycle import lifecycle_payload
 from app.services.exam_readiness import compute_exam_readiness
 from app.services.exam_types import normalize_exam_category
 from app.services.grading_config import validate_grading_config
+from app.services.session_courses import session_course_rows
 
 router = APIRouter(prefix="/api/exam-sessions", tags=["exam-sessions"])
 
@@ -605,6 +610,85 @@ async def update_session(
         await db.scalar(select(func.count()).select_from(Exam).where(Exam.session_id == session_id)) or 0
     )
     return _session_out(session, children_count=n)
+
+
+class SessionCourseIn(BaseModel):
+    course_id: int
+    per_ticket_amount: float | None = Field(default=None, ge=0)
+    per_scan_amount: float | None = Field(default=None, ge=0)
+
+
+class SessionCourseOut(SessionCourseIn):
+    course_name: str | None = None
+
+
+async def _admin_platform_session(session_id: int, user: User, db: AsyncSession) -> ExamSession:
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Yalnız administrator")
+    session = await db.get(ExamSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Sessiya tapılmadı")
+    if session.course_id is not None:
+        raise HTTPException(status_code=400, detail="Kurs seçimi yalnız platform sessiyası üçündür")
+    return session
+
+
+async def _session_courses_out(db: AsyncSession, session_id: int) -> list[SessionCourseOut]:
+    rows = await session_course_rows(db, session_id)
+    names = {}
+    if rows:
+        names = dict(
+            (await db.execute(select(Course.id, Course.name).where(Course.id.in_([r.course_id for r in rows])))).all()
+        )
+    return [
+        SessionCourseOut(
+            course_id=r.course_id,
+            course_name=names.get(r.course_id),
+            per_ticket_amount=r.per_ticket_amount,
+            per_scan_amount=r.per_scan_amount,
+        )
+        for r in rows
+    ]
+
+
+@router.get("/{session_id}/courses", response_model=list[SessionCourseOut])
+async def get_session_courses(
+    session_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _admin_platform_session(session_id, user, db)
+    return await _session_courses_out(db, session_id)
+
+
+@router.put("/{session_id}/courses", response_model=list[SessionCourseOut])
+async def put_session_courses(
+    session_id: int,
+    payload: list[SessionCourseIn],
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _admin_platform_session(session_id, user, db)
+    by_course = {int(p.course_id): p for p in payload}
+    if by_course:
+        found = set((await db.scalars(select(Course.id).where(Course.id.in_(list(by_course))))).all())
+        missing = sorted(set(by_course) - found)
+        if missing:
+            raise HTTPException(status_code=400, detail=f"Kurs tapılmadı: {missing}")
+    await db.execute(delete(ExamSessionCourse).where(ExamSessionCourse.session_id == session_id))
+    now = datetime.utcnow()
+    for cid, p in by_course.items():
+        db.add(
+            ExamSessionCourse(
+                session_id=session_id,
+                course_id=cid,
+                per_ticket_amount=p.per_ticket_amount,
+                per_scan_amount=p.per_scan_amount,
+                updated_at=now,
+            )
+        )
+    await db.commit()
+    return await _session_courses_out(db, session_id)
 
 
 @router.delete("/{session_id}")

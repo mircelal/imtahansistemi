@@ -673,6 +673,22 @@ class ExamSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class ExamSessionCourse(Base):
+    """Sessiyanı sata bilən kurs və onun fərdi tarifi; sessiyada sətir yoxdursa hamı ümumi tariflə satır."""
+
+    __tablename__ = "exam_session_courses"
+
+    session_id: Mapped[int] = mapped_column(
+        ForeignKey("exam_sessions.id", ondelete="CASCADE"), primary_key=True
+    )
+    course_id: Mapped[int] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    per_ticket_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    per_scan_amount: Mapped[float | None] = mapped_column(Float, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class Exam(Base):
     __tablename__ = "exams"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

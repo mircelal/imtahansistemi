@@ -19,6 +19,7 @@ from app.models.entities import (
     ExamSession,
 )
 from app.services.booklet_catalog import catalog_title_for, exam_type_slug_for
+from app.services.session_courses import course_may_sell_exam
 
 GRADE_MIN = 1
 GRADE_MAX = 11
@@ -102,6 +103,8 @@ async def assert_exam_can_be_listed(db: AsyncSession, exam_id: int) -> Exam:
 
 async def exam_offered_to_course(db: AsyncSession, exam: Exam, course_id: int) -> bool:
     if not exam_is_b2c_sellable(exam):
+        return False
+    if not await course_may_sell_exam(db, exam, course_id):
         return False
     if bool(getattr(exam, "b2c_sale_all_courses", False)):
         return True

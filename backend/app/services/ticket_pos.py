@@ -32,6 +32,7 @@ from app.services.ticket_helpers import (
     platform_exam_confirmed_total,
     platform_exam_confirmed_totals,
 )
+from app.services.session_courses import course_list_price, course_may_sell_exam
 from app.services.ticket_split import apply_split_snapshot, assert_price_floor, exam_list_price
 
 TICKET_STAFF_ROLES = frozenset({UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR})
@@ -128,12 +129,14 @@ async def ensure_course_ticket_for_exam(
 ) -> ExamTicket:
     exam = await db.get(Exam, exam_id)
     exam = assert_exam_sellable_for_course(exam, course_id)
-    list_p = exam_list_price(exam)
+    if not await course_may_sell_exam(db, exam, course_id):
+        raise HTTPException(status_code=400, detail="Bu sessiya kursunuza satış üçün verilməyib")
+    list_p = await course_list_price(db, exam, course_id)
     now = datetime.utcnow()
     ticket = await find_course_exam_ticket(db, course_id, exam.id)
     if ticket is None:
         retail = list_p if price_amount is None else float(price_amount)
-        assert_price_floor(retail, exam, allow_below=allow_below_floor)
+        assert_price_floor(retail, exam, allow_below=allow_below_floor, list_price=list_p)
         ticket = ExamTicket(
             course_id=course_id,
             exam_id=exam.id,
@@ -149,10 +152,12 @@ async def ensure_course_ticket_for_exam(
 
     _reopen_ticket_for_kassa(ticket, exam, now=now)
     if price_amount is not None:
-        assert_price_floor(float(price_amount), exam, allow_below=allow_below_floor)
+        assert_price_floor(float(price_amount), exam, allow_below=allow_below_floor, list_price=list_p)
         ticket.price_amount = float(price_amount)
     else:
-        assert_price_floor(float(ticket.price_amount or 0), exam, allow_below=allow_below_floor)
+        assert_price_floor(
+            float(ticket.price_amount or 0), exam, allow_below=allow_below_floor, list_price=list_p
+        )
     await db.flush()
     return ticket
 
@@ -206,6 +211,7 @@ async def list_kassa_exams(db: AsyncSession, course_id: int) -> list[KassaExamOu
         if picked is not None:
             by_exam[t.exam_id] = picked
 
+    platform = [e for e in platform if await course_may_sell_exam(db, e, course_id)]
     own_relevant = [e for e in own if exam_list_price(e) > 0 or e.id in by_exam]
     exams = list(platform) + own_relevant
     seat_ids = [e.id for e in exams if e.seat_quota is not None and by_exam.get(e.id) is None]
@@ -220,7 +226,7 @@ async def list_kassa_exams(db: AsyncSession, course_id: int) -> list[KassaExamOu
         elif exam.seat_quota is not None:
             total = int(confirmed_by_exam.get(exam.id, 0))
             remaining = max(0, exam.seat_quota - total)
-        list_p = exam_list_price(exam)
+        list_p = await course_list_price(db, exam, course_id)
         currency = (ticket.currency if ticket else None) or exam.list_price_currency or "AZN"
         retail = float(ticket.price_amount) if ticket is not None else list_p
         out.append(
@@ -589,7 +595,9 @@ async def create_in_person_order(
     )
     db.add(order)
     await db.flush()
-    split = apply_split_snapshot(order, ticket, exam)
+    split = apply_split_snapshot(
+        order, ticket, exam, list_price=await course_list_price(db, exam, ticket.course_id)
+    )
     await credit_ticket_sale(
         db,
         course_id=ticket.course_id,

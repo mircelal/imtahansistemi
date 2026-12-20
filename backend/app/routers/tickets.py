@@ -69,6 +69,7 @@ from app.services.ticket_pos import (
     lookup_student_by_fin,
     require_ticket_staff,
 )
+from app.services.session_courses import course_list_price, course_may_sell_exam
 from app.services.ticket_split import apply_split_snapshot, assert_price_floor, snapshot_or_live
 
 router = APIRouter(prefix="/api", tags=["tickets"])
@@ -98,6 +99,8 @@ async def _ensure_ticket_exam_matches_course(
                 status_code=400,
                 detail="Bu ümumi imtahan üçün kurs bilet satışı aktiv deyil",
             )
+        if not await course_may_sell_exam(db, exam, course_id):
+            raise HTTPException(status_code=400, detail="Bu sessiya kursunuza satış üçün verilməyib")
         return exam
     if exam.course_id != course_id:
         raise HTTPException(status_code=400, detail="İmtahan seçilmiş kursa aid deyil")
@@ -796,6 +799,7 @@ async def create_ticket(
         float(data.get("price_amount") or 0),
         exam,
         allow_below=user.role == UserRole.ADMIN,
+        list_price=await course_list_price(db, exam, course_id),
     )
     if exam and exam.course_id is None and exam.seat_quota is not None:
         try:
@@ -832,7 +836,12 @@ async def update_ticket(
     price = float(row.price_amount or 0)
     if exam is None and row.exam_id:
         exam = await db.get(Exam, row.exam_id)
-    assert_price_floor(price, exam, allow_below=user.role == UserRole.ADMIN)
+    assert_price_floor(
+        price,
+        exam,
+        allow_below=user.role == UserRole.ADMIN,
+        list_price=await course_list_price(db, exam, row.course_id),
+    )
     await db.commit()
     await db.refresh(row)
     if row.exam_id and exam is None:
@@ -1017,7 +1026,9 @@ async def create_bulk_orders(
         exam = await db.get(Exam, ticket.exam_id) if ticket.exam_id else None
         for order in created_orders:
             order.status = TicketOrderStatus.CONFIRMED
-            split = apply_split_snapshot(order, ticket, exam)
+            split = apply_split_snapshot(
+                order, ticket, exam, list_price=await course_list_price(db, exam, ticket.course_id)
+            )
             await credit_ticket_sale(
                 db,
                 course_id=ticket.course_id,
@@ -1114,7 +1125,9 @@ async def confirm_order(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
     order.status = TicketOrderStatus.CONFIRMED
-    split = apply_split_snapshot(order, ticket, exam)
+    split = apply_split_snapshot(
+        order, ticket, exam, list_price=await course_list_price(db, exam, ticket.course_id)
+    )
     await credit_ticket_sale(
         db,
         course_id=ticket.course_id,

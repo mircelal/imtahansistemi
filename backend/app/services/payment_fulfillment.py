@@ -30,6 +30,7 @@ from app.services.ticket_helpers import (
     ensure_platform_seat_quota,
     resolve_student_for_order,
 )
+from app.services.session_courses import course_list_price
 from app.services.ticket_split import apply_split_snapshot
 
 
@@ -201,7 +202,9 @@ async def _fulfill_ticket_order(
     intent.paid_at = now
     intent.updated_at = now
 
-    split = apply_split_snapshot(order, ticket, exam)
+    split = apply_split_snapshot(
+        order, ticket, exam, list_price=await course_list_price(db, exam, ticket.course_id)
+    )
     await credit_ticket_sale(
         db,
         course_id=ticket.course_id,

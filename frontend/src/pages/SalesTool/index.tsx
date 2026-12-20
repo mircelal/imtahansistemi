@@ -29,6 +29,7 @@ import {
   type SalesFeeMode,
   type SalesFeePlan,
 } from "./salesFeePlan";
+import SessionCoursesPanel from "./SessionCoursesPanel";
 
 export type { SalesFeeMode, SalesFeePlan };
 
@@ -454,6 +455,15 @@ function AdminSalesToolPage() {
             <Button type="button" disabled={saveMut.isPending} onClick={() => saveMut.mutate(effective)}>
               {saveMut.isPending ? "Saxlanır…" : "Tarifi saxla"}
             </Button>
+
+            {detailQ.data?.course_id == null ? (
+              <SessionCoursesPanel
+                key={sessionId}
+                sessionId={Number(sessionId)}
+                generalTicket={plan.mode === "scan_only" ? 0 : plan.per_ticket_amount}
+                generalScan={plan.mode === "ticket" ? 0 : plan.per_scan_amount}
+              />
+            ) : null}
           </>
         )}
 

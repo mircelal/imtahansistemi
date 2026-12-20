@@ -49,6 +49,7 @@ from app.services.ticket_helpers import (
     enrich_ticket,
     ensure_platform_seat_quota,
 )
+from app.services.session_courses import course_list_price
 from app.services.ticket_split import apply_split_snapshot
 
 router = APIRouter(tags=["payments"])
@@ -106,7 +107,9 @@ async def _confirm_free_ticket_checkout(
     order.payment_method = order.payment_method or "free"
     db.add(order)
     await db.flush()
-    split = apply_split_snapshot(order, ticket, exam)
+    split = apply_split_snapshot(
+        order, ticket, exam, list_price=await course_list_price(db, exam, ticket.course_id)
+    )
     if ticket.course_id is not None and split.course_amount:
         await credit_ticket_sale(
             db,

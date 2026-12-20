@@ -85,6 +85,9 @@ class SeqDb:
             return None
         return self.scalar_q.pop(0)
 
+    async def scalars(self, _stmt):
+        return SimpleNamespace(all=lambda: [])
+
     def add(self, row):
         if getattr(row, "id", None) is None:
             row.id = 50 + len(self.added)

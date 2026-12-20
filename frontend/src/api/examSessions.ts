@@ -119,6 +119,23 @@ export async function updateExamSession(
   return data;
 }
 
+export type SessionCourse = {
+  course_id: number;
+  course_name?: string | null;
+  per_ticket_amount: number | null;
+  per_scan_amount: number | null;
+};
+
+export async function getSessionCourses(sessionId: number) {
+  const { data } = await api.get<SessionCourse[]>(`/api/exam-sessions/${sessionId}/courses`);
+  return data;
+}
+
+export async function putSessionCourses(sessionId: number, rows: SessionCourse[]) {
+  const { data } = await api.put<SessionCourse[]>(`/api/exam-sessions/${sessionId}/courses`, rows);
+  return data;
+}
+
 export async function deleteExamSession(sessionId: number) {
   await api.delete(`/api/exam-sessions/${sessionId}`);
 }
