@@ -184,7 +184,9 @@ export function getStaffNavGroups(
             ? { ...item, to: "/courses", label: "Nəticələr" }
             : item
         )
-      : [...staffToolsNavItems];
+      : role === "admin"
+        ? staffToolsNavItems.filter((item) => item.to !== "/question-booklets")
+        : [...staffToolsNavItems];
 
   const groups: NavGroup[] = [
     { id: "main", label: "Ana Bölmələr", items: staffMainNavItems },

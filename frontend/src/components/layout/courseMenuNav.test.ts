@@ -24,5 +24,11 @@ describe("course menu permissions nav", () => {
     const visible = paths(getStaffNavGroups("admin", { menuPermissions: new Set() }));
     expect(visible).toContain("/question-bank");
     expect(visible).toContain("/admin/users");
+    expect(visible).not.toContain("/question-booklets");
+  });
+
+  it("still lets course staff see question booklets when granted", () => {
+    const visible = paths(getStaffNavGroups("manager", { menuPermissions: new Set(["question_booklets"]) }));
+    expect(visible).toEqual(["/", "/question-booklets"]);
   });
 });
