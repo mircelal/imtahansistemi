@@ -508,12 +508,14 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
           {recent_sessions.length === 0 ? (
             <div className="border-t border-[#f2f2f7] px-5 py-8 text-center">
               <p className="text-[15px] text-[#6e6e73]">Hələ skan partiyası yoxdur.</p>
+              {userRole !== "manager" ? (
               <Link
                 to="/scan"
                 className="mt-4 inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
               >
                 Skana başla
               </Link>
+              ) : null}
             </div>
           ) : (
             <ul className="divide-y divide-[#f2f2f7]">
