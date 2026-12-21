@@ -1058,10 +1058,12 @@ def public_question_payload(
     *,
     option_order: list[str] | None = None,
     display_no: int | None = None,
+    multi_q: set[int] | None = None,
 ) -> dict:
     from app.services.html_sanitize import sanitize_question_html
 
     return {
+        "multi": int(q.order_index) in (multi_q or set()),
         "id": q.id,
         "order_index": q.order_index,
         "display_no": int(display_no) if display_no is not None else int(q.order_index),

@@ -25,6 +25,8 @@ def merge_corrected_mcqs(base: dict[str, Any], corrections: dict[str, Any]) -> d
             continue
         num = int(m.group(1))
         raw = "" if v is None else str(v).strip().upper()
+        out.pop(f"Q{num}_marks", None)
+        out.pop(f"q{num}_marks", None)
         # MCQ: tək hərf; grid_in: çoxsimvollu
         if len(raw) <= 1 and raw and raw[0] in "ABCDE":
             letter = raw[:1]

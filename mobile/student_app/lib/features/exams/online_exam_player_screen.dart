@@ -357,7 +357,8 @@ class _OnlineExamPlayerScreenState extends ConsumerState<OnlineExamPlayerScreen>
   }
 
   void _onAnswer(String qid, String val) {
-    if (_attempt?.noBackNavigation == true) {
+    final isMulti = _attempt?.questions.any((q) => q.id.toString() == qid && q.multi) ?? false;
+    if (_attempt?.noBackNavigation == true && !isMulti) {
       final prev = (_answers[qid] ?? '').trim();
       if (prev.isNotEmpty && prev != val.trim()) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -589,6 +590,13 @@ class _QuizView extends StatelessWidget {
 
   bool _answered(OnlineQuestion q) => (answers[q.id.toString()] ?? '').trim().isNotEmpty;
 
+  /// Çoxseçimli sual: hərfi əlavə et / çıxar, nəticə sıralı («CA» → «AC»).
+  static String _toggleLetter(String current, String letter) {
+    final set = current.toUpperCase().split('').where((ch) => ch.trim().isNotEmpty).toSet();
+    if (!set.remove(letter)) set.add(letter);
+    return (set.toList()..sort()).join();
+  }
+
   String get _leaveBannerText {
     final limit = leaveLimit;
     if (limit != null && limit > 0) {
@@ -611,7 +619,7 @@ class _QuizView extends StatelessWidget {
     final qid = q.id.toString();
     final selected = answers[qid] ?? '';
     final isLast = i >= qs.length - 1;
-    final locked = _noBack && _answered(q);
+    final locked = _noBack && _answered(q) && !q.multi;
 
     return Column(
       children: [
@@ -784,6 +792,14 @@ class _QuizView extends StatelessWidget {
                   baseUrl: AppConfig.apiOrigin,
                 ),
                 const SizedBox(height: 18),
+                if (q.multi)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      'Bir neçə düzgün cavab ola bilər — hamısını seçin',
+                      style: TextStyle(color: c.accent, fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                  ),
                 if (q.qtype == 'essay' || q.qtype == 'grid_in')
                   TextFormField(
                     key: ValueKey('ans-$qid-${q.qtype}'),
@@ -804,14 +820,16 @@ class _QuizView extends StatelessWidget {
                   ...q.optionEntries.map((e) {
                     final letter = e.key.toUpperCase();
                     final label = e.value;
-                    final sel = selected.toUpperCase() == letter;
+                    final sel = q.multi
+                        ? selected.toUpperCase().contains(letter)
+                        : selected.toUpperCase() == letter;
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Material(
                         color: sel ? c.accentSoft : c.card,
                         borderRadius: BorderRadius.circular(14),
                         child: InkWell(
-                          onTap: locked ? null : () => onAnswer(qid, letter),
+                          onTap: locked ? null : () => onAnswer(qid, q.multi ? _toggleLetter(selected, letter) : letter),
                           borderRadius: BorderRadius.circular(14),
                           child: Container(
                             constraints: const BoxConstraints(minHeight: 56),

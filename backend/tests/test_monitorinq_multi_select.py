@@ -84,6 +84,25 @@ def test_form_save_keeps_flags_and_auto_sync():
     assert not fresh.get("question_kinds_custom")
 
 
+def test_manual_correction_replaces_omr_marks():
+    from app.services.scan_scoring import merge_corrected_mcqs
+
+    base = {"Q30": "MULTI", "Q30_marks": "ABC", "Q31": "A"}
+    out = merge_corrected_mcqs(base, {"Q30": "AC"})
+    assert out["Q30"] == "AC" and "Q30_marks" not in out
+    assert "Q30_marks" not in merge_corrected_mcqs(base, {"Q30": ""})
+
+
+def test_online_payload_marks_multi_questions():
+    from app.models.entities import Question, QuestionType
+    from app.services.online_exam import public_question_payload
+
+    q = Question(id=7, exam_id=1, order_index=30, qtype=QuestionType.MCQ, stem="?", options=None, points=1.0)
+    assert public_question_payload(q, multi_q=multi_select_questions(_gc()))["multi"] is True
+    q.order_index = 10
+    assert public_question_payload(q, multi_q=multi_select_questions(_gc()))["multi"] is False
+
+
 def test_old_exam_gets_five_options():
     gc = _gc()
     assert refreshed_options(SimpleNamespace(grading_config=gc, question_count=75, options_per_question=4)) == 5

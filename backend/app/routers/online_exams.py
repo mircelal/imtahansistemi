@@ -38,6 +38,7 @@ from app.schemas.online_exams import (
     SubmitOut,
 )
 from app.services.course_wallet import amount_to_cents
+from app.services.exam_score_rules.common import multi_select_questions
 from app.services.online_exam import (
     append_proctor_event,
     attempt_is_open,
@@ -458,11 +459,12 @@ async def _attempt_payload(
         else:
             ordered = list(qrows)
         opt_map = dict(attempt.option_order or {})
+        multi_q = multi_select_questions(exam.grading_config)
         for i, q in enumerate(ordered):
             opt_order = opt_map.get(str(q.id))
             if not isinstance(opt_order, list):
                 opt_order = None
-            payload = public_question_payload(q, option_order=opt_order, display_no=i + 1)
+            payload = public_question_payload(q, option_order=opt_order, display_no=i + 1, multi_q=multi_q)
             questions.append(OnlineQuestionOut(**payload))
 
     flat: dict = {}
@@ -590,6 +592,18 @@ async def save_answers(
     merged = dict(attempt.answers or {})
     now_iso = datetime.utcnow().isoformat() + "Z"
     nav = navigation_mode(exam) if exam else "free"
+    multi_ids: set[int] = set()
+    multi_q = multi_select_questions(exam.grading_config) if exam and nav == "no_back" else set()
+    if multi_q:
+        multi_ids = set(
+            (
+                await db.scalars(
+                    select(Question.id).where(
+                        Question.exam_id == attempt.exam_id, Question.order_index.in_(sorted(multi_q))
+                    )
+                )
+            ).all()
+        )
     for k, v in (payload.answers or {}).items():
         try:
             qid = int(k)
@@ -604,7 +618,12 @@ async def save_answers(
             prev_val = str(prev.get("value") or "")
         elif prev is not None:
             prev_val = str(prev)
-        if nav == "no_back" and prev_val.strip() != "" and new_val.strip() != prev_val.strip():
+        if (
+            nav == "no_back"
+            and qid not in multi_ids
+            and prev_val.strip() != ""
+            and new_val.strip() != prev_val.strip()
+        ):
             raise HTTPException(
                 status_code=409,
                 detail="Naviqasiya kilidi: cavablanmış sualı dəyişmək olmaz",

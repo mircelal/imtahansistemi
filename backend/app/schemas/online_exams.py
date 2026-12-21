@@ -53,6 +53,7 @@ class OnlineQuestionOut(BaseModel):
     stem: str
     options: dict | list | None = None
     points: float = 1.0
+    multi: bool = False
 
 
 class OnlineReviewQuestionOut(BaseModel):

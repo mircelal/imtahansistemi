@@ -5,6 +5,7 @@ import { api } from "../../api/client";
 import { getAnswerKey, getExam } from "../../api/exams";
 import type { ScanResult } from "../../api/scans";
 import { assignScanStudent, essayCropUrl, getScanReading, getScanResult, listEssayGrades, listScanResults, saveEssayGrade, saveScanCorrection } from "../../api/scans";
+import { multiSelectQuestions } from "../Exams/kindRuns";
 import { formatScoreBreakdownSummary } from "./scoreBreakdownDisplay";
 
 function isNotFoundError(e: unknown): boolean {
@@ -18,6 +19,11 @@ type Props = {
   resultId: number | null;
   onSelectResult: (id: number | null) => void;
 };
+
+/** Çoxseçimli sual: «CA» → «AC». */
+function sortedLetters(v: string): string {
+  return [...new Set(v.toUpperCase().replace(/[^A-E]/g, ""))].sort().join("");
+}
 
 /** MCQ cavabları: yalnız Qn/qn açarları (şəxsiyyət id_* müstəqildir). */
 function extractMcqAnswers(detected: Record<string, unknown>): Record<number, string> {
@@ -123,15 +129,22 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
     ? JSON.stringify(resultQ.data.detected_answers ?? {})
     : "";
 
+  const multiQs = useMemo(() => multiSelectQuestions(examQ.data?.grading_config), [examQ.data?.grading_config]);
+  const multiKey = [...multiQs].join(",");
+
   useEffect(() => {
     if (!resultQ.data) return;
     const det = (resultQ.data.detected_answers ?? {}) as Record<string, unknown>;
     const m = extractMcqAnswers(det);
+    for (const n of multiQs) {
+      const marks = String(det[`Q${n}_marks`] ?? det[`q${n}_marks`] ?? "").trim().toUpperCase();
+      if (marks && (m[n] === "MULTI" || !m[n])) m[n] = marks;
+    }
     setOmrSnapshot({ ...m });
     setDraft({ ...m });
     setMsg(null);
     setErr(null);
-  }, [resultQ.data?.id, snapshotKey]);
+  }, [resultQ.data?.id, snapshotKey, multiKey]);
 
   useEffect(() => {
     if (resultId == null) {
@@ -252,7 +265,7 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
       const payload: Record<string, string> = {};
       for (const n of questionNumbers) {
         const v = (draft[n] ?? "").trim().toUpperCase();
-        payload[`Q${n}`] = /^[A-E]$/.test(v) ? v : "";
+        payload[`Q${n}`] = multiQs.has(n) ? sortedLetters(v) : /^[A-E]$/.test(v) ? v : "";
       }
       const updated = await saveScanCorrection(resultId, payload);
       queryClient.setQueryData(["scan-result", resultId], updated);
@@ -264,7 +277,7 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
     } finally {
       setSaving(false);
     }
-  }, [draft, questionNumbers, queryClient, resultId, sessionId]);
+  }, [draft, multiQs, questionNumbers, queryClient, resultId, sessionId]);
 
   const saveRef = useRef(save);
   saveRef.current = save;
@@ -624,10 +637,12 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
                       const fin = draft[n] ?? "";
                       const keyA = keyByQ.get(n);
                       const keyStr = keyA != null ? String(keyA).trim().toUpperCase() : "";
+                      const multiQ = multiQs.has(n);
                       let verdict: "ok" | "wrong" | "blank" | "na" = "na";
                       if (keyStr) {
                         if (!fin) verdict = "blank";
-                        else if (fin.toUpperCase() === keyStr) verdict = "ok";
+                        else if (multiQ ? sortedLetters(fin) === sortedLetters(keyStr) : fin.toUpperCase() === keyStr)
+                          verdict = "ok";
                         else verdict = "wrong";
                       }
                       const changed = omrV !== fin;
@@ -635,7 +650,8 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
                       const isDoubtful = doubtfulSet.has(n) || isMulti;
                       // Cavab oxunubsa «şübhəli» yumşaq etiketlənir; yalnız MULTI qırmızı qalır
                       const softDoubt = isDoubtful && !isMulti && Boolean(omrV);
-                      const isGridLike = (fin && fin.length > 1) || (keyStr && keyStr.length > 1) || (omrV && omrV.length > 1);
+                      const isGridLike =
+                        !multiQ && ((fin && fin.length > 1) || (keyStr && keyStr.length > 1) || (omrV && omrV.length > 1));
                       return (
                         <tr
                           key={n}
@@ -687,11 +703,18 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
                                   key={L}
                                   type="button"
                                   className={`min-h-[1.75rem] min-w-[1.75rem] rounded border text-xs font-bold transition ${
-                                    fin === L
+                                    (multiQ ? fin.includes(L) : fin === L)
                                       ? "border-indigo-700 bg-indigo-600 text-white shadow-sm"
                                       : "border-slate-300 bg-white text-slate-800 hover:border-indigo-400"
                                   }`}
-                                  onClick={() => setDraft((d) => ({ ...d, [n]: L }))}
+                                  onClick={() =>
+                                    setDraft((d) => ({
+                                      ...d,
+                                      [n]: multiQ
+                                        ? optionLetters.filter((x) => (x === L) !== (d[n] ?? "").includes(x)).join("")
+                                        : L,
+                                    }))
+                                  }
                                 >
                                   {L}
                                 </button>

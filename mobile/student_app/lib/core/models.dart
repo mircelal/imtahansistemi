@@ -382,6 +382,7 @@ class OnlineQuestion {
     required this.stem,
     this.options,
     this.points = 1,
+    this.multi = false,
   });
 
   final int id;
@@ -391,6 +392,9 @@ class OnlineQuestion {
   final String stem;
   final dynamic options;
   final double points;
+
+  /// Bir neçə düzgün variant ola bilər — hamısı seçilməlidir.
+  final bool multi;
 
   int get number => displayNo ?? orderIndex;
 
@@ -402,6 +406,7 @@ class OnlineQuestion {
         stem: j['stem'] as String,
         options: j['options'],
         points: (j['points'] as num?)?.toDouble() ?? 1,
+        multi: j['multi'] == true,
       );
 
   List<MapEntry<String, String>> get optionEntries {
