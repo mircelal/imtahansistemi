@@ -141,6 +141,18 @@ export async function deleteExamSession(sessionId: number) {
   await api.delete(`/api/exam-sessions/${sessionId}`);
 }
 
+export type ReapplyFormatResult = {
+  updated: string[];
+  skipped: { title: string; reason: string }[];
+};
+
+export async function reapplySessionFormat(sessionId: number) {
+  const { data } = await api.post<ReapplyFormatResult>(
+    `/api/exam-sessions/${sessionId}/reapply-format`,
+  );
+  return data;
+}
+
 export async function downloadSessionAnswerKeyTemplate(sessionId: number) {
   const { data } = await api.get<Blob>(`/api/exam-sessions/${sessionId}/answer-key/template.xlsx`, {
     responseType: "blob",

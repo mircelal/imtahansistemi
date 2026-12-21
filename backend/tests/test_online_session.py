@@ -93,6 +93,26 @@ def test_online_child_gets_kind_format(monkeypatch):
     assert (child.grading_config or {}).get("subjects")
 
 
+def _child(mode, grade=6, category="monitorinq"):
+    return SimpleNamespace(
+        grading_policy={"session_scoring_mode": mode}, grade_level=grade, exam_category=category
+    )
+
+
+def test_kind_rule_recovered_from_old_child():
+    assert mod.kind_rule_for_child(_child("monitorinq_6")).slug == "monitorinq_6"
+    assert mod.kind_rule_for_child(_child("buraxilis", 11, "buraxilis")).slug == "buraxilis_11_format"
+    assert mod.kind_rule_for_child(_child("manual", 5, "sinif")) is None
+
+
+def test_reapply_format_route_registered():
+    from app.main import app
+
+    assert any(
+        getattr(r, "path", "") == "/api/exam-sessions/{session_id}/reapply-format" for r in app.routes
+    )
+
+
 def test_online_session_requires_window_and_duration():
     import inspect
 

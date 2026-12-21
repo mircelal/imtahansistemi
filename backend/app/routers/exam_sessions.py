@@ -19,6 +19,7 @@ from app.models.entities import (
     Course,
     CourseOperator,
     Exam,
+    ExamAttempt,
     ExamSession,
     ExamSessionCourse,
     Question,
@@ -44,7 +45,12 @@ from app.services.answer_key_excel import (
 from app.services.answer_sheet_preset_merge import validate_exam_preset_assignment
 from app.services.datetime_utils import as_utc_naive
 from app.services.dim_exam_preset import apply_dim_exam_fields
-from app.services.exam_score_rules import SESSION_SCORING_MODES, manual_grading_policy, resolve_score_rule
+from app.services.exam_score_rules import (
+    SESSION_SCORING_MODES,
+    get_rule,
+    manual_grading_policy,
+    resolve_score_rule,
+)
 from app.services.exam_scoring_profiles import exam_updates_from_rule, scoring_profile_id_by_slug
 from app.services.exam_delete import purge_exams
 from app.services.exam_lifecycle import lifecycle_payload
@@ -702,6 +708,75 @@ async def put_session_courses(
         )
     await db.commit()
     return await _session_courses_out(db, session_id)
+
+
+def kind_rule_for_child(exam: Exam):
+    """Uşaq imtahanın növünü saxlanmış sessiya rejimindən bərpa edir (Sərbəst → None)."""
+    gp = exam.grading_policy if isinstance(exam.grading_policy, dict) else {}
+    mode = str(gp.get("session_scoring_mode") or "manual").strip().lower()
+    if mode == "buraxilis" and exam.grade_level in (10, 11):
+        return get_rule("buraxilis_11_format")
+    return resolve_score_rule(
+        exam_category=exam.exam_category,
+        grade_level=exam.grade_level,
+        scoring_mode=mode,
+    )
+
+
+@router.post("/{session_id}/reapply-format")
+async def reapply_session_format(
+    session_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Köhnə sessiyanın imtahanlarına növün formatını (sual sayı, növlər, bal) yenidən tətbiq edir."""
+    session = await db.get(ExamSession, session_id)
+    if session is None:
+        raise HTTPException(status_code=404, detail="Sessiya tapılmadı")
+    await _ensure_session_write(session, user, db)
+    children = list(
+        (await db.scalars(select(Exam).where(Exam.session_id == session_id).order_by(Exam.id))).all()
+    )
+    updated: list[str] = []
+    skipped: list[dict[str, str]] = []
+    for exam in children:
+        rule = kind_rule_for_child(exam)
+        if rule is None:
+            skipped.append({"title": exam.title, "reason": "Sərbəst növ — sabit format yoxdur"})
+            continue
+        started = await db.scalar(select(ExamAttempt.id).where(ExamAttempt.exam_id == exam.id).limit(1))
+        if started is not None:
+            skipped.append({"title": exam.title, "reason": "Artıq iştirakçı var — dəyişdirilmədi"})
+            continue
+        mode = (exam.grading_policy or {}).get("session_scoring_mode")
+        updates = exam_updates_from_rule(rule, grading_policy={}, grading_config={})
+        qc = int(updates.get("question_count") or exam.question_count)
+        gc = dict(updates.get("grading_config") or {})
+        validate_grading_config(gc, qc)
+        gp = dict(updates.get("grading_policy") or {})
+        if mode:
+            gp["session_scoring_mode"] = mode
+        exam.question_count = qc
+        exam.options_per_question = int(updates.get("options_per_question") or exam.options_per_question)
+        exam.negative_marking = bool(updates.get("negative_marking", False))
+        exam.negative_ratio = float(updates.get("negative_ratio") or 0)
+        exam.grading_config = gc
+        exam.grading_policy = gp
+        exam.exam_category = await normalize_exam_category(
+            db, str(updates.get("exam_category") or exam.exam_category)
+        )
+        exam.scoring_profile_id = await scoring_profile_id_by_slug(db, rule.slug)
+        extra = await db.scalar(
+            select(func.count(AnswerKey.id)).where(
+                AnswerKey.exam_id == exam.id, AnswerKey.question_number > qc
+            )
+        )
+        title = exam.title
+        if extra:
+            title += f" (diqqət: {qc}-dən sonrakı {extra} açar sətri qalıb)"
+        updated.append(title)
+    await db.commit()
+    return {"updated": updated, "skipped": skipped}
 
 
 @router.delete("/{session_id}")

@@ -3,7 +3,13 @@ import { listCourses } from "../../../api/courses";
 import { KassaSaleDialog } from "../../CoursePanel/tabs/CourseKassaPanel";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { deleteExamSession, listExamSessions, type ExamSession } from "../../../api/examSessions";
+import {
+  deleteExamSession,
+  listExamSessions,
+  reapplySessionFormat,
+  type ExamSession,
+} from "../../../api/examSessions";
+import { getApiErrorMessage } from "../../../api/answerSheets";
 import { deleteExam, listExams, type Exam } from "../../../api/exams";
 import { useAuthStore } from "../../../store/authStore";
 import PageHeader from "../../../components/ui/PageHeader";
@@ -204,6 +210,42 @@ function ExamRow({
   );
 }
 
+function ReapplyFormatButton({ sessionId }: { sessionId: number }) {
+  const queryClient = useQueryClient();
+  const mut = useMutation({
+    mutationFn: () => reapplySessionFormat(sessionId),
+    onSuccess: async (r) => {
+      const lines = [
+        r.updated.length ? `Yeniləndi:\n${r.updated.join("\n")}` : "Heç bir imtahan yenilənmədi.",
+        ...(r.skipped.length ? [`Toxunulmadı:\n${r.skipped.map((x) => `${x.title} — ${x.reason}`).join("\n")}`] : []),
+      ];
+      window.alert(lines.join("\n\n"));
+      await queryClient.invalidateQueries({ queryKey: ["exams"] });
+      await queryClient.invalidateQueries({ queryKey: ["exam-sessions"] });
+    },
+    onError: (err: unknown) => window.alert(getApiErrorMessage(err)),
+  });
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+      <span className="text-[12px] text-[#6e6e73]">
+        Köhnə sessiyadırsa, imtahanlara növün formatını (sual sayı, növlər, bal) yenidən tətbiq edin.
+      </span>
+      <button
+        type="button"
+        disabled={mut.isPending}
+        onClick={() => {
+          if (window.confirm("İmtahanlara növün formatı tətbiq olunsun? İştirakçısı olanlara toxunulmayacaq.")) {
+            mut.mutate();
+          }
+        }}
+        className="min-h-9 rounded-[10px] bg-[#007aff]/10 px-3 text-[13px] font-semibold text-[#007aff] disabled:opacity-50"
+      >
+        {mut.isPending ? "Yenilənir…" : "Formatı yenilə"}
+      </button>
+    </div>
+  );
+}
+
 function SessionCard({
   session: s,
   kids,
@@ -333,6 +375,7 @@ function SessionCard({
               />
             ))
           )}
+          {canSelectSession && s.delivery_mode !== "in_person" ? <ReapplyFormatButton sessionId={s.id} /> : null}
         </div>
       )}
     </div>
