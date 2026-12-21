@@ -419,10 +419,16 @@ def _layout_b9_answers(cfg: dict[str, Any], y_start: float, side_top: float | No
     blocks += [essay(45, 2, 216.0, y, hw, y2 - y - 4.0), essay(46, 2, 216.0 + hw + 4.0, y, hw, y2 - y - 4.0)]
     sections.append(sec(2, 47, 54, 216.0, y2, tw, 5, "47–54 nömrəli suallar"))
     y = y2 + title_h + rows(47, 54, 5) * row + 3.0
+    # 55–56: alt kənar 26-nın alt kənarı ilə bir xətdə (QR-dən yuxarıda bitir).
+    # normalize esse hündürlüyünü ≤ 250 mm kəsir — 26 kağızda bu hündürlükdə çəkilir.
+    e26 = next(b for b in blocks if b["question_number"] == 26)
+    bottom26 = float(e26["y_mm"]) + min(250.0, float(e26["box_h_mm"]))
+    n = 12
+    sh = min(bottom, bottom26) - y
     for q, x in ((55, 216.0), (56, 216.0 + hw + 4.0)):
-        b = essay(q, 2, x, y, hw, bottom - y, 1)
+        b = essay(q, 2, x, y, hw, sh)
         # Xətlər sətir aralarında çəkilir (max_lines − 1); yazı çəkilən xəttin sayını göstərir.
-        b["hint_lines"] = b["max_lines"] - 1
+        b["max_lines"], b["hint_lines"] = n, n - 1
         blocks.append(b)
 
     cfg["mcq_sections"] = sections
