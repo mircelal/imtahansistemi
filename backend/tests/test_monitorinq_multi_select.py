@@ -74,7 +74,7 @@ def test_form_save_keeps_flags_and_auto_sync():
     gc = _gc()
     saved = apply_kind_runs(gc, _strip(gc["kind_runs"]))
     assert multi_select_questions(saved) == set(range(26, 51))
-    assert essay_scale_for(saved, 74) == 1
+    assert essay_scale_for(saved, 72) == 1
     assert not saved.get("question_kinds_custom")
 
     broken = dict(gc, kind_runs=_strip(gc["kind_runs"]), question_kinds_custom=True)
@@ -82,6 +82,31 @@ def test_form_save_keeps_flags_and_auto_sync():
     fresh = refreshed_grading_config(exam)
     assert fresh is not None and multi_select_questions(fresh) == set(range(26, 51))
     assert not fresh.get("question_kinds_custom")
+
+
+def test_sync_keeps_old_numbering_for_used_exam():
+    import asyncio
+
+    from app.models.entities import AnswerSheetTemplate
+    from app.services.exam_rule_sync import _kinds_locked
+
+    class _Db:
+        def __init__(self, used):
+            self.used = used
+
+        async def scalar(self, stmt):
+            return 1 if stmt.column_descriptions[0]["entity"] in self.used else None
+
+    gc = _gc()
+    moved = [dict(r) for r in gc["kind_runs"]]
+    moved[0] = dict(moved[0], to_q=13)
+    moved[1] = dict(moved[1], from_q=14, to_q=14)
+    moved[2] = dict(moved[2], from_q=15)
+    exam = SimpleNamespace(id=1, grading_config=dict(gc, kind_runs=moved))
+    assert asyncio.run(_kinds_locked(_Db({AnswerSheetTemplate}), exam, gc))
+    assert not asyncio.run(_kinds_locked(_Db(set()), exam, gc))
+    exam.grading_config = dict(gc, kind_runs=_strip(gc["kind_runs"]))
+    assert not asyncio.run(_kinds_locked(_Db({AnswerKey}), exam, gc))
 
 
 def test_manual_correction_replaces_omr_marks():

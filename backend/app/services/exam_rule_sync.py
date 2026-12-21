@@ -3,6 +3,7 @@
 Qaydanın sahib olduğu sahələr (fənn aralıqları, kitabça bölmələri, sual növləri)
 koddakından fərqlidirsə imtahana yenidən yazılır və nəticələr yenidən hesablanır.
 Müəllim fənn sırasını və ya sual növlərini əl ilə dəyişibsə imtahana toxunulmur.
+Sual növlərinin nömrələri dəyişirsə açarı, çap kartı və ya skanı olan imtahan köhnə düzülüşdə qalır.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from typing import Any
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Exam
+from app.models.entities import AnswerKey, AnswerSheetTemplate, Exam, ScanSession
 from app.services.exam_score_rules import get_rule
 from app.services.exam_scoring_profiles import exam_updates_from_rule
 from app.services.subject_order import same_kind_layout
@@ -59,6 +60,17 @@ def refreshed_options(exam: Exam) -> int | None:
     return want if want > int(exam.options_per_question or 0) else None
 
 
+async def _kinds_locked(db: AsyncSession, exam: Exam, fresh: dict[str, Any]) -> bool:
+    """Sual nömrələri dəyişirsə açarı, çap kartı və ya skanı olan imtahan köhnə düzülüşdə qalır."""
+    gc = exam.grading_config if isinstance(exam.grading_config, dict) else {}
+    if same_kind_layout(gc.get("kind_runs"), fresh.get("kind_runs")):
+        return False
+    for model in (AnswerKey, AnswerSheetTemplate, ScanSession):
+        if await db.scalar(select(model.id).where(model.exam_id == exam.id).limit(1)) is not None:
+            return True
+    return False
+
+
 async def sync_exams_to_rules(db: AsyncSession) -> list[int]:
     from app.services.essay_grading import rescore_exam_all
 
@@ -68,6 +80,8 @@ async def sync_exams_to_rules(db: AsyncSession) -> list[int]:
         if opts is not None:
             exam.options_per_question = opts
         fresh = refreshed_grading_config(exam)
+        if fresh is not None and await _kinds_locked(db, exam, fresh):
+            fresh = None
         if fresh is None:
             if opts is not None:
                 changed.append(int(exam.id))

@@ -13,13 +13,18 @@ from app.services.exam_score_rules.common import ScoreRule
 
 # ARTİ 2026: tədris dili yazılı — 0 və ya 1; riyaziyyat həlli — 0 və ya 1 (əsas şkala); qapalı 4 və ya 5 variant;
 # təbiətdə bir neçə düzgün fikir seçilən tapşırıq — hamısı tam seçiləndə 1, əks halda 0.
+# Nömrələmə nümunə karta görədir (6 MON.pdf): yazılı 13, 25, 60, 72; kod 73–75.
 _KIND_RUNS: list = [
-    (1, 23, "mcq"),
-    {"from_q": 24, "to_q": 25, "qtype": "essay", "scale": 1},
+    (1, 12, "mcq"),
+    {"from_q": 13, "to_q": 13, "qtype": "essay", "scale": 1},
+    (14, 24, "mcq"),
+    {"from_q": 25, "to_q": 25, "qtype": "essay", "scale": 1},
     {"from_q": 26, "to_q": 50, "qtype": "mcq", "multi": True},
-    (51, 70, "mcq"),
-    (71, 73, "grid_in"),
-    {"from_q": 74, "to_q": 75, "qtype": "essay", "scale": 1},
+    (51, 59, "mcq"),
+    {"from_q": 60, "to_q": 60, "qtype": "essay", "scale": 1},
+    (61, 71, "mcq"),
+    {"from_q": 72, "to_q": 72, "qtype": "essay", "scale": 1},
+    (73, 75, "grid_in"),
 ]
 
 RULE = ScoreRule(
@@ -38,7 +43,7 @@ RULE = ScoreRule(
     version=1,
     formula_style="raw_point",
     options_k=5,
-    answer_card="Universal · 75 sual · A4 (monitorinq)",
+    answer_card="Universal · A4 · 75 sual · V–VI sinif monitorinq (ARTİ)",
     subjects=[
         {
             "code": "tedris_dili",
