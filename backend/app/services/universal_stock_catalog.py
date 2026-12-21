@@ -374,9 +374,9 @@ def _layout_b9_answers(cfg: dict[str, Any], y_start: float, side_top: float | No
         return {"kind": "grid_in", "question_number": q, "page": page, "x_mm": round(x, 2), "y_mm": round(y, 2),
                 "answer_length": grid_len, "alphabet": "digits"}
 
-    def essay(q: int, page: int, x: float, y: float, w: float, h: float) -> dict[str, Any]:
+    def essay(q: int, page: int, x: float, y: float, w: float, h: float, fewer: int = 0) -> dict[str, Any]:
         return {"kind": "essay", "question_number": q, "page": page, "x_mm": round(x, 2), "y_mm": round(y, 2),
-                "box_w_mm": round(w, 2), "box_h_mm": round(h, 2), "max_lines": max(3, min(40, int(h // 6.5)))}
+                "box_w_mm": round(w, 2), "box_h_mm": round(h, 2), "max_lines": max(3, min(40, int(h // 6.5) - fewer))}
 
     sections: list[dict[str, Any]] = []
     blocks: list[dict[str, Any]] = []
@@ -419,7 +419,7 @@ def _layout_b9_answers(cfg: dict[str, Any], y_start: float, side_top: float | No
     blocks += [essay(45, 2, 216.0, y, hw, y2 - y - 4.0), essay(46, 2, 216.0 + hw + 4.0, y, hw, y2 - y - 4.0)]
     sections.append(sec(2, 47, 54, 216.0, y2, tw, 5, "47–54 nömrəli suallar"))
     y = y2 + title_h + rows(47, 54, 5) * row + 3.0
-    blocks += [essay(55, 2, 216.0, y, hw, bottom - y), essay(56, 2, 216.0 + hw + 4.0, y, hw, bottom - y)]
+    blocks += [essay(55, 2, 216.0, y, hw, bottom - y, 1), essay(56, 2, 216.0 + hw + 4.0, y, hw, bottom - y, 1)]
 
     cfg["mcq_sections"] = sections
     cfg["open_blocks"] = blocks

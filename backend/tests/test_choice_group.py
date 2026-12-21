@@ -107,6 +107,7 @@ def test_pdf_has_no_default_hints_and_draws_choice_group():
     cfg["open_blocks"] = [
         {"kind": "choice_group", "question_number": 4, "x_mm": 30, "y_mm": 200, "answer_length": 4, "choices": 2, "page": 1},
     ]
+    cfg["print_inset_mm"] = 0
     pdf_bytes, _ = generate_answer_sheet_pdf(cfg, exam_id=1)
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     try:
@@ -130,6 +131,7 @@ def test_pdf_geometry_matches_dim_sample():
     cfg["open_blocks"] = [
         {"kind": "choice_group", "question_number": 4, "x_mm": ox, "y_mm": oy, "answer_length": 4, "choices": 2, "page": 1},
     ]
+    cfg["print_inset_mm"] = 0
     pdf_bytes, _ = generate_answer_sheet_pdf(cfg, exam_id=1)
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     try:
@@ -162,6 +164,7 @@ def test_omr_origin_centres_on_pdf_bubbles():
     cfg["open_blocks"] = [
         {"kind": "choice_group", "question_number": 4, "x_mm": ox, "y_mm": oy, "answer_length": 4, "choices": 3, "page": 1},
     ]
+    cfg["print_inset_mm"] = 0
     pdf_bytes, _ = generate_answer_sheet_pdf(cfg, exam_id=1)
     doc = fitz.open(stream=pdf_bytes, filetype="pdf")
     mm = 72 / 25.4

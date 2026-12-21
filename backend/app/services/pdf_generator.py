@@ -120,7 +120,9 @@ PAPERS: dict[str, tuple[float, float]] = {
 
 # Kart yaşıldır; boz tonda parlaqlıq köhnə magenta ilə eynidir — OMR həddləri buna kalibrlənib.
 # Rəng dəyişəndə CARD_PALETTE-i dəyiş ki, saxlanmış stok PDF-ləri yenidən yaradılsın.
-CARD_PALETTE = "green-4"
+CARD_PALETTE = "green-5"
+# Çapda kart hər tərəfdən bu qədər (eninə görə) mərkəzə çəkilir.
+PRINT_INSET_MM = 3.0
 C_GRID = colors.Color(0.96, 0.985, 0.965)
 C_LINE = colors.Color(0.70, 0.82, 0.74)
 C_MAG  = colors.Color(0.0, 0.42, 0.24)
@@ -1335,6 +1337,7 @@ def generate_answer_sheet_pdf(
 
     stock_mode = stock_mode or bool(config.get("stock_mode"))
 
+    inset = float(config.get("print_inset_mm", PRINT_INSET_MM) or 0)
     if is_a3_duplex_fold(config):
         panel_pdfs: dict[int, bytes] = {}
         for panel in (1, 2, 3, 4):
@@ -1343,9 +1346,28 @@ def generate_answer_sheet_pdf(
                 pcfg, exam_id, f"{sheet_uuid}-p{panel}", stock_mode=stock_mode
             )
             panel_pdfs[panel] = raw
-        return compose_a3_fold_pdf_from_panel_pdfs(panel_pdfs), sheet_uuid
+        return _shrink_to_center(compose_a3_fold_pdf_from_panel_pdfs(panel_pdfs), inset), sheet_uuid
 
-    return _generate_answer_sheet_pdf_inner(config, exam_id, sheet_uuid, stock_mode=stock_mode)
+    data, su = _generate_answer_sheet_pdf_inner(config, exam_id, sheet_uuid, stock_mode=stock_mode)
+    return _shrink_to_center(data, inset), su
+
+
+def _shrink_to_center(pdf: bytes, inset_mm: float) -> bytes:
+    """Bütün səhifəni (fiducial-lar da daxil) mərkəzə doğru bərabər kiçildir — printer kənarı kəsməsin.
+    OMR fiducial warp ilə oxuyur, ona görə şablon koordinatları dəyişmir."""
+    if inset_mm <= 0:
+        return pdf
+    import fitz
+
+    src = fitz.open(stream=pdf, filetype="pdf")
+    out = fitz.open()
+    for page in src:
+        r = page.rect
+        s = (r.width - 2 * inset_mm * mm) / r.width
+        dw, dh = r.width * (1 - s) / 2, r.height * (1 - s) / 2
+        dst = out.new_page(width=r.width, height=r.height)
+        dst.show_pdf_page(fitz.Rect(dw, dh, r.width - dw, r.height - dh), src, page.number)
+    return out.tobytes(deflate=True, garbage=3)
 
 
 def _generate_answer_sheet_pdf_inner(
