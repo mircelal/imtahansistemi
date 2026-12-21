@@ -119,6 +119,15 @@ app.include_router(bonuses.admin_router)
 app.include_router(bonuses.student_router)
 
 
+@app.on_event("startup")
+async def _sync_exams_to_score_rules() -> None:
+    import asyncio
+
+    from app.services.exam_rule_sync import run_startup_sync
+
+    app.state.rule_sync_task = asyncio.create_task(run_startup_sync())
+
+
 @app.get("/health")
 @limiter.limit("120/minute")
 async def health(request: Request):
