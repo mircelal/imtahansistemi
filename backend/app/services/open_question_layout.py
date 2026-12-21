@@ -193,6 +193,10 @@ def grid_in_block_size_mm(block: dict[str, Any]) -> tuple[float, float]:
     return w, h
 
 
+# kind_runs-da sətir göstərilməyəndə hər yerdə 9 yazılır — bu, seçim deyil, kartın öz ölçüsü qalır.
+DEFAULT_ESSAY_LINES = 9
+
+
 def essay_box_height_mm(lines: int) -> float:
     """Yazılı qutu hündürlüyü — frontend `8 + lines * 5.5` ilə eyni."""
     n = max(1, min(40, int(lines)))

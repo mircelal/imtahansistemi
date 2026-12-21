@@ -591,6 +591,7 @@ def same_kind_layout(a: Any, b: Any) -> bool:
 
 def align_open_blocks_to_kinds(cfg: dict[str, Any], grading_config: dict[str, Any] | None) -> dict[str, Any]:
     """Açıq zona nömrələrini və növünü kitabça tiplərinə çəkir. Qapalıya keçən zona çıxır."""
+    from app.services.open_question_layout import DEFAULT_ESSAY_LINES
     from app.services.scan_scoring import question_types_from_grading_config
 
     gc = grading_config if isinstance(grading_config, dict) else {}
@@ -635,6 +636,7 @@ def align_open_blocks_to_kinds(cfg: dict[str, Any], grading_config: dict[str, An
     raw = out.get("open_blocks")
     kept: list[dict[str, Any]] = []
     seen: set[int] = set()
+    resized = False
     if isinstance(raw, list):
         for block in raw:
             if not isinstance(block, dict):
@@ -655,14 +657,17 @@ def align_open_blocks_to_kinds(cfg: dict[str, Any], grading_config: dict[str, An
             elif wanted[qn] == "grid_in":
                 rows = grid_rows.get(qn, 1)
                 if rows > 1:
+                    resized = resized or int(row.get("rows") or 1) != rows
                     row["rows"] = rows
                     row["answer_length"] = rows
                 else:
                     row.pop("rows", None)
-            elif wanted[qn] == "essay" and qn in essay_lines:
+            elif wanted[qn] == "essay" and essay_lines.get(qn, DEFAULT_ESSAY_LINES) != DEFAULT_ESSAY_LINES:
                 lines = essay_lines[qn]
+                bh = round(max(28.0, min(130.0, 8.0 + lines * 5.5)), 2)
+                resized = resized or float(row.get("box_h_mm") or 0) != bh
                 row["max_lines"] = lines
-                row["box_h_mm"] = round(max(28.0, min(130.0, 8.0 + lines * 5.5)), 2)
+                row["box_h_mm"] = bh
             kept.append(row)
             seen.add(qn)
     missing = [n for n in sorted(wanted) if n not in seen]
@@ -735,7 +740,7 @@ def align_open_blocks_to_kinds(cfg: dict[str, Any], grading_config: dict[str, An
                 x = 15.0
                 y += 34.0
     out["open_blocks"] = kept
-    if essay_lines or any(v > 1 for v in grid_rows.values()):
+    if resized or missing:
         from app.services.answer_sheet_stock import repack_open_blocks
 
         repack_open_blocks(out)

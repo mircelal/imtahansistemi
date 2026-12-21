@@ -88,6 +88,7 @@ def prepare_stock_template_config(base_cfg: dict[str, Any], max_question_count: 
 
 def _kind_meta_maps(runs: Any) -> tuple[dict[int, int], dict[int, int], dict[int, tuple[int, int]]]:
     """Sual nömrəsi → yazılı sətir, rəqəm sətiri, uyğunluq (bənd, variant)."""
+    from app.services.open_question_layout import DEFAULT_ESSAY_LINES
     from app.services.subject_order import normalize_kind_runs
 
     essay: dict[int, int] = {}
@@ -98,7 +99,9 @@ def _kind_meta_maps(runs: Any) -> tuple[dict[int, int], dict[int, int], dict[int
         kind = str(run["qtype"])
         for n in range(lo, hi + 1):
             if kind == "essay":
-                essay[n] = max(1, min(40, int(run.get("lines") or 9)))
+                lines = max(1, min(40, int(run.get("lines") or DEFAULT_ESSAY_LINES)))
+                if lines != DEFAULT_ESSAY_LINES:
+                    essay[n] = lines
             elif kind == "grid_in":
                 grid[n] = max(1, min(8, int(run.get("rows") or 1)))
             elif kind == "choice_group":
