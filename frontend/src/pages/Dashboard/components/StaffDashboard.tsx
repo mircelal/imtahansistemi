@@ -17,6 +17,8 @@ import DashboardKpiRadial from "./DashboardKpiRadial";
 
 type DashTab = "baxis" | "satish";
 
+const SHOW_HEADER_ACTIONS = false;
+
 type Props = {
   data: PlatformDashboard;
   userName: string;
@@ -177,6 +179,7 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
         title="İdarə paneli"
         subtitle={`Salam, ${userName}.`}
         action={
+          SHOW_HEADER_ACTIONS ? (
           <div className="flex flex-wrap gap-2">
             <Link
               to="/exams/yarat"
@@ -201,6 +204,7 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
               </Link>
             ) : null}
           </div>
+          ) : undefined
         }
       />
 
