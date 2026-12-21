@@ -15,6 +15,7 @@ from app.database_sync import SyncSessionLocal
 from app.models.entities import (
     AnswerKey,
     AnswerSheetStock,
+    AnswerSheetStockVariant,
     AnswerSheetTemplate,
     EssayGrade,
     Exam,
@@ -571,13 +572,34 @@ def _card_session_mismatch_notice(db: Any, exam: Any, card_session_id: Any) -> s
     return f"Kart {label} sessiyası üçün çap olunub, bu imtahan isə başqa sessiyadadır — yoxlayın."
 
 
-def _stock_template_config_for_uuid(db: Any, stock_uuid: str) -> dict[str, Any]:
+def _stock_row_for_uuid(db: Any, stock_uuid: str) -> tuple[AnswerSheetStock | None, dict[str, Any] | None]:
+    """QR-dakı uuid: aktiv stok kart, ya da onun sual tiplərinə görə uyğunlaşdırılmış variantı.
+
+    Variantda (ana kart, variantın şablonu) qaytarılır — imtahan bağlantısı ana kartla yoxlanır.
+    """
     stock = db.scalar(
         select(AnswerSheetStock).where(
             AnswerSheetStock.stock_uuid == str(stock_uuid),
             AnswerSheetStock.is_active.is_(True),
         )
     )
+    if stock is not None:
+        return stock, None
+    variant = db.scalar(
+        select(AnswerSheetStockVariant).where(AnswerSheetStockVariant.variant_uuid == str(stock_uuid))
+    )
+    if variant is None or not variant.template_config:
+        return None, None
+    parent = db.get(AnswerSheetStock, int(variant.stock_id))
+    if parent is None or not parent.is_active:
+        return None, None
+    return parent, dict(variant.template_config)
+
+
+def _stock_template_config_for_uuid(db: Any, stock_uuid: str) -> dict[str, Any]:
+    stock, variant_cfg = _stock_row_for_uuid(db, stock_uuid)
+    if variant_cfg:
+        return variant_cfg
     if stock is not None and stock.template_config:
         return dict(stock.template_config)
     return {}
@@ -595,7 +617,9 @@ def _latest_confirmed_sheet_row(db: Any, exam_id: int) -> AnswerSheetTemplate | 
     )
 
 
-def _try_autolink_stock(db: Any, exam: Exam, stock: AnswerSheetStock) -> bool:
+def _try_autolink_stock(
+    db: Any, exam: Exam, stock: AnswerSheetStock, *, cfg: dict[str, Any] | None = None
+) -> bool:
     """Universal kart: bağlantısız imtahanı uyğun stok karta avtomatik bağla.
 
     Yalnız imtahanda stok bağlantısı və təsdiqlənmiş xüsusi kart olmadıqda, kart kursa/tutuma/variantlara
@@ -621,7 +645,7 @@ def _try_autolink_stock(db: Any, exam: Exam, stock: AnswerSheetStock) -> bool:
     from app.services.answer_sheet_stock import exam_question_slots_sync
 
     slots = exam_question_slots_sync(db, exam.id)
-    if stock_incompat_reason(exam, stock, needs_open_zones=needs_open, slots=slots) is not None:
+    if stock_incompat_reason(exam, stock, needs_open_zones=needs_open, slots=slots, cfg=cfg) is not None:
         return False
     exam.stock_sheet_id = stock.id
     db.commit()
@@ -1153,6 +1177,7 @@ def _persist_result(
         qr_format = qr_meta.get("format")
         qr_exam_id = qr_meta.get("exam_id")
         stock_row: AnswerSheetStock | None = None
+        variant_cfg: dict[str, Any] | None = None
         sheet_row: AnswerSheetTemplate | None = None
         su_pre: str | None = None
         qr_fallback = False
@@ -1168,12 +1193,7 @@ def _persist_result(
                     status=ResultStatus.MANUAL_REVIEW,
                 )
                 return
-            stock_row = db.scalar(
-                select(AnswerSheetStock).where(
-                    AnswerSheetStock.stock_uuid == str(stock_uuid),
-                    AnswerSheetStock.is_active.is_(True),
-                )
-            )
+            stock_row, variant_cfg = _stock_row_for_uuid(db, str(stock_uuid))
             if stock_row is None:
                 _persist_notice_result(
                     session_id,
@@ -1183,7 +1203,7 @@ def _persist_result(
                 )
                 return
             linked = getattr(exam, "stock_sheet_id", None)
-            if linked is None and _try_autolink_stock(db, exam, stock_row):
+            if linked is None and _try_autolink_stock(db, exam, stock_row, cfg=variant_cfg):
                 # Universal kart: imtahan hələ heç bir karta bağlı deyildi — skan imtahanı seçilib,
                 # kart uyğundursa sistem bağlantını özü yaradır.
                 linked = stock_row.id
@@ -1196,7 +1216,7 @@ def _persist_result(
                     status=ResultStatus.MANUAL_REVIEW,
                 )
                 return
-            su_pre = stock_row.stock_uuid
+            su_pre = str(stock_uuid) if variant_cfg else stock_row.stock_uuid
         elif qr_exam_id is not None:
             try:
                 if int(qr_exam_id) != int(exam.id):
@@ -1293,8 +1313,8 @@ def _persist_result(
                 su_pre = sheet_row.sheet_uuid
 
         if stock_row is not None:
-            omr_tmpl = _omr_template_from_sheet_cfg(dict(stock_row.template_config or {}))
-            active_tpl_cfg = dict(stock_row.template_config or {})
+            active_tpl_cfg = dict(variant_cfg or stock_row.template_config or {})
+            omr_tmpl = _omr_template_from_sheet_cfg(active_tpl_cfg)
         else:
             omr_tmpl = _template_for_sheet_row(sheet_row, db, exam)
             active_tpl_cfg = dict(sheet_row.template_config) if sheet_row and sheet_row.template_config else {}

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from io import BytesIO
-from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -293,9 +292,13 @@ async def answer_sheet_stock_for_kinds(
         storage = StorageService()
         data = storage.get_bytes(settings.minio_bucket_sheets, row.pdf_path)
         return StreamingResponse(BytesIO(data), media_type="application/pdf")
+    from app.services.answer_sheet_stock import ensure_stock_variant
     from app.services.pdf_generator import generate_answer_sheet_pdf
 
-    sheet_uuid = row.stock_uuid if cfg == original else str(uuid4())
+    if cfg == original:
+        sheet_uuid = row.stock_uuid
+    else:
+        sheet_uuid, cfg = await ensure_stock_variant(db, row, cfg)
     if body.session_id is not None:
         from app.models.entities import ExamSession
         from app.routers.exam_sessions import _ensure_session_access
@@ -328,11 +331,12 @@ async def download_answer_sheet_stock_pdf(
         from app.services.answer_sheet_stock import (
             adapt_stock_config_to_exam,
             apply_exam_header_branding,
+            ensure_stock_variant,
             exam_question_slots,
             stock_kinds_match_exam,
             trim_stock_config_for_exam,
         )
-        from app.services.pdf_generator import generate_answer_sheet_pdf, get_omr_template
+        from app.services.pdf_generator import generate_answer_sheet_pdf
 
         exam = await ensure_exam_access(exam_id, user, db)
         stock_cfg = dict(row.template_config or {})
@@ -346,11 +350,9 @@ async def download_answer_sheet_stock_pdf(
                 question_count=int(exam.question_count or row.max_question_count or 0),
             )
             adapted = apply_exam_header_branding(adapted, gc, exam_title=exam_title)
-            adapted["omr_template"] = get_omr_template(adapted)
-            data, _ = generate_answer_sheet_pdf(
-                adapted, exam.id, str(uuid4()), stock_mode=False
-            )
             fn = f"kart-imtahan-{exam.id}-tipler.pdf"
+            variant_uuid, adapted = await ensure_stock_variant(db, row, adapted)
+            data, _ = generate_answer_sheet_pdf(adapted, exam.id, variant_uuid, stock_mode=True)
             return StreamingResponse(
                 BytesIO(data),
                 media_type="application/pdf",
@@ -360,11 +362,9 @@ async def download_answer_sheet_stock_pdf(
         trimmed = trim_stock_config_for_exam(stock_cfg, slots)
         if trimmed is not None:
             branded = apply_exam_header_branding(trimmed, gc, exam_title=exam_title)
-            branded["omr_template"] = get_omr_template(branded)
-            data, _ = generate_answer_sheet_pdf(
-                branded, exam.id, str(uuid4()), stock_mode=False
-            )
             fn = f"kart-imtahan-{exam.id}-{row.stock_uuid[:8]}.pdf"
+            variant_uuid, branded = await ensure_stock_variant(db, row, branded)
+            data, _ = generate_answer_sheet_pdf(branded, exam.id, variant_uuid, stock_mode=True)
             return StreamingResponse(
                 BytesIO(data),
                 media_type="application/pdf",

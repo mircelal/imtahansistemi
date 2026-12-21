@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.deps import ensure_course_access, ensure_course_write
 from app.models.entities import (
     AnswerSheetLayoutPreset,
     AnswerSheetStock,
+    AnswerSheetStockVariant,
     AnswerSheetTemplate,
     Exam,
     Question,
@@ -556,6 +560,7 @@ def stock_incompat_reason(
     *,
     needs_open_zones: bool,
     slots: dict[int, str] | None = None,
+    cfg: dict[str, Any] | None = None,
 ) -> str | None:
     """Sinxron uyğunluq yoxlaması (kurs istisna). Uyğundursa None.
 
@@ -580,10 +585,11 @@ def stock_incompat_reason(
             f"İmtahan {eo} variantlıdır (A–{chr(64 + eo)}), kartda yalnız {so} variant var (A–{chr(64 + so)}). "
             "Daha çox variantlı kart seçin."
         )
-    if needs_open_zones and not stock_has_open_zones(dict(stock.template_config or {})):
+    stock_cfg = dict(cfg if cfg is not None else stock.template_config or {})
+    if needs_open_zones and not stock_has_open_zones(stock_cfg):
         return "İmtahanda açıq sual (essay/grid-in) var; kartda açıq cavab sahəsi yoxdur"
     if slots:
-        return stock_slot_mismatch(dict(stock.template_config or {}), slots)
+        return stock_slot_mismatch(stock_cfg, slots)
     return None
 
 
@@ -772,3 +778,25 @@ async def get_active_stock_for_exam(db: AsyncSession, exam: Exam) -> AnswerSheet
     if stock is None or not stock.is_active or not stock.pdf_path:
         return None
     return stock
+
+
+async def ensure_stock_variant(
+    db: AsyncSession, stock: AnswerSheetStock, cfg: dict[str, Any]
+) -> tuple[str, dict[str, Any]]:
+    """Uyğunlaşdırılmış kartın şablonunu saxlayır; eyni forma həmişə eyni variant_uuid alır.
+
+    Qaytarır: (QR-a yazılacaq uuid, omr_template-i yenilənmiş konfiq).
+    """
+    body = {k: v for k, v in cfg.items() if k != "omr_template"}
+    body["omr_template"] = get_omr_template(body)
+    digest = hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
+    vid = str(uuid5(NAMESPACE_URL, f"stock-variant:{stock.stock_uuid}:{digest}"))
+    hit = await db.scalar(select(AnswerSheetStockVariant.id).where(AnswerSheetStockVariant.variant_uuid == vid))
+    if hit is None:
+        try:
+            async with db.begin_nested():
+                db.add(AnswerSheetStockVariant(stock_id=stock.id, variant_uuid=vid, template_config=body))
+            await db.commit()
+        except IntegrityError:
+            pass
+    return vid, body

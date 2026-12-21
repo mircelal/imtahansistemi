@@ -1037,6 +1037,19 @@ class AnswerSheetStock(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class AnswerSheetStockVariant(Base):
+    """Stok kartın sual tiplərinə görə uyğunlaşdırılmış forması: çap olunan QR bu variant_uuid-i daşıyır."""
+
+    __tablename__ = "answer_sheet_stock_variants"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    stock_id: Mapped[int] = mapped_column(
+        ForeignKey("answer_sheet_stocks.id", ondelete="CASCADE"), index=True
+    )
+    variant_uuid: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    template_config: Mapped[dict] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class AnswerSheetTemplate(Base):
     __tablename__ = "answer_sheet_templates"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
