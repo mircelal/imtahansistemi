@@ -45,7 +45,7 @@ export const AZ_STATIC_TEMPLATES: AzExamTemplate[] = [
   {
     id: "buraxilis_9_81",
     title: "9-cu sinif buraxılış",
-    subtitle: "81 tapşırıq · Az 30 + Riyaz 25 + Xarici 26 · DİM modeli",
+    subtitle: "81 tapşırıq · xarici dil 1–26, tədris dili 27–56, riyaziyyat 57–81 · DİM modeli",
     badge: "DİM",
     group: "buraxilis",
     intent: "booklet",

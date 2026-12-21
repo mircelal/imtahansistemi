@@ -68,7 +68,7 @@ def test_rules_cover_every_question_and_match_cards():
     assert kinds[12] == "grid_in"
     assert kinds[26] == "essay"
     assert kinds[78] == "essay"
-    assert nine.kind_counts("az_dil") == (27, 2, 1)
+    assert nine.kind_counts("az_dil") == (26, 0, 4)
 
     card_11 = get_rule("buraxilis_11_format")
     assert card_11 is not None
@@ -90,7 +90,8 @@ def test_rules_cover_every_question_and_match_cards():
     assert [(s["from_q"], s["to_q"], s["qtype"]) for s in ten.sections] == [
         (s["from_q"], s["to_q"], s["qtype"]) for s in card_11.sections
     ]
-    assert ten.formula_config()["subjects"][0]["code"] == "az_dil"
+    ten_prio = {s["code"]: s["priority"] for s in ten.formula_config()["subjects"]}
+    assert ten_prio["az_dil"] == 1
     assert card_11.formula_config()["subjects"][0]["priority"] == 1
     assert card_11.formula_config()["subjects"][0]["code"] == "xarici"
 

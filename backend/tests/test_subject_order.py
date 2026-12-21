@@ -19,7 +19,7 @@ def _buraxilis_9():
 
 def test_same_order_is_untouched():
     gc = _buraxilis_9()
-    out = apply_subject_order(gc, ["az_dil", "riyaz", "xarici"])
+    out = apply_subject_order(gc, ["xarici", "az_dil", "riyaz"])
     assert out["question_blocks"] == gc["question_blocks"]
     assert "subject_order_custom" not in out
 
@@ -36,12 +36,11 @@ def test_reorder_keeps_subject_shape_and_booklet_kinds():
     assert out["subject_order_custom"] is True
     sections = out["booklet_sections"]
     math_essay = [s for s in sections if s["subject_code"] == "riyaz" and s["qtype"] == "essay"]
-    assert any(s["from_q"] == 15 and s["to_q"] == 16 for s in math_essay)
-    assert any(s["from_q"] == 25 and s["to_q"] == 25 for s in math_essay)
-    az_closed = [s for s in sections if s["subject_code"] == "az_dil" and s["qtype"] == "mcq"]
-    assert any(s["from_q"] == 26 and s["to_q"] == 28 for s in az_closed)
-    az_parts = [s for s in sections if s["subject_code"] == "az_dil" and s["qtype"] == "choice_group"]
-    assert any(s["from_q"] == 29 and s["to_q"] == 29 for s in az_parts)
+    assert any(s["from_q"] == 22 and s["to_q"] == 25 for s in math_essay)
+    az_essay = [s for s in sections if s["subject_code"] == "az_dil" and s["qtype"] == "essay"]
+    assert any(s["from_q"] == 44 and s["to_q"] == 45 for s in az_essay)
+    xarici_parts = [s for s in sections if s["subject_code"] == "xarici" and s["qtype"] == "choice_group"]
+    assert any(s["from_q"] == 59 and s["to_q"] == 59 for s in xarici_parts)
     covered = []
     for sec in sections:
         covered.extend(range(sec["from_q"], sec["to_q"] + 1))
@@ -56,8 +55,8 @@ def test_question_remap_roundtrip():
     moved = apply_subject_order(gc, ["riyaz", "az_dil", "xarici"])
     forward = question_remap(gc["question_blocks"], moved["question_blocks"])
     back = question_remap(moved["question_blocks"], gc["question_blocks"])
-    assert forward[31] == 1
-    assert forward[1] == 26
+    assert forward[57] == 1
+    assert forward[1] == 56
     assert back[forward[45]] == 45
 
 
@@ -73,14 +72,14 @@ def test_sheet_sections_follow_new_order():
         },
         moved,
     )
-    assert cfg["open_blocks"][0]["question_number"] == 37
+    assert cfg["open_blocks"][0]["question_number"] == 67
     assert cfg["open_blocks"][0]["origin_question_number"] == 12
     again = apply_order_to_sheet_config(cfg, moved)
-    assert again["open_blocks"][0]["question_number"] == 37
+    assert again["open_blocks"][0]["question_number"] == 67
     titles = [s["title"] for s in cfg["mcq_sections"]]
     assert titles[0].startswith("Riyaziyyat")
     assert any(s["from_q"] == 1 for s in cfg["mcq_sections"])
-    assert all(not (s["from_q"] <= 37 <= s["to_q"]) for s in cfg["mcq_sections"])
+    assert all(not (s["from_q"] <= 67 <= s["to_q"]) for s in cfg["mcq_sections"])
 
 
 def test_kind_run_changes_booklet_type_and_sheet_zone():

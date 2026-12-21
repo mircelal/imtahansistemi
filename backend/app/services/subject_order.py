@@ -372,9 +372,24 @@ def normalize_kind_runs(raw: Any) -> list[dict[str, Any]]:
             except (TypeError, ValueError):
                 rows = 1
             item["rows"] = max(1, min(8, rows))
+        _copy_scoring_flags(row, item)
         out.append(item)
     out.sort(key=lambda r: (int(r["from_q"]), int(r["to_q"])))
     return out
+
+
+def _copy_scoring_flags(src: dict[str, Any], dst: dict[str, Any]) -> None:
+    """Esse şkalası (scale) və d/y qismən balı (partial) sual nömrəsi ilə birlikdə daşınır."""
+    kind = str(dst.get("qtype") or "")
+    if kind == "choice_group" and str(src.get("partial") or "") == "dy":
+        dst["partial"] = "dy"
+    if kind == "essay":
+        try:
+            scale = int(src.get("scale") or 0)
+        except (TypeError, ValueError):
+            scale = 0
+        if 2 <= scale <= 10:
+            dst["scale"] = scale
 
 
 def _remap_kind_runs(runs: list[Any], mapping: dict[int, int]) -> list[dict[str, Any]]:
@@ -402,6 +417,7 @@ def _remap_kind_runs(runs: list[Any], mapping: dict[int, int]) -> list[dict[str,
                 cell["rows"] = max(1, min(8, int(row.get("rows") or 1)))
             except (TypeError, ValueError):
                 cell["rows"] = 1
+        _copy_scoring_flags(row, cell)
         for n in range(lo, hi + 1):
             by_q[int(mapping.get(n, n))] = cell
     return _collapse_kind_map(by_q)
@@ -434,6 +450,8 @@ def _collapse_kind_map(by_q: dict[int, Any]) -> list[dict[str, Any]]:
                 kind != "grid_in"
                 or int(last.get("rows") or 1) == int(cell.get("rows") or 1)
             )
+            and last.get("partial") == cell.get("partial")
+            and last.get("scale") == cell.get("scale")
         )
         if same and last:
             last["to_q"] = n
@@ -446,6 +464,7 @@ def _collapse_kind_map(by_q: dict[int, Any]) -> list[dict[str, Any]]:
             item["lines"] = int(cell.get("lines") or 9)
         if kind == "grid_in":
             item["rows"] = int(cell.get("rows") or 1)
+        _copy_scoring_flags(cell, item)
         runs.append(item)
     return runs
 
@@ -491,6 +510,7 @@ def rebuild_booklet_sections(
                     sec["lines"] = max(1, min(40, int(run.get("lines") or 9)))
                 except (TypeError, ValueError):
                     sec["lines"] = 9
+            _copy_scoring_flags(run, sec)
             out.append(sec)
     out.sort(key=lambda row: (int(row["from_q"]), int(row["to_q"])))
     return out

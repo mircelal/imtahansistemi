@@ -866,7 +866,7 @@ function EssayGradeRow({
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <input
           type="number"
-          step="0.5"
+          step="any"
           min={0}
           max={maxHint || 10}
           className="w-20 rounded border px-2 py-1 text-sm"

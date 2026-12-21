@@ -39,13 +39,20 @@ DEFAULT_CONFIRM_THRESHOLD = 0.85
 ESSAY_STEPS = (0.0, 1 / 3, 1 / 2, 2 / 3, 1.0)
 
 
-def snap_essay_points(points: float, max_points: float) -> float:
+def essay_steps(scale: int | None = None) -> tuple[float, ...]:
+    """N ballıq şkala → 0, 1/N, …, 1; yoxsa DİM pillələri."""
+    if scale and scale >= 2:
+        return tuple(k / scale for k in range(scale + 1))
+    return ESSAY_STEPS
+
+
+def snap_essay_points(points: float, max_points: float, scale: int | None = None) -> float:
     """Balı ən yaxın DİM pilləsinə (maksimumun payı kimi) yuvarlaqlaşdırır."""
     mx = float(max_points or 0)
     if mx <= 0:
         return 0.0
     share = max(0.0, min(1.0, float(points) / mx))
-    return min(ESSAY_STEPS, key=lambda s: abs(s - share)) * mx
+    return min(essay_steps(scale), key=lambda s: abs(s - share)) * mx
 
 
 @dataclass
@@ -185,6 +192,7 @@ async def compare_answers(
     max_points: float = 1.0,
     threshold: float = DEFAULT_CONFIRM_THRESHOLD,
     max_words: int = 0,
+    scale: int | None = None,
 ) -> AICompareResult:
     model_answer = (model_answer or "").strip()
     student_text = (student_text or "").strip()
@@ -207,6 +215,11 @@ async def compare_answers(
 
     words = _word_count(student_text)
     over_words = max_words > 0 and words > max_words
+    steps_text = (
+        f"{scale} ballıq şkalada: maksimumun 0, 1/{scale}, …, {scale}/{scale} payı"
+        if scale
+        else "maksimumun 0, 1/3, 1/2, 2/3 və ya 1 payı (DİM meyarı)"
+    )
 
     system = (
         "Sən DİM açıq (yazılı) sual yoxlayıcısısan. "
@@ -214,8 +227,7 @@ async def compare_answers(
         '{"match": bool, "confidence": 0..1, "score_hint": number, "reason": "qısa azərbaycanca izah"}. '
         "Sözbəsöz eynilik tələb olunmur. Şagirdin yazısını müəllimin nümunə cavabı ilə "
         "məna, fakt və məntiqi əlaqəyə görə tutuşdur. "
-        f"score_hint 0 ilə {max_points} arasındadır və yalnız maksimumun 0, 1/3, 1/2, 2/3 "
-        "və ya 1 payı ola bilər (DİM meyarı). "
+        f"score_hint 0 ilə {max_points} arasındadır və yalnız {steps_text} ola bilər. "
         "Nümunədəki əsas tezislərin bir hissəsi varsa, həmin paya ən yaxın pilləni ver. "
         "Düzgün yanaşma, natamam və ya başqa sözlərlə ifadə olunmuş nəticə qismən baldır. "
         "Mövzudan kənar, zidd və ya boş məzmun balı azaldır və ya 0 edir. "
@@ -270,7 +282,7 @@ async def compare_answers(
         score_hint = float(parsed.get("score_hint", max_points if match else 0))
     except (TypeError, ValueError):
         score_hint = float(max_points if match else 0)
-    score_hint = snap_essay_points(score_hint, max_points)
+    score_hint = snap_essay_points(score_hint, max_points, scale)
     reason = str(parsed.get("reason") or "").strip()[:2000] or "AI cavabı"
     status = _decide_status(match=match, confidence=confidence, threshold=threshold)
     return AICompareResult(
@@ -364,7 +376,11 @@ async def grade_online_attempt_essays(db: AsyncSession, attempt: ExamAttempt) ->
     }
     done = 0
     answers = dict(attempt.answers or {})
-    from app.models.entities import AnswerKey
+    from app.models.entities import AnswerKey, Exam
+    from app.services.exam_score_rules.common import essay_scale_for
+
+    exam_row = await db.get(Exam, attempt.exam_id)
+    exam_gc = exam_row.grading_config if exam_row is not None else None
 
     ak_by_qn: dict[int, AnswerKey] = {}
     for key in (
@@ -401,6 +417,7 @@ async def grade_online_attempt_essays(db: AsyncSession, attempt: ExamAttempt) ->
             rubric=rubric_from_options(opts),
             max_points=float(q.points or 1.0),
             max_words=max_words,
+            scale=essay_scale_for(exam_gc, int(q.order_index)),
         )
         grade = prev or OnlineEssayGrade(
             attempt_id=attempt.id,
@@ -432,7 +449,11 @@ async def grade_paper_result_essays(db: AsyncSession, result: ScanResult, exam_i
     )
     q_by_order = {int(q.order_index): q for q in questions}
     # AKO: sual sətri olmaya bilər — AnswerKey-dən xal / model
-    from app.models.entities import AnswerKey
+    from app.models.entities import AnswerKey, Exam
+    from app.services.exam_score_rules.common import essay_scale_for
+
+    exam_row = await db.get(Exam, exam_id)
+    exam_gc = exam_row.grading_config if exam_row is not None else None
 
     ak_rows = list(
         (
@@ -526,6 +547,7 @@ async def grade_paper_result_essays(db: AsyncSession, result: ScanResult, exam_i
                     rubric=rubric,
                     max_points=max_pts,
                     max_words=max_words,
+                    scale=essay_scale_for(exam_gc, qn),
                 )
                 compare.ocr_text = ocr_text
 

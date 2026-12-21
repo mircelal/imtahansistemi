@@ -51,6 +51,7 @@ def _item_out(raw: dict, *, prev_id: str | None = None, next_id: str | None = No
         rubric=raw.get("rubric"),
         model_answer=raw.get("model_answer"),
         max_points=raw["max_points"],
+        scale=raw.get("scale"),
         student_id=raw.get("student_id"),
         student_name=raw["student_name"],
         student_number=raw.get("student_number"),

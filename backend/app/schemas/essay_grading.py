@@ -60,6 +60,7 @@ class GradingItemOut(BaseModel):
     rubric: str | None = None
     model_answer: str | None = None
     max_points: float
+    scale: int | None = None
     student_id: int | None = None
     student_name: str
     student_number: str | None = None

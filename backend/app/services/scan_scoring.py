@@ -5,6 +5,7 @@ import re
 from typing import Any
 
 from app.models.entities import AnswerKey, Exam, QuestionType
+from app.services.exam_score_rules.common import dy_partial_questions
 
 
 def merge_corrected_mcqs(base: dict[str, Any], corrections: dict[str, Any]) -> dict[str, Any]:
@@ -225,6 +226,7 @@ def _compute_per_question(
     essay_q = essay_question_numbers or set()
     essay_max_points = essay_max_points or {}
     qtypes = question_types or {}
+    dy_q = dy_partial_questions(getattr(exam, "grading_config", None))
 
     def bucket_for(num: int) -> str:
         if num in essay_q:
@@ -248,6 +250,10 @@ def _compute_per_question(
             status = "wrong"
         elif ua == ca_u and ca_u:
             earned = float(max_pts)
+        elif num in dy_q and ua and len(ca_u) > 1:
+            hits = sum(1 for a, b in zip(ua, ca_u) if a == b)
+            earned = 0.5 * float(max_pts) if hits == len(ca_u) - 1 else 0.0
+            status = "ok" if earned else "wrong"
         elif exam.negative_marking and ua and k:
             earned -= float(k.points) * float(exam.negative_ratio or 0)
             status = "wrong"

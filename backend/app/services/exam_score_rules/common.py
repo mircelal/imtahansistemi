@@ -44,12 +44,20 @@ def normalize_kind_run_row(row: Any) -> dict[str, Any]:
                 choices = 2
             out["parts"] = max(1, min(12, parts))
             out["choices"] = max(2, min(5, choices))
+            if str(row.get("partial") or "") == "dy":
+                out["partial"] = "dy"
         if kind == "essay":
             try:
                 lines = int(row.get("lines") or row.get("max_lines") or 9)
             except (TypeError, ValueError):
                 lines = 9
             out["lines"] = max(1, min(40, lines))
+            try:
+                scale = int(row.get("scale") or 0)
+            except (TypeError, ValueError):
+                scale = 0
+            if 2 <= scale <= 10:
+                out["scale"] = scale
         if kind == "grid_in":
             try:
                 rows = int(row.get("rows") or 1)
@@ -71,14 +79,42 @@ def normalize_kind_run_row(row: Any) -> dict[str, Any]:
     raise ValueError(f"kind_run formatı yanlışdır: {row!r}")
 
 
-def dim_relative_params(units: int, *, guess: bool = False, options_k: int = 5) -> dict[str, Any]:
-    """Qapalı/kod = 100/vahid, yazılı = 200/vahid. Vahid = qapalı + kod + 2×yazılı."""
+def essay_scale_for(grading_config: dict | None, question_number: int) -> int | None:
+    """Esse N ballıq şkaladadırsa N (məs. 9-cu sinif xarici dil essesi — 5), yoxsa None."""
+    for run in (grading_config or {}).get("kind_runs") or []:
+        if not isinstance(run, dict) or str(run.get("qtype") or "") != "essay" or not run.get("scale"):
+            continue
+        try:
+            if int(run["from_q"]) <= int(question_number) <= int(run["to_q"]):
+                return int(run["scale"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return None
+
+
+def dy_partial_questions(grading_config: dict | None) -> set[int]:
+    """Doğru/yanlış bəndli suallar: hamısı düz → 1, biri səhv → 0.5, qalan hallar → 0."""
+    out: set[int] = set()
+    for run in (grading_config or {}).get("kind_runs") or []:
+        if not isinstance(run, dict) or str(run.get("partial") or "") != "dy":
+            continue
+        try:
+            out.update(range(int(run["from_q"]), int(run["to_q"]) + 1))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def dim_relative_params(
+    units: int, *, guess: bool = False, options_k: int = 5, written_weight: int = 2
+) -> dict[str, Any]:
+    """Qapalı/kod = 100/vahid, yazılı = w·100/vahid. Vahid = qapalı + kod + w×yazılı (adətən w=2)."""
     if units <= 0:
         raise ValueError("bal vahidi 0-dan böyük olmalıdır")
     return {
         "closed_coeff": round(100.0 / units, 8),
         "open_coded_coeff": round(100.0 / units, 8),
-        "open_written_coeff": round(200.0 / units, 8),
+        "open_written_coeff": round(written_weight * 100.0 / units, 8),
         "relative_max": 100.0,
         "round_step": 0.1,
         "guess_correction": bool(guess),
@@ -161,6 +197,10 @@ def booklet_sections(
             if kind == "choice_group":
                 sec["parts"] = int(run.get("parts") or 4)
                 sec["choices"] = int(run.get("choices") or 2)
+                if run.get("partial"):
+                    sec["partial"] = run["partial"]
+            if kind == "essay" and run.get("scale"):
+                sec["scale"] = int(run["scale"])
             out.append(sec)
     out.sort(key=lambda row: (int(row["from_q"]), int(row["to_q"])))
     return out
@@ -252,8 +292,16 @@ class ScoreRule:
             return equal_item_params(total)
         if self.formula_style == "raw_point":
             return raw_point_params(total, options_k=self.options_k)
-        units = closed + coded + 2 * written
-        return dim_relative_params(units, guess=self.guess_correction, options_k=self.options_k)
+        weights = {
+            int(sec.get("scale") or 2)
+            for sec in self.sections
+            if sec["subject_code"] == code and sec["qtype"] == "essay"
+        }
+        if len(weights) > 1:
+            raise ValueError(f"{self.slug}/{code}: bir fənndə fərqli esse şkalası ola bilməz")
+        w = weights.pop() if weights else 2
+        units = closed + coded + w * written
+        return dim_relative_params(units, guess=self.guess_correction, options_k=self.options_k, written_weight=w)
 
     def formula_config(self) -> dict[str, Any]:
         subjects: list[dict[str, Any]] = []

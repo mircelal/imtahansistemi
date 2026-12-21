@@ -27,10 +27,16 @@ const ESSAY_STEPS = [
   { label: "1", share: 1 }
 ];
 
-function essayStepLabel(points: number, maxPoints: number): string {
+function essaySteps(scale?: number | null) {
+  if (!scale || scale < 2) return ESSAY_STEPS;
+  return Array.from({ length: scale + 1 }, (_, k) => ({ label: String(k), share: k / scale }));
+}
+
+function essayStepLabel(points: number, maxPoints: number, scale?: number | null): string {
   if (!(maxPoints > 0)) return String(points);
-  const step = ESSAY_STEPS.find((s) => Math.abs(s.share * maxPoints - points) < 1e-6);
+  const step = essaySteps(scale).find((s) => Math.abs(s.share * maxPoints - points) < 1e-6);
   if (!step) return String(Math.round(points * 100) / 100);
+  if (scale) return `${step.label}/${scale}`;
   return maxPoints === 1 ? step.label : `${step.label}·${maxPoints}`;
 }
 
@@ -164,12 +170,14 @@ export default function TeacherGradingItemPage() {
                 {item.ai_reason ? <p className="mt-1 whitespace-pre-wrap">{item.ai_reason}</p> : null}
                 {item.ai_suggested_points != null ? (
                   <p className="mt-1 text-xs">
-                    Təklif olunan bal: {essayStepLabel(item.ai_suggested_points, item.max_points)}
+                    Təklif olunan bal: {essayStepLabel(item.ai_suggested_points, item.max_points, item.scale)}
                   </p>
                 ) : null}
               </div>
             ) : null}
-            <p className="mt-4 text-xs text-slate-500">Maksimum bal: {item.max_points}</p>
+            <p className="mt-4 text-xs text-slate-500">
+              {item.scale ? `${item.scale} ballıq şkala` : `Maksimum bal: ${item.max_points}`}
+            </p>
           </section>
 
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -198,7 +206,7 @@ export default function TeacherGradingItemPage() {
               <div className="text-sm font-medium text-slate-700">
                 Bal
                 <div className="mt-1 flex flex-wrap gap-2" role="radiogroup" aria-label="Bal">
-                  {ESSAY_STEPS.map((s) => {
+                  {essaySteps(item.scale).map((s) => {
                     const value = String(s.share * item.max_points);
                     const active = pts !== "" && Math.abs(Number(pts) - Number(value)) < 1e-6;
                     return (
@@ -214,7 +222,7 @@ export default function TeacherGradingItemPage() {
                             : "border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
                         }`}
                       >
-                        {item.max_points === 1 ? s.label : `${s.label}·${item.max_points}`}
+                        {item.scale || item.max_points === 1 ? s.label : `${s.label}·${item.max_points}`}
                       </button>
                     );
                   })}

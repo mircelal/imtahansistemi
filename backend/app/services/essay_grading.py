@@ -26,6 +26,7 @@ from app.models.entities import (
 )
 from app.services.datetime_utils import utc_now_naive
 from app.services.essay_ai_grading import snap_essay_points
+from app.services.exam_score_rules.common import essay_scale_for
 from app.services.scan_scoring import (
     blok_pick_for_student,
     essay_question_numbers_from_questions,
@@ -295,6 +296,7 @@ async def list_grading_items(db: AsyncSession, exam: Exam) -> list[dict[str, Any
                     "stem": q.stem,
                     "rubric": _rubric_from_options(opts),
                     "max_points": float(q.points or 1.0),
+                    "scale": essay_scale_for(exam.grading_config, int(q.order_index)),
                     "student_id": attempt.student_id,
                     "student_name": student_name,
                     "student_number": student_number,
@@ -337,6 +339,7 @@ async def list_grading_items(db: AsyncSession, exam: Exam) -> list[dict[str, Any
                     "stem": q.stem,
                     "rubric": _rubric_from_options(opts),
                     "max_points": float(q.points or 1.0),
+                    "scale": essay_scale_for(exam.grading_config, qn),
                     "student_id": result.student_id,
                     "student_name": student_name,
                     "student_number": student_number,
@@ -479,7 +482,9 @@ async def save_item_grade(
         max_pts = float(q.points or 1.0)
         if awarded_points > max_pts + 1e-6:
             raise HTTPException(status_code=400, detail=f"Maksimum bal: {max_pts}")
-        awarded_points = snap_essay_points(awarded_points, max_pts)
+        awarded_points = snap_essay_points(
+            awarded_points, max_pts, essay_scale_for(exam.grading_config, int(q.order_index))
+        )
         existing = await db.scalar(
             select(OnlineEssayGrade).where(
                 OnlineEssayGrade.attempt_id == attempt.id,
@@ -524,7 +529,9 @@ async def save_item_grade(
         max_pts = float(q.points or 1.0)
         if awarded_points > max_pts + 1e-6:
             raise HTTPException(status_code=400, detail=f"Maksimum bal: {max_pts}")
-        awarded_points = snap_essay_points(awarded_points, max_pts)
+        awarded_points = snap_essay_points(
+            awarded_points, max_pts, essay_scale_for(exam.grading_config, int(question_ref))
+        )
         existing = await db.scalar(
             select(EssayGrade).where(
                 EssayGrade.scan_result_id == result.id,

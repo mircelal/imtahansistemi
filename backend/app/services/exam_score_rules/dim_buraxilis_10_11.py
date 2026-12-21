@@ -44,9 +44,9 @@ _KIND_RUNS: list = [
 ]
 
 _SUBJECTS_10 = [
+    {"code": "xarici", "title": "Xarici dil", "weight": 1.0, "priority": 3, "from_q": 1, "to_q": 26},
     {"code": "az_dil", "title": "Tədris dili (Azərbaycan)", "weight": 1.0, "priority": 1, "from_q": 27, "to_q": 56},
     {"code": "riyaz", "title": "Riyaziyyat", "weight": 1.0, "priority": 2, "from_q": 57, "to_q": 81},
-    {"code": "xarici", "title": "Xarici dil", "weight": 1.0, "priority": 3, "from_q": 1, "to_q": 26},
 ]
 
 # Eyni aralıqlar; sıralama üstünlüyü 11-ci sinif / qəbul I istiqamətindədir.

@@ -64,6 +64,8 @@ from app.services.scan_reading_payload import (
     compose_card_identity,
     select_answer_keys_for_scan,
 )
+from app.services.essay_ai_grading import snap_essay_points
+from app.services.exam_score_rules.common import essay_scale_for
 from app.services.scan_scoring import (
     blok_pick_for_student,
     essay_question_numbers_from_questions,
@@ -1087,6 +1089,7 @@ async def save_essay_grade(
     awarded = float(payload.awarded_points)
     if awarded < 0 or awarded > max_pts + 1e-6:
         raise HTTPException(status_code=400, detail=f"Bal 0–{max_pts} aralığında olmalıdır")
+    awarded = snap_essay_points(awarded, max_pts, essay_scale_for(exam.grading_config, qn))
 
     existing = await db.scalar(
         select(EssayGrade).where(

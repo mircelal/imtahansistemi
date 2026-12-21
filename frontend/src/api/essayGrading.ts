@@ -48,6 +48,7 @@ export type GradingItem = {
   rubric: string | null;
   model_answer?: string | null;
   max_points: number;
+  scale?: number | null;
   student_id: number | null;
   student_name: string;
   student_number: string | null;
