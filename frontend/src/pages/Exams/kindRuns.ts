@@ -267,6 +267,20 @@ export function setEssayLinesForQuestion(
   return collapseMap(byQ);
 }
 
+/** Bir neçə düzgün variantı ola bilən qapalı suallar (qaydada `multi: true`). */
+export function multiSelectQuestions(gc: unknown): Set<number> {
+  const out = new Set<number>();
+  const runs = (gc as { kind_runs?: unknown } | null | undefined)?.kind_runs;
+  if (!Array.isArray(runs)) return out;
+  for (const run of runs as { from_q?: unknown; to_q?: unknown; qtype?: unknown; multi?: unknown }[]) {
+    if (run?.qtype !== "mcq" || !run.multi) continue;
+    const from = Math.floor(Number(run.from_q));
+    const to = Math.floor(Number(run.to_q));
+    for (let n = from; n <= to; n += 1) out.add(n);
+  }
+  return out;
+}
+
 /** Kitabça bölməsindən və ya tip aralığından uyğunluq ölçüsü. */
 export function choiceMetaForQuestion(
   n: number,

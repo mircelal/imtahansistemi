@@ -41,7 +41,7 @@ ESSAY_STEPS = (0.0, 1 / 3, 1 / 2, 2 / 3, 1.0)
 
 def essay_steps(scale: int | None = None) -> tuple[float, ...]:
     """N ballıq şkala → 0, 1/N, …, 1; yoxsa DİM pillələri."""
-    if scale and scale >= 2:
+    if scale and scale >= 1:
         return tuple(k / scale for k in range(scale + 1))
     return ESSAY_STEPS
 
@@ -216,7 +216,7 @@ async def compare_answers(
     words = _word_count(student_text)
     over_words = max_words > 0 and words > max_words
     steps_text = (
-        f"{scale} ballıq şkalada: maksimumun 0, 1/{scale}, …, {scale}/{scale} payı"
+        "maksimumun bu paylarından biri: " + ", ".join(f"{s:g}" for s in essay_steps(scale))
         if scale
         else "maksimumun 0, 1/3, 1/2, 2/3 və ya 1 payı (DİM meyarı)"
     )

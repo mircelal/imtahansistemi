@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.entities import Exam
 from app.services.exam_score_rules import get_rule
 from app.services.exam_scoring_profiles import exam_updates_from_rule
+from app.services.subject_order import same_kind_layout
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,7 @@ _LOCK_KEY = 0x45584D53  # "EXMS"
 def refreshed_grading_config(exam: Exam) -> dict[str, Any] | None:
     """Yeni grading_config qaytarır; dəyişiklik lazım deyilsə və ya toxunmaq olmazsa None."""
     gc = exam.grading_config if isinstance(exam.grading_config, dict) else None
-    if not gc or gc.get("subject_order_custom") or gc.get("question_kinds_custom"):
+    if not gc or gc.get("subject_order_custom"):
         return None
     rule = get_rule(gc.get("score_rule"))
     if rule is None or int(exam.question_count or 0) != rule.question_count:
@@ -34,6 +35,11 @@ def refreshed_grading_config(exam: Exam) -> dict[str, Any] | None:
     fresh = exam_updates_from_rule(rule, grading_policy=dict(exam.grading_policy or {}), grading_config=gc)[
         "grading_config"
     ]
+    if gc.get("question_kinds_custom"):
+        # Köhnə forma yazanda bal işarələri itib «custom» qoyulmuş ola bilər — tiplər eynidirsə yenilə.
+        if not same_kind_layout(gc.get("kind_runs"), fresh.get("kind_runs")):
+            return None
+        fresh.pop("question_kinds_custom", None)
     titles = {str(s.get("code")): s.get("title") for s in gc.get("subjects") or [] if isinstance(s, dict)}
     for s in fresh.get("subjects") or []:
         if titles.get(str(s.get("code"))):
@@ -43,13 +49,28 @@ def refreshed_grading_config(exam: Exam) -> dict[str, Any] | None:
     return fresh
 
 
+def refreshed_options(exam: Exam) -> int | None:
+    """Qayda daha çox variant (məs. A–E) tələb edirsə yeni say; kart onsuz da A–E-dir, azaldılmır."""
+    gc = exam.grading_config if isinstance(exam.grading_config, dict) else {}
+    rule = get_rule(gc.get("score_rule"))
+    if rule is None or int(exam.question_count or 0) != rule.question_count:
+        return None
+    want = int(rule.options_per_question or 0)
+    return want if want > int(exam.options_per_question or 0) else None
+
+
 async def sync_exams_to_rules(db: AsyncSession) -> list[int]:
     from app.services.essay_grading import rescore_exam_all
 
     changed: list[int] = []
     for exam in (await db.scalars(select(Exam).where(Exam.grading_config.is_not(None)))).all():
+        opts = refreshed_options(exam)
+        if opts is not None:
+            exam.options_per_question = opts
         fresh = refreshed_grading_config(exam)
         if fresh is None:
+            if opts is not None:
+                changed.append(int(exam.id))
             continue
         exam.grading_config = fresh
         await db.flush()

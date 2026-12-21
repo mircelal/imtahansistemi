@@ -28,16 +28,19 @@ const ESSAY_STEPS = [
 ];
 
 function essaySteps(scale?: number | null) {
-  if (!scale || scale < 2) return ESSAY_STEPS;
-  return Array.from({ length: scale + 1 }, (_, k) => ({ label: String(k), share: k / scale }));
+  if (!scale || scale < 1) return ESSAY_STEPS;
+  return Array.from({ length: scale + 1 }, (_, k) => ({
+    label: scale <= 2 ? String(k / scale) : String(k),
+    share: k / scale
+  }));
 }
 
 function essayStepLabel(points: number, maxPoints: number, scale?: number | null): string {
   if (!(maxPoints > 0)) return String(points);
   const step = essaySteps(scale).find((s) => Math.abs(s.share * maxPoints - points) < 1e-6);
   if (!step) return String(Math.round(points * 100) / 100);
-  if (scale) return `${step.label}/${scale}`;
-  return maxPoints === 1 ? step.label : `${step.label}·${maxPoints}`;
+  if (scale && scale > 2) return `${step.label}/${scale}`;
+  return maxPoints === 1 || scale ? step.label : `${step.label}·${maxPoints}`;
 }
 
 export default function TeacherGradingItemPage() {
@@ -176,7 +179,7 @@ export default function TeacherGradingItemPage() {
               </div>
             ) : null}
             <p className="mt-4 text-xs text-slate-500">
-              {item.scale ? `${item.scale} ballıq şkala` : `Maksimum bal: ${item.max_points}`}
+              {item.scale && item.scale > 2 ? `${item.scale} ballıq şkala` : `Maksimum bal: ${item.max_points}`}
             </p>
           </section>
 

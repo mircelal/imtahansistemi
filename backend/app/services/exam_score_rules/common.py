@@ -33,6 +33,8 @@ def normalize_kind_run_row(row: Any) -> dict[str, Any]:
         lo = int(row["from_q"])
         hi = int(row["to_q"])
         out: dict[str, Any] = {"from_q": lo, "to_q": hi, "qtype": kind}
+        if kind == "mcq" and row.get("multi"):
+            out["multi"] = True
         if kind == "choice_group":
             try:
                 parts = int(row.get("parts") or 4)
@@ -56,7 +58,7 @@ def normalize_kind_run_row(row: Any) -> dict[str, Any]:
                 scale = int(row.get("scale") or 0)
             except (TypeError, ValueError):
                 scale = 0
-            if 2 <= scale <= 10:
+            if 1 <= scale <= 10:
                 out["scale"] = scale
         if kind == "grid_in":
             try:
@@ -103,6 +105,27 @@ def dy_partial_questions(grading_config: dict | None) -> set[int]:
         except (KeyError, TypeError, ValueError):
             continue
     return out
+
+
+def multi_select_questions(grading_config: dict | None) -> set[int]:
+    """Bir neçə düzgün variantı ola bilən qapalı suallar: bütün düzgün bəndlər seçiləndə 1, əks halda 0."""
+    out: set[int] = set()
+    for run in (grading_config or {}).get("kind_runs") or []:
+        if not isinstance(run, dict) or str(run.get("qtype") or "") != "mcq" or not run.get("multi"):
+            continue
+        try:
+            out.update(range(int(run["from_q"]), int(run["to_q"]) + 1))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def multi_select_letters(value: Any) -> str:
+    """«CA», «A,C», «MULTI» → sıralanmış unikal hərflər («AC»); hərf yoxdursa boş."""
+    raw = str(value or "").upper()
+    if raw == "MULTI":
+        return ""
+    return "".join(sorted({ch for ch in raw if "A" <= ch <= "H"}))
 
 
 def dim_relative_params(
@@ -201,6 +224,8 @@ def booklet_sections(
                     sec["partial"] = run["partial"]
             if kind == "essay" and run.get("scale"):
                 sec["scale"] = int(run["scale"])
+            if kind == "mcq" and run.get("multi"):
+                sec["multi"] = True
             out.append(sec)
     out.sort(key=lambda row: (int(row["from_q"]), int(row["to_q"])))
     return out

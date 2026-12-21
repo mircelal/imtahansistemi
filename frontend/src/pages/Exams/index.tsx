@@ -111,6 +111,7 @@ import {
   choiceMetaForQuestion,
   collapseKindRuns,
   essayLines,
+  multiSelectQuestions,
   questionMapBySubject,
   remapKindRuns,
   setEssayLinesForQuestion,
@@ -4142,6 +4143,7 @@ function ExamsWizardPage() {
                       );
                       const letters = ["A", "B", "C", "D", "E"].slice(0, optN);
                       const sections = bookletSectionsFromConfig(examQuery.data?.grading_config);
+                      const multiQs = multiSelectQuestions(examQuery.data?.grading_config);
                       const indexed = answerRows.map((r, idx) => ({ r, idx }));
                       const groups = sections.length
                         ? sections
@@ -4374,7 +4376,8 @@ function ExamsWizardPage() {
                                   ) : (
                                     <div className="flex min-w-0 flex-1 justify-end gap-1">
                                       {(isTf ? ["T", "F"] : letters).map((letter) => {
-                                        const on = ans === letter;
+                                        const isMulti = !isTf && multiQs.has(r.question_number);
+                                        const on = isMulti ? ans.includes(letter) : ans === letter;
                                         return (
                                           <button
                                             key={letter}
@@ -4386,7 +4389,12 @@ function ExamsWizardPage() {
                                             }`}
                                             onClick={() => {
                                               const next = [...answerRows];
-                                              next[idx] = { ...next[idx], correct_answer: on ? "" : letter };
+                                              const picked = isMulti
+                                                ? letters.filter((l) => (l === letter ? !on : ans.includes(l))).join("")
+                                                : on
+                                                  ? ""
+                                                  : letter;
+                                              next[idx] = { ...next[idx], correct_answer: picked };
                                               setAnswerRows(next);
                                             }}
                                           >

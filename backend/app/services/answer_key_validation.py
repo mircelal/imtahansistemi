@@ -117,6 +117,11 @@ async def open_kind_map_for_exam(db: Any, exam: Any) -> dict[int, str]:
                     out[n] = "grid_in@6"
             elif kind in ("mcq", "tf"):
                 out.pop(n, None)
+        from app.services.exam_score_rules.common import multi_select_questions
+
+        for n in multi_select_questions(gc):
+            if n not in out:
+                out[n] = "mcq_multi"
     return out
 
 
@@ -224,6 +229,17 @@ def validate_answer_key_item(
     # MCQ
     opts_n = int(options_per_question or 4)
     valid_letters = {chr(ord("A") + i) for i in range(max(2, min(opts_n, 5)))}
+    if kind == "mcq_multi":
+        letters = sorted({ch for ch in ca if ch.isalpha()})
+        if not letters or any(ch not in valid_letters for ch in letters):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Sual {question_number}: bir və ya bir neçə variant yazın (məs. A və ya AC), "
+                    f"yalnız {', '.join(sorted(valid_letters))}"
+                ),
+            )
+        return "".join(letters)
     if ca not in valid_letters:
         raise HTTPException(
             status_code=400,

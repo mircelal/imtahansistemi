@@ -5,7 +5,11 @@ import re
 from typing import Any
 
 from app.models.entities import AnswerKey, Exam, QuestionType
-from app.services.exam_score_rules.common import dy_partial_questions
+from app.services.exam_score_rules.common import (
+    dy_partial_questions,
+    multi_select_letters,
+    multi_select_questions,
+)
 
 
 def merge_corrected_mcqs(base: dict[str, Any], corrections: dict[str, Any]) -> dict[str, Any]:
@@ -227,6 +231,7 @@ def _compute_per_question(
     essay_max_points = essay_max_points or {}
     qtypes = question_types or {}
     dy_q = dy_partial_questions(getattr(exam, "grading_config", None))
+    multi_q = multi_select_questions(getattr(exam, "grading_config", None))
 
     def bucket_for(num: int) -> str:
         if num in essay_q:
@@ -244,7 +249,13 @@ def _compute_per_question(
         ua = str(detected.get(f"Q{num}", "") or detected.get(f"q{num}", "") or "").strip().upper()
         earned = 0.0
         status = "blank" if not ua else "ok"
-        if ua == "MULTI":
+        marks = detected.get(f"Q{num}_marks") or detected.get(f"q{num}_marks") if num in multi_q else None
+        if num in multi_q and (ua or marks):
+            picked = multi_select_letters(marks if marks and (ua == "MULTI" or not ua) else ua)
+            hit = bool(picked) and picked == multi_select_letters(ca_u)
+            earned = float(max_pts) if hit else 0.0
+            status = "ok" if hit else "wrong"
+        elif ua == "MULTI":
             # DİM: çox işarələmə = səhv (boş deyil, mənfi bal tətbiq olunmur)
             earned = 0.0
             status = "wrong"

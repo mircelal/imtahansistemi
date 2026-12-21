@@ -11,12 +11,13 @@ from __future__ import annotations
 from app.models.entities import ExamCategory
 from app.services.exam_score_rules.common import ScoreRule
 
-_KIND_RUNS: list[tuple[int, int, str]] = [
+# ARTİ 2026: tədris dili yazılı — 0 və ya 1; riyaziyyat həlli — 0 və ya 1 (əsas şkala); qapalı 4 və ya 5 variant.
+_KIND_RUNS: list = [
     (1, 28, "mcq"),
-    (29, 30, "essay"),
+    {"from_q": 29, "to_q": 30, "qtype": "essay", "scale": 1},
     (31, 55, "mcq"),
     (56, 58, "grid_in"),
-    (59, 60, "essay"),
+    {"from_q": 59, "to_q": 60, "qtype": "essay", "scale": 1},
 ]
 
 RULE = ScoreRule(
@@ -30,11 +31,11 @@ RULE = ScoreRule(
     ),
     grades=(4,),
     question_count=60,
-    options_per_question=4,
+    options_per_question=5,
     max_total=60.0,
     version=1,
     formula_style="raw_point",
-    options_k=4,
+    options_k=5,
     answer_card="Universal · A4 · 60 sual · Monitorinq 3–4 sinif (açıq suallı)",
     subjects=[
         {

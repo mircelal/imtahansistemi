@@ -381,6 +381,8 @@ def normalize_kind_runs(raw: Any) -> list[dict[str, Any]]:
 def _copy_scoring_flags(src: dict[str, Any], dst: dict[str, Any]) -> None:
     """Esse şkalası (scale) və d/y qismən balı (partial) sual nömrəsi ilə birlikdə daşınır."""
     kind = str(dst.get("qtype") or "")
+    if kind == "mcq" and src.get("multi"):
+        dst["multi"] = True
     if kind == "choice_group" and str(src.get("partial") or "") == "dy":
         dst["partial"] = "dy"
     if kind == "essay":
@@ -388,7 +390,7 @@ def _copy_scoring_flags(src: dict[str, Any], dst: dict[str, Any]) -> None:
             scale = int(src.get("scale") or 0)
         except (TypeError, ValueError):
             scale = 0
-        if 2 <= scale <= 10:
+        if 1 <= scale <= 10:
             dst["scale"] = scale
 
 
@@ -452,6 +454,7 @@ def _collapse_kind_map(by_q: dict[int, Any]) -> list[dict[str, Any]]:
             )
             and last.get("partial") == cell.get("partial")
             and last.get("scale") == cell.get("scale")
+            and last.get("multi") == cell.get("multi")
         )
         if same and last:
             last["to_q"] = n
@@ -523,7 +526,17 @@ def apply_kind_runs(grading_config: dict[str, Any] | None, runs: Any) -> dict[st
     yoxlama və cavab kartı həmin bölmələrə baxır.
     """
     gc = copy.deepcopy(grading_config) if isinstance(grading_config, dict) else {}
-    normalized = normalize_kind_runs(runs)
+    try:
+        prev = _kind_cells(normalize_kind_runs(gc.get("kind_runs") or gc.get("booklet_sections")))
+    except ValueError:
+        prev = {}
+    cells = _kind_cells(normalize_kind_runs(runs))
+    for n, cell in cells.items():
+        old = prev.get(n)
+        if old and old["qtype"] == cell["qtype"] and not (_SCORING_FLAGS & cell.keys()):
+            _copy_scoring_flags(old, cell)
+    normalized = _collapse_kind_map(cells)
+    layout_changed = _strip_flags(cells) != _strip_flags(prev)
     blocks = _blocks(gc.get("question_blocks"))
     if not normalized or not blocks:
         return gc
@@ -547,8 +560,33 @@ def apply_kind_runs(grading_config: dict[str, Any] | None, runs: Any) -> dict[st
         raise ValueError(detail)
     gc["kind_runs"] = normalized
     gc["booklet_sections"] = rebuild_booklet_sections(blocks, gc.get("subjects"), normalized)
-    gc["question_kinds_custom"] = True
+    if layout_changed:
+        gc["question_kinds_custom"] = True
     return gc
+
+
+_SCORING_FLAGS = frozenset({"multi", "partial", "scale"})
+
+
+def _kind_cells(runs: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    out: dict[int, dict[str, Any]] = {}
+    for run in runs:
+        cell = {k: v for k, v in run.items() if k not in ("from_q", "to_q")}
+        for n in range(int(run["from_q"]), int(run["to_q"]) + 1):
+            out[n] = dict(cell)
+    return out
+
+
+def _strip_flags(cells: dict[int, dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    return {n: {k: v for k, v in c.items() if k not in _SCORING_FLAGS} for n, c in cells.items()}
+
+
+def same_kind_layout(a: Any, b: Any) -> bool:
+    """Sual tipləri eynidirsə (bal işarələri — multi/partial/scale — nəzərə alınmır)."""
+    try:
+        return _strip_flags(_kind_cells(normalize_kind_runs(a))) == _strip_flags(_kind_cells(normalize_kind_runs(b)))
+    except ValueError:
+        return False
 
 
 def align_open_blocks_to_kinds(cfg: dict[str, Any], grading_config: dict[str, Any] | None) -> dict[str, Any]:

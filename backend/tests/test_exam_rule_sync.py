@@ -43,6 +43,7 @@ def test_up_to_date_custom_or_resized_exam_is_untouched():
     gc, old = _old_grade_9()
     assert refreshed_grading_config(_exam(gc)) is None
     assert refreshed_grading_config(_exam({**old, "subject_order_custom": True})) is None
-    assert refreshed_grading_config(_exam({**old, "question_kinds_custom": True})) is None
+    all_mcq = [{"from_q": 1, "to_q": 81, "qtype": "mcq"}]
+    assert refreshed_grading_config(_exam({**old, "question_kinds_custom": True, "kind_runs": all_mcq})) is None
     assert refreshed_grading_config(_exam(old, qc=85)) is None
     assert refreshed_grading_config(_exam({"subjects": []})) is None

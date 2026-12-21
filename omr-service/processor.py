@@ -283,15 +283,25 @@ def _parse_results_dataframe(
         else:
             val = str(raw).strip()
         allowed = value_sets.get(key)
+        marks = ""
         if allowed is not None and val not in allowed:
             multi_marked += 1
+            marks = _multi_marks(val, allowed)
             # DİM: çox işarələmə boş deyil — səhv cavab kimi qiymətləndirilir
             val = "MULTI"
         answers[key] = val
         m = re.match(r"^q(\d+)$", key, re.I)
         if m:
             answers[f"Q{m.group(1)}"] = val
+            if marks:
+                answers[f"Q{m.group(1)}_marks"] = marks
     return answers, multi_marked
+
+
+def _multi_marks(raw: str, allowed: Any) -> str:
+    """Çox işarədə seçilmiş hərflər (çoxseçimli tapşırıq üçün backend bal verir)."""
+    letters = sorted({ch for ch in str(raw).upper() if ch in allowed and ch})
+    return "".join(letters) if len(letters) >= 2 else ""
 
 
 def _csv_has_data_rows(path: Path) -> bool:
@@ -1165,6 +1175,8 @@ def _fast_path(
         val = str(res["answer"])
         answers[f"q{num}"] = val
         answers[f"Q{num}"] = val
+        if res.get("marks"):
+            answers[f"Q{num}_marks"] = str(res["marks"])
         if res["state"] == "multi":
             multi_marked += 1
         elif res["state"] == "doubtful":
@@ -1453,6 +1465,9 @@ def process_omr(image_bytes: bytes, template_config: dict[str, Any]) -> dict[str
             m = re.match(r"^q(\d+)$", key, re.I)
             if m:
                 answers[f"Q{m.group(1)}"] = "MULTI"
+                marks = _multi_marks(val, allowed)
+                if marks:
+                    answers[f"Q{m.group(1)}_marks"] = marks
             multi_marked += 1
     blank_ratio, confidence = _score_omr_attempt(
         answers, multi_marked, bool(best["alignment_failed"]), q_count

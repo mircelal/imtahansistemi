@@ -36,7 +36,11 @@ from app.services.scan_scoring import (
     classify_question_bucket,
     exam_is_blok,
 )
-from app.services.exam_score_rules.common import dy_partial_questions
+from app.services.exam_score_rules.common import (
+    dy_partial_questions,
+    multi_select_letters,
+    multi_select_questions,
+)
 
 
 def is_online_exam(exam: Exam) -> bool:
@@ -778,6 +782,7 @@ async def score_attempt(db: AsyncSession, attempt: ExamAttempt, exam: Exam) -> d
     answers = dict(attempt.answers or {})
     by_question: dict[str, Any] = {}
     dy_q = dy_partial_questions(exam.grading_config)
+    multi_q = multi_select_questions(exam.grading_config)
     auto_score = 0.0
     essay_score = 0.0
     essay_pending = 0
@@ -842,6 +847,9 @@ async def score_attempt(db: AsyncSession, attempt: ExamAttempt, exam: Exam) -> d
         if verdict == "wrong" and int(q.order_index) in dy_q and len(ca) > 1 and len(sa) == len(ca):
             if sum(1 for a, b in zip(sa, ca) if a == b) == len(ca) - 1:
                 awarded, verdict = 0.5 * pts, "correct"
+        if int(q.order_index) in multi_q and sa:
+            hit = bool(multi_select_letters(sa)) and multi_select_letters(sa) == multi_select_letters(ca)
+            awarded, verdict = (pts, "correct") if hit else (0.0, "wrong")
         auto_score += awarded
         by_question[str(q.id)] = {
             "verdict": verdict,

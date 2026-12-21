@@ -342,11 +342,15 @@ def decode_mcq(
             elif top >= T_DOUBT:
                 state = "doubtful"
                 answer = ""  # zəif iz: cavab yazma, operator baxsın
+            # Çoxseçimli tapşırıqlar: fon ən açıq dairədir (3–4 işarədə persentil fonu qaraldır).
+            bright = float(arr.max())
+            marks = "".join(str(values[j]) for j in range(len(values)) if bright - float(arr[j]) >= T_MARK)
             out[key.lower()] = {
                 "answer": answer,
                 "state": state,
                 "dark": [round(float(x), 1) for x in dark],
                 "values": values,
                 "candidate": values[int(order[0])] if top >= T_DOUBT else "",
+                "marks": marks if len(marks) >= 2 else "",
             }
     return out
