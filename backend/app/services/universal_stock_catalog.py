@@ -305,6 +305,123 @@ def _blok_identity_layout(cfg: dict[str, Any]) -> dict[str, Any]:
     return {"fields": [ad, sn, sec, cl, var, sc, grp, alt], "y1": y1, "info": info, "col_bottom": info_y, "x0": x0}
 
 
+def _b9_identity_layout(cfg: dict[str, Any]) -> dict[str, Any]:
+    """9-cu sinif buraxılış nümunəsi: ad, soyad, bölmə A/R, sinif 8/9, variant A/B, iş nömrəsi, xarici dil."""
+    from app.services.dim_identity import _field_height_mm, _field_width_mm
+    from app.services.dim_sheet_layout import config_with_identity_matched_to_mcq, identity_zone_top_mm
+
+    p = _PROFILES["A3L"]["p"]
+    eff = config_with_identity_matched_to_mcq(dict(cfg), _PROFILES["A3L"]["bd"], True)
+
+    def W(f: dict[str, Any]) -> float:
+        return _field_width_mm(f, eff)
+
+    def H(f: dict[str, Any]) -> float:
+        return _field_height_mm(f, eff)
+
+    def vl(i: str, label: str, cols: int, x: float, y: float) -> dict[str, Any]:
+        return {"kind": "vertical_letters", "id": i, "label": label, "columns": cols, "col_pitch_mm": p, "bubble_pitch_mm": p, "x_mm": round(x, 2), "y_mm": round(y, 2)}
+
+    def mc(i: str, label: str, opts: list[str]) -> dict[str, Any]:
+        return {"kind": "mcq", "id": i, "label": label, "options": opts, "x_mm": 0.0, "y_mm": 0.0}
+
+    y0 = identity_zone_top_mm() + 3.0
+    ad = vl("ad", "ADINIZ", 12, 216.0, y0)
+    sn = vl("sn", "SOYADINIZ", 13, 216.0 + W(ad) + 2.0, y0)
+    sec, cl, var = mc("sec", "Bölmə", ["A", "R"]), mc("cl", "Sinif", ["8", "9"]), mc("var", "Variant", ["A", "B"])
+    sc = {"kind": "digits", "id": "student_code", "label": "İş nömrəsi", "count": 7, "x_mm": 0.0, "y_mm": 0.0}
+    lang = mc("lang", "Xarici dil", ["En", "De", "Fr", "Ru", "Ar", "Fa"])
+    rx = max(sn["x_mm"] + W(sn) + 2.0, 330.0)
+    x = rx
+    for f in (sec, cl, var):
+        f["x_mm"], f["y_mm"] = round(x, 2), round(y0, 2)
+        x += W(f) + 1.4
+    top_h = max(H(sec), H(cl), H(var))
+    sc["x_mm"], sc["y_mm"] = round(rx, 2), round(y0 + top_h + 1.4, 2)
+    lang["x_mm"], lang["y_mm"] = round(rx + W(sc) + 4.0, 2), sc["y_mm"]
+    info_y = sc["y_mm"] + max(H(sc), H(lang)) + 1.2
+    info = {"page": 1, "x_mm": round(rx, 2), "y_mm": round(info_y, 2), "w_mm": round(max(46.0, min(72.0, 405.5 - rx)), 2), "row_mm": 4.6}
+    y1 = y0 + max(H(ad), H(sn)) + 1.0
+    return {"fields": [ad, sn, sec, cl, var, sc, lang], "y1": y1, "info": info, "col_bottom": info_y, "x0": 216.0}
+
+
+def _layout_b9_answers(cfg: dict[str, Any], y_start: float) -> None:
+    """9-cu sinif nümunəsi: 1-ci üz sol riyaziyyat (57–81), sağ şəxsiyyət + xarici dil (1–25);
+    2-ci üz sol xarici dil essesi (26), sağ tədris dili (27–56)."""
+    from app.services.bank_question_options import grid_in_bubble_values
+    from app.services.open_question_layout import choice_group_block_size_mm, grid_in_block_size_mm
+
+    cfg["mcq_force_horizontal"] = True
+    cfg["mcq_vgap_mm"] = 5.6
+    cfg["mcq_hgap_mm"] = 6.2
+    row, title_h, bottom = 6.6, 6.6, _BOTTOM_MM
+    digits = grid_in_bubble_values("digits")
+    grid_len = 6
+    gw, gh = grid_in_block_size_mm({"kind": "grid_in", "answer_length": grid_len, "bubble_values": digits})
+    if 6 * gw + 5 * 2.0 > 188.0:
+        grid_len = 5
+        gw, gh = grid_in_block_size_mm({"kind": "grid_in", "answer_length": grid_len, "bubble_values": digits})
+    cw, ch = choice_group_block_size_mm({"kind": "choice_group", "answer_length": 4, "choices": 2})
+
+    def sec(page: int, fq: int, tq: int, x: float, y: float, w: float, cols: int, title: str = "") -> dict[str, Any]:
+        return {"title": title, "from_q": fq, "to_q": tq, "page": page, "top_mm": round(y, 2),
+                "left_mm": round(x, 2), "width_mm": round(w, 2), "columns_count": cols}
+
+    def rows(fq: int, tq: int, cols: int) -> int:
+        return -(-(tq - fq + 1) // cols)
+
+    def grid(q: int, page: int, x: float, y: float) -> dict[str, Any]:
+        return {"kind": "grid_in", "question_number": q, "page": page, "x_mm": round(x, 2), "y_mm": round(y, 2),
+                "answer_length": grid_len, "alphabet": "digits"}
+
+    def essay(q: int, page: int, x: float, y: float, w: float, h: float) -> dict[str, Any]:
+        return {"kind": "essay", "question_number": q, "page": page, "x_mm": round(x, 2), "y_mm": round(y, 2),
+                "box_w_mm": round(w, 2), "box_h_mm": round(h, 2), "max_lines": max(3, min(40, int(h // 6.5)))}
+
+    sections: list[dict[str, Any]] = []
+    blocks: list[dict[str, Any]] = []
+
+    # 1-ci üz, sol: riyaziyyat
+    sections.append(sec(1, 57, 71, 14.0, 16.0, 188.0, 5, "RİYAZİYYAT — 57–81 nömrəli suallar"))
+    y = 16.0 + title_h + rows(57, 71, 5) * row + 3.0
+    step = (188.0 - gw) / 5
+    blocks += [grid(q, 1, 14.0 + i * step, y) for i, q in enumerate(range(72, 78))]
+    y += gh + 4.0
+    ew, eh = (188.0 - 4.0) / 2, (bottom - y - 4.0) / 2
+    blocks += [essay(q, 1, 14.0 + (i % 2) * (ew + 4.0), y + (i // 2) * (eh + 4.0), ew, eh) for i, q in enumerate(range(78, 82))]
+
+    # 1-ci üz, sağ: xarici dil 1–25 (26 esse 2-ci üzdə)
+    mw = 132.0
+    y = y_start
+    sections.append(sec(1, 1, 3, 216.0, y, mw, 4, "XARİCİ DİL — 1–26 nömrəli suallar"))
+    gx = 216.0 + mw + 3.0
+    blocks += [grid(12, 1, gx, y), grid(25, 1, gx + gw + 3.0, y)]
+    y += title_h + row + 1.5
+    blocks.append({"kind": "choice_group", "question_number": 4, "page": 1, "x_mm": 216.0, "y_mm": round(y, 2),
+                   "answer_length": 4, "choices": 2})
+    y += ch + 2.0
+    sections.append(sec(1, 5, 11, 216.0, y, mw, 4, "5–11 nömrəli suallar"))
+    y += title_h + rows(5, 11, 4) * row + 1.5
+    sections.append(sec(1, 13, 24, 216.0, y, mw, 4, "13–24 nömrəli suallar"))
+
+    # 2-ci üz, sol: xarici dil essesi
+    blocks.append(essay(26, 2, 14.0, 16.0, 191.0, bottom - 16.0))
+
+    # 2-ci üz, sağ: tədris dili
+    tw = 189.5
+    sections.append(sec(2, 27, 44, 216.0, 16.0, tw, 5, "TƏDRİS DİLİ — 27–56 nömrəli suallar"))
+    y = 16.0 + title_h + rows(27, 44, 5) * row + 3.0
+    hw = (tw - 4.0) / 2
+    y2 = y + (bottom - y) * 0.48
+    blocks += [essay(45, 2, 216.0, y, hw, y2 - y - 4.0), essay(46, 2, 216.0 + hw + 4.0, y, hw, y2 - y - 4.0)]
+    sections.append(sec(2, 47, 54, 216.0, y2, tw, 5, "47–54 nömrəli suallar"))
+    y = y2 + title_h + rows(47, 54, 5) * row + 3.0
+    blocks += [essay(55, 2, 216.0, y, hw, bottom - y), essay(56, 2, 216.0 + hw + 4.0, y, hw, bottom - y)]
+
+    cfg["mcq_sections"] = sections
+    cfg["open_blocks"] = blocks
+
+
 def _row_height(cfg: dict[str, Any], paper: str) -> tuple[float, float]:
     """(MCQ sətir hündürlüyü, zolaq addımı) — publish qoruyucularından sonrakı real ölçülərlə.
 
@@ -492,6 +609,10 @@ def two_face_card_config(
     })
     if title:
         cfg["title"] = title
+    if identity == "b9":
+        layout = _b9_identity_layout(cfg)
+        _layout_b9_answers(cfg, layout["y1"] + 2.0)
+        return _finish(cfg, layout, paper)
     layout = _blok_identity_layout(cfg) if identity == "blok" else _identity_layout(paper, prof, cfg)
     if identity == "blok":
         _layout_blok_answers(cfg)
@@ -592,6 +713,8 @@ TWO_FACE_CARDS: list[tuple[str, str, dict[str, Any]]] = [
         "Uyğunluq: 4 (4×A/B). Rəqəm-açıq: 12, 25, 72–77. Esse: 26, 45, 46, 55, 56, 78–81.",
         dict(
             paper="A3L", question_count=81,
+            title="CAVAB KARTI - VIII-IX SİNİF BURAXILIŞ",
+            identity="b9",
             mcq=_excl(81, (4, 4), (12, 12), (25, 26), (45, 46), (55, 56), (72, 81)),
             choice_group=[4],
             grid_in=[12, 25, 72, 73, 74, 75, 76, 77], essay_p1=[78, 79, 80, 81], essay_p2=[26, 45, 46, 55, 56],
