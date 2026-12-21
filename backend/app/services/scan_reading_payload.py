@@ -21,6 +21,7 @@ def parse_omr_qr_payload(qr_raw: str | None) -> dict[str, Any]:
     QR mətni:
     - `omr:v1:{sheet_uuid}:{exam_id}` — imtahana bağlı kart
     - `omr:v2:{stock_uuid}` — universal stok kart
+    Əlavələr: `:panel:N`, `:session:N` (kart sessiya üçün çap olunubsa), `:face:N`.
     """
     out: dict[str, Any] = {
         "qr_raw": (qr_raw or "").strip() or None,
@@ -28,12 +29,16 @@ def parse_omr_qr_payload(qr_raw: str | None) -> dict[str, Any]:
         "sheet_uuid": None,
         "stock_uuid": None,
         "exam_id": None,
+        "session_id": None,
         "extras": None,
     }
     raw = out["qr_raw"]
     if not raw:
         return out
     parts = raw.split(":")
+    for i, part in enumerate(parts[:-1]):
+        if part == "session" and parts[i + 1].isdigit():
+            out["session_id"] = int(parts[i + 1])
     if len(parts) >= 3 and parts[0] == "omr" and parts[1] == "v2":
         out["format"] = "omr:v2"
         out["stock_uuid"] = parts[2] or None

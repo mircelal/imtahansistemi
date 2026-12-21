@@ -1421,6 +1421,8 @@ def _generate_answer_sheet_pdf_inner(
         qr_data += f":{sheet_code[:40]}"
     if panel_int:
         qr_data += f":panel:{panel_int}"
+    if config.get("qr_session_id"):
+        qr_data += f":session:{int(config['qr_session_id'])}"
     if duplex_a4:
         qr_data += ":face:1"
 

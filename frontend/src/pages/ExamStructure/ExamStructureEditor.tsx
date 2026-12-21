@@ -14,6 +14,7 @@ import {
   listExamSheetTemplates,
 } from "../../api/answerSheets";
 import { listAnswerSheetPresets } from "../../api/sheetPresets";
+import { listExamSessions } from "../../api/examSessions";
 import { ensureUniversalStocks, listAnswerSheetStocks, stockConfigForKinds, stockPdfForKinds } from "../../api/sheetStocks";
 import { listBankSubjects } from "../../api/questionBank";
 import { listScoringFormulaPresets } from "../../api/scoringFormulaPresets";
@@ -340,7 +341,12 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   const [pdfBusy, setPdfBusy] = useState(false);
   const [cardSheet, setCardSheet] = useState<string | null>(null);
   const [cardPdfUrl, setCardPdfUrl] = useState<string | null>(null);
+  const [cardSessionId, setCardSessionId] = useState<number | null>(null);
 
+  const sessionsQ = useQuery({
+    queryKey: ["exam-sessions", "card-pick"],
+    queryFn: () => listExamSessions(),
+  });
   const sheetPresetsQ = useQuery({
     queryKey: ["answer-sheet-presets"],
     queryFn: () => listAnswerSheetPresets(),
@@ -441,7 +447,11 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           const stocks = await listAnswerSheetStocks({ scope: "global_only", active_only: true });
           const hit = stocks.find((stock) => stock.name === readyCardName);
           if (!hit || cancel) return;
-          const blob = await stockPdfForKinds(hit.id, { kind_runs: kindRuns, question_count: questionCount });
+          const blob = await stockPdfForKinds(hit.id, {
+            kind_runs: kindRuns,
+            question_count: questionCount,
+            session_id: cardSessionId,
+          });
           if (cancel) return;
           const url = URL.createObjectURL(blob);
           setCardPdfUrl((prev) => {
@@ -459,7 +469,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       cancel = true;
       window.clearTimeout(timer);
     };
-  }, [readyCardName, kindRuns, questionCount]);
+  }, [readyCardName, kindRuns, questionCount, cardSessionId]);
 
   useEffect(() => {
     if (!hasExam || examId == null || !cardSheet || readyCardName) return;
@@ -1384,6 +1394,25 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
         <p className="text-[13px] font-medium text-[#248a3d]">
           Struktur saxlanıldı.
         </p>
+      ) : null}
+      {readyCardName ? (
+        <label className="flex flex-wrap items-center gap-2 text-[13px] text-[#1d1d1f]">
+          <span className="font-semibold">Sessiya (istəyə bağlı)</span>
+          <select
+            aria-label="Cavab kartının sessiyası"
+            className="rounded-[12px] border border-[#d2d2d7] bg-white px-3 py-2 text-[13px] font-semibold text-[#1d1d1f]"
+            value={cardSessionId ?? ""}
+            onChange={(e) => setCardSessionId(e.target.value ? Number(e.target.value) : null)}
+          >
+            <option value="">Ümumi — bütün sessiyalarda keçərli</option>
+            {(sessionsQ.data ?? []).map((sess) => (
+              <option key={sess.id} value={sess.id}>
+                {sess.title}
+              </option>
+            ))}
+          </select>
+          <span className="text-[#6e6e73]">Seçilsə, sessiyanın adı kartda çap olunur və QR-ə yazılır.</span>
+        </label>
       ) : null}
       {cardPdfUrl ? (
         <iframe

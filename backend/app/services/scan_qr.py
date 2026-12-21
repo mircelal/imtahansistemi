@@ -51,6 +51,7 @@ def qr_meta_from_service_response(raw: dict[str, Any]) -> dict[str, Any]:
         "sheet_uuid": str(sheet_uuid).strip() if sheet_uuid else None,
         "stock_uuid": str(stock_uuid).strip() if stock_uuid else None,
         "exam_id": exam_id,
+        "session_id": parsed.get("session_id"),
         "format": parsed.get("format"),
     }
 

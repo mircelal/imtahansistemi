@@ -14,6 +14,7 @@ class AnswerSheetStockBrief(BaseModel):
 class StockKindsBody(BaseModel):
     kind_runs: list[dict[str, Any]] = Field(default_factory=list)
     question_count: int = Field(default=0, ge=0, le=200)
+    session_id: int | None = Field(default=None, description="Boşdursa kart bütün sessiyalarda keçərlidir")
 
 
 class AnswerSheetStockCreate(BaseModel):

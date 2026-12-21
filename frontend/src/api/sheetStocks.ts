@@ -66,7 +66,7 @@ export async function stockConfigForKinds(
 
 export async function stockPdfForKinds(
   stockId: number,
-  body: { kind_runs: unknown[]; question_count: number },
+  body: { kind_runs: unknown[]; question_count: number; session_id?: number | null },
 ) {
   const { data } = await api.post<Blob>(`/api/answer-sheet-stocks/${stockId}/for-kinds`, body, {
     params: { output: "pdf" },

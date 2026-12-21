@@ -18,6 +18,7 @@ from app.models.entities import (
     AnswerSheetTemplate,
     EssayGrade,
     Exam,
+    ExamSession,
     ManualCorrection,
     Question,
     ResultStatus,
@@ -557,6 +558,17 @@ def _latest_template_config_for_exam(db: Any, exam_id: int) -> dict[str, Any]:
         if stock is not None and stock.template_config:
             return dict(stock.template_config)
     return {}
+
+
+def _card_session_mismatch_notice(db: Any, exam: Any, card_session_id: Any) -> str | None:
+    """Kart başqa sessiya üçün çap olunubsa xəbərdarlıq; sessiyasız kart hər yerdə keçərlidir."""
+    if not card_session_id:
+        return None
+    if exam.session_id is not None and int(exam.session_id) == int(card_session_id):
+        return None
+    card_sess = db.get(ExamSession, int(card_session_id))
+    label = f"«{card_sess.title}»" if card_sess else f"#{card_session_id}"
+    return f"Kart {label} sessiyası üçün çap olunub, bu imtahan isə başqa sessiyadadır — yoxlayın."
 
 
 def _stock_template_config_for_uuid(db: Any, stock_uuid: str) -> dict[str, Any]:
@@ -1578,6 +1590,9 @@ def _persist_result(
             if template_expects_student_code(tpl_cfg) and student_id is None and st != ResultStatus.ERROR:
                 st = ResultStatus.MANUAL_REVIEW
                 err = _append_err(err, _student_missing_hint(answers if isinstance(answers, dict) else {}, st_reason))
+            session_notice = _card_session_mismatch_notice(db, exam, qr_meta.get("session_id"))
+            if session_notice:
+                err = _append_err(err, session_notice)
             if qr_fallback:
                 # Uğurlu oxunuşda yalnız yumşaq qeyd — statusu “OK”dan zorla düşürmə
                 err = _append_err(err, QR_FALLBACK_NOTICE)

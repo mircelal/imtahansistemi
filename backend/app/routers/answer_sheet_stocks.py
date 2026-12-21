@@ -289,13 +289,23 @@ async def answer_sheet_stock_for_kinds(
     cfg = _config_for_kinds(row, body)
     if output == "config":
         return _strip_volatile(cfg)
-    if row.pdf_path and cfg == original:
+    if row.pdf_path and cfg == original and body.session_id is None:
         storage = StorageService()
         data = storage.get_bytes(settings.minio_bucket_sheets, row.pdf_path)
         return StreamingResponse(BytesIO(data), media_type="application/pdf")
     from app.services.pdf_generator import generate_answer_sheet_pdf
 
-    data, _ = generate_answer_sheet_pdf(cfg, exam_id=0, sheet_uuid=str(uuid4()), stock_mode=True)
+    sheet_uuid = row.stock_uuid if cfg == original else str(uuid4())
+    if body.session_id is not None:
+        from app.models.entities import ExamSession
+        from app.routers.exam_sessions import _ensure_session_access
+
+        sess = await db.get(ExamSession, body.session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail="Sessiya tapılmadı")
+        await _ensure_session_access(sess, user, db)
+        cfg = {**cfg, "header_subtitle": sess.title[:120], "qr_session_id": sess.id}
+    data, _ = generate_answer_sheet_pdf(cfg, exam_id=0, sheet_uuid=sheet_uuid, stock_mode=True)
     return StreamingResponse(BytesIO(data), media_type="application/pdf")
 
 
