@@ -345,7 +345,7 @@ def _b9_identity_layout(cfg: dict[str, Any]) -> dict[str, Any]:
     return {"fields": [ad, sn, sec, cl, var, sc, lang], "y1": y1, "info": info, "col_bottom": info_y, "x0": 216.0}
 
 
-def _layout_b9_answers(cfg: dict[str, Any], y_start: float) -> None:
+def _layout_b9_answers(cfg: dict[str, Any], y_start: float, side_top: float | None = None) -> None:
     """9-cu sinif nümunəsi: 1-ci üz sol riyaziyyat (57–81), sağ şəxsiyyət + xarici dil (1–25);
     2-ci üz sol xarici dil essesi (26), sağ tədris dili (27–56)."""
     from app.services.bank_question_options import grid_in_bubble_values
@@ -395,7 +395,10 @@ def _layout_b9_answers(cfg: dict[str, Any], y_start: float) -> None:
     y = y_start
     sections.append(sec(1, 1, 3, 216.0, y, mw, 4, "XARİCİ DİL — 1–26 nömrəli suallar"))
     gx = 216.0 + mw + 3.0
-    blocks += [grid(12, 1, gx, y), grid(25, 1, gx + gw + 3.0, y)]
+    if side_top is not None and side_top + 2 * gh + 3.0 <= bottom:
+        blocks += [grid(12, 1, gx, side_top), grid(25, 1, gx, side_top + gh + 3.0)]
+    else:
+        blocks += [grid(12, 1, gx, y), grid(25, 1, gx + gw + 3.0, y)]
     y += title_h + row + 1.5
     blocks.append({"kind": "choice_group", "question_number": 4, "page": 1, "x_mm": 216.0, "y_mm": round(y, 2),
                    "answer_length": 4, "choices": 2})
@@ -611,7 +614,9 @@ def two_face_card_config(
         cfg["title"] = title
     if identity == "b9":
         layout = _b9_identity_layout(cfg)
-        _layout_b9_answers(cfg, layout["y1"] + 2.0)
+        info = layout["info"]
+        info_h = float(info["row_mm"]) * 6 + 3.0 + 2.0 + 15.0
+        _layout_b9_answers(cfg, layout["y1"] + 2.0, float(info["y_mm"]) + info_h + 3.0)
         return _finish(cfg, layout, paper)
     layout = _blok_identity_layout(cfg) if identity == "blok" else _identity_layout(paper, prof, cfg)
     if identity == "blok":
