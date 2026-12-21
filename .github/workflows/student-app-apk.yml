@@ -22,7 +22,8 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
-          flutter-version: 3.50.3
+          # 3.50+ Gradle 9.3 tələb edir; layihə Gradle 8.14 / AGP 8.11-dədir.
+          flutter-version: 3.41.x
           cache: true
       # Sabit açar olmasa hər build yeni açarla imzalanır və köhnə tətbiqin üstünə qurulmur.
       - name: Signing key
