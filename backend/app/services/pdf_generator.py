@@ -120,7 +120,7 @@ PAPERS: dict[str, tuple[float, float]] = {
 
 # Kart yaşıldır; boz tonda parlaqlıq köhnə magenta ilə eynidir — OMR həddləri buna kalibrlənib.
 # Rəng dəyişəndə CARD_PALETTE-i dəyiş ki, saxlanmış stok PDF-ləri yenidən yaradılsın.
-CARD_PALETTE = "green-3"
+CARD_PALETTE = "green-4"
 C_GRID = colors.Color(0.96, 0.985, 0.965)
 C_LINE = colors.Color(0.70, 0.82, 0.74)
 C_MAG  = colors.Color(0.0, 0.42, 0.24)
@@ -1299,7 +1299,7 @@ def _draw_open_blocks(
             c.saveState()
             c.setStrokeColor(C_MAG_ST)
             c.setLineWidth(0.7)
-            c.setFillColor(colors.Color(0.985, 1, 0.99))
+            c.setFillColor(colors.white)
             y_top = _rl(ph, y)
             y_bot = _rl(ph, y + h)
             c.rect(x * mm, y_bot, w * mm, y_top - y_bot, fill=1, stroke=1)
