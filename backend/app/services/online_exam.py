@@ -31,7 +31,10 @@ from app.services.scan_scoring import (
     _question_subject,
     _subjects_meta,
     apply_weighted_linear,
+    blok_pick_for_student,
+    blok_subjects_meta,
     classify_question_bucket,
+    exam_is_blok,
 )
 
 
@@ -453,10 +456,11 @@ def _build_online_report(
     auto_score: float,
     essay_score: float,
     essay_pending: int,
+    blok_pick: dict[str, Any] | None = None,
 ) -> tuple[float, float, dict[str, Any]]:
     """Şagird hesabatı: doğru/səhv/boş, fənn bölgüsü, DİM nisbi bal (varsa)."""
     gc = exam.grading_config if isinstance(exam.grading_config, dict) else {}
-    subjects_meta = _subjects_meta(gc)
+    subjects_meta = blok_subjects_meta(exam, _subjects_meta(gc), blok_pick)
 
     correct = wrong = blank = pending = graded_essay = 0
     raw_earned = 0.0
@@ -507,7 +511,7 @@ def _build_online_report(
                 "wrong_closed_count": 0.0,
             }
         acc = subject_acc[code]
-        acc["name"] = name
+        acc["name"] = str((subjects_meta.get(code) or {}).get("title") or name) if exam_is_blok(exam) else name
         acc["question_count"] += 1
         acc["score"] += awarded
         acc["max_score"] += pts
@@ -849,6 +853,7 @@ async def score_attempt(db: AsyncSession, attempt: ExamAttempt, exam: Exam) -> d
         auto_score=auto_score,
         essay_score=essay_score,
         essay_pending=essay_pending,
+        blok_pick=await blok_pick_for_student(db, exam.id, attempt.student_id),
     )
     attempt.score = final_score
     attempt.max_score = final_max

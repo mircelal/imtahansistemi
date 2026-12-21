@@ -35,6 +35,18 @@ AI_SKIPPED = "skipped"
 
 DEFAULT_CONFIRM_THRESHOLD = 0.85
 
+# DİM: yazılı tapşırıq markerlər tərəfindən 0, 1/3, 1/2, 2/3 və ya 1 balla qiymətləndirilir.
+ESSAY_STEPS = (0.0, 1 / 3, 1 / 2, 2 / 3, 1.0)
+
+
+def snap_essay_points(points: float, max_points: float) -> float:
+    """Balı ən yaxın DİM pilləsinə (maksimumun payı kimi) yuvarlaqlaşdırır."""
+    mx = float(max_points or 0)
+    if mx <= 0:
+        return 0.0
+    share = max(0.0, min(1.0, float(points) / mx))
+    return min(ESSAY_STEPS, key=lambda s: abs(s - share)) * mx
+
 
 @dataclass
 class AICompareResult:
@@ -202,8 +214,9 @@ async def compare_answers(
         '{"match": bool, "confidence": 0..1, "score_hint": number, "reason": "qısa azərbaycanca izah"}. '
         "Sözbəsöz eynilik tələb olunmur. Şagirdin yazısını müəllimin nümunə cavabı ilə "
         "məna, fakt və məntiqi əlaqəyə görə tutuşdur. "
-        f"score_hint 0 ilə {max_points} arasındadır. "
-        "Nümunədəki əsas tezislərin bir hissəsi varsa, həmin paya uyğun qismən bal ver. "
+        f"score_hint 0 ilə {max_points} arasındadır və yalnız maksimumun 0, 1/3, 1/2, 2/3 "
+        "və ya 1 payı ola bilər (DİM meyarı). "
+        "Nümunədəki əsas tezislərin bir hissəsi varsa, həmin paya ən yaxın pilləni ver. "
         "Düzgün yanaşma, natamam və ya başqa sözlərlə ifadə olunmuş nəticə qismən baldır. "
         "Mövzudan kənar, zidd və ya boş məzmun balı azaldır və ya 0 edir. "
         "Orfoqrafiya və üslub mənanı pozmursa balı kəsmə. "
@@ -257,7 +270,7 @@ async def compare_answers(
         score_hint = float(parsed.get("score_hint", max_points if match else 0))
     except (TypeError, ValueError):
         score_hint = float(max_points if match else 0)
-    score_hint = max(0.0, min(float(max_points), score_hint))
+    score_hint = snap_essay_points(score_hint, max_points)
     reason = str(parsed.get("reason") or "").strip()[:2000] or "AI cavabı"
     status = _decide_status(match=match, confidence=confidence, threshold=threshold)
     return AICompareResult(
@@ -535,6 +548,7 @@ async def refresh_scan_score_after_essay_ai(db: AsyncSession, result: ScanResult
     """AI/insan essay ballarından sonra xal + review_codes yenilə."""
     from app.models.entities import AnswerKey, AnswerSheetStock, AnswerSheetTemplate, Exam, Question, ResultStatus
     from app.services.scan_scoring import (
+        blok_pick_for_student,
         essay_question_numbers_for_scan,
         question_types_from_questions,
         score_exam,
@@ -604,6 +618,7 @@ async def refresh_scan_score_after_essay_ai(db: AsyncSession, result: ScanResult
         essay_question_numbers=essay_qnums,
         essay_max_points=essay_max,
         question_types=question_types_from_questions(q_rows),
+        blok_pick=await blok_pick_for_student(db, exam.id, result.student_id),
     )
     result.score = score_v
     result.max_score = max_v

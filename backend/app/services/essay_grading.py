@@ -25,7 +25,9 @@ from app.models.entities import (
     UserRole,
 )
 from app.services.datetime_utils import utc_now_naive
+from app.services.essay_ai_grading import snap_essay_points
 from app.services.scan_scoring import (
+    blok_pick_for_student,
     essay_question_numbers_from_questions,
     question_types_from_questions,
     score_exam,
@@ -477,6 +479,7 @@ async def save_item_grade(
         max_pts = float(q.points or 1.0)
         if awarded_points > max_pts + 1e-6:
             raise HTTPException(status_code=400, detail=f"Maksimum bal: {max_pts}")
+        awarded_points = snap_essay_points(awarded_points, max_pts)
         existing = await db.scalar(
             select(OnlineEssayGrade).where(
                 OnlineEssayGrade.attempt_id == attempt.id,
@@ -521,6 +524,7 @@ async def save_item_grade(
         max_pts = float(q.points or 1.0)
         if awarded_points > max_pts + 1e-6:
             raise HTTPException(status_code=400, detail=f"Maksimum bal: {max_pts}")
+        awarded_points = snap_essay_points(awarded_points, max_pts)
         existing = await db.scalar(
             select(EssayGrade).where(
                 EssayGrade.scan_result_id == result.id,
@@ -588,6 +592,7 @@ async def _rescore_scan_result(db: AsyncSession, exam: Exam, result: ScanResult)
         essay_question_numbers=essay_qnums,
         essay_max_points=essay_max,
         question_types=question_types_from_questions(q_rows),
+        blok_pick=await blok_pick_for_student(db, exam.id, result.student_id),
     )
     result.score = score_v
     result.max_score = max_v

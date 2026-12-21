@@ -7,6 +7,7 @@ const INTERNAL_KEYS = new Set([
   "by_subject_raw",
   "by_subject_relative",
   "by_subject_weighted",
+  "subject_titles",
   "priority_order",
   "totals_raw",
   "totals_weighted",
@@ -39,6 +40,7 @@ export function formatScoreBreakdownSummary(
         const val = relMap[code];
         if (!val || typeof val !== "object") return null;
         const o = val as {
+          title?: string;
           earned?: number;
           max?: number;
           weight?: number;
@@ -50,7 +52,7 @@ export function formatScoreBreakdownSummary(
         const w = o.weight != null && o.weight !== 1 ? `×${o.weight}` : "";
         const prio = o.priority != null && o.priority > 0 ? ` [#${o.priority}]` : "";
         const form = o.formula === "weighted_linear" ? " nisbi" : "";
-        return `${code}${prio}${form}: ${e}/${m}${w}`;
+        return `${o.title || code}${prio}${form}: ${e}/${m}${w}`;
       })
       .filter(Boolean);
     if (entries.length) parts.push(entries.join(" · "));

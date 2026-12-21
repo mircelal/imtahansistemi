@@ -30,7 +30,7 @@ from app.services.essay_ai_grading import (
 )
 from app.services.exam_readiness import exam_booklet_variants
 from app.services.scan_reading_payload import group_answer_keys_by_variant
-from app.services.scan_scoring import question_types_from_grading_config, score_exam
+from app.services.scan_scoring import blok_pick_for_student, question_types_from_grading_config, score_exam
 from app.services.ticket_event import ticket_sitting
 
 logger = logging.getLogger(__name__)
@@ -263,6 +263,7 @@ async def run_check(
         essay_grades={int(k): float(v) for k, v in essay_scores.items()},
         essay_question_numbers=set(essay_nums),
         question_types=types,
+        blok_pick=await blok_pick_for_student(db, exam.id, student.id),
     )
     row = StudentSelfCheck(
         student_id=student.id,
@@ -296,14 +297,9 @@ async def run_check(
                 or ("Əvvəlki yoxlamanın balı" if essay and not essay_ai_used and str(n) in essay_scores else None),
             }
         )
-    titles = {
-        str(s.get("code")): str(s.get("title") or s.get("code"))
-        for s in (exam.grading_config or {}).get("subjects") or []
-        if isinstance(s, dict)
-    }
     subjects = [
         {
-            "code": titles.get(code, code),
+            "code": str(r.get("title") or code),
             "earned": float(r.get("earned") or 0.0),
             "max": float(r.get("max") or 0.0),
         }

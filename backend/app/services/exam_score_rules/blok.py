@@ -1,10 +1,10 @@
-"""Blok imtahanı — 3 fənn × 30, kartın 23 qapalı + 4 kod + 3 yazılı quruluşu.
+"""Blok imtahanı — DİM qəbul II mərhələ qaydası: hər fənn 22 qapalı + 5 kod + 3 yazılı.
 
 Kart: «Universal · A3 · 90 sual · Blok imtahanı (3 fənn, esse + açıq)».
-Hər fənndə: 1–22 qapalı, 23–26 kod, 27 qapalı, 28–30 yazılı
+Hər fənndə: 1–22 qapalı, 23–26 kod, 27 uyğunluq (kod sayılır), 28–30 yazılı
 (fənn II və III eyni naxış, +30 / +60).
 
-Yazılı 2 vahid sayılır, təxmin düzəlişi açıqdır (qəbul II ilə eyni əmsal: 100/33 və 200/33).
+NBq = (Dq − Yq/4)·100/33 (mənfi olarsa 0), NBa = (Dkod + 2·Dyazılı)·100/33.
 Fənn adları qrupdan asılı deyil — çəki 1, ümumi maks 300.
 İxtisas qrupu çəkiləri (1.5/1.5/1, maks 400) ``qebul_i`` … ``qebul_iv`` profillərində qalır.
 """
@@ -39,9 +39,9 @@ RULE = ScoreRule(
     name="Blok imtahanı (3 fənn)",
     category=ExamCategory.BLOK.value,
     description=(
-        "Blok kartı: 90 tapşırıq, hər fənn 30 (23 qapalı + 4 kod + 3 yazılı). "
+        "Blok kartı: 90 tapşırıq, hər fənn 30 (22 qapalı + 5 kod/uyğunluq + 3 yazılı). "
         "Fənn I 1–30, II 31–60, III 61–90. Hər fənn 100, ümumi 300. "
-        "Qapalı suallarda təxmin düzəlişi var (5 variant)."
+        "Qapalı suallarda hər 4 səhv 1 düzgünü silir; kod və yazılıda səhv bal azaltmır."
     ),
     grades=(10, 11),
     question_count=90,
@@ -50,7 +50,8 @@ RULE = ScoreRule(
     version=1,
     formula_style="dim_double_written",
     guess_correction=True,
-    options_k=5,
+    # DİM qəbul II: NBq = (Dq − Yq/4)·100/33 — 5 variant olsa da bölən 4-dür.
+    options_k=4,
     answer_card="Universal · A3 · 90 sual · Blok imtahanı (3 fənn, esse + açıq)",
     subjects=[
         {"code": "fenn_1", "title": "Fənn I", "weight": 1.0, "priority": 1, "from_q": 1, "to_q": 30},

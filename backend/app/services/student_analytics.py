@@ -62,6 +62,7 @@ def _extract_subject_rows(
     raw = breakdown.get("by_subject_raw") or {}
     if not isinstance(raw, dict):
         return []
+    titles = breakdown.get("subject_titles") if isinstance(breakdown.get("subject_titles"), dict) else {}
     rows: list[tuple[str, str, float, float]] = []
     for code, vals in raw.items():
         if not isinstance(vals, dict):
@@ -69,7 +70,8 @@ def _extract_subject_rows(
         earned = float(vals.get("earned") or 0)
         mx = float(vals.get("max") or 0)
         sc = str(code).strip() or "__default__"
-        rows.append((sc, subject_names.get(sc, sc), earned, mx))
+        name = str(titles.get(sc) or subject_names.get(sc, sc))
+        rows.append((sc, name, earned, mx))
     return rows
 
 

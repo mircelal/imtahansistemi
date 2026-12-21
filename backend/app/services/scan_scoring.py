@@ -68,7 +68,8 @@ def classify_question_bucket(qtype: Any) -> str:
     t = _normalize_qtype(qtype)
     if t in ("essay",):
         return "open_written"
-    if t in ("grid_in",):
+    # DİM: uyğunluq kodlaşdırılan açıq tapşırıqdır — səhv cavab bal azaltmır.
+    if t in ("grid_in", "choice_group"):
         return "open_coded"
     return "closed"
 
@@ -282,6 +283,148 @@ def _compute_per_question(
     return per_q
 
 
+_GROUP_ROMAN = {"1": "I", "2": "II", "3": "III", "4": "IV", "I": "I", "II": "II", "III": "III", "IV": "IV"}
+
+
+def qebul_slug_for_pick(group: Any, alt: Any = None) -> str | None:
+    """Qrup/altqrup → qəbul profil slug-u.
+
+    Qəbul edir: UI («I», «RK»/«RI»/«DT»/«TC»/«DT+TC»), bilet («1».., «informatika»/«cografiya»)
+    və blok kartı (Qrup 1–4, Alt qrup K/İ/S/C).
+    """
+    g = _GROUP_ROMAN.get(str(group or "").strip().upper())
+    a = str(alt or "").strip().upper().replace("İ", "I").replace("Ğ", "G")
+    if g == "I":
+        return "qebul_i_ri" if a in ("RI", "I", "INFORMATIKA") else "qebul_i"
+    if g == "II":
+        return "qebul_ii"
+    if g == "III":
+        if a == "DT+TC":
+            return "qebul_iii_dt_tc"
+        return "qebul_iii_tc" if a in ("TC", "C", "COGRAFIYA") else "qebul_iii_dt"
+    if g == "IV":
+        return "qebul_iv"
+    return None
+
+
+def blok_pick_from_card(detected: dict[str, Any] | None) -> dict[str, str] | None:
+    det = detected or {}
+    grp = str(det.get("id_grp") or "").strip()
+    if grp not in ("1", "2", "3", "4"):
+        return None
+    return {"group": grp, "altqrup": str(det.get("id_alt") or "").strip()}
+
+
+def blok_qebul_weights(
+    gc: dict[str, Any],
+    grade_level: Any,
+    pick: dict[str, Any] | None = None,
+) -> dict[str, float]:
+    """BLOK: ixtisas qrupu/altqrup çəkiləri fənn sırası ilə (DİM qəbul II).
+
+    ``pick`` (kart və ya bilet) verilməyibsə imtahanda sinif üçün seçilən qrup götürülür.
+    """
+    return {code: w for code, (w, _title) in blok_qebul_subjects(gc, grade_level, pick).items()}
+
+
+def blok_qebul_subjects(
+    gc: dict[str, Any],
+    grade_level: Any,
+    pick: dict[str, Any] | None = None,
+) -> dict[str, tuple[float, str]]:
+    """BLOK fənn kodu → (çəki, qrupa görə fənn adı)."""
+    if not isinstance(gc, dict):
+        return {}
+    if not isinstance(pick, dict):
+        picks = gc.get("qebul_by_grade")
+        if not isinstance(picks, dict) or not picks:
+            return {}
+        pick = picks.get(str(grade_level)) if grade_level is not None else None
+        if pick is None and len(picks) == 1:
+            pick = next(iter(picks.values()))
+        if not isinstance(pick, dict):
+            return {}
+    slug = qebul_slug_for_pick(pick.get("group"), pick.get("altqrup"))
+    if not slug:
+        return {}
+    from app.services.exam_scoring_profiles import BUILTIN_SCORING_PROFILES
+
+    profile = next((p for p in BUILTIN_SCORING_PROFILES if p["slug"] == slug), None)
+    if profile is None:
+        return {}
+    weights = [
+        (float(s["weight"]), str(s["title"]))
+        for s in sorted(profile["formula_config"]["subjects"], key=lambda s: int(s.get("from_q") or 0))
+        if not s.get("is_extra")
+    ]
+    starts: dict[str, int] = {}
+    for b in gc.get("question_blocks") or []:
+        if isinstance(b, dict) and b.get("subject_code") and b.get("from_q") is not None:
+            code = str(b["subject_code"])
+            starts[code] = min(starts.get(code, 10**6), int(b["from_q"]))
+    codes: list[tuple[int, int, str]] = []
+    for idx, s in enumerate(gc.get("subjects") or []):
+        if not isinstance(s, dict) or not s.get("code") or s.get("is_extra"):
+            continue
+        code = str(s["code"])
+        start = int(s["from_q"]) if s.get("from_q") is not None else starts.get(code, 10**6)
+        codes.append((start, idx, code))
+    codes.sort()
+    return {code: w for (_, _, code), w in zip(codes, weights)}
+
+
+def exam_is_blok(exam: Any) -> bool:
+    cat = getattr(exam, "exam_category", None)
+    return str(getattr(cat, "value", cat) or "").strip().lower() == "blok"
+
+
+def blok_subjects_meta(
+    exam: Any,
+    subjects_meta: dict[str, dict[str, Any]],
+    pick: dict[str, Any] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """BLOK üçün DİM qəbul II: qrup çəkiləri və qapalıda −Y/4."""
+    if not exam_is_blok(exam):
+        return subjects_meta
+    gc = exam.grading_config if isinstance(exam.grading_config, dict) else {}
+    out = {k: dict(v) for k, v in subjects_meta.items()}
+    for meta in out.values():
+        params = meta.get("formula_params")
+        if isinstance(params, dict) and params.get("guess_correction"):
+            meta["formula_params"] = {**params, "options_k": 4}
+    for code, (w, title) in blok_qebul_subjects(gc, getattr(exam, "grade_level", None), pick).items():
+        out.setdefault(code, {})["weight"] = w
+        out[code]["title"] = title
+    return out
+
+
+async def blok_pick_for_student(db: Any, exam_id: int, student_id: int | None) -> dict[str, str] | None:
+    """Şagirdin bu imtahan üçün aldığı blok biletindəki qrup/altqrup."""
+    if not student_id:
+        return None
+    from sqlalchemy import select
+
+    from app.models.entities import ExamTicket, TicketOrder
+
+    row = (
+        await db.execute(
+            select(TicketOrder.sale_block, TicketOrder.sale_subblock)
+            .join(ExamTicket, ExamTicket.id == TicketOrder.ticket_id)
+            .where(
+                ExamTicket.exam_id == exam_id,
+                TicketOrder.student_id == student_id,
+                TicketOrder.sale_exam_type == "blok",
+                TicketOrder.sale_block.is_not(None),
+            )
+            .order_by(TicketOrder.id.desc())
+            .limit(1)
+        )
+    ).first()
+    if row is None:
+        return None
+    return {"group": str(row[0]), "altqrup": str(row[1] or "")}
+
+
 def score_exam(
     detected: dict[str, Any],
     keys: list[AnswerKey],
@@ -292,9 +435,12 @@ def score_exam(
     essay_question_numbers: set[int] | None = None,
     essay_max_points: dict[int, float] | None = None,
     question_types: dict[int, str] | None = None,
+    blok_pick: dict[str, Any] | None = None,
 ) -> tuple[float, float, dict[str, Any]]:
     """
     Qaytarır: (score, max_score, score_breakdown).
+
+    BLOK: qrup əvvəl kartdan (Qrup/Alt qrup), sonra ``blok_pick``-dən (bilet), sonra imtahandan.
     """
     gc = exam.grading_config if isinstance(exam.grading_config, dict) else {}
     gp = exam.grading_policy if isinstance(exam.grading_policy, dict) else {}
@@ -313,7 +459,9 @@ def score_exam(
         essay_max_points=essay_max_points,
         question_types=merged_types,
     )
-    subjects_meta = _subjects_meta(gc)
+    subjects_meta = blok_subjects_meta(
+        exam, _subjects_meta(gc), blok_pick_from_card(detected) or blok_pick
+    )
 
     # grading_policy.subject_weights — köhnə yol; subjects[].weight üstünlük təşkil edir
     policy_weights: dict[str, float] = {}
@@ -419,6 +567,7 @@ def score_exam(
         we = relative_e * weight
         wm = relative_m * weight
         by_subject_relative[subj] = {
+            "title": str(meta.get("title") or subj),
             "earned": round(relative_e, 4),
             "max": round(relative_m, 4),
             "formula": formula,
@@ -455,6 +604,9 @@ def score_exam(
         },
         "by_subject_relative": by_subject_relative,
         "by_subject_weighted": by_subject_weighted,
+        "subject_titles": {
+            code: row["title"] for code, row in by_subject_relative.items() if code != "__default__"
+        },
         "priority_order": priority_order,
         "totals_raw": {"earned": round(raw_total_earned, 4), "max": round(raw_total_max, 4)},
         "totals_weighted": {"earned": round(weighted_earned, 4), "max": round(weighted_max, 4)},

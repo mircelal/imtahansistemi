@@ -35,7 +35,9 @@ export default function BlokQebulByGrade({ grades, value, onChange, disabled }: 
         Qəbul (ixtisas qrupları) · sinif üzrə
       </p>
       <p className="mt-1 text-[12px] text-[#6e6e73]">
-        Hər sinif üçün blok və altblok seçin. Açar növə uyğun avtomatik uyğunlaşır.
+        Bal DİM qəbul II qaydası ilə hesablanır: fənlər sırası ilə 1.5 / 1.5 / 1 çəki, cəmi 400. Şagirdin
+        qrupu əvvəl kartdakı «Qrup / Alt qrup»dan, sonra biletindən götürülür; ikisi də yoxdursa burada
+        sinif üçün seçilən istifadə olunur. Heç biri yoxdursa hər fənn 100, cəmi 300.
       </p>
       <ul className="mt-3 space-y-2">
         {sorted.map((g) => {

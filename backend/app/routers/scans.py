@@ -65,6 +65,7 @@ from app.services.scan_reading_payload import (
     select_answer_keys_for_scan,
 )
 from app.services.scan_scoring import (
+    blok_pick_for_student,
     essay_question_numbers_from_questions,
     merge_corrected_mcqs,
     question_types_from_questions,
@@ -943,7 +944,12 @@ async def save_correction(
     if scored_variant:
         merged["__booklet_variant__"] = scored_variant
     score_v, max_v, breakdown = score_exam(
-        merged, keys_for_score, exam, sheet_answer_key=sheet_key, **essay_kw
+        merged,
+        keys_for_score,
+        exam,
+        sheet_answer_key=sheet_key,
+        blok_pick=await blok_pick_for_student(db, exam.id, row.student_id),
+        **essay_kw,
     )
     if max_v <= 0 and row.max_score is not None:
         max_v = float(row.max_score)
@@ -1269,7 +1275,12 @@ async def assign_student_to_result(
     if scored_variant:
         merged["__booklet_variant__"] = scored_variant
     score_v, max_v, breakdown = score_exam(
-        merged, keys_for_score, exam, sheet_answer_key=sheet_key, **essay_kw
+        merged,
+        keys_for_score,
+        exam,
+        sheet_answer_key=sheet_key,
+        blok_pick=await blok_pick_for_student(db, exam.id, row.student_id),
+        **essay_kw,
     )
     if max_v <= 0 and row.max_score is not None:
         max_v = float(row.max_score)

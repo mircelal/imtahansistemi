@@ -19,6 +19,21 @@ function errMsg(e: unknown): string {
   return "Xəta baş verdi.";
 }
 
+const ESSAY_STEPS = [
+  { label: "0", share: 0 },
+  { label: "1/3", share: 1 / 3 },
+  { label: "1/2", share: 1 / 2 },
+  { label: "2/3", share: 2 / 3 },
+  { label: "1", share: 1 }
+];
+
+function essayStepLabel(points: number, maxPoints: number): string {
+  if (!(maxPoints > 0)) return String(points);
+  const step = ESSAY_STEPS.find((s) => Math.abs(s.share * maxPoints - points) < 1e-6);
+  if (!step) return String(Math.round(points * 100) / 100);
+  return maxPoints === 1 ? step.label : `${step.label}·${maxPoints}`;
+}
+
 export default function TeacherGradingItemPage() {
   const { examId: raw, itemId: rawItem } = useParams();
   const examId = Number(raw);
@@ -148,7 +163,9 @@ export default function TeacherGradingItemPage() {
                 </p>
                 {item.ai_reason ? <p className="mt-1 whitespace-pre-wrap">{item.ai_reason}</p> : null}
                 {item.ai_suggested_points != null ? (
-                  <p className="mt-1 text-xs">Təklif olunan bal: {item.ai_suggested_points}</p>
+                  <p className="mt-1 text-xs">
+                    Təklif olunan bal: {essayStepLabel(item.ai_suggested_points, item.max_points)}
+                  </p>
                 ) : null}
               </div>
             ) : null}
@@ -178,18 +195,31 @@ export default function TeacherGradingItemPage() {
             )}
 
             <div className="mt-5 space-y-3">
-              <label className="block text-sm font-medium text-slate-700">
+              <div className="text-sm font-medium text-slate-700">
                 Bal
-                <input
-                  type="number"
-                  min={0}
-                  max={item.max_points}
-                  step="0.5"
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  value={pts}
-                  onChange={(e) => setPts(e.target.value)}
-                />
-              </label>
+                <div className="mt-1 flex flex-wrap gap-2" role="radiogroup" aria-label="Bal">
+                  {ESSAY_STEPS.map((s) => {
+                    const value = String(s.share * item.max_points);
+                    const active = pts !== "" && Math.abs(Number(pts) - Number(value)) < 1e-6;
+                    return (
+                      <button
+                        key={s.label}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        onClick={() => setPts(value)}
+                        className={`min-w-[3.5rem] rounded-lg border px-3 py-2 text-sm font-semibold ${
+                          active
+                            ? "border-[#007aff] bg-[#007aff] text-white"
+                            : "border-slate-300 bg-white text-slate-800 hover:bg-slate-50"
+                        }`}
+                      >
+                        {item.max_points === 1 ? s.label : `${s.label}·${item.max_points}`}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
               <label className="block text-sm font-medium text-slate-700">
                 Rəy / qeyd
                 <textarea
