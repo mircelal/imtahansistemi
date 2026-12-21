@@ -10,10 +10,10 @@ Bu fayl kartın 81 nömrəsinə uyğundur və onu əvəz etmir.
 
 Kart növləri (nümunə PDF ilə eyni): qapalı A–E, uyğunluq 4/21/25 (4×A/B),
 rəqəm-açıq 70–74 (0–9 + nöqtə), yazılı 26, 42–46, 52–56, 75–81.
-Fənnə düşmə (hər iki sinif; uyğunluq qapalı vahid sayılır):
-- Tədris dili 1–30: 29 qapalı + 1 yazılı (vahid 31)
-- Riyaziyyat 31–55: 16 qapalı + 9 yazılı (vahid 34)
-- Xarici dil 56–81: 13 qapalı + 5 kod + 8 yazılı (vahid 34)
+Fənn aralıqları DİM qəbul I cədvəlinin tərkibinə görə (hər iki sinif):
+- Xarici dil 1–26: 22 qapalı + 3 uyğunluq + 1 yazılı (vahid 27; DİM-də 23 qapalı + 7 yazılı)
+- Tədris dili 27–56: 20 qapalı + 10 yazılı (vahid 40 — DİM 5/2 əmsalı)
+- Riyaziyyat 57–81: 13 qapalı + 5 kod + 7 yazılı (vahid 32 — DİM 25/8 əmsalı)
 """
 
 from __future__ import annotations
@@ -44,16 +44,16 @@ _KIND_RUNS: list = [
 ]
 
 _SUBJECTS_10 = [
-    {"code": "az_dil", "title": "Tədris dili (Azərbaycan)", "weight": 1.0, "priority": 1, "from_q": 1, "to_q": 30},
-    {"code": "riyaz", "title": "Riyaziyyat", "weight": 1.0, "priority": 2, "from_q": 31, "to_q": 55},
-    {"code": "xarici", "title": "Xarici dil", "weight": 1.0, "priority": 3, "from_q": 56, "to_q": 81},
+    {"code": "az_dil", "title": "Tədris dili (Azərbaycan)", "weight": 1.0, "priority": 1, "from_q": 27, "to_q": 56},
+    {"code": "riyaz", "title": "Riyaziyyat", "weight": 1.0, "priority": 2, "from_q": 57, "to_q": 81},
+    {"code": "xarici", "title": "Xarici dil", "weight": 1.0, "priority": 3, "from_q": 1, "to_q": 26},
 ]
 
 # Eyni aralıqlar; sıralama üstünlüyü 11-ci sinif / qəbul I istiqamətindədir.
 _SUBJECTS_11 = [
-    {"code": "xarici", "title": "Xarici dil", "weight": 1.0, "priority": 1, "from_q": 56, "to_q": 81},
-    {"code": "az_dil", "title": "Tədris dili (Azərbaycan)", "weight": 1.0, "priority": 2, "from_q": 1, "to_q": 30},
-    {"code": "riyaz", "title": "Riyaziyyat", "weight": 1.0, "priority": 3, "from_q": 31, "to_q": 55},
+    {"code": "xarici", "title": "Xarici dil", "weight": 1.0, "priority": 1, "from_q": 1, "to_q": 26},
+    {"code": "az_dil", "title": "Tədris dili (Azərbaycan)", "weight": 1.0, "priority": 2, "from_q": 27, "to_q": 56},
+    {"code": "riyaz", "title": "Riyaziyyat", "weight": 1.0, "priority": 3, "from_q": 57, "to_q": 81},
 ]
 
 
@@ -82,7 +82,7 @@ RULE_GRADE_10 = _rule(
     name="Buraxılış imtahanı (10-cu sinif, DİM formatı)",
     description=(
         "10-cu sinif DİM formatı, 81 tapşırıqlıq cavab kartı. "
-        "Tədris dili 1–30, Riyaziyyat 31–55, Xarici dil 56–81. Hər fənn 100, ümumi 300."
+        "Xarici dil 1–26, Tədris dili 27–56, Riyaziyyat 57–81. Hər fənn 100, ümumi 300."
     ),
     grades=(10,),
     subjects=_SUBJECTS_10,
@@ -93,6 +93,7 @@ RULE_GRADE_11 = _rule(
     name="Buraxılış imtahanı (11-ci sinif, DİM kart formatı)",
     description=(
         "11-ci sinif DİM formatı — 10–11 cavab kartı (81 tapşırıq). "
+        "Xarici dil 1–26, Tədris dili 27–56, Riyaziyyat 57–81. "
         "Üstünlük: xarici dil, tədris dili, riyaziyyat. Hər fənn 100, ümumi 300. "
         "85 tapşırıqlıq qəbul I cədvəli ayrıca profildir (buraxilis_11)."
     ),

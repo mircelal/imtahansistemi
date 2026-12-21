@@ -65,7 +65,7 @@ export const AZ_STATIC_TEMPLATES: AzExamTemplate[] = [
   {
     id: "buraxilis_10_dim",
     title: "10-cu sinif DİM",
-    subtitle: "81 tapşırıq · 10–11 cavab kartı · tədris dili, riyaziyyat, xarici dil",
+    subtitle: "81 tapşırıq · 10–11 cavab kartı · xarici dil 1–26, tədris dili 27–56, riyaziyyat 57–81",
     badge: "DİM",
     group: "buraxilis",
     intent: "booklet",
@@ -85,7 +85,7 @@ export const AZ_STATIC_TEMPLATES: AzExamTemplate[] = [
   {
     id: "buraxilis_11_dim",
     title: "11-ci sinif DİM",
-    subtitle: "81 tapşırıq · 10–11 cavab kartı · üstünlük: xarici dil",
+    subtitle: "81 tapşırıq · 10–11 cavab kartı · xarici dil 1–26, tədris dili 27–56, riyaziyyat 57–81",
     badge: "DİM",
     group: "buraxilis",
     intent: "booklet",

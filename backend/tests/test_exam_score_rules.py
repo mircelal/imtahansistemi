@@ -80,7 +80,10 @@ def test_rules_cover_every_question_and_match_cards():
     assert k11[70] == "grid_in"
     assert k11[75] == "essay"
     assert k11[1] == "mcq"
-    assert card_11.kind_counts("az_dil") == (29, 0, 1)
+    # DİM qəbul I: tədris dili 20 qapalı + 10 yazılı, riyaziyyat 13 + 5 kod + 7 yazılı
+    assert card_11.kind_counts("az_dil") == (20, 0, 10)
+    assert card_11.kind_counts("riyaz") == (13, 5, 7)
+    assert card_11.kind_counts("xarici") == (25, 0, 1)
     # 10 və 11 eyni kart nömrələrini bölüşür
     ten = get_rule("buraxilis_10")
     assert ten is not None
