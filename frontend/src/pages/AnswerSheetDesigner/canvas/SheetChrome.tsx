@@ -8,11 +8,11 @@ export function FoldGuideOverlay({ pwMm, phMm }: { pwMm: number; phMm: number })
   return (
     <div className="pointer-events-none absolute inset-0" style={{ zIndex: 20 }}>
       <div
-        className="absolute top-0 bottom-0 border-l-2 border-dashed border-[#c0176a99]"
+        className="absolute top-0 bottom-0 border-l-2 border-dashed border-[#006b3d99]"
         style={{ left: mid }}
       />
       <span
-        className="absolute rounded bg-[#c0176a] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white"
+        className="absolute rounded bg-[#006b3d] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-white"
         style={{ left: mid, top: 8 * PX_MM, transform: "translateX(-50%)" }}
       >
         qatlama

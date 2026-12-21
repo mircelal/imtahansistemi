@@ -784,7 +784,7 @@ async def ensure_universal_stocks(db: AsyncSession, admin: User) -> list[AnswerS
     template_config-ini kataloqla sinxron saxlayır (uyğunluq/grid yeniləmələri)."""
     from app.config import get_settings
     from app.services.answer_sheet_stock import prepare_stock_template_config, publish_answer_sheet_stock
-    from app.services.pdf_generator import generate_answer_sheet_pdf, get_omr_template
+    from app.services.pdf_generator import CARD_PALETTE, generate_answer_sheet_pdf, get_omr_template
     from app.services.storage import StorageService
 
     if admin.role != UserRole.ADMIN:
@@ -801,8 +801,22 @@ async def ensure_universal_stocks(db: AsyncSession, admin: User) -> list[AnswerS
     )
     by_name = {r.name: r for r in rows}
     touched: list[AnswerSheetStock] = []
+    settings = get_settings()
+    storage = StorageService()
     for cap, name, desc in UNIVERSAL_CARDS:
-        if name in by_name:
+        existing = by_name.get(name)
+        if existing is not None:
+            old_cfg = dict(existing.template_config or {})
+            if old_cfg.get("palette") != CARD_PALETTE:
+                new_cfg = {**old_cfg, "palette": CARD_PALETTE}
+                pdf_bytes, _ = generate_answer_sheet_pdf(
+                    new_cfg, exam_id=0, sheet_uuid=str(existing.stock_uuid), stock_mode=True
+                )
+                pdf_path = existing.pdf_path or f"stocks/{existing.stock_uuid}.pdf"
+                storage.upload_bytes(settings.minio_bucket_sheets, pdf_path, pdf_bytes, "application/pdf")
+                existing.template_config = new_cfg
+                existing.pdf_path = pdf_path
+                touched.append(existing)
             continue
         row = await publish_answer_sheet_stock(
             db=db,
@@ -815,8 +829,6 @@ async def ensure_universal_stocks(db: AsyncSession, admin: User) -> list[AnswerS
             max_question_count=cap,
         )
         touched.append(row)
-    settings = get_settings()
-    storage = StorageService()
     for name, desc, params in TWO_FACE_CARDS:
         cfg = two_face_card_config(**params)
         existing = by_name.get(name)

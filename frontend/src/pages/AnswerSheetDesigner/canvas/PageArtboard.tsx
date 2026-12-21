@@ -110,7 +110,7 @@ export function PageArtboard({
         {marquee ? (
           <div
             aria-hidden
-            className="pointer-events-none absolute border border-[#c0176a] bg-[#c0176a]/10"
+            className="pointer-events-none absolute border border-[#006b3d] bg-[#006b3d]/10"
             style={{
               left: marquee.x * PX_MM,
               top: marquee.y * PX_MM,

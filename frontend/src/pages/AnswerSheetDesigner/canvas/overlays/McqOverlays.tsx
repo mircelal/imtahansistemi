@@ -347,8 +347,8 @@ export function DraggableMcqGridHandle({
         }}
         className={`relative touch-none rounded-sm transition-shadow ${
           selected
-            ? "shadow-[0_0_0_2px_#c0176a,0_0_0_6px_rgba(192,23,106,0.20),0_6px_20px_rgba(192,23,106,0.30)]"
-            : "shadow-[0_0_0_1px_#e9c2d8] hover:shadow-[0_0_0_1.5px_#c0176a60]"
+            ? "shadow-[0_0_0_2px_#006b3d,0_0_0_6px_rgba(192,23,106,0.20),0_6px_20px_rgba(192,23,106,0.30)]"
+            : "shadow-[0_0_0_1px_#e9c2d8] hover:shadow-[0_0_0_1.5px_#006b3d60]"
         }`}
         onClick={(e) => {
           e.stopPropagation();
@@ -428,8 +428,8 @@ export function DraggableMcqSectionHandle({
         }}
         className={`relative touch-none rounded-sm transition-shadow ${
           selected
-            ? "shadow-[0_0_0_2px_#c0176a,0_0_0_6px_rgba(192,23,106,0.20),0_6px_20px_rgba(192,23,106,0.30)]"
-            : "shadow-[0_0_0_1px_#e9c2d8] hover:shadow-[0_0_0_1.5px_#c0176a60]"
+            ? "shadow-[0_0_0_2px_#006b3d,0_0_0_6px_rgba(192,23,106,0.20),0_6px_20px_rgba(192,23,106,0.30)]"
+            : "shadow-[0_0_0_1px_#e9c2d8] hover:shadow-[0_0_0_1.5px_#006b3d60]"
         }`}
         onClick={(e) => {
           e.stopPropagation();

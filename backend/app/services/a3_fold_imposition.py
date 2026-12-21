@@ -165,14 +165,14 @@ def panel_config(base: dict[str, Any], panel: int) -> dict[str, Any]:
 def draw_fold_guide(c: canvas.Canvas, pw: float, ph: float) -> None:
     """Orta qatlama xətti (nöqtəli)."""
     c.saveState()
-    c.setStrokeColorRGB(0.75, 0.55, 0.65)
+    c.setStrokeColorRGB(0.5, 0.7, 0.58)
     c.setDash(3, 3)
     c.setLineWidth(0.4)
     mid = pw / 2.0
     c.line(mid, 8 * mm, mid, ph - 8 * mm)
     c.setDash()
     c.setFont("Helvetica", 6)
-    c.setFillColorRGB(0.6, 0.4, 0.5)
+    c.setFillColorRGB(0.3, 0.5, 0.38)
     c.drawCentredString(mid, 4 * mm, "qatlama")
     c.restoreState()
 
@@ -180,7 +180,7 @@ def draw_fold_guide(c: canvas.Canvas, pw: float, ph: float) -> None:
 def draw_panel_badge(c: canvas.Canvas, panel: int, x0_mm: float, ph: float) -> None:
     """Kiçik panel nömrəsi (çap/skan köməkçisi)."""
     c.saveState()
-    c.setFillColorRGB(0.7, 0.2, 0.45)
+    c.setFillColorRGB(0.0, 0.45, 0.25)
     c.setFont("Helvetica-Bold", 7)
     # ReportLab: y bottom-up
     c.drawString((x0_mm + 3) * mm, ph - 6 * mm, f"P{panel}")

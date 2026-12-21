@@ -17,10 +17,10 @@ export const FIDUCIAL_RO_MM = 3.0;
 /** PDF `AZ_LATIN` ilə eyni sıra */
 export const AZ_LATIN = "ABCÇDEƏFGĞHXIİJKQLMNOPÖRSŞTUÜVYZ";
 
-/** Pink DİM rəngi */
-export const C_MAG = "#c0176a";
-export const C_MAG_LT = "#fde8f3";
-export const C_MAG_ST = "#9b1257";
+/** Kartın yaşıl rəngi — pdf_generator.C_MAG* ilə eyni */
+export const C_MAG = "#006b3d";
+export const C_MAG_LT = "#e0f5e6";
+export const C_MAG_ST = "#005e36";
 
 export function px(mm: number) {
   return mm * PX_MM;

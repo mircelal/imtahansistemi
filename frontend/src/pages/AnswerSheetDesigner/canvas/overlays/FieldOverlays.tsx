@@ -17,7 +17,7 @@ export function SelectionTag({ label, scale }: { label: string; scale: number })
   return (
     <div
       aria-hidden
-      className="pointer-events-none absolute left-0 flex items-center gap-1.5 whitespace-nowrap rounded-md bg-[#c0176a] px-2 py-1 text-[11px] font-semibold leading-none text-white shadow-lg"
+      className="pointer-events-none absolute left-0 flex items-center gap-1.5 whitespace-nowrap rounded-md bg-[#006b3d] px-2 py-1 text-[11px] font-semibold leading-none text-white shadow-lg"
       style={{
         bottom: "100%",
         marginBottom: 8,
@@ -83,8 +83,8 @@ export function DraggableBlock({
       style={style}
       className={`flex min-h-0 flex-col rounded-sm transition-shadow ${noDrag ? "" : "cursor-grab active:cursor-grabbing"} ${
         selected
-          ? "shadow-[0_0_0_2px_#c0176a,0_0_0_6px_rgba(192,23,106,0.20),0_6px_20px_rgba(192,23,106,0.30)]"
-          : "shadow-[0_0_0_1px_#e9c2d8] hover:shadow-[0_0_0_1.5px_#c0176a60]"
+          ? "shadow-[0_0_0_2px_#006b3d,0_0_0_6px_rgba(192,23,106,0.20),0_6px_20px_rgba(192,23,106,0.30)]"
+          : "shadow-[0_0_0_1px_#e9c2d8] hover:shadow-[0_0_0_1.5px_#006b3d60]"
       }`}
       onClick={(e) => {
         e.stopPropagation();
@@ -114,12 +114,12 @@ function ChoiceGroupFace({ block }: { block: OpenBlock }) {
   const u = choiceGroupCell(block);
   const d = choiceGroupBubbleD(block);
   const letters = CHOICE_LETTERS.slice(0, choices).split("");
-  const line = "0.4px solid #c0176a";
+  const line = "0.4px solid #006b3d";
   const labW = CHOICE_GROUP_LABEL_CELLS * u;
   const cellBox = (x: number, y: number, key: string, content?: React.ReactNode) => (
     <div
       key={key}
-      className="absolute flex items-center justify-center bg-white text-[#9b1257]"
+      className="absolute flex items-center justify-center bg-white text-[#005e36]"
       style={{ left: px(x), top: px(y), width: px(u), height: px(u), border: line, boxSizing: "border-box", fontSize: Math.max(6, px(u) * 0.42) }}
     >
       {content}
@@ -128,7 +128,7 @@ function ChoiceGroupFace({ block }: { block: OpenBlock }) {
   return (
     <div className="pointer-events-none absolute inset-0">
       <div
-        className="absolute flex items-center justify-center bg-white text-[#9b1257]"
+        className="absolute flex items-center justify-center bg-white text-[#005e36]"
         style={{ left: 0, top: 0, width: px(labW), height: px((1 + choices) * u), border: line, boxSizing: "border-box", fontSize: Math.max(8, px(u) * 0.7) }}
       >
         {block.question_number}
@@ -141,13 +141,13 @@ function ChoiceGroupFace({ block }: { block: OpenBlock }) {
         letters.map((v, k) => (
           <div
             key={`b${j}-${k}`}
-            className="absolute grid place-items-center rounded-full bg-white text-[#9b1257]"
+            className="absolute grid place-items-center rounded-full bg-white text-[#005e36]"
             style={{
               width: px(d),
               height: px(d),
               left: px(labW + j * u + (u - d) / 2),
               top: px((1 + k) * u + (u - d) / 2),
-              border: "0.5px solid #c0176a",
+              border: "0.5px solid #006b3d",
               boxSizing: "border-box",
               fontSize: Math.max(5, px(d) * 0.55),
               lineHeight: 1,
@@ -203,11 +203,11 @@ export function OpenBlockOverlay({
         block.kind === "choice_group"
           ? // Bəndli sual: qabıqsız (PDF ilə piksel dəqiq); seçim konturu kənardan çəkilir
             selected
-            ? "outline outline-2 outline-[#c0176a] ring-4 ring-[#c0176a40]"
+            ? "outline outline-2 outline-[#006b3d] ring-4 ring-[#006b3d40]"
             : "outline outline-1 outline-sky-500"
           : `rounded-md border-2 shadow-sm ${
               selected
-                ? "border-[#c0176a] bg-[#fff5fa] ring-4 ring-[#c0176a40]"
+                ? "border-[#006b3d] bg-[#fff5fa] ring-4 ring-[#006b3d40]"
                 : "border-sky-500 bg-sky-50/95"
             }`
       }`}
@@ -236,7 +236,7 @@ export function OpenBlockOverlay({
             className="flex items-center justify-center font-bold text-white"
             style={{
               height: px(GRID_IN_LABEL_H_MM),
-              background: "#c0176a",
+              background: "#006b3d",
               fontSize: Math.max(8, px(GRID_IN_LABEL_H_MM) * 0.7),
             }}
           >
@@ -248,7 +248,7 @@ export function OpenBlockOverlay({
                 {Array.from({ length: nCols }).map((_, j) => (
                   <div
                     key={j}
-                    className="rounded-[1px] border border-[#9b1257] bg-white"
+                    className="rounded-[1px] border border-[#005e36] bg-white"
                     style={{
                       width: px(GRID_IN_HANDWRITE_H_MM),
                       height: px(GRID_IN_HANDWRITE_H_MM),
@@ -280,7 +280,7 @@ export function OpenBlockOverlay({
       ) : (
         <>
           <div className="pointer-events-none absolute inset-x-0 top-0 flex justify-center pt-1">
-            <span className="rounded bg-[#c0176a] px-1.5 py-0.5 text-[9px] font-bold text-white">
+            <span className="rounded bg-[#006b3d] px-1.5 py-0.5 text-[9px] font-bold text-white">
               Esse · {block.question_number}
             </span>
           </div>
@@ -288,7 +288,7 @@ export function OpenBlockOverlay({
             className="pointer-events-none absolute inset-x-2 bottom-2 top-6 opacity-40"
             style={{
               backgroundImage:
-                "repeating-linear-gradient(to bottom, transparent, transparent 7px, #c0176a55 7px, #c0176a55 8px)",
+                "repeating-linear-gradient(to bottom, transparent, transparent 7px, #006b3d55 7px, #006b3d55 8px)",
             }}
           />
         </>
@@ -327,12 +327,12 @@ export function InfoBoxOverlay({
   const dragTransform = useDragTransform(infoBoxDragId(index), transform, scale);
   const { w, hForm, hLegend, h } = infoBoxSizeMm(box);
   const row = Number(box.row_mm) > 0 ? Number(box.row_mm) : 6;
-  const border = selected ? "#c0176a" : "#9b1257";
+  const border = selected ? "#006b3d" : "#005e36";
   return (
     <div
       ref={setNodeRef}
       data-canvas-item
-      className={`absolute ${noDrag ? "" : "cursor-grab active:cursor-grabbing"} ${selected ? "ring-4 ring-[#c0176a40]" : ""}`}
+      className={`absolute ${noDrag ? "" : "cursor-grab active:cursor-grabbing"} ${selected ? "ring-4 ring-[#006b3d40]" : ""}`}
       style={{
         left: px(box.x_mm),
         top: px(box.y_mm),

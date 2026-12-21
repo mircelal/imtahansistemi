@@ -358,7 +358,7 @@ export default function ConfigPanel({
   return (
     <div className="space-y-4">
       <Section title="Kart">
-        <RowStack label="Başlıq" hint="PDF magentada çap olunur">
+        <RowStack label="Başlıq" hint="PDF-də yaşıl zolaqda çap olunur">
           <input
             className={inpWide}
             type="text"

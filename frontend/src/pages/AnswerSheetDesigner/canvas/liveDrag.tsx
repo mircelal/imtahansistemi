@@ -72,7 +72,7 @@ export function GuidesLayer({ page, scale }: { page: 1 | 2; scale: number }) {
             g.axis === "x" ? (
               <div
                 key={i}
-                className="absolute bg-[#c0176a]"
+                className="absolute bg-[#006b3d]"
                 style={{
                   left: g.posMm * PX_MM - line / 2,
                   top: g.fromMm * PX_MM,
@@ -83,7 +83,7 @@ export function GuidesLayer({ page, scale }: { page: 1 | 2; scale: number }) {
             ) : (
               <div
                 key={i}
-                className="absolute bg-[#c0176a]"
+                className="absolute bg-[#006b3d]"
                 style={{
                   top: g.posMm * PX_MM - line / 2,
                   left: g.fromMm * PX_MM,
@@ -132,7 +132,7 @@ export function ResizeHandle({
       role="separator"
       aria-label="Ölçünü dəyiş"
       title="Ölçünü dəyiş"
-      className="absolute z-[70] cursor-nwse-resize touch-none rounded-sm border-2 border-white bg-[#c0176a] shadow"
+      className="absolute z-[70] cursor-nwse-resize touch-none rounded-sm border-2 border-white bg-[#006b3d] shadow"
       style={{ right: -size / 2, bottom: -size / 2, width: size, height: size }}
       onPointerDown={(e) => {
         e.stopPropagation();

@@ -75,13 +75,13 @@ function FoldFaceSchematic({
             type="button"
             onClick={() => onSelectPanel(p)}
             className={`relative flex min-h-[72px] flex-1 flex-col items-center justify-center gap-0.5 px-3 py-3 text-center transition ${
-              active ? "bg-[#fde8f3] text-[#9b1257]" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
-            } ${i === 0 ? "border-r border-dashed border-[#c0176a88]" : ""}`}
+              active ? "bg-[#e0f5e6] text-[#005e36]" : "bg-slate-50 text-slate-600 hover:bg-slate-100"
+            } ${i === 0 ? "border-r border-dashed border-[#006b3d88]" : ""}`}
           >
             <span className="text-[11px] font-bold tracking-wide">{meta.short}</span>
             <span className="text-[10px] leading-tight opacity-80">{meta.side} panel</span>
             {active ? (
-              <span className="mt-1 rounded-full bg-[#c0176a] px-2 py-0.5 text-[9px] font-semibold text-white">
+              <span className="mt-1 rounded-full bg-[#006b3d] px-2 py-0.5 text-[9px] font-semibold text-white">
                 redaktə
               </span>
             ) : null}
@@ -585,7 +585,7 @@ export default function FreeformCanvas({
     clearDropHighlight();
     const cross = crossPageTarget(String(e.active.id), e.active.rect.current.translated);
     if (cross) {
-      cross.el.style.outline = "4px dashed #c0176a";
+      cross.el.style.outline = "4px dashed #006b3d";
       cross.el.style.outlineOffset = "-4px";
     }
   };
@@ -738,7 +738,7 @@ export default function FreeformCanvas({
                       key={p}
                       type="button"
                       className={`rounded-md px-2.5 py-1.5 ${
-                        foldPanel === p ? "bg-[#c0176a] text-white shadow-sm" : "text-slate-600"
+                        foldPanel === p ? "bg-[#006b3d] text-white shadow-sm" : "text-slate-600"
                       }`}
                       onClick={() => setFoldPanel(p)}
                       title={PANEL_META[p]?.hint}
@@ -824,7 +824,7 @@ export default function FreeformCanvas({
                     style={{
                       top: (identityZoneTopMm() + 12) * PX_MM,
                       fontSize: 11,
-                      color: "#9b1257",
+                      color: "#005e36",
                       maxWidth: "80%",
                     }}
                   >

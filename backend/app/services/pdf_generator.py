@@ -27,9 +27,6 @@ from app.services.a3_fold_imposition import (
     panel_config,
 )
 from app.services.dim_identity import (
-    C_DIM_BUBBLE_STROKE,
-    C_DIM_MAGENTA,
-    C_DIM_MAGENTA_LIGHT,
     C_DIM_TEXT_ON_MAGENTA,
     DIGIT_GROUP_HANDWRITE_TO_BUBBLE_GAP_MM,
     DIGIT_GROUP_ROW_HEADER_MM,
@@ -122,11 +119,14 @@ PAPERS: dict[str, tuple[float, float]] = {
     "A3L": landscape(A3),
 }
 
-C_GRID = colors.Color(0.98, 0.96, 0.97)
-C_LINE = colors.Color(0.82, 0.72, 0.78)
-C_MAG  = colors.Color(*C_DIM_MAGENTA)
-C_MAG_LT = colors.Color(*C_DIM_MAGENTA_LIGHT)
-C_MAG_ST = colors.Color(*C_DIM_BUBBLE_STROKE)
+# Kart yaşıldır; boz tonda parlaqlıq köhnə magenta ilə eynidir — OMR həddləri buna kalibrlənib.
+# Rəng dəyişəndə CARD_PALETTE-i dəyiş ki, saxlanmış stok PDF-ləri yenidən yaradılsın.
+CARD_PALETTE = "green"
+C_GRID = colors.Color(0.96, 0.985, 0.965)
+C_LINE = colors.Color(0.70, 0.82, 0.74)
+C_MAG  = colors.Color(0.0, 0.42, 0.24)
+C_MAG_LT = colors.Color(0.88, 0.96, 0.90)
+C_MAG_ST = colors.Color(0.0, 0.37, 0.21)
 C_MAG_TX = colors.Color(*C_DIM_TEXT_ON_MAGENTA)
 
 _FN = "Helvetica"
@@ -442,7 +442,7 @@ def _draw_identity_section(
             hw_block_mm = (sq_top + gap_hw) if show_hw else 0.0
             row_stack_mm = dg_hdr + top_gap + hw_block_mm + ch
             y_row = y
-            c_alt = colors.Color(0.995, 0.98, 0.99)
+            c_alt = colors.Color(0.98, 0.995, 0.985)
             c_white = colors.Color(1.0, 1.0, 1.0)
             for row_i, row_groups in enumerate(rows):
                 if not row_groups:
@@ -541,7 +541,7 @@ def _draw_identity_section(
                 rm_meta_mm = min(rm_page_mm, row_right_mm + 3.0)
                 bh_mm = 9.5
                 c.saveState()
-                c.setFillColor(colors.Color(0.995, 0.98, 0.99))
+                c.setFillColor(colors.Color(0.98, 0.995, 0.985))
                 y_top_b = _rl(ph, y + 5.2)
                 y_bot_b = _rl(ph, y + 5.2 + bh_mm)
                 c.rect(
@@ -575,7 +575,7 @@ def _draw_identity_section(
             lx0_mm = letter_row_first_bubble_x_mm(field_left_mm, f, met, m_combined)
             right_edge_mm = lx0_mm + (n_letters - 1) * lhg_centers + ld / 2.0
             band_w_pt = right_edge_mm * mm - field_lm
-            c_alt = colors.Color(0.995, 0.98, 0.99)
+            c_alt = colors.Color(0.98, 0.995, 0.985)
             hw_mode = f.get("row_layout") == "handwrite_coding"
             hw_w = float(f.get("handwrite_w_mm", m_combined.get("identity_handwrite_w_mm", 13.0)))
             hw_h = float(f.get("handwrite_h_mm", m_combined.get("identity_handwrite_h_mm", 5.0)))
@@ -866,7 +866,7 @@ def _draw_grid_tower(
         cx0 = row_left * mm
         c_top = _rl(ph, row_y0)
         c_h = row_h * mm
-        c_alt = colors.Color(0.995, 0.98, 0.99)
+        c_alt = colors.Color(0.98, 0.995, 0.985)
         for j, qn in enumerate(qs):
             sx0 = (row_left + j * sp) * mm
             sw = sp * mm
@@ -1236,7 +1236,7 @@ def _draw_open_blocks(
             c.saveState()
             c.setStrokeColor(C_MAG_ST)
             c.setLineWidth(0.6)
-            c.setFillColor(colors.Color(1, 0.98, 0.99))
+            c.setFillColor(colors.Color(0.98, 1, 0.985))
             y_top = _rl(ph, y)
             y_bot = _rl(ph, y + h)
             c.rect(x * mm, y_bot, w * mm, y_top - y_bot, fill=1, stroke=1)
@@ -1314,12 +1314,12 @@ def _draw_open_blocks(
             c.saveState()
             c.setStrokeColor(C_MAG_ST)
             c.setLineWidth(0.7)
-            c.setFillColor(colors.Color(1, 0.985, 0.99))
+            c.setFillColor(colors.Color(0.985, 1, 0.99))
             y_top = _rl(ph, y)
             y_bot = _rl(ph, y + h)
             c.rect(x * mm, y_bot, w * mm, y_top - y_bot, fill=1, stroke=1)
             n_lines = int(block.get("max_lines") or 8)
-            c.setStrokeColor(colors.Color(0.72, 0.4, 0.52))
+            c.setStrokeColor(colors.Color(0.35, 0.58, 0.45))
             c.setLineWidth(0.4)
             line_gap = (h - 8.0) / max(1, n_lines)
             for i in range(1, n_lines):
@@ -1332,7 +1332,7 @@ def _draw_open_blocks(
             hint_parts = [f"{n_lines} sətir"]
             if max_words > 0:
                 hint_parts.append(f"≤{max_words} söz")
-            c.setFillColor(colors.Color(0.45, 0.28, 0.36))
+            c.setFillColor(colors.Color(0.2, 0.42, 0.3))
             c.setFont(_FB, 6)
             c.drawRightString((x + w - 2.2) * mm, _rl(ph, y + 3.4), " · ".join(hint_parts))
             c.restoreState()
