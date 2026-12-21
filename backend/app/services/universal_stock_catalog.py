@@ -66,6 +66,7 @@ _PROFILES: dict[str, dict[str, float]] = {
 }
 
 _BOTTOM_MM = 275.0  # məzmun üçün aşağı hədd (footer və QR-dan əvvəl)
+_A4_RIGHT_MM = 195.5
 
 
 def _profile_cfg(prof: str) -> dict[str, Any]:
@@ -596,6 +597,100 @@ def _layout_b10_answers(cfg: dict[str, Any], y_ans: float) -> None:
     cfg["open_blocks"] = blocks
 
 
+def _m4_identity_layout(cfg: dict[str, Any]) -> dict[str, Any]:
+    """III–IV sinif ARTİ monitorinq nümunəsi (A4): ad, soyad, bölmə, sinif 3/4, variant, iş nömrəsi."""
+    from app.services.dim_identity import _field_height_mm, _field_width_mm
+    from app.services.dim_sheet_layout import config_with_identity_matched_to_mcq, identity_zone_top_mm
+
+    p = _PROFILES["A4"]["p"]
+    eff = config_with_identity_matched_to_mcq(dict(cfg), _PROFILES["A4"]["bd"], True)
+
+    def W(f: dict[str, Any]) -> float:
+        return _field_width_mm(f, eff)
+
+    def H(f: dict[str, Any]) -> float:
+        return _field_height_mm(f, eff)
+
+    def vl(i: str, label: str, cols: int, x: float, y: float) -> dict[str, Any]:
+        return {"kind": "vertical_letters", "id": i, "label": label, "columns": cols, "col_pitch_mm": p,
+                "bubble_pitch_mm": p, "x_mm": round(x, 2), "y_mm": round(y, 2)}
+
+    def mc(i: str, label: str, opts: list[str]) -> dict[str, Any]:
+        return {"kind": "mcq", "id": i, "label": label, "options": opts, "x_mm": 0.0, "y_mm": 0.0}
+
+    y0 = identity_zone_top_mm() + 3.0
+    ad = vl("ad", "ADINIZ", 12, 14.0, y0)
+    sn = vl("sn", "SOYADINIZ", 13, 14.0 + W(ad) + 2.0, y0)
+    top = [mc("sec", "Bölmə", ["A", "R"]), mc("cl", "Sinif", ["3", "4"]), mc("var", "Variant", ["A", "B"])]
+    sc = {"kind": "digits", "id": "student_code", "label": "İş nömrəsi", "count": 7, "x_mm": 0.0, "y_mm": 0.0}
+    rx = sn["x_mm"] + W(sn) + 2.0
+    x = rx
+    for f in top:
+        f["x_mm"], f["y_mm"] = round(x, 2), round(y0, 2)
+        x += W(f) + 1.4
+    sc["x_mm"], sc["y_mm"] = round(rx, 2), round(y0 + max(H(f) for f in top) + 1.4, 2)
+    info_y = sc["y_mm"] + H(sc) + 1.2
+    info = {"page": 1, "x_mm": round(rx, 2), "y_mm": round(info_y, 2), "w_mm": round(min(72.0, _A4_RIGHT_MM - rx), 2), "row_mm": 4.6}
+    y1 = y0 + max(H(ad), H(sn)) + 1.0
+    return {"fields": [ad, sn, *top, sc], "y1": y1, "info": info, "col_bottom": info_y, "x0": 14.0}
+
+
+def _layout_m4_answers(cfg: dict[str, Any], y_ans: float) -> None:
+    """III–IV sinif ARTİ monitorinq nümunəsi (4 MON.pdf).
+
+    1-ci üz: şəxsiyyət, altında tədris dili 1–15, 17–29 və riyaziyyat 31–39, 41–56 + kod 58–60.
+    2-ci üz: yazılı 16, 30 (tədris dili) və 40, 57 (riyaziyyat).
+    """
+    from app.services.bank_question_options import grid_in_bubble_values
+    from app.services.open_question_layout import grid_in_block_size_mm
+
+    row, title_h, gap = 4.4, 6.6, 4.0
+    cfg["mcq_force_horizontal"] = True
+    cfg["mcq_vgap_mm"] = row
+    cfg["mcq_hgap_mm"] = 6.2
+    x0, w = 14.0, _A4_RIGHT_MM - 14.0
+    grid_len = 4
+    gw, gh = grid_in_block_size_mm(
+        {"kind": "grid_in", "answer_length": grid_len, "bubble_values": grid_in_bubble_values("digits_dot")}
+    )
+
+    def sec(page: int, fq: int, tq: int, x: float, y: float, sw: float, cols: int, title: str) -> dict[str, Any]:
+        return {"title": title, "from_q": fq, "to_q": tq, "page": page, "top_mm": round(y, 2),
+                "left_mm": round(x, 2), "width_mm": round(sw, 2), "columns_count": cols}
+
+    # Başlıq zolağı mətnin eni qədərdir — qonşu bölmənin başlığına çıxmasın deyə qısa yazılır.
+    half = w / 2
+    y = y_ans
+    sections = [
+        sec(1, 1, 15, x0, y, half, 3, "Tədris dili 1–15"),
+        sec(1, 17, 29, x0 + half, y, half, 3, "17–29 (16, 30 — 2-ci üzdə)"),
+    ]
+    y += title_h + 5 * row + 3.0
+    qw = 31.0
+    sections += [
+        sec(1, 31, 39, x0, y, qw, 1, "Riyaziyyat 31–39"),
+        sec(1, 41, 56, x0 + qw, y, 2 * qw, 2, "41–56 (40, 57 — 2-ci üzdə)"),
+    ]
+    gx0 = x0 + 3 * qw + 2.0
+    step = (_A4_RIGHT_MM - gx0 - gw) / 2
+    blocks: list[dict[str, Any]] = [
+        {"kind": "grid_in", "question_number": q, "page": 1, "x_mm": round(gx0 + i * step, 2),
+         "y_mm": round(y + title_h, 2), "answer_length": grid_len, "alphabet": "digits_dot"}
+        for i, q in enumerate((58, 59, 60))
+    ]
+
+    # 2-ci üz: QR sağ altdadır — esselər 266 mm-də bitir.
+    bottom2 = 16.0 + 250.0
+    eh, ew = (bottom2 - 16.0 - gap) / 2, (w - gap) / 2
+    for i, q in enumerate((16, 30, 40, 57)):
+        blocks.append({"kind": "essay", "question_number": q, "page": 2,
+                       "x_mm": round(x0 + (i % 2) * (ew + gap), 2), "y_mm": round(16.0 + (i // 2) * (eh + gap), 2),
+                       "box_w_mm": round(ew, 2), "box_h_mm": round(eh, 2), "max_lines": max(3, min(40, int(eh // 6.5)))})
+
+    cfg["mcq_sections"] = sections
+    cfg["open_blocks"] = blocks
+
+
 def _row_height(cfg: dict[str, Any], paper: str) -> tuple[float, float]:
     """(MCQ sətir hündürlüyü, zolaq addımı) — publish qoruyucularından sonrakı real ölçülərlə.
 
@@ -798,6 +893,12 @@ def two_face_card_config(
         info_h = float(info["row_mm"]) * 6 + 3.0 + 2.0 + 15.0
         _layout_b9_answers(cfg, layout["y1"] + 2.0, float(info["y_mm"]) + info_h + 3.0)
         return _finish(cfg, layout, paper)
+    if identity == "m4":
+        layout = _m4_identity_layout(cfg)
+        info = layout["info"]
+        info_h = float(info["row_mm"]) * 6 + 3.0 + 2.0 + 15.0
+        _layout_m4_answers(cfg, max(layout["y1"], float(info["y_mm"]) + info_h) + 2.0)
+        return _finish(cfg, layout, paper)
     if identity == "b10":
         layout = _b10_identity_layout(cfg)
         info = layout["info"]
@@ -952,6 +1053,18 @@ TWO_FACE_CARDS: list[tuple[str, str, dict[str, Any]]] = [
             paper="A4", question_count=60,
             mcq=_excl(60, (16, 16), (30, 30), (40, 40), (57, 60)),
             grid_in=[58, 59, 60], essay_p1=[16, 30, 40, 57], essay_p2=[], cols_p1=2,
+        ),
+    ),
+    (
+        "Universal · A4 · 60 sual · III–IV sinif monitorinq (ARTİ)",
+        "A4, 2 üz (nümunə). Tədris dili: qapalı 1–15, 17–29, yazılı 16, 30. "
+        "Riyaziyyat: qapalı 31–39, 41–56, yazılı 40, 57, kod 58–60 (0–9 və nöqtə).",
+        dict(
+            paper="A4", question_count=60,
+            title="CAVAB KARTI - III-IV SİNİF MONİTORİNQ",
+            identity="m4",
+            mcq=_excl(60, (16, 16), (30, 30), (40, 40), (57, 60)),
+            grid_in=[58, 59, 60], essay_p1=[], essay_p2=[16, 30, 40, 57],
         ),
     ),
     (

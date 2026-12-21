@@ -8,7 +8,7 @@ from app.services.exam_scoring_profiles import exam_updates_from_rule
 
 @pytest.mark.parametrize(
     ("slug", "tedris", "riyaz"),
-    [("monitorinq_iv", (29, 30), (59, 60)), ("monitorinq_vi", (24, 25), (74, 75))],
+    [("monitorinq_iv", (16, 30), (40, 57)), ("monitorinq_vi", (24, 25), (74, 75))],
 )
 def test_monitorinq_written_steps(slug, tedris, riyaz):
     rule = get_rule(slug)

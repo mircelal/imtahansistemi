@@ -12,12 +12,17 @@ from app.models.entities import ExamCategory
 from app.services.exam_score_rules.common import ScoreRule
 
 # ARTİ 2026: tədris dili yazılı — 0 və ya 1; riyaziyyat həlli — 0 və ya 1 (əsas şkala); qapalı 4 və ya 5 variant.
+# Nömrələmə nümunə karta görədir (4 MON.pdf): yazılı 16, 30, 40, 57; kod 58–60.
 _KIND_RUNS: list = [
-    (1, 28, "mcq"),
-    {"from_q": 29, "to_q": 30, "qtype": "essay", "scale": 1},
-    (31, 55, "mcq"),
-    (56, 58, "grid_in"),
-    {"from_q": 59, "to_q": 60, "qtype": "essay", "scale": 1},
+    (1, 15, "mcq"),
+    {"from_q": 16, "to_q": 16, "qtype": "essay", "scale": 1},
+    (17, 29, "mcq"),
+    {"from_q": 30, "to_q": 30, "qtype": "essay", "scale": 1},
+    (31, 39, "mcq"),
+    {"from_q": 40, "to_q": 40, "qtype": "essay", "scale": 1},
+    (41, 56, "mcq"),
+    {"from_q": 57, "to_q": 57, "qtype": "essay", "scale": 1},
+    (58, 60, "grid_in"),
 ]
 
 RULE = ScoreRule(
@@ -36,7 +41,7 @@ RULE = ScoreRule(
     version=1,
     formula_style="raw_point",
     options_k=5,
-    answer_card="Universal · A4 · 60 sual · Monitorinq 3–4 sinif (açıq suallı)",
+    answer_card="Universal · A4 · 60 sual · III–IV sinif monitorinq (ARTİ)",
     subjects=[
         {
             "code": "tedris_dili",
