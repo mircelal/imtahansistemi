@@ -419,7 +419,11 @@ def _layout_b9_answers(cfg: dict[str, Any], y_start: float, side_top: float | No
     blocks += [essay(45, 2, 216.0, y, hw, y2 - y - 4.0), essay(46, 2, 216.0 + hw + 4.0, y, hw, y2 - y - 4.0)]
     sections.append(sec(2, 47, 54, 216.0, y2, tw, 5, "47–54 nömrəli suallar"))
     y = y2 + title_h + rows(47, 54, 5) * row + 3.0
-    blocks += [essay(55, 2, 216.0, y, hw, bottom - y, 1), essay(56, 2, 216.0 + hw + 4.0, y, hw, bottom - y, 1)]
+    for q, x in ((55, 216.0), (56, 216.0 + hw + 4.0)):
+        b = essay(q, 2, x, y, hw, bottom - y, 1)
+        # Xətlər sətir aralarında çəkilir (max_lines − 1); yazı çəkilən xəttin sayını göstərir.
+        b["hint_lines"] = b["max_lines"] - 1
+        blocks.append(b)
 
     cfg["mcq_sections"] = sections
     cfg["open_blocks"] = blocks

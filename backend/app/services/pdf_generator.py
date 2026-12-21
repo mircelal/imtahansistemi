@@ -1316,7 +1316,7 @@ def _draw_open_blocks(
             c.setFont(_FB, 8)
             c.drawString((x + 2.2) * mm, _rl(ph, y + 3.4), str(qn))
             max_words = int(block.get("max_words") or 0)
-            hint_parts = [f"{n_lines} sətir"]
+            hint_parts = [f"{int(block.get('hint_lines') or n_lines)} sətir"]
             if max_words > 0:
                 hint_parts.append(f"≤{max_words} söz")
             c.setFillColor(colors.Color(0.2, 0.42, 0.3))

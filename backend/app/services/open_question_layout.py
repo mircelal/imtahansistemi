@@ -149,6 +149,8 @@ def resolve_open_blocks(cfg: dict[str, Any] | None) -> list[dict[str, Any]]:
             block["box_h_mm"] = max(15.0, min(250.0, box_h))
             block["max_lines"] = max(1, min(40, max_lines))
             block["max_words"] = max(0, min(5000, max_words))
+            if str(row.get("hint_lines") or "").isdigit():
+                block["hint_lines"] = max(1, min(40, int(row["hint_lines"])))
         out.append(block)
     return out
 
