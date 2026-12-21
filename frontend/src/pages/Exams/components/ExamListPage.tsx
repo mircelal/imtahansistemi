@@ -424,6 +424,14 @@ export default function ExamListPage() {
     typeof (err as { response?: { data?: { detail?: unknown } } }).response?.data?.detail === "string"
       ? (err as { response: { data: { detail: string } } }).response.data.detail
       : "silinmədi";
+  const isNotFound = (err: unknown) =>
+    (err as { response?: { status?: number } } | null)?.response?.status === 404;
+  const unselect = (setter: typeof setSelectedIds, id: number) =>
+    setter((prev) => {
+      const next = new Set(prev);
+      next.delete(id);
+      return next;
+    });
 
   const deleteMut = useMutation({
     mutationFn: async (payload: { examIds: number[]; sessionIds: number[] }) => {
@@ -431,15 +439,19 @@ export default function ExamListPage() {
       for (const id of payload.sessionIds) {
         try {
           await deleteExamSession(id);
+          unselect(setSelectedSessionIds, id);
         } catch (err) {
-          errors.push(`Sessiya #${id}: ${errDetail(err)}`);
+          if (isNotFound(err)) unselect(setSelectedSessionIds, id);
+          else errors.push(`Sessiya #${id}: ${errDetail(err)}`);
         }
       }
       for (const id of payload.examIds) {
         try {
           await deleteExam(id);
+          unselect(setSelectedIds, id);
         } catch (err) {
-          errors.push(`İmtahan #${id}: ${errDetail(err)}`);
+          if (isNotFound(err)) unselect(setSelectedIds, id);
+          else errors.push(`İmtahan #${id}: ${errDetail(err)}`);
         }
       }
       if (errors.length) throw new Error(errors.join("\n"));

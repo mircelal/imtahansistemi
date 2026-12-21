@@ -2,19 +2,41 @@
 
 from __future__ import annotations
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
     AnswerSheetTemplate,
+    CourseExamListing,
     EssayGrade,
     Exam,
     ExamB2cSaleCourse,
+    ExamSaleApplication,
     ExamTicket,
     ManualCorrection,
     ScanResult,
     ScanSession,
 )
+
+
+async def delete_block_reason(db: AsyncSession, exam_ids: list[int], fallback: str) -> str:
+    """Silinməni bağlayan satış qeydlərini adi dillə izah edir."""
+    if not exam_ids:
+        return fallback
+    apps = await db.scalar(
+        select(func.count()).select_from(ExamSaleApplication).where(ExamSaleApplication.exam_id.in_(exam_ids))
+    )
+    listings = await db.scalar(
+        select(func.count()).select_from(CourseExamListing).where(CourseExamListing.exam_id.in_(exam_ids))
+    )
+    parts = []
+    if apps:
+        parts.append(f"{apps} şagird müraciəti/alışı var")
+    if listings:
+        parts.append(f"{listings} kursda satışa çıxarılıb")
+    if not parts:
+        return fallback
+    return "Silinmədi: " + ", ".join(parts) + ". Satış qeydləri qorunur."
 
 
 async def purge_exams(db: AsyncSession, exam_ids: list[int]) -> None:

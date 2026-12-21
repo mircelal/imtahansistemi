@@ -41,7 +41,7 @@ from app.services.answer_key_validation import validate_answer_key_item
 from app.services.answer_sheet_preset_merge import validate_exam_preset_assignment
 from app.services.answer_sheet_stock import validate_exam_stock_assignment
 from app.services.exam_dashboard import build_exam_dashboard
-from app.services.exam_delete import purge_exams
+from app.services.exam_delete import delete_block_reason, purge_exams
 from app.services.exam_lifecycle import assert_exam_content_editable, lifecycle_payload
 from app.services.exam_readiness import compute_exam_readiness
 from app.services.grading_config import validate_grading_config
@@ -1388,10 +1388,8 @@ async def delete_exam(exam_id: int, db: AsyncSession = Depends(get_db), user: Us
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail="İmtahan silinə bilmədi — əlaqəli qeydlər qalıb.",
-        ) from exc
+        detail = await delete_block_reason(db, [exam_id], "İmtahan silinə bilmədi — əlaqəli qeydlər qalıb.")
+        raise HTTPException(status_code=409, detail=detail) from exc
     return {"message": "Deleted"}
 
 

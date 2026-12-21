@@ -52,7 +52,7 @@ from app.services.exam_score_rules import (
     resolve_score_rule,
 )
 from app.services.exam_scoring_profiles import exam_updates_from_rule, scoring_profile_id_by_slug
-from app.services.exam_delete import purge_exams
+from app.services.exam_delete import delete_block_reason, purge_exams
 from app.services.exam_lifecycle import lifecycle_payload
 from app.services.exam_readiness import compute_exam_readiness
 from app.services.exam_types import normalize_exam_category
@@ -799,10 +799,10 @@ async def delete_session(
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(
-            status_code=409,
-            detail="Sessiya silinə bilmədi — əlaqəli qeydlər qalıb (bilet, skan və s.).",
-        ) from exc
+        detail = await delete_block_reason(
+            db, child_ids, "Sessiya silinə bilmədi — əlaqəli qeydlər qalıb (bilet, skan və s.)."
+        )
+        raise HTTPException(status_code=409, detail=detail) from exc
     return {"message": "Deleted"}
 
 
