@@ -27,7 +27,6 @@ from app.services.a3_fold_imposition import (
     panel_config,
 )
 from app.services.dim_identity import (
-    C_DIM_TEXT_ON_MAGENTA,
     DIGIT_GROUP_HANDWRITE_TO_BUBBLE_GAP_MM,
     DIGIT_GROUP_ROW_HEADER_MM,
     DIGIT_GROUP_TOP_GAP_AFTER_BAR_MM,
@@ -121,13 +120,12 @@ PAPERS: dict[str, tuple[float, float]] = {
 
 # Kart yaşıldır; boz tonda parlaqlıq köhnə magenta ilə eynidir — OMR həddləri buna kalibrlənib.
 # Rəng dəyişəndə CARD_PALETTE-i dəyiş ki, saxlanmış stok PDF-ləri yenidən yaradılsın.
-CARD_PALETTE = "green"
+CARD_PALETTE = "green-3"
 C_GRID = colors.Color(0.96, 0.985, 0.965)
 C_LINE = colors.Color(0.70, 0.82, 0.74)
 C_MAG  = colors.Color(0.0, 0.42, 0.24)
 C_MAG_LT = colors.Color(0.88, 0.96, 0.90)
 C_MAG_ST = colors.Color(0.0, 0.37, 0.21)
-C_MAG_TX = colors.Color(*C_DIM_TEXT_ON_MAGENTA)
 
 _FN = "Helvetica"
 _FB = "Helvetica-Bold"
@@ -233,9 +231,7 @@ def _draw_header_dim(
     t = (title or "CAVAB KARTI")[:72]
 
     c.saveState()
-    c.setFillColor(C_MAG)
-    c.rect(x_in, y_bl, w_mag, h, fill=1, stroke=0)
-    c.setFillColor(C_MAG_TX)
+    _draw_block_header(c, x_in, y_bl, w_mag, h)
 
     hh = float(L_BASE["header_h"])
     y_mid = y_bl + h / 2.0
@@ -476,9 +472,7 @@ def _draw_identity_section(
                 for glabel, _gid, cnt, g_left, _col0_first, group_w_mm in row_plan:
                     bar_top_pt = _rl(ph, y_row + dg_hdr)
                     c.saveState()
-                    c.setFillColor(C_MAG)
-                    c.rect(g_left * mm, bar_top_pt, group_w_mm * mm, dg_hdr * mm, fill=1, stroke=0)
-                    c.setFillColor(C_MAG_TX)
+                    _draw_block_header(c, g_left * mm, bar_top_pt, group_w_mm * mm, dg_hdr * mm)
                     t_show = (glabel.rstrip(":").strip() or "Kod")[:44]
                     tfs = max(5.2, min(6.5, dg_hdr * 1.05))
                     while tfs >= 4.8 and c.stringWidth(t_show, _FB, tfs) > group_w_mm * mm - 2.5 * mm:
@@ -585,9 +579,7 @@ def _draw_identity_section(
             bar_top_pt = _rl(ph, block_top + HORIZONTAL_LETTERS_HEADER_MM)
             bar_w_pt = max(band_w_pt, (right_edge_mm - field_left_mm) * mm)
             c.saveState()
-            c.setFillColor(C_MAG)
-            c.rect(field_lm, bar_top_pt, bar_w_pt, HORIZONTAL_LETTERS_HEADER_MM * mm, fill=1, stroke=0)
-            c.setFillColor(C_MAG_TX)
+            _draw_block_header(c, field_lm, bar_top_pt, bar_w_pt, HORIZONTAL_LETTERS_HEADER_MM * mm)
             t_show = title[:48]
             tfs = max(5.6, min(6.8, HORIZONTAL_LETTERS_HEADER_MM * 1.05))
             while tfs >= 5.0 and c.stringWidth(t_show, _FB, tfs) > bar_w_pt - 3.5 * mm:
@@ -656,9 +648,7 @@ def _draw_identity_section(
             bar_top_pt = _rl(ph, y + bar_h)
             bar_w_pt = field_w_mm * mm
             c.saveState()
-            c.setFillColor(C_MAG)
-            c.rect(field_lm, bar_top_pt, bar_w_pt, bar_h * mm, fill=1, stroke=0)
-            c.setFillColor(C_MAG_TX)
+            _draw_block_header(c, field_lm, bar_top_pt, bar_w_pt, bar_h * mm)
             t_show = title[:56]
             tfs = max(5.6, min(6.8, bar_h * 1.05))
             while tfs >= 5.0 and c.stringWidth(t_show, _FB, tfs) > bar_w_pt - 3.5 * mm:
@@ -713,9 +703,7 @@ def _draw_identity_section(
             dfield_w_mm = digits_field_outer_width_mm(cnt, met, glabel)
             dbar_top_pt = _rl(ph, y + dbar_h)
             c.saveState()
-            c.setFillColor(C_MAG)
-            c.rect(field_lm, dbar_top_pt, dfield_w_mm * mm, dbar_h * mm, fill=1, stroke=0)
-            c.setFillColor(C_MAG_TX)
+            _draw_block_header(c, field_lm, dbar_top_pt, dfield_w_mm * mm, dbar_h * mm)
             c.setFont(_FB, 6.5)
             c.drawString(field_lm + 2 * mm, dbar_top_pt + 1.2 * mm, f"{glabel}")
             c.restoreState()
@@ -732,9 +720,7 @@ def _draw_identity_section(
             field_w_mm = mcq_single_block_width_mm(f, m_combined)
             dbar_top_pt = _rl(ph, y + dbar_h)
             c.saveState()
-            c.setFillColor(C_MAG)
-            c.rect(field_lm, dbar_top_pt, field_w_mm * mm, dbar_h * mm, fill=1, stroke=0)
-            c.setFillColor(C_MAG_TX)
+            _draw_block_header(c, field_lm, dbar_top_pt, field_w_mm * mm, dbar_h * mm)
             c.setFont(_FB, 6.5)
             c.drawCentredString(field_lm + (field_w_mm * mm) / 2.0, dbar_top_pt + 1.2 * mm, glabel[:40])
             c.restoreState()
@@ -774,9 +760,7 @@ def _draw_identity_section(
             dbar_top_pt = _rl(ph, y + dbar_h)
             body_top_pt = _rl(ph, y + total_h)
             c.saveState()
-            c.setFillColor(C_MAG)
-            c.rect(field_lm, dbar_top_pt, field_w_mm * mm, dbar_h * mm, fill=1, stroke=0)
-            c.setFillColor(C_MAG_TX)
+            _draw_block_header(c, field_lm, dbar_top_pt, field_w_mm * mm, dbar_h * mm)
             c.setFont(_FB, 6.5)
             title = str(f.get("label", "Bəyannamə"))[:40]
             c.drawCentredString(field_lm + (field_w_mm * mm) / 2.0, dbar_top_pt + 1.2 * mm, title)
@@ -909,6 +893,15 @@ def _draw_grid_tower(
                 _draw_bubble(c, cx_pt, by, r, lbl, fs_scale=1.15)
 
 
+def _draw_block_header(c: canvas.Canvas, left: float, bottom: float, w: float, h: float) -> None:
+    """Blok başlığı: ağ fon, nazik yaşıl çərçivə; sonrakı mətn yaşıl yazılır."""
+    c.setFillColor(colors.white)
+    c.setStrokeColor(C_MAG_ST)
+    c.setLineWidth(0.5)
+    c.rect(left, bottom, w, h, fill=1, stroke=1)
+    c.setFillColor(C_MAG)
+
+
 def _draw_mcq_section_title_band(c: canvas.Canvas, ph: float, blk: dict) -> None:
     left = float(blk["left_mm"]) * mm
     w = float(blk["width_mm"]) * mm
@@ -919,9 +912,7 @@ def _draw_mcq_section_title_band(c: canvas.Canvas, ph: float, blk: dict) -> None
     if not title:
         return
     c.saveState()
-    c.setFillColor(C_MAG)
-    c.rect(left, top - h, w, h, fill=1, stroke=0)
-    c.setFillColor(C_MAG_TX)
+    _draw_block_header(c, left, top - h, w, h)
     c.setFont(_FB, 7.0)
     c.drawString(left + 3 * mm, top - h + 2.0 * mm, title)
     c.restoreState()
@@ -942,9 +933,7 @@ def _draw_mcq_grid_title_band(
     left = float(left_mm) * mm
     w = float(width_mm) * mm
     c.saveState()
-    c.setFillColor(C_MAG)
-    c.rect(left, top - h, w, h, fill=1, stroke=0)
-    c.setFillColor(C_MAG_TX)
+    _draw_block_header(c, left, top - h, w, h)
     c.setFont(_FB, 7.0)
     c.drawCentredString(left + w / 2, top - h + 2.0 * mm, title[:48])
     c.restoreState()
@@ -1030,9 +1019,7 @@ def _draw_grid(
         if not blk.get("section_title"):
             section_h = 5.5 * mm
             c.saveState()
-            c.setFillColor(C_MAG)
-            c.rect(cx, c_top, cw, section_h, fill=1, stroke=0)
-            c.setFillColor(C_MAG_TX)
+            _draw_block_header(c, cx, c_top, cw, section_h)
             c.setFont(_FB, 5.8)
             c.drawCentredString(cx + cw / 2, c_top + 1.8 * mm, f"Sual {blk['qs'][0]}–{blk['qs'][-1]}")
             c.restoreState()
@@ -1240,9 +1227,7 @@ def _draw_open_blocks(
             y_top = _rl(ph, y)
             y_bot = _rl(ph, y + h)
             c.rect(x * mm, y_bot, w * mm, y_top - y_bot, fill=1, stroke=1)
-            c.setFillColor(C_MAG)
-            c.rect(x * mm, _rl(ph, y + GRID_IN_LABEL_H_MM), w * mm, GRID_IN_LABEL_H_MM * mm, fill=1, stroke=0)
-            c.setFillColor(C_MAG_TX)
+            _draw_block_header(c, x * mm, _rl(ph, y + GRID_IN_LABEL_H_MM), w * mm, GRID_IN_LABEL_H_MM * mm)
             c.setFont(_FB, 8)
             c.drawCentredString((x + w / 2) * mm, _rl(ph, y + GRID_IN_LABEL_H_MM - 1.2), str(qn))
             r = dd / 2.0 * mm
