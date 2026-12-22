@@ -14,6 +14,7 @@ import {
   type AiBrainSet,
   type SetItem,
 } from "../../../api/aiBrainSets";
+import AiBrainSetOutputs from "./AiBrainSetOutputs";
 import { examSecondaryBtn } from "./examUiTokens";
 
 const smallBtn = `${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`;
@@ -229,6 +230,7 @@ export default function AiBrainSetView({ set, onBack }: { set: AiBrainSet; onBac
           ) : null}
         </div>
       </div>
+      {items.length ? <AiBrainSetOutputs set={set} approved={approved} onChanged={refresh} /> : null}
       {detailQ.isLoading ? <p className="text-[13px] text-[#6e6e73]">Yüklənir…</p> : null}
       <ul className="space-y-2">
         {shown.map((it) => {

@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+import asyncio
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.database import get_db
-from app.deps import require_admin
-from app.models.entities import AiBrainSet, AiBrainSetItem, User
+from app.deps import ensure_exam_content_write, require_admin
+from app.models.entities import AiBrainSet, AiBrainSetItem, BankQuestion, BankSubject, Question, QuestionType, User
 from app.schemas.ai_brain import (
+    AiBrainSetCommit,
     AiBrainSetCreate,
     AiBrainSetDetail,
     AiBrainSetItemOut,
@@ -17,6 +22,14 @@ from app.schemas.ai_brain import (
     AiBrainSetOut,
 )
 from app.services.ai_brain_books import SECTORS, SUBJECTS
+from app.services.ai_brain_set_outputs import (
+    build_docx,
+    build_xlsx,
+    item_bank_options,
+    item_stem_html,
+    output_items,
+    parse_xlsx,
+)
 from app.services.ai_brain_sets import (
     DEFAULT_SHARES,
     FORMATS,
@@ -28,6 +41,10 @@ from app.services.ai_brain_sets import (
     recount_set,
     topics_for,
 )
+from app.services.ai_brain_tests import difficulty_level
+from app.services.answer_key_from_question import ensure_answer_key_from_question
+from app.services.html_sanitize import sanitize_question_html
+from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/ai-brain/sets", tags=["ai-brain"])
 
@@ -165,6 +182,170 @@ async def update_item(item_id: int, body: AiBrainSetItemUpdate, db: AsyncSession
     await db.commit()
     await db.refresh(it)
     return it
+
+
+async def _set_items(db: AsyncSession, set_id: int) -> list[AiBrainSetItem]:
+    return list((await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.set_id == set_id).order_by(AiBrainSetItem.number))).all())
+
+
+def _download(data: bytes, name: str, media: str) -> Response:
+    return Response(
+        content=data,
+        media_type=media,
+        headers={"Content-Disposition": f"attachment; filename=\"set.{name.rsplit('.', 1)[-1]}\"; filename*=UTF-8''{quote(name)}"},
+    )
+
+
+@router.get("/{set_id}/export/docx")
+async def export_docx(
+    set_id: int,
+    teacher: bool = False,
+    only_approved: bool = False,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    s = await _set(db, set_id)
+    items = output_items(await _set_items(db, set_id), only_approved)
+    if not items:
+        raise HTTPException(status_code=400, detail="Kitabçaya düşəcək sual yoxdur")
+    storage, bucket = StorageService(), get_settings().minio_bucket_uploads
+    images: dict[str, bytes] = {}
+    for it in items:
+        if it.image_url and it.image_url not in images:
+            name = it.image_url.rsplit("/", 1)[-1]
+            try:
+                images[it.image_url] = await asyncio.to_thread(storage.get_bytes, bucket, f"questions/{name}")
+            except Exception:  # noqa: BLE001
+                pass
+    data = await asyncio.to_thread(build_docx, s, items, images, teacher=teacher)
+    suffix = "muellim" if teacher else "kitabca"
+    return _download(data, f"{s.title} - {suffix}.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+
+
+@router.get("/{set_id}/export/xlsx")
+async def export_xlsx(set_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    s = await _set(db, set_id)
+    items = output_items(await _set_items(db, set_id))
+    data = await asyncio.to_thread(build_xlsx, s, items)
+    return _download(data, f"{s.title}.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@router.post("/{set_id}/import/xlsx")
+async def import_xlsx(set_id: int, file: UploadFile = File(...), db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    await _set(db, set_id)
+    data = await file.read()
+    if len(data) > 10 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Fayl ən çox 10 MB ola bilər")
+    try:
+        rows = await asyncio.to_thread(parse_xlsx, data)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=f"Excel oxunmadı: {exc}") from exc
+    items = {it.id: it for it in await _set_items(db, set_id)}
+    changed, errors = 0, []
+    for r in rows:
+        it = items.get(r["id"])
+        if it is None or it.status in ("pending", "checking"):
+            continue
+        before = (it.stem, it.explanation, dict(it.options or {}))
+        opts = dict(it.options or {})
+        if r["stem"]:
+            it.stem = r["stem"]
+        if r["explanation"] is not None:
+            it.explanation = r["explanation"] or None
+        if it.qtype == "mcq":
+            opts["choices"] = [{"key": k, "text": t} for k, t in r["choices"].items() if t]
+        if r["answer"]:
+            if it.qtype == "essay":
+                opts["model_answer"] = r["answer"]
+            else:
+                key = norm_item_answer(it.qtype, it.multi, r["answer"])
+                if key is None:
+                    errors.append(f"№{it.number}: cavab «{r['answer']}» bu tipə uyğun deyil")
+                else:
+                    opts["correct_key"] = key
+        it.options = opts
+        if (it.stem, it.explanation, opts) != before:
+            changed += 1
+    s = await _set(db, set_id)
+    await recount_set(db, s)
+    await db.commit()
+    return {"changed": changed, "errors": errors}
+
+
+@router.post("/{set_id}/commit")
+async def commit_set(set_id: int, body: AiBrainSetCommit, db: AsyncSession = Depends(get_db), user: User = Depends(require_admin)):
+    s = await _set(db, set_id)
+    if body.subject_id is not None and await db.get(BankSubject, body.subject_id) is None:
+        raise HTTPException(status_code=404, detail="Bank fənni tapılmadı")
+    if body.exam_id is not None:
+        await ensure_exam_content_write(body.exam_id, user, db)
+    items = output_items(await _set_items(db, set_id), body.only_approved)
+    if not items:
+        raise HTTPException(status_code=400, detail="Yazılacaq sual yoxdur" + (" — əvvəlcə sualları təsdiqləyin" if body.only_approved else ""))
+    cfg = s.config or {}
+    subject_of = {str(x["code"]): x.get("subject") for x in cfg.get("subjects") or []}
+    created, imported, errors = 0, 0, []
+    for it in items:
+        bank = await db.get(BankQuestion, it.bank_question_id) if it.bank_question_id else None
+        if bank is None:
+            try:
+                opts = item_bank_options(it)
+            except HTTPException as exc:
+                errors.append(f"№{it.number}: {exc.detail}")
+                continue
+            bank = BankQuestion(
+                course_id=None,
+                subject_id=body.subject_id,
+                difficulty=difficulty_level(it.difficulty) if it.difficulty is not None else it.target,
+                qtype=QuestionType(it.qtype),
+                stem=sanitize_question_html(item_stem_html(it)),
+                options=opts,
+                points=1.0,
+                explanation_text=it.explanation,
+                metadata_json={
+                    "source": "ai_brain_set",
+                    "ai_brain_set_id": s.id,
+                    "number": it.number,
+                    "origin": it.origin,
+                    "sector": s.sector,
+                    "subject": it.subject or subject_of.get(it.section),
+                    "grade_level": s.grade_level,
+                    "topic_id": it.topic_id,
+                    "topic_title": it.topic_title,
+                    "source_page": it.source_page,
+                    "bloom": it.bloom,
+                    "steps": it.steps,
+                    "difficulty_score": it.difficulty,
+                    "multi": it.multi or None,
+                },
+            )
+            db.add(bank)
+            await db.flush()
+            it.bank_question_id = bank.id
+            created += 1
+        if body.exam_id is None:
+            continue
+        clash = await db.scalar(select(Question.id).where(Question.exam_id == body.exam_id, Question.order_index == it.number))
+        if clash is not None:
+            errors.append(f"№{it.number}: imtahanda bu nömrə doludur")
+            continue
+        q = Question(
+            exam_id=body.exam_id,
+            bank_question_id=bank.id,
+            order_index=it.number,
+            qtype=bank.qtype,
+            stem=bank.stem,
+            options=bank.options,
+            points=bank.points,
+            explanation_text=bank.explanation_text,
+            metadata_json=dict(bank.metadata_json or {}),
+        )
+        db.add(q)
+        await db.flush()
+        await ensure_answer_key_from_question(db, q, overwrite=True)
+        imported += 1
+    await db.commit()
+    return {"bank_created": created, "exam_imported": imported, "errors": errors}
 
 
 @router.post("/items/{item_id}/regenerate", response_model=AiBrainSetItemOut)

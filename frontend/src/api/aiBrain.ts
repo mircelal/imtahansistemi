@@ -183,7 +183,7 @@ export async function generateFromAiBrain(body: {
   return data;
 }
 
-function downloadBlob(data: Blob, filename: string) {
+export function downloadBlob(data: Blob, filename: string) {
   const url = URL.createObjectURL(data);
   const a = document.createElement("a");
   a.href = url;

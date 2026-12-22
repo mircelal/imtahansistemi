@@ -130,6 +130,50 @@ def test_generate_and_check_flow(monkeypatch):
     assert batch[0].difficulty == 0.0
 
 
+def _done_items():
+    from app.models.entities import AiBrainSet
+
+    s = AiBrainSet(id=1, title="Sınaq", sector="az", grade_level=4, config={"subjects": [{"code": "r", "title": "Riyaziyyat"}]})
+    common = dict(section="r", subject="riyaziyyat", target="easy", origin="ai", topic_title="Kəsrlər", source_page=12, bloom=2, steps=1, difficulty=12.5, image_url=None)
+    items = [
+        AiBrainSetItem(id=10, number=1, qtype="mcq", multi=False, group_no=None, passage=None, stem="2+2=?", status="approved", explanation="2+2=4",
+                       options={"choices": [{"key": k, "text": t} for k, t in zip("ABCDE", "34567")], "correct_key": "B"}, **common),
+        AiBrainSetItem(id=11, number=2, qtype="mcq", multi=True, group_no=1, passage="Bir gün…", stem="Doğru fikirlər?", status="draft", explanation=None,
+                       options={"choices": [{"key": k, "text": k} for k in "ABCDE"], "correct_key": "AC"}, **common),
+        AiBrainSetItem(id=12, number=3, qtype="grid_in", multi=False, group_no=None, passage=None, stem="5·8=?", status="flagged", explanation="40",
+                       options={"choices": [], "correct_key": "40"}, **common),
+        AiBrainSetItem(id=13, number=4, qtype="essay", multi=False, group_no=None, passage=None, stem="Yaz", status="rejected", explanation="1 bal",
+                       options={"choices": [], "correct_key": None, "model_answer": "Nümunə"}, **common),
+    ]
+    return s, items
+
+
+def test_outputs_docx_xlsx_roundtrip():
+    import io
+
+    import docx
+
+    from app.services.ai_brain_set_outputs import build_docx, build_xlsx, item_bank_options, item_stem_html, output_items, parse_xlsx
+
+    s, items = _done_items()
+    assert [it.number for it in output_items(items)] == [1, 2, 3]
+    assert [it.number for it in output_items(items, only_approved=True)] == [1]
+    out = output_items(items)
+    student = "\n".join(p.text for p in docx.Document(io.BytesIO(build_docx(s, out, {}, teacher=False))).paragraphs)
+    teacher_doc = docx.Document(io.BytesIO(build_docx(s, out, {}, teacher=True)))
+    teacher = "\n".join(p.text for p in teacher_doc.paragraphs)
+    assert "2+2=?" in student and "Cavab: B" not in student and "Bir gün" in student
+    assert "Cavab: B" in teacher and "İzah: 2+2=4" in teacher and "Kəsrlər, s. 12" in teacher
+    key_cells = [c.text for row in teacher_doc.tables[0].rows for c in row.cells]
+    assert "2. AC" in key_cells and "3. 40" in key_cells
+    rows = parse_xlsx(build_xlsx(s, out))
+    assert [r["id"] for r in rows] == [10, 11, 12]
+    assert rows[0]["choices"]["B"] == "4" and rows[0]["answer"] == "B" and rows[2]["answer"] == "40"
+    assert item_bank_options(out[1])["correct_key"] == "AC"
+    assert item_bank_options(out[2]) == {"answer_length": 2, "alphabet": "digits", "correct_key": "40"}
+    assert "passage" in item_stem_html(out[1])
+
+
 def test_make_batches_groups_and_images():
     def it(n, **kw):
         base = dict(number=n, section="s", topic_id=1, qtype="mcq", multi=False, origin="ai", group_no=None, want_image=False)

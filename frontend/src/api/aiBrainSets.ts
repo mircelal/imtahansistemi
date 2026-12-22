@@ -1,4 +1,5 @@
 import { api } from "./client";
+import { downloadBlob } from "./aiBrain";
 import type { BookSector, BookSubject } from "./aiBrainBooks";
 
 export type SetFormat = {
@@ -120,6 +121,37 @@ export async function updateSetItem(
 
 export async function regenerateSetItem(id: number): Promise<SetItem> {
   const { data } = await api.post<SetItem>(`/api/ai-brain/sets/items/${id}/regenerate`);
+  return data;
+}
+
+const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 80) || "dest";
+
+export async function downloadSetDocx(set: AiBrainSet, teacher: boolean, onlyApproved: boolean): Promise<void> {
+  const { data } = await api.get<Blob>(`/api/ai-brain/sets/${set.id}/export/docx`, {
+    params: { teacher, only_approved: onlyApproved },
+    responseType: "blob",
+    timeout: 120_000,
+  });
+  downloadBlob(data, `${safeName(set.title)} - ${teacher ? "müəllim nüsxəsi" : "kitabça"}.docx`);
+}
+
+export async function downloadSetXlsx(set: AiBrainSet): Promise<void> {
+  const { data } = await api.get<Blob>(`/api/ai-brain/sets/${set.id}/export/xlsx`, { responseType: "blob", timeout: 120_000 });
+  downloadBlob(data, `${safeName(set.title)}.xlsx`);
+}
+
+export async function importSetXlsx(id: number, file: File): Promise<{ changed: number; errors: string[] }> {
+  const form = new FormData();
+  form.append("file", file);
+  const { data } = await api.post<{ changed: number; errors: string[] }>(`/api/ai-brain/sets/${id}/import/xlsx`, form);
+  return data;
+}
+
+export async function commitSet(
+  id: number,
+  body: { subject_id: number | null; exam_id: number | null; only_approved: boolean },
+): Promise<{ bank_created: number; exam_imported: number; errors: string[] }> {
+  const { data } = await api.post<{ bank_created: number; exam_imported: number; errors: string[] }>(`/api/ai-brain/sets/${id}/commit`, body);
   return data;
 }
 

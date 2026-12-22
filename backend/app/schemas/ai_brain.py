@@ -162,6 +162,12 @@ class AiBrainSetDetail(BaseModel):
     items: list[AiBrainSetItemOut]
 
 
+class AiBrainSetCommit(BaseModel):
+    subject_id: int | None = None
+    exam_id: int | None = None
+    only_approved: bool = True
+
+
 class AiBrainSetItemUpdate(BaseModel):
     stem: str | None = Field(default=None, max_length=10000)
     choices: list[dict] | None = None
