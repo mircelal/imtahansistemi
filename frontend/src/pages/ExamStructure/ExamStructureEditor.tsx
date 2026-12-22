@@ -261,6 +261,10 @@ const FORMAT_SLUGS = [
   "blok",
   "monitorinq_iv",
   "monitorinq_vi",
+  "serbest_1",
+  "serbest_2",
+  "serbest_3",
+  "serbest_4",
 ] as const;
 
 const FORMAT_LABELS: Partial<Record<(typeof FORMAT_SLUGS)[number], string>> = {
@@ -280,9 +284,7 @@ function formatSlugForExam(exam: Exam): string | null {
   const gc = isRecord(exam.grading_config) ? exam.grading_config : {};
   const storedRaw = String(gc.score_rule || "").trim().toLowerCase();
   if (storedRaw === "buraxilis_10" || storedRaw === "buraxilis_11_format") return "buraxilis_11_format";
-  if (storedRaw === "buraxilis_9" || storedRaw === "blok" || storedRaw === "monitorinq_iv" || storedRaw === "monitorinq_vi") {
-    return storedRaw;
-  }
+  if ((FORMAT_SLUGS as readonly string[]).includes(storedRaw)) return storedRaw;
   const policy = isRecord(exam.grading_policy) ? exam.grading_policy : {};
   const mode = canonicalFormatSlug(String(policy.session_scoring_mode || policy.scoring_mode || ""));
   if (mode) return mode;
@@ -862,7 +864,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
 
       <Panel
         title="Format"
-        hint="9-cu buraxılış öz formatında qalır. 10 və 11 eyni formatdır — 11-ci sinif kartı, adı 10-11. Blok ayrıdır. 4-cü və 6-cı sinif monitorinqi ARTİ IV və ARTİ VI variantıdır."
+        hint="9-cu buraxılış öz formatında qalır. 10 və 11 eyni formatdır — 11-ci sinif kartı, adı 10-11. Blok ayrıdır. 4-cü və 6-cı sinif monitorinqi ARTİ IV və ARTİ VI variantıdır. Sərbəst 1–4: 100 qapalı sual, 100 suallıq kart."
       >
         <div className="flex flex-wrap gap-2">
           {FORMAT_SLUGS.map((slug) => {

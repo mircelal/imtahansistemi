@@ -14,6 +14,7 @@ from app.services.exam_score_rules.monitorinq_4 import RULE as MONITORINQ_4
 from app.services.exam_score_rules.monitorinq_6 import RULE as MONITORINQ_6
 from app.services.exam_score_rules.monitorinq_iv import RULE as MONITORINQ_IV
 from app.services.exam_score_rules.monitorinq_vi import RULE as MONITORINQ_VI
+from app.services.exam_score_rules.serbest import RULES as SERBEST
 
 _RULES: tuple[ScoreRule, ...] = (
     BURAXILIS_9,
@@ -24,6 +25,7 @@ _RULES: tuple[ScoreRule, ...] = (
     MONITORINQ_4,
     MONITORINQ_6,
     BLOK,
+    *SERBEST,
 )
 
 _BY_SLUG: dict[str, ScoreRule] = {r.slug: r for r in _RULES}

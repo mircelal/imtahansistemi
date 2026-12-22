@@ -59,6 +59,10 @@ def test_rules_cover_every_question_and_match_cards():
         "monitorinq_4",
         "monitorinq_6",
         "blok",
+        "serbest_1",
+        "serbest_2",
+        "serbest_3",
+        "serbest_4",
     }
     nine = get_rule("buraxilis_9")
     assert nine is not None
@@ -123,11 +127,29 @@ def test_perfect_paper_hits_published_max():
         "monitorinq_4": 60.0,
         "monitorinq_6": 60.0,
         "blok": 300.0,
+        "serbest_1": 100.0,
+        "serbest_4": 100.0,
     }
     for slug, mx in expected.items():
         score, cap = _perfect_score(slug)
         assert abs(cap - mx) < 1.0, slug
         assert abs(score - mx) < 1.0, slug
+
+
+def test_serbest_formats_use_100_card_and_are_not_synced():
+    from app.services.exam_rule_sync import refreshed_grading_config
+    from app.services.exam_scoring_profiles import exam_updates_from_rule
+    from app.services.universal_stock_catalog import UNIVERSAL_CARDS
+
+    for n in range(1, 5):
+        rule = get_rule(f"serbest_{n}")
+        assert rule is not None and rule.question_count == 100 and not rule.scoring_locked
+        assert {s["qtype"] for s in rule.sections} == {"mcq"}
+        assert rule.answer_card in {name for cap, name, _ in UNIVERSAL_CARDS if cap == 100}
+    gc = exam_updates_from_rule(get_rule("serbest_2"))["grading_config"]
+    custom = dict(gc, subjects=[{"code": "riyaz", "title": "Riyaziyyat", "from_q": 1, "to_q": 100}])
+    exam = SimpleNamespace(grading_config=custom, question_count=100, grading_policy={})
+    assert refreshed_grading_config(exam) is None
 
 
 def test_block_layout_matches_card_not_qebul_22_5_3():

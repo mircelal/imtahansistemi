@@ -3,6 +3,7 @@
 Qaydanın sahib olduğu sahələr (fənn aralıqları, kitabça bölmələri, sual növləri)
 koddakından fərqlidirsə imtahana yenidən yazılır və nəticələr yenidən hesablanır.
 Müəllim fənn sırasını və ya sual növlərini əl ilə dəyişibsə imtahana toxunulmur.
+Kilidsiz qaydalar (sərbəst) sinxronlaşdırılmır — struktur müəllimindir.
 Sual növlərinin nömrələri dəyişirsə açarı, çap kartı və ya skanı olan imtahan köhnə düzülüşdə qalır.
 """
 
@@ -31,7 +32,7 @@ def refreshed_grading_config(exam: Exam) -> dict[str, Any] | None:
     if not gc or gc.get("subject_order_custom"):
         return None
     rule = get_rule(gc.get("score_rule"))
-    if rule is None or int(exam.question_count or 0) != rule.question_count:
+    if rule is None or not rule.scoring_locked or int(exam.question_count or 0) != rule.question_count:
         return None
     fresh = exam_updates_from_rule(rule, grading_policy=dict(exam.grading_policy or {}), grading_config=gc)[
         "grading_config"
