@@ -46,7 +46,8 @@ export const studentNavGroups: NavGroup[] = [
     items: [
       { to: "/", end: true, label: "Kabinet", icon: <IconHome className="shrink-0" /> },
       { to: "/profil", label: "Profil və inkişaf", icon: <IconProfile className="shrink-0" /> },
-      { to: "/bonuslar", label: "Bonuslar", icon: <IconBook className="shrink-0" /> }
+      { to: "/bonuslar", label: "Bonuslar", icon: <IconBook className="shrink-0" /> },
+      { to: "/sertifikatlar", label: "Sertifikatlarım", icon: <IconDoc className="shrink-0" /> }
     ]
   }
 ];
@@ -84,6 +85,7 @@ export const staffToolsNavItems: NavItem[] = [
     menuKey: "question_booklets",
   },
   { to: "/sales-tools", label: "Satış", icon: <IconTicket className="shrink-0" />, menuKey: "sales" },
+  { to: "/certificates", label: "Sertifikatlar", icon: <IconDoc className="shrink-0" />, menuKey: "certificates" },
   {
     to: "/exams/yarat?intent=online",
     label: "Online imtahan",

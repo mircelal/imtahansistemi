@@ -25,6 +25,7 @@ import 'package:student_app/features/notifications/notifications_screen.dart';
 import 'package:student_app/features/operator/operator_screens.dart';
 import 'package:student_app/features/profile/profile_screen.dart';
 import 'package:student_app/features/results/result_detail_screen.dart';
+import 'package:student_app/features/certificates/certificates_screen.dart';
 import 'package:student_app/features/results/results_screen.dart';
 import 'package:student_app/features/shell/about_screen.dart';
 import 'package:student_app/features/shell/main_shell.dart';
@@ -41,6 +42,7 @@ bool _isStaff(String? role) =>
 List<RouteBase> _tabOverlayRoutes() => [
       GoRoute(path: 'profile', builder: (context, state) => const ProfileScreen()),
       GoRoute(path: 'about', builder: (context, state) => const AboutScreen()),
+      GoRoute(path: 'certificates', builder: (context, state) => const CertificatesScreen()),
       GoRoute(
         path: 'notifications',
         builder: (context, state) => const NotificationsScreen(),

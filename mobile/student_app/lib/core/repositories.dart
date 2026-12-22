@@ -242,6 +242,20 @@ class PortalRepository {
     return res.data ?? <int>[];
   }
 
+  Future<List<Map<String, dynamic>>> certificates() async {
+    final res = await _dio.get('/api/me/student/certificates');
+    final list = res.data as List? ?? [];
+    return list.cast<Map<String, dynamic>>();
+  }
+
+  Future<List<int>> certificatePdf(int id) async {
+    final res = await _dio.get<List<int>>(
+      '/api/me/student/certificates/$id/pdf',
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return res.data ?? <int>[];
+  }
+
   Future<HomeFeed> homeFeed() async {
     final res = await _dio.get('/api/public/feed');
     return HomeFeed.fromJson(res.data as Map<String, dynamic>);

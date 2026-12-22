@@ -405,6 +405,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                               showDivider: true,
                             ),
                             _SettingsTile(
+                              icon: Icons.workspace_premium_rounded,
+                              iconBg: const Color(0xFF34C759),
+                              title: 'Sertifikatlarım',
+                              subtitle: 'Sistem və kurs sertifikatları',
+                              onTap: () => context.push('${studentTabRoot(context)}/certificates'),
+                              showDivider: true,
+                            ),
+                            _SettingsTile(
                               icon: Icons.menu_book_rounded,
                               iconBg: c.accent,
                               title: 'İmtahan kataloqu',

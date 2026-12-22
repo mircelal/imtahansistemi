@@ -16,6 +16,7 @@ from app.routers import (
     admin_ticket_orders,
     ai_brain,
     booklet_sales,
+    certificates,
     course_booklets,
     course_exam_sales,
     answer_sheet_presets,
@@ -117,6 +118,9 @@ app.include_router(content.router)
 app.include_router(admin_notifications.router)
 app.include_router(bonuses.admin_router)
 app.include_router(bonuses.student_router)
+app.include_router(certificates.student_router)
+app.include_router(certificates.router)
+app.include_router(certificates.public_router)
 
 
 @app.on_event("startup")
@@ -126,6 +130,15 @@ async def _sync_exams_to_score_rules() -> None:
     from app.services.exam_rule_sync import run_startup_sync
 
     app.state.rule_sync_task = asyncio.create_task(run_startup_sync())
+
+
+@app.on_event("startup")
+async def _start_certificate_sync() -> None:
+    import asyncio
+
+    from app.services.certificates import run_certificate_loop
+
+    app.state.certificate_task = asyncio.create_task(run_certificate_loop())
 
 
 @app.get("/health")

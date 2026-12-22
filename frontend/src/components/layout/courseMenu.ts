@@ -16,7 +16,8 @@ export type CourseMenuKey =
   | "answer_sheet"
   | "question_bank"
   | "scoring"
-  | "essay_grading";
+  | "essay_grading"
+  | "certificates";
 
 export const COURSE_MENU_GROUPS: { id: string; label: string; items: { key: CourseMenuKey; label: string }[] }[] = [
   {
@@ -43,6 +44,7 @@ export const COURSE_MENU_GROUPS: { id: string; label: string; items: { key: Cour
       { key: "question_bank", label: "Sual bazası" },
       { key: "scoring", label: "Hesablama" },
       { key: "essay_grading", label: "Açıq sual yoxlaması" },
+      { key: "certificates", label: "Sertifikatlar" },
     ],
   },
 ];

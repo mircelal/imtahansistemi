@@ -1442,6 +1442,71 @@ class StudentBonusAward(Base):
     rule: Mapped[BonusRule | None] = relationship(back_populates="awards")
 
 
+class CertificateProgram(Base):
+    """Sertifikat şablonu + vermə qaydası. course_id NULL = sistem (admin), əks halda kursun öz proqramı."""
+
+    __tablename__ = "certificate_programs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int | None] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    # percent | top_percent | top_n | medals | participation | manual
+    rule_type: Mapped[str] = mapped_column(String(16), default="percent")
+    rule_value: Mapped[float | None] = mapped_column(Float, nullable=True)
+    title: Mapped[str] = mapped_column(String(120), default="SERTİFİKAT")
+    subtitle: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    body_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    signer_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    signer_title: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    # Sertifikatda göstəriləcək sahələr (certificates.FIELD_KEYS)
+    fields: Mapped[list] = mapped_column(JSON, default=list)
+    background_object: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class Certificate(Base):
+    """Verilmiş sertifikat — proqram × şagird × imtahan üzrə bir ədəd; QR ilə açıq yoxlanılır."""
+
+    __tablename__ = "certificates"
+    __table_args__ = (
+        UniqueConstraint("program_id", "student_id", "exam_id", name="uq_certificates_program_student_exam"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    code: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    verify_token: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    program_id: Mapped[int] = mapped_column(ForeignKey("certificate_programs.id", ondelete="CASCADE"), index=True)
+    course_id: Mapped[int | None] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    student_id: Mapped[int] = mapped_column(ForeignKey("students.id", ondelete="CASCADE"), index=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    participants: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # gold | silver | bronze (medals qaydası)
+    tier: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    # scan | online | manual
+    source: Mapped[str] = mapped_column(String(16), default="scan")
+    student_name: Mapped[str] = mapped_column(String(255))
+    grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    exam_title: Mapped[str] = mapped_column(String(255))
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    max_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    percent: Mapped[float | None] = mapped_column(Float, nullable=True)
+    is_auto: Mapped[bool] = mapped_column(Boolean, default=True)
+    # active | revoked
+    status: Mapped[str] = mapped_column(String(16), default="active", index=True)
+    issued_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    revoked_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    revoked_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    issued_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
 class QuestionAIMessage(Base):
     """Şagirdin sual üzrə AI söhbət tarixçəsi."""
 

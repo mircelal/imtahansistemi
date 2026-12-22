@@ -23,6 +23,7 @@ MENU_KEYS: tuple[str, ...] = (
     "question_bank",
     "scoring",
     "essay_grading",
+    "certificates",
 )
 
 _MENU_KEY_SET = frozenset(MENU_KEYS)

@@ -172,6 +172,13 @@ class StudentDrawer extends ConsumerWidget {
                         label: 'Nəticələr',
                         selected: loc == '/results' || (loc.startsWith('/results/') && !onProfile && !onAbout),
                         onTap: () => closeThen(() => context.go('/results')),
+                      ),
+                      _DrawerRow(
+                        icon: Icons.workspace_premium_rounded,
+                        iconBg: const Color(0xFF34C759),
+                        label: 'Sertifikatlar',
+                        selected: loc.endsWith('/certificates'),
+                        onTap: () => closeThen(() => context.push('${studentTabRoot(context)}/certificates')),
                         showDivider: false,
                       ),
                     ],

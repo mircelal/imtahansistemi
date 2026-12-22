@@ -43,6 +43,9 @@ import StudentExamDetailPage from "../../pages/Student/StudentExamDetailPage";
 import StudentAttemptReviewPage from "../../pages/Student/StudentAttemptReviewPage";
 import StudentBonusesPage from "../../pages/Student/StudentBonusesPage";
 import AdminBonusesPage from "../../pages/AdminBonuses";
+import CertificatesPage from "../../pages/Certificates";
+import StudentCertificatesPage from "../../pages/Student/StudentCertificatesPage";
+import CertificateVerifyPage from "../../pages/CertificateVerify";
 import TeacherGradingQueuePage from "../../pages/TeacherGrading/QueuePage";
 import TeacherGradingExamPage from "../../pages/TeacherGrading/ExamPage";
 import TeacherGradingItemPage from "../../pages/TeacherGrading/ItemPage";
@@ -60,6 +63,7 @@ function isPublicPath(pathname: string): boolean {
   return (
     pathname.startsWith("/biletle/") ||
     pathname.startsWith("/bilet/") ||
+    pathname.startsWith("/verify/") ||
     pathname.startsWith("/payments/mock/") ||
     pathname.startsWith("/payments/return")
   );
@@ -130,6 +134,7 @@ export default function AppShell() {
       <Routes>
         <Route path="/biletle/:ticketId" element={<PublicTicketCheckoutPage />} />
         <Route path="/bilet/:token" element={<AdmitTicketPage />} />
+        <Route path="/verify/:token" element={<CertificateVerifyPage />} />
         <Route path="/payments/mock/:publicId" element={<MockPaymentPage />} />
         <Route path="/payments/return" element={<PaymentReturnPage />} />
       </Routes>
@@ -265,6 +270,14 @@ export default function AppShell() {
             element={
               <StudentRoute>
                 <StudentBonusesPage />
+              </StudentRoute>
+            }
+          />
+          <Route
+            path="/sertifikatlar"
+            element={
+              <StudentRoute>
+                <StudentCertificatesPage />
               </StudentRoute>
             }
           />
@@ -452,6 +465,14 @@ export default function AppShell() {
               <AdminRoute>
                 <AdminBonusesPage />
               </AdminRoute>
+            }
+          />
+          <Route
+            path="/certificates"
+            element={
+              <CourseStaffRoute>
+                <CourseMenuRoute menuKey="certificates"><CertificatesPage /></CourseMenuRoute>
+              </CourseStaffRoute>
             }
           />
           <Route
