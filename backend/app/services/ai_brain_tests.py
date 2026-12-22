@@ -1,0 +1,388 @@
+"""AI Beyni köhnə testləri: sənədi oxumaq, suallara bölmək, AI ilə iki müstəqil həll, mövzu, Bloom, çətinlik, təkrar yoxlaması."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import html
+import io
+import logging
+import re
+from datetime import datetime, timedelta
+
+from sqlalchemy import and_, delete, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.models.entities import AiBrainBook, AiBrainBookTopic, AiBrainTest, AiBrainTestQuestion
+from app.services.ai_brain_books import LEASE_S, OcrUnavailable, claude_chat, open_document, read_document_page
+from app.services.ai_question_generate import _extract_json_object
+from app.services.storage import StorageService
+
+logger = logging.getLogger(__name__)
+
+TEST_EXT = (".pdf", ".docx")
+MAX_TEST_BYTES = 50 * 1024 * 1024
+CHUNK_CHARS = 9000
+SOLVE_BATCH = 8
+MAX_TOPICS = 150
+QTYPES = ("mcq", "tf", "grid_in", "essay")
+SUBJECT_NAMES = {"ana_dili": "ana dili", "riyaziyyat": "riyaziyyat", "ingilis": "ingilis dili", "tebiet": "təbiət"}
+
+SPLIT_PROMPT = (
+    "Sən test redaktorusan. Aşağıda köhnə test sənədinin bir hissəsinin mətni var (OCR ola bilər). Sualları ayır.\n"
+    'Yalnız JSON qaytar: {"questions":[{"qtype":"mcq|tf|grid_in|essay","stem":"sualın mətni",'
+    '"choices":[{"key":"A","text":"variant"}],"has_image":false}],"tail":"sonda yarımçıq qalan sualın mətni və ya boş"}\n'
+    "Qaydalar:\n"
+    "- Sualın və variantların mətnini olduğu kimi saxla, yalnız aşkar OCR səhvlərini düzəlt. Cavabı YAZMA.\n"
+    "- Sual nömrəsini stem-dən sil. Variantı olan sual mcq; doğru/yanlış sualı tf; variantsız, cavabı ədəd olan grid_in; "
+    "açıq yazılı cavab tələb edən essay.\n"
+    "- Variant hərfləri A, B, C, D, E olsun.\n"
+    "- Sual şəklə, cədvələ və ya sxemə istinad edirsə has_image=true.\n"
+    "- Başlıq, təlimat, ad-soyad xanası kimi sual olmayan hissələri at.\n"
+    "- Hissənin sonunda sual yarımçıq kəsilibsə, onu questions-a yazma, tail-ə yaz."
+)
+SOLVE_PROMPT = (
+    "Sən {grade}-ci sinif {subject} müəllimisən. Hər sualı diqqətlə, addım-addım həll et.\n"
+    "Mövzular siyahısı:\n{topics}\n"
+    'Yalnız JSON qaytar: {{"answers":[{{"i":sualın nömrəsi,"answer":"mcq üçün hərf, tf üçün T və ya F, grid_in üçün ədəd, '
+    'essay üçün qısa nümunə cavab","explanation":"şagird üçün qısa addım-addım həll","bloom":1-6,"steps":1-10,'
+    '"topic":"T<nömrə> və ya null"}}]}}\n'
+    "bloom: 1 xatırlama, 2 anlama, 3 tətbiq, 4 təhlil, 5 qiymətləndirmə, 6 yaratma. steps: cavaba çatmaq üçün ayrı addımların sayı."
+)
+CHECK_PROMPT = (
+    "Sən {grade}-ci sinif {subject} üzrə ekspertsən. Hər sualı özün, müstəqil həll et.\n"
+    'Yalnız JSON qaytar: {{"answers":[{{"i":sualın nömrəsi,"work":"qısa hesablama və ya əsaslandırma",'
+    '"answer":"mcq üçün hərf, tf üçün T və ya F, grid_in üçün ədəd"}}]}}'
+)
+
+
+def _low(t: str) -> str:
+    return (t or "").replace("İ", "i").lower()
+
+
+def stem_hash(stem: str, choices: list[dict] | None) -> str:
+    text = stem + " ".join(str(c.get("text") or "") for c in choices or [])
+    return hashlib.sha1(re.sub(r"[\W_]+", "", _low(text)).encode()).hexdigest()
+
+
+def norm_answer(qtype: str, raw) -> str | None:
+    s = str(raw or "").strip().upper()
+    if not s or s in ("NULL", "NONE"):
+        return None
+    if qtype == "mcq":
+        m = re.match(r"^\(?([A-E])\b", s)
+        return m.group(1) if m else None
+    if qtype == "tf":
+        s = s.replace("İ", "I")
+        if s[:1] in ("T", "D") or s.startswith("TRUE") or s.startswith("DOĞRU"):
+            return "T"
+        if s[:1] in ("F", "Y") or s.startswith("FALSE") or s.startswith("YANLIŞ"):
+            return "F"
+        return None
+    if qtype == "grid_in":
+        m = re.search(r"-?\d+(?:[.,]\d+)?", s.replace(" ", ""))
+        return m.group(0).replace(",", ".") if m else None
+    return None
+
+
+def question_difficulty(bloom: int | None, steps: int | None) -> float | None:
+    if bloom is None and steps is None:
+        return None
+    b = min(1.0, max(0.0, ((bloom or 2) - 1) / 4))
+    s = min(1.0, max(0.0, ((steps or 1) - 1) / 5))
+    return round(100 * (0.6 * b + 0.4 * s), 1)
+
+
+def difficulty_level(score: float | None) -> str:
+    if score is None or score < 35:
+        return "easy" if score is not None else "medium"
+    return "medium" if score < 60 else "hard"
+
+
+def parse_split(raw: dict) -> tuple[list[dict], str]:
+    out = []
+    for q in raw.get("questions") or []:
+        if not isinstance(q, dict):
+            continue
+        stem = re.sub(r"[ \t]+", " ", str(q.get("stem") or "")).strip()
+        if len(stem) < 3:
+            continue
+        qtype = str(q.get("qtype") or "mcq").lower()
+        choices = [
+            {"key": str(c.get("key") or chr(65 + i)).strip().upper()[:1], "text": str(c.get("text") or "").strip()}
+            for i, c in enumerate(q.get("choices") or [])
+            if isinstance(c, dict) and str(c.get("text") or "").strip()
+        ][:5]
+        if qtype not in QTYPES:
+            qtype = "mcq" if choices else "essay"
+        if qtype == "mcq" and len(choices) < 2:
+            qtype = "essay"
+        out.append({"qtype": qtype, "stem": stem, "choices": choices if qtype == "mcq" else [], "has_image": bool(q.get("has_image"))})
+    return out, str(raw.get("tail") or "").strip()
+
+
+def chunk_texts(pages: list[str]) -> list[str]:
+    chunks, cur = [], ""
+    for p in pages:
+        if cur and len(cur) + len(p) > CHUNK_CHARS:
+            chunks.append(cur)
+            cur = ""
+        cur += ("\n\n" if cur else "") + p
+        while len(cur) > CHUNK_CHARS * 1.5:
+            cut = cur.rfind("\n", 0, CHUNK_CHARS)
+            cut = cut if cut > CHUNK_CHARS // 2 else CHUNK_CHARS
+            chunks.append(cur[:cut])
+            cur = cur[cut:]
+    if cur.strip():
+        chunks.append(cur)
+    return chunks
+
+
+def question_block(i: int, q: AiBrainTestQuestion) -> str:
+    lines = [f"#{i}. [{q.qtype}] {q.stem}"]
+    for c in (q.options or {}).get("choices") or []:
+        lines.append(f"{c['key']}) {c.get('text', '')}")
+    return "\n".join(lines)
+
+
+def docx_text(data: bytes) -> str:
+    import docx
+
+    d = docx.Document(io.BytesIO(data))
+    parts = [p.text for p in d.paragraphs]
+    for t in d.tables:
+        for row in t.rows:
+            parts.append(" | ".join(c.text.strip() for c in row.cells))
+    return "\n".join(parts)
+
+
+def bank_options(q: AiBrainTestQuestion) -> dict | None:
+    key = (q.options or {}).get("correct_key")
+    if q.qtype == "mcq":
+        choices = [{"key": c["key"], "html": f"<p>{html.escape(c.get('text', ''))}</p>"} for c in (q.options or {}).get("choices") or []]
+        return {"choices": choices, "correct_key": key}
+    if q.qtype == "tf":
+        return {"correct_key": key or "T"}
+    if q.qtype == "grid_in":
+        return {"answer_length": max(1, len(key or "0")), "alphabet": "digits", "correct_key": key}
+    return {"max_lines": 8, "max_words": 0, "rubric": "", "model_answer": q.answer_1 or ""}
+
+
+def stem_html(stem: str) -> str:
+    return "<p>" + html.escape(stem).replace("\n", "<br/>") + "</p>"
+
+
+async def _read_pages(db: AsyncSession, test: AiBrainTest) -> tuple[list[str], float]:
+    data = await asyncio.to_thread(StorageService().get_bytes, get_settings().minio_bucket_uploads, test.object_key)
+    if test.original_filename.lower().endswith(".docx"):
+        return [await asyncio.to_thread(docx_text, data)], 0.0
+    doc = await asyncio.to_thread(open_document, data, test.original_filename)
+    pages, cost = [], 0.0
+    try:
+        for i in range(doc.page_count):
+            r = await read_document_page(db, doc, i, test)
+            pages.append(r.content)
+            cost += r.cost_usd
+            test.status_message = f"Oxunur {i + 1}/{doc.page_count}"
+            test.lease_until = datetime.utcnow() + timedelta(seconds=LEASE_S)
+            await db.commit()
+    finally:
+        doc.close()
+    return pages, cost
+
+
+async def _topics(db: AsyncSession, test: AiBrainTest) -> dict[str, tuple[int, str]]:
+    rows = (
+        await db.execute(
+            select(AiBrainBookTopic.id, AiBrainBookTopic.title, AiBrainBookTopic.section)
+            .join(AiBrainBook, AiBrainBook.id == AiBrainBookTopic.book_id)
+            .where(
+                AiBrainBook.sector == test.sector,
+                AiBrainBook.subject == test.subject,
+                AiBrainBook.grade_level == test.grade_level,
+            )
+            .order_by(AiBrainBook.id, AiBrainBookTopic.order_no)
+            .limit(MAX_TOPICS)
+        )
+    ).all()
+    return {f"T{tid}": (tid, f"{section} — {title}" if section else title) for tid, title, section in rows}
+
+
+async def _solve(db: AsyncSession, test: AiBrainTest, qs: list[AiBrainTestQuestion], topics: dict) -> float:
+    grade, subject = test.grade_level or "?", SUBJECT_NAMES.get(test.subject, test.subject)
+    topic_lines = "\n".join(f"{k}: {v[1]}" for k, v in topics.items()) or "(siyahı yoxdur — topic=null yaz)"
+    cost = 0.0
+    for start in range(0, len(qs), SOLVE_BATCH):
+        batch = qs[start : start + SOLVE_BATCH]
+        body = "\n\n".join(question_block(i + 1, q) for i, q in enumerate(batch))
+        r1, c1 = await claude_chat(
+            db,
+            [{"role": "system", "content": SOLVE_PROMPT.format(grade=grade, subject=subject, topics=topic_lines)},
+             {"role": "user", "content": body}],
+            max_tokens=6000,
+        )
+        r2, c2 = await claude_chat(
+            db,
+            [{"role": "system", "content": CHECK_PROMPT.format(grade=grade, subject=subject)}, {"role": "user", "content": body}],
+            max_tokens=4000,
+        )
+        cost += c1 + c2
+        first = {int(a.get("i", 0)): a for a in _extract_json_object(r1).get("answers") or [] if isinstance(a, dict) and str(a.get("i", "")).isdigit()}
+        second = {int(a.get("i", 0)): a for a in _extract_json_object(r2).get("answers") or [] if isinstance(a, dict) and str(a.get("i", "")).isdigit()}
+        for i, q in enumerate(batch, 1):
+            a1, a2 = first.get(i, {}), second.get(i, {})
+            apply_solutions(q, a1, a2, topics)
+        test.status_message = f"Həll olunur {min(start + SOLVE_BATCH, len(qs))}/{len(qs)}"
+        test.lease_until = datetime.utcnow() + timedelta(seconds=LEASE_S)
+        await db.commit()
+    return cost
+
+
+def apply_solutions(q: AiBrainTestQuestion, a1: dict, a2: dict, topics: dict) -> None:
+    def _int(v, lo, hi):
+        try:
+            return min(hi, max(lo, int(v)))
+        except (TypeError, ValueError):
+            return None
+
+    q.explanation = str(a1.get("explanation") or "").strip() or None
+    q.bloom, q.steps = _int(a1.get("bloom"), 1, 6), _int(a1.get("steps"), 1, 10)
+    q.difficulty = question_difficulty(q.bloom, q.steps)
+    topic = topics.get(str(a1.get("topic") or "").strip().upper())
+    q.topic_id, q.topic_title = (topic[0], topic[1][:512]) if topic else (None, None)
+    opts = dict(q.options or {})
+    if q.qtype == "essay":
+        q.answer_1 = str(a1.get("answer") or "")[:64] or None
+        q.answer_2 = None
+        q.status, q.flag_reason = "flagged", "Yazılı sual — nümunə cavabı yoxlayın"
+        q.options = opts
+        return
+    q.answer_1, q.answer_2 = norm_answer(q.qtype, a1.get("answer")), norm_answer(q.qtype, a2.get("answer"))
+    keys = {c["key"] for c in opts.get("choices") or []}
+    if q.answer_1 and q.answer_1 == q.answer_2 and (q.qtype != "mcq" or q.answer_1 in keys):
+        opts["correct_key"] = q.answer_1
+        q.status, q.flag_reason = "draft", None
+    else:
+        opts.pop("correct_key", None)
+        q.status = "flagged"
+        q.flag_reason = (
+            f"İki həll fərqlidir: {q.answer_1 or '—'} / {q.answer_2 or '—'}" if q.answer_1 or q.answer_2 else "AI cavab tapmadı"
+        )
+    if q.qtype == "grid_in" and opts.get("correct_key") and not re.fullmatch(r"\d{1,12}", opts["correct_key"]):
+        q.status, q.flag_reason = "flagged", "Cavab tam ədəd deyil — cavab vərəqinə uyğunlaşdırın"
+    if q.has_image and q.status == "draft":
+        q.status, q.flag_reason = "flagged", "Sualda şəkil var — şəkli əlavə edin"
+    q.options = opts
+
+
+async def mark_duplicates(db: AsyncSession, test: AiBrainTest, qs: list[AiBrainTestQuestion]) -> None:
+    hashes = [q.stem_hash for q in qs]
+    earlier = {
+        h: (title, order_no)
+        for h, title, order_no in (
+            await db.execute(
+                select(AiBrainTestQuestion.stem_hash, AiBrainTest.title, AiBrainTestQuestion.order_no)
+                .join(AiBrainTest, AiBrainTest.id == AiBrainTestQuestion.test_id)
+                .where(
+                    AiBrainTestQuestion.stem_hash.in_(hashes or [""]),
+                    AiBrainTestQuestion.test_id != test.id,
+                    AiBrainTestQuestion.status.not_in(("rejected", "duplicate")),
+                )
+            )
+        ).all()
+    }
+    seen: dict[str, int] = {}
+    for q in qs:
+        if q.stem_hash in earlier:
+            title, n = earlier[q.stem_hash]
+            q.status, q.flag_reason = "duplicate", f"Təkrar: «{title[:120]}» #{n}"
+        elif q.stem_hash in seen:
+            q.status, q.flag_reason = "duplicate", f"Bu testdə təkrar: #{seen[q.stem_hash]}"
+        else:
+            seen[q.stem_hash] = q.order_no
+
+
+async def claim_next_test(db: AsyncSession) -> int | None:
+    now = datetime.utcnow()
+    stmt = (
+        select(AiBrainTest)
+        .where(
+            or_(
+                AiBrainTest.status == "queued",
+                and_(AiBrainTest.status == "processing", or_(AiBrainTest.lease_until.is_(None), AiBrainTest.lease_until < now)),
+            )
+        )
+        .order_by(AiBrainTest.id)
+        .limit(1)
+    )
+    if db.bind.dialect.name == "postgresql":
+        stmt = stmt.with_for_update(skip_locked=True)
+    test = await db.scalar(stmt)
+    if test is None:
+        await db.rollback()
+        return None
+    test.status, test.status_message = "processing", "Oxunur…"
+    test.lease_until = now + timedelta(seconds=LEASE_S)
+    await db.commit()
+    return test.id
+
+
+async def recount_test(db: AsyncSession, test: AiBrainTest) -> None:
+    rows = dict(
+        (
+            await db.execute(
+                select(AiBrainTestQuestion.status, func.count()).where(AiBrainTestQuestion.test_id == test.id).group_by(AiBrainTestQuestion.status)
+            )
+        ).all()
+    )
+    test.n_questions = sum(rows.values())
+    test.n_flagged = rows.get("flagged", 0)
+
+
+async def process_test(db: AsyncSession, test_id: int) -> None:
+    test = await db.get(AiBrainTest, test_id)
+    if test is None:
+        return
+    try:
+        await db.execute(delete(AiBrainTestQuestion).where(AiBrainTestQuestion.test_id == test.id))
+        pages, cost = await _read_pages(db, test)
+        found: list[dict] = []
+        tail = ""
+        chunks = chunk_texts([p for p in pages if p.strip()])
+        for n, chunk in enumerate(chunks, 1):
+            reply, c = await claude_chat(
+                db, [{"role": "system", "content": SPLIT_PROMPT}, {"role": "user", "content": (tail + "\n" + chunk).strip()}], max_tokens=8000
+            )
+            cost += c
+            items, tail = parse_split(_extract_json_object(reply))
+            found.extend(items)
+            test.status_message = f"Suallar ayrılır {n}/{len(chunks)} · {len(found)} sual"
+            test.lease_until = datetime.utcnow() + timedelta(seconds=LEASE_S)
+            await db.commit()
+        qs = []
+        for i, it in enumerate(found, 1):
+            q = AiBrainTestQuestion(
+                test_id=test.id, order_no=i, qtype=it["qtype"], stem=it["stem"],
+                options={"choices": it["choices"]} if it["choices"] else {}, has_image=it["has_image"],
+                stem_hash=stem_hash(it["stem"], it["choices"]),
+            )
+            db.add(q)
+            qs.append(q)
+        await db.flush()
+        await mark_duplicates(db, test, qs)
+        todo = [q for q in qs if q.status != "duplicate"]
+        cost += await _solve(db, test, todo, await _topics(db, test))
+        test.cost_usd = (test.cost_usd or 0) + cost
+        await recount_test(db, test)
+        test.status = "ready" if qs else "error"
+        test.status_message = (
+            f"{test.n_questions} sual · {test.n_flagged} yoxlanmalı · xərc {test.cost_usd:.2f} $" if qs else "Sual tapılmadı"
+        )
+    except OcrUnavailable:
+        test.status, test.status_message = "error", "AI deaktivdir — Admin → Sistem ayarları → AI"
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("test %s emal olunmadı", test_id)
+        test.status, test.status_message = "error", f"Emal alınmadı: {exc}"[:500]
+    test.lease_until = None
+    await db.commit()

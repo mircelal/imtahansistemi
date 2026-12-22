@@ -16,6 +16,7 @@ import {
 import { getApiErrorMessage } from "../../../api/answerSheets";
 import { AI_BRAIN_KINDS, type AiBrainExamKind } from "../aiBrainKinds";
 import AiBrainBooksPanel from "./AiBrainBooksPanel";
+import AiBrainTestsPanel from "./AiBrainTestsPanel";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
 const ACCEPT_MATERIAL =
@@ -52,7 +53,7 @@ export default function AiBrainPanel() {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const topicImportRef = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState<"books" | "kinds">("books");
+  const [mode, setMode] = useState<"books" | "tests" | "kinds">("books");
   const [activeKind, setActiveKind] = useState<AiBrainExamKind | null>(null);
   const [section, setSection] = useState<"materials" | "topics">("materials");
   const [title, setTitle] = useState("");
@@ -181,11 +182,13 @@ export default function AiBrainPanel() {
           <p className="mt-1 text-sm text-slate-500">
             {mode === "books"
               ? "Rəsmi dərsliklər — bölmə, fənn və sinif üzrə bilik bazası."
-              : "İmtahan növünü seçin — material və mövzular ayrı saxlanır."}
+              : mode === "tests"
+                ? "Köhnə testlər — suallara bölünür, AI iki dəfə həll edir, mövzu və çətinlik təyin olunur."
+                : "İmtahan növünü seçin — material və mövzular ayrı saxlanır."}
           </p>
         </div>
         <div className="flex rounded-[10px] bg-[#e8e8ed] p-1">
-          {(["books", "kinds"] as const).map((m) => (
+          {(["books", "tests", "kinds"] as const).map((m) => (
             <button
               key={m}
               type="button"
@@ -194,15 +197,16 @@ export default function AiBrainPanel() {
               }`}
               onClick={() => setMode(m)}
             >
-              {m === "books" ? "Dərsliklər" : "İmtahan materialları"}
+              {m === "books" ? "Dərsliklər" : m === "tests" ? "Köhnə testlər" : "İmtahan materialları"}
             </button>
           ))}
         </div>
       </div>
 
       {mode === "books" ? <AiBrainBooksPanel /> : null}
+      {mode === "tests" ? <AiBrainTestsPanel /> : null}
 
-      <div className={mode === "books" ? "hidden" : "grid gap-2 sm:grid-cols-2"}>
+      <div className={mode !== "kinds" ? "hidden" : "grid gap-2 sm:grid-cols-2"}>
         {AI_BRAIN_KINDS.map((k) => {
           const on = activeKind === k.id;
           return (

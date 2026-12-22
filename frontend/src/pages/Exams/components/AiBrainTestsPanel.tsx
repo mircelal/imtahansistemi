@@ -1,0 +1,377 @@
+import { useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { getApiErrorMessage } from "../../../api/answerSheets";
+import { BLOOM_LABELS, SECTOR_LABELS, difficultyTone, gradeLabel, subjectLabel, type BookSector, type BookSubject } from "../../../api/aiBrainBooks";
+import {
+  QTYPE_LABELS,
+  TEST_QUESTION_STATUS,
+  commitTestQuestions,
+  deleteTest,
+  listTestQuestions,
+  listTests,
+  listTopicOptions,
+  retryTest,
+  updateTestQuestion,
+  uploadTest,
+  type AiBrainTest,
+  type AiBrainTestQuestion,
+  type TestQuestionPatch,
+  type TestQuestionStatus,
+} from "../../../api/aiBrainTests";
+import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
+
+const SUBJECTS: BookSubject[] = ["ana_dili", "riyaziyyat", "ingilis", "tebiet"];
+const GRADES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+const smallBtn = `${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`;
+const STATUS_CLS: Record<AiBrainTest["status"], string> = {
+  queued: "bg-amber-100 text-amber-900",
+  processing: "bg-sky-100 text-sky-800",
+  ready: "bg-emerald-100 text-emerald-800",
+  error: "bg-rose-100 text-rose-800",
+};
+const STATUS_LABELS: Record<AiBrainTest["status"], string> = { queued: "Növbədə", processing: "Emal olunur", ready: "Hazır", error: "Xəta" };
+
+export default function AiBrainTestsPanel() {
+  const qc = useQueryClient();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [title, setTitle] = useState("");
+  const [sector, setSector] = useState<BookSector>("az");
+  const [subject, setSubject] = useState<BookSubject>("riyaziyyat");
+  const [grade, setGrade] = useState(5);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const testsQ = useQuery({
+    queryKey: ["ai-brain-tests"],
+    queryFn: listTests,
+    refetchInterval: (q) => ((q.state.data ?? []).some((t) => t.status === "queued" || t.status === "processing") ? 4000 : false),
+  });
+  const refresh = () => qc.invalidateQueries({ queryKey: ["ai-brain-tests"] });
+  const onErr = (fallback: string) => (e: unknown) => setErr(getApiErrorMessage(e) || fallback);
+
+  const uploadMut = useMutation({
+    mutationFn: () => {
+      if (!file) throw new Error("Fayl seçin");
+      return uploadTest({ file, title: title.trim() || file.name.replace(/\.[^.]+$/, ""), sector, subject, grade_level: grade });
+    },
+    onSuccess: async () => {
+      setErr(null);
+      setFile(null);
+      setTitle("");
+      if (fileRef.current) fileRef.current.value = "";
+      await refresh();
+    },
+    onError: onErr("Yüklənmədi"),
+  });
+  const delMut = useMutation({ mutationFn: deleteTest, onSuccess: refresh, onError: onErr("Silinmədi") });
+  const retryMut = useMutation({ mutationFn: retryTest, onSuccess: refresh, onError: onErr("Növbəyə qoyulmadı") });
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-3 rounded-[14px] bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
+        <div>
+          <p className="text-[15px] font-semibold text-[#1d1d1f]">Köhnə test yüklə</p>
+          <p className="mt-0.5 text-[12px] text-[#6e6e73]">
+            Word (.docx) və ya PDF, 50 MB-a qədər. Sistem sualları ayırır, AI hər sualı iki dəfə müstəqil həll edir; cavablar üst-üstə
+            düşməyən suallar «Yoxlanmalı» kimi işarələnir. Mövzu dərsliklərin mövzu siyahısından seçilir.
+          </p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <label className={`${examLabel} sm:col-span-2`}>
+            Testin adı
+            <input className={examInput} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Riyaziyyat 5 — 2023 sınaq 3" />
+          </label>
+          <label className={examLabel}>
+            Bölmə
+            <select className={examInput} value={sector} onChange={(e) => setSector(e.target.value as BookSector)}>
+              {(Object.keys(SECTOR_LABELS) as BookSector[]).map((s) => (
+                <option key={s} value={s}>{SECTOR_LABELS[s]}</option>
+              ))}
+            </select>
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className={examLabel}>
+              Fənn
+              <select className={examInput} value={subject} onChange={(e) => setSubject(e.target.value as BookSubject)}>
+                {SUBJECTS.map((s) => (
+                  <option key={s} value={s}>{subjectLabel(s, sector)}</option>
+                ))}
+              </select>
+            </label>
+            <label className={examLabel}>
+              Sinif
+              <select className={examInput} value={grade} onChange={(e) => setGrade(Number(e.target.value))}>
+                {GRADES.map((g) => (
+                  <option key={g} value={g}>{g}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+            className="max-w-full text-[13px]"
+            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          />
+          <button type="button" className={examPrimaryBtn} disabled={!file || uploadMut.isPending} onClick={() => uploadMut.mutate()}>
+            {uploadMut.isPending ? "Yüklənir…" : "Yüklə"}
+          </button>
+        </div>
+        {err ? <p className="text-[13px] text-rose-600">{err}</p> : null}
+      </div>
+
+      <div className="space-y-3 rounded-[14px] bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
+        <p className="text-[15px] font-semibold text-[#1d1d1f]">
+          Köhnə testlər <span className="text-[13px] font-normal text-[#6e6e73]">· {testsQ.data?.length ?? 0} test</span>
+        </p>
+        {testsQ.isLoading ? <div className="h-16 animate-pulse rounded-xl bg-[#f2f2f7]" /> : null}
+        {!testsQ.isLoading && !(testsQ.data ?? []).length ? <p className="text-[13px] text-[#6e6e73]">Hələ test yoxdur.</p> : null}
+        <ul className="divide-y divide-slate-100">
+          {(testsQ.data ?? []).map((t) => (
+            <li key={t.id} className="py-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-[15px] font-medium text-[#1d1d1f]">{t.title}</p>
+                  <p className="text-[12px] text-[#6e6e73]">
+                    {SECTOR_LABELS[t.sector]} · {subjectLabel(t.subject, t.sector)} · {gradeLabel(t.grade_level)} · {t.original_filename}
+                  </p>
+                  {t.status_message ? <p className="mt-0.5 text-[12px] text-[#3a3a3c]">{t.status_message}</p> : null}
+                </div>
+                <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_CLS[t.status]}`}>{STATUS_LABELS[t.status]}</span>
+              </div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {t.n_questions ? (
+                  <button type="button" className={smallBtn} onClick={() => setOpenId(openId === t.id ? null : t.id)}>
+                    {openId === t.id ? "Bağla" : `Suallar (${t.n_questions})`}
+                  </button>
+                ) : null}
+                {t.status === "ready" || t.status === "error" ? (
+                  <button
+                    type="button"
+                    className={smallBtn}
+                    onClick={() => {
+                      if (window.confirm("Test yenidən emal olunsun? Mövcud suallar və düzəlişlər silinəcək.")) retryMut.mutate(t.id);
+                    }}
+                  >
+                    Yenidən emal et
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="min-h-8 rounded-[10px] px-3 text-[13px] text-rose-600 hover:bg-rose-50"
+                  onClick={() => {
+                    if (window.confirm(`«${t.title}» silinsin? Banka yazılmış suallar bankda qalır.`)) delMut.mutate(t.id);
+                  }}
+                >
+                  Sil
+                </button>
+              </div>
+              {openId === t.id ? <TestQuestions test={t} /> : null}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+const FILTERS: { id: "all" | TestQuestionStatus; label: string }[] = [
+  { id: "all", label: "Hamısı" },
+  { id: "flagged", label: "Yoxlanmalı" },
+  { id: "draft", label: "Hazır" },
+  { id: "approved", label: "Bankda" },
+  { id: "duplicate", label: "Təkrar" },
+  { id: "rejected", label: "Rədd edilib" },
+];
+
+function TestQuestions({ test }: { test: AiBrainTest }) {
+  const qc = useQueryClient();
+  const [filter, setFilter] = useState<"all" | TestQuestionStatus>("all");
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [msg, setMsg] = useState<string | null>(null);
+  const qKey = ["ai-brain-test-questions", test.id];
+  const questionsQ = useQuery({ queryKey: qKey, queryFn: () => listTestQuestions(test.id) });
+  const topicsQ = useQuery({
+    queryKey: ["ai-brain-topic-options", test.sector, test.subject, test.grade_level],
+    queryFn: () => listTopicOptions({ sector: test.sector, subject: test.subject, grade_level: test.grade_level ?? 1 }),
+  });
+
+  const patchMut = useMutation({
+    mutationFn: (v: { id: number; body: TestQuestionPatch }) => updateTestQuestion(v.id, v.body),
+    onSuccess: (q) => {
+      qc.setQueryData<AiBrainTestQuestion[]>(qKey, (old) => (old ?? []).map((x) => (x.id === q.id ? q : x)));
+      qc.invalidateQueries({ queryKey: ["ai-brain-tests"] });
+    },
+    onError: (e: unknown) => setMsg(getApiErrorMessage(e) || "Yadda saxlanmadı"),
+  });
+  const commitMut = useMutation({
+    mutationFn: (ids: number[]) => commitTestQuestions(test.id, ids),
+    onSuccess: async (r) => {
+      setMsg(`Banka yazıldı: ${r.created} sual${r.skipped.length ? ` · ötürüldü: ${r.skipped.slice(0, 4).join("; ")}` : ""}`);
+      setPicked(new Set());
+      await Promise.all([qc.invalidateQueries({ queryKey: qKey }), qc.invalidateQueries({ queryKey: ["ai-brain-tests"] })]);
+    },
+    onError: (e: unknown) => setMsg(getApiErrorMessage(e) || "Banka yazılmadı"),
+  });
+
+  const all = questionsQ.data ?? [];
+  const counts = all.reduce<Record<string, number>>((m, q) => ({ ...m, [q.status]: (m[q.status] ?? 0) + 1 }), {});
+  const visible = filter === "all" ? all : all.filter((q) => q.status === filter);
+  const committable = (q: AiBrainTestQuestion) =>
+    !q.bank_question_id && q.status !== "rejected" && q.status !== "duplicate" && (q.qtype === "essay" || !!q.options?.correct_key);
+  const chosen = all.filter((q) => picked.has(q.id) && committable(q));
+  const patch = (id: number, body: TestQuestionPatch) => patchMut.mutate({ id, body });
+
+  return (
+    <div className="mt-3 space-y-3 rounded-[12px] bg-[#f5f5f7] p-3">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {FILTERS.map((f) => (
+          <button
+            key={f.id}
+            type="button"
+            className={`rounded-full px-3 py-1 text-[12px] font-semibold ${filter === f.id ? "bg-[#1d1d1f] text-white" : "bg-white text-[#3a3a3c]"}`}
+            onClick={() => setFilter(f.id)}
+          >
+            {f.label} {f.id === "all" ? all.length : counts[f.id] ?? 0}
+          </button>
+        ))}
+        <span className="flex-1" />
+        <button type="button" className={smallBtn} onClick={() => setPicked(new Set(all.filter((q) => q.status === "draft" && committable(q)).map((q) => q.id)))}>
+          Hazırları seç
+        </button>
+        <button type="button" className={examPrimaryBtn} disabled={!chosen.length || commitMut.isPending} onClick={() => commitMut.mutate(chosen.map((q) => q.id))}>
+          {commitMut.isPending ? "Yazılır…" : `Banka yaz (${chosen.length})`}
+        </button>
+      </div>
+      {msg ? <p className="text-[13px] text-[#1d1d1f]">{msg}</p> : null}
+      {questionsQ.isLoading ? <div className="h-16 animate-pulse rounded-xl bg-white" /> : null}
+
+      <ul className="space-y-2">
+        {visible.map((q) => {
+          const st = TEST_QUESTION_STATUS[q.status];
+          const correct = q.options?.correct_key;
+          return (
+            <li key={q.id} className="space-y-2 rounded-[10px] bg-white p-3">
+              <div className="flex flex-wrap items-center gap-2 text-[12px]">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4"
+                  checked={picked.has(q.id) && committable(q)}
+                  disabled={!committable(q)}
+                  onChange={() =>
+                    setPicked((p) => {
+                      const n = new Set(p);
+                      if (n.has(q.id)) n.delete(q.id);
+                      else n.add(q.id);
+                      return n;
+                    })
+                  }
+                  aria-label={`Sual ${q.order_no}`}
+                />
+                <span className="font-semibold text-[#1d1d1f]">#{q.order_no}</span>
+                <span className="text-[#6e6e73]">{QTYPE_LABELS[q.qtype]}</span>
+                <span className={`rounded-full px-2 py-0.5 font-semibold ${st.cls}`}>{st.label}</span>
+                {q.difficulty != null ? (
+                  <span className={`rounded-md px-1.5 py-0.5 font-semibold ${difficultyTone(q.difficulty).cls}`}>
+                    {Math.round(q.difficulty)} · {difficultyTone(q.difficulty).label}
+                  </span>
+                ) : null}
+                {q.bloom ? <span className="text-[#6e6e73]">Bloom: {BLOOM_LABELS[q.bloom - 1]}</span> : null}
+                {q.flag_reason ? <span className="text-rose-600">{q.flag_reason}</span> : null}
+              </div>
+              <p className="whitespace-pre-wrap text-[14px] text-[#1d1d1f]">{q.stem}</p>
+
+              {q.qtype === "mcq" ? (
+                <div className="grid gap-1 sm:grid-cols-2">
+                  {(q.options?.choices ?? []).map((c) => (
+                    <button
+                      key={c.key}
+                      type="button"
+                      disabled={!!q.bank_question_id}
+                      onClick={() => patch(q.id, { correct_key: c.key })}
+                      className={`rounded-md px-2 py-1 text-left text-[13px] ring-1 ${
+                        correct === c.key ? "bg-emerald-50 font-semibold text-emerald-800 ring-emerald-300" : "ring-slate-200 hover:bg-slate-50"
+                      }`}
+                      title="Düzgün cavab kimi seç"
+                    >
+                      {c.key}) {c.text}
+                      {correct === c.key ? " ✓" : ""}
+                      {correct !== c.key && (q.answer_1 === c.key || q.answer_2 === c.key) ? (
+                        <span className="ml-1 text-[11px] font-normal text-[#6e6e73]">(AI {q.answer_1 === c.key && q.answer_2 === c.key ? "1, 2" : q.answer_1 === c.key ? "1" : "2"})</span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              ) : q.qtype === "tf" ? (
+                <div className="flex gap-2">
+                  {(["T", "F"] as const).map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      disabled={!!q.bank_question_id}
+                      onClick={() => patch(q.id, { correct_key: k })}
+                      className={`rounded-md px-3 py-1 text-[13px] ring-1 ${correct === k ? "bg-emerald-50 font-semibold text-emerald-800 ring-emerald-300" : "ring-slate-200"}`}
+                    >
+                      {k === "T" ? "Doğru" : "Yanlış"}
+                    </button>
+                  ))}
+                </div>
+              ) : q.qtype === "grid_in" ? (
+                <label className="flex items-center gap-2 text-[13px]">
+                  Cavab:
+                  <input
+                    key={correct ?? ""}
+                    defaultValue={correct ?? ""}
+                    disabled={!!q.bank_question_id}
+                    className="min-h-8 w-28 rounded-[8px] px-2 ring-1 ring-slate-200"
+                    onBlur={(e) => e.target.value.trim() !== (correct ?? "") && patch(q.id, { correct_key: e.target.value.trim() || null })}
+                  />
+                  <span className="text-[12px] text-[#6e6e73]">AI: {q.answer_1 ?? "—"} / {q.answer_2 ?? "—"}</span>
+                </label>
+              ) : (
+                <p className="text-[13px] text-[#3a3a3c]">Nümunə cavab: {q.answer_1 || "—"}</p>
+              )}
+
+              {q.explanation ? (
+                <details className="text-[13px] text-[#3a3a3c]">
+                  <summary className="cursor-pointer text-[12px] font-semibold text-[#007aff]">İzah</summary>
+                  <p className="mt-1 whitespace-pre-wrap">{q.explanation}</p>
+                </details>
+              ) : null}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  className="min-h-8 max-w-full flex-1 rounded-[10px] bg-[#e8e8ed] px-2 text-[13px]"
+                  value={q.topic_id ?? ""}
+                  disabled={!!q.bank_question_id}
+                  onChange={(e) => patch(q.id, { topic_id: e.target.value ? Number(e.target.value) : null })}
+                  aria-label="Mövzu"
+                >
+                  <option value="">{topicsQ.data?.length ? "Mövzu seçilməyib" : "Bu sinif və fənn üzrə dərslik mövzusu yoxdur"}</option>
+                  {(topicsQ.data ?? []).map((t) => (
+                    <option key={t.id} value={t.id}>{t.label}</option>
+                  ))}
+                </select>
+                {!q.bank_question_id ? (
+                  q.status === "rejected" || q.status === "duplicate" ? (
+                    <button type="button" className={smallBtn} onClick={() => patch(q.id, { status: "draft" })}>
+                      Bərpa et
+                    </button>
+                  ) : (
+                    <button type="button" className="min-h-8 rounded-[10px] px-3 text-[13px] text-rose-600 hover:bg-rose-50" onClick={() => patch(q.id, { status: "rejected" })}>
+                      Rədd et
+                    </button>
+                  )
+                ) : null}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

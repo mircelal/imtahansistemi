@@ -118,6 +118,63 @@ class AiBrainBookPageOut(BaseModel):
     content: str | None = None
 
 
+class AiBrainTestOut(BaseModel):
+    id: int
+    title: str
+    sector: str
+    subject: str
+    grade_level: int | None = None
+    original_filename: str
+    byte_size: int
+    status: str
+    status_message: str | None = None
+    n_questions: int
+    n_flagged: int
+    cost_usd: float
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AiBrainTestQuestionOut(BaseModel):
+    id: int
+    order_no: int
+    qtype: str
+    stem: str
+    options: dict | None = None
+    answer_1: str | None = None
+    answer_2: str | None = None
+    explanation: str | None = None
+    topic_id: int | None = None
+    topic_title: str | None = None
+    bloom: int | None = None
+    steps: int | None = None
+    difficulty: float | None = None
+    has_image: bool
+    status: str
+    flag_reason: str | None = None
+    bank_question_id: int | None = None
+
+    model_config = {"from_attributes": True}
+
+
+class AiBrainTestQuestionUpdate(BaseModel):
+    correct_key: str | None = Field(default=None, max_length=12)
+    topic_id: int | None = None
+    status: str | None = Field(default=None, pattern="^(draft|approved|rejected)$")
+    explanation: str | None = None
+    stem: str | None = Field(default=None, min_length=1)
+
+
+class AiBrainTestCommit(BaseModel):
+    question_ids: list[int] = Field(min_length=1, max_length=500)
+
+
+class AiBrainTopicOption(BaseModel):
+    id: int
+    label: str
+
+
 class AiBrainSourceCreate(BaseModel):
     url: str = Field(min_length=8, max_length=1024)
     name: str | None = Field(default=None, max_length=255)

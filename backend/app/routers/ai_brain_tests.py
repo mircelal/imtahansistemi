@@ -1,0 +1,253 @@
+"""AI Beyni köhnə testləri — yükləmə, suallara baxış və düzəliş, banka yazma."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.database import get_db
+from app.deps import require_admin
+from app.models.entities import (
+    AiBrainBook,
+    AiBrainBookTopic,
+    AiBrainTest,
+    AiBrainTestQuestion,
+    BankQuestion,
+    QuestionType,
+    User,
+)
+from app.schemas.ai_brain import (
+    AiBrainTestCommit,
+    AiBrainTestOut,
+    AiBrainTestQuestionOut,
+    AiBrainTestQuestionUpdate,
+    AiBrainTopicOption,
+)
+from app.services.ai_brain_books import SECTORS, SUBJECTS
+from app.services.ai_brain_tests import (
+    MAX_TEST_BYTES,
+    TEST_EXT,
+    bank_options,
+    difficulty_level,
+    norm_answer,
+    recount_test,
+    stem_html,
+)
+from app.services.bank_question_options import normalize_bank_options
+from app.services.html_sanitize import sanitize_question_html
+from app.services.storage import StorageService
+
+router = APIRouter(prefix="/api/ai-brain/tests", tags=["ai-brain"])
+
+
+async def _test(db: AsyncSession, test_id: int) -> AiBrainTest:
+    test = await db.get(AiBrainTest, test_id)
+    if test is None:
+        raise HTTPException(status_code=404, detail="Test tapılmadı")
+    return test
+
+
+@router.get("", response_model=list[AiBrainTestOut])
+async def list_tests(db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    return list((await db.scalars(select(AiBrainTest).order_by(AiBrainTest.id.desc()))).all())
+
+
+@router.post("", response_model=AiBrainTestOut)
+async def upload_test(
+    file: UploadFile = File(...),
+    title: str = Form(...),
+    sector: str = Form(...),
+    subject: str = Form(...),
+    grade_level: int = Form(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    if sector not in SECTORS or subject not in SUBJECTS or not 1 <= grade_level <= 11:
+        raise HTTPException(status_code=400, detail="Bölmə, fənn və ya sinif yanlışdır")
+    fname = (file.filename or "test.pdf").replace("\\", "_").replace("/", "_")[:180]
+    if not fname.lower().endswith(TEST_EXT):
+        raise HTTPException(status_code=400, detail="Yalnız Word (.docx) və ya PDF qəbul olunur")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Boş fayl")
+    if len(raw) > MAX_TEST_BYTES:
+        raise HTTPException(status_code=400, detail="Fayl 50 MB-dan böyük ola bilməz")
+    key = f"ai-brain/tests/{uuid.uuid4().hex}_{fname}"
+    await asyncio.to_thread(
+        StorageService().upload_bytes, get_settings().minio_bucket_uploads, key, raw, file.content_type or "application/octet-stream"
+    )
+    test = AiBrainTest(
+        title=title.strip()[:255] or fname, sector=sector, subject=subject, grade_level=grade_level,
+        original_filename=fname, object_key=key, byte_size=len(raw), status="queued", status_message="Növbədə",
+        uploaded_by_id=user.id,
+    )
+    db.add(test)
+    await db.commit()
+    await db.refresh(test)
+    return test
+
+
+@router.delete("/{test_id}")
+async def delete_test(test_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    test = await _test(db, test_id)
+    key = test.object_key
+    await db.delete(test)
+    await db.commit()
+    try:
+        await asyncio.to_thread(StorageService().delete_object, get_settings().minio_bucket_uploads, key)
+    except Exception:  # noqa: BLE001
+        pass
+    return {"ok": True}
+
+
+@router.post("/{test_id}/retry", response_model=AiBrainTestOut)
+async def retry_test(test_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    test = await _test(db, test_id)
+    if test.status == "processing":
+        raise HTTPException(status_code=409, detail="Test hazırda emal olunur")
+    if await db.scalar(
+        select(AiBrainTestQuestion.id).where(AiBrainTestQuestion.test_id == test_id, AiBrainTestQuestion.bank_question_id.is_not(None))
+    ):
+        raise HTTPException(status_code=409, detail="Bu testdən banka sual yazılıb — yenidən emal suallar siyahısını silər")
+    await db.execute(delete(AiBrainTestQuestion).where(AiBrainTestQuestion.test_id == test_id))
+    test.status, test.status_message, test.n_questions, test.n_flagged = "queued", "Növbədə", 0, 0
+    await db.commit()
+    await db.refresh(test)
+    return test
+
+
+@router.get("/topic-options", response_model=list[AiBrainTopicOption])
+async def topic_options(
+    sector: str = Query(...),
+    subject: str = Query(...),
+    grade_level: int = Query(...),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    rows = (
+        await db.execute(
+            select(AiBrainBookTopic.id, AiBrainBookTopic.title, AiBrainBookTopic.section)
+            .join(AiBrainBook, AiBrainBook.id == AiBrainBookTopic.book_id)
+            .where(AiBrainBook.sector == sector, AiBrainBook.subject == subject, AiBrainBook.grade_level == grade_level)
+            .order_by(AiBrainBook.id, AiBrainBookTopic.order_no)
+        )
+    ).all()
+    return [AiBrainTopicOption(id=tid, label=f"{section} — {title}" if section else title) for tid, title, section in rows]
+
+
+@router.get("/{test_id}/questions", response_model=list[AiBrainTestQuestionOut])
+async def list_questions(test_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    await _test(db, test_id)
+    return list(
+        (
+            await db.scalars(
+                select(AiBrainTestQuestion).where(AiBrainTestQuestion.test_id == test_id).order_by(AiBrainTestQuestion.order_no)
+            )
+        ).all()
+    )
+
+
+@router.patch("/questions/{question_id}", response_model=AiBrainTestQuestionOut)
+async def update_question(
+    question_id: int,
+    body: AiBrainTestQuestionUpdate,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    q = await db.get(AiBrainTestQuestion, question_id)
+    if q is None:
+        raise HTTPException(status_code=404, detail="Sual tapılmadı")
+    fields = body.model_fields_set
+    if "correct_key" in fields:
+        opts = dict(q.options or {})
+        key = norm_answer(q.qtype, body.correct_key) if body.correct_key else None
+        if body.correct_key and key is None:
+            raise HTTPException(status_code=400, detail="Cavab bu sual tipinə uyğun deyil")
+        if key is None:
+            opts.pop("correct_key", None)
+        else:
+            opts["correct_key"] = key
+        q.options = opts
+        if key and q.status == "flagged":
+            q.status, q.flag_reason = "draft", None
+    if "topic_id" in fields:
+        topic = await db.get(AiBrainBookTopic, body.topic_id) if body.topic_id else None
+        q.topic_id, q.topic_title = (topic.id, topic.title) if topic else (None, None)
+    if body.explanation is not None:
+        q.explanation = body.explanation.strip() or None
+    if body.stem is not None:
+        q.stem = body.stem.strip()
+    if body.status is not None:
+        q.status = body.status
+        if body.status != "draft":
+            q.flag_reason = None
+    test = await db.get(AiBrainTest, q.test_id)
+    await db.flush()
+    await recount_test(db, test)
+    await db.commit()
+    await db.refresh(q)
+    return q
+
+
+@router.post("/{test_id}/commit")
+async def commit_questions(
+    test_id: int,
+    body: AiBrainTestCommit,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    test = await _test(db, test_id)
+    qs = (
+        await db.scalars(
+            select(AiBrainTestQuestion).where(
+                AiBrainTestQuestion.test_id == test_id, AiBrainTestQuestion.id.in_(body.question_ids)
+            )
+        )
+    ).all()
+    created, skipped = 0, []
+    for q in qs:
+        if q.bank_question_id or q.status in ("rejected", "duplicate"):
+            skipped.append(f"#{q.order_no}: artıq bankdadır və ya rədd olunub")
+            continue
+        if q.qtype != "essay" and not (q.options or {}).get("correct_key"):
+            skipped.append(f"#{q.order_no}: düzgün cavab seçilməyib")
+            continue
+        try:
+            opts = normalize_bank_options(QuestionType(q.qtype), bank_options(q))
+        except HTTPException as exc:
+            skipped.append(f"#{q.order_no}: {exc.detail}")
+            continue
+        row = BankQuestion(
+            difficulty=difficulty_level(q.difficulty),
+            qtype=QuestionType(q.qtype),
+            stem=sanitize_question_html(stem_html(q.stem)),
+            options=opts,
+            points=1.0,
+            explanation_text=q.explanation,
+            metadata_json={
+                "source": "old_test",
+                "ai_brain_test_id": test.id,
+                "sector": test.sector,
+                "subject": test.subject,
+                "grade_level": test.grade_level,
+                "topic_id": q.topic_id,
+                "topic_title": q.topic_title,
+                "bloom": q.bloom,
+                "steps": q.steps,
+                "difficulty_score": q.difficulty,
+                "stem_hash": q.stem_hash,
+                "has_image": q.has_image,
+            },
+        )
+        db.add(row)
+        await db.flush()
+        q.bank_question_id, q.status, q.flag_reason = row.id, "approved", None
+        created += 1
+    await recount_test(db, test)
+    await db.commit()
+    return {"created": created, "skipped": skipped}

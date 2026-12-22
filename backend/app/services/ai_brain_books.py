@@ -414,11 +414,16 @@ async def requeue_failed(db: AsyncSession, book: AiBrainBook) -> None:
 async def run_book_loop() -> None:
     from app.database import AsyncSessionLocal
     from app.services.ai_brain_difficulty import claim_analysis_book, process_analysis
+    from app.services.ai_brain_tests import claim_next_test, process_test
     from app.services.ai_brain_topics import claim_topics_book, process_topics
 
     while True:
         try:
             async with AsyncSessionLocal() as db:
+                test_id = await claim_next_test(db)
+                if test_id is not None:
+                    await process_test(db, test_id)
+                    continue
                 book_id = await claim_next_book(db)
                 if book_id is not None:
                     await process_book(db, book_id)

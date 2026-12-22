@@ -1658,6 +1658,63 @@ class AiBrainBookPage(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class AiBrainTest(Base):
+    """Köhnə test sənədi (Word/PDF): suallara bölünür, AI iki dəfə həll edir, mövzu və çətinlik təyin olunur."""
+
+    __tablename__ = "ai_brain_tests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(255))
+    sector: Mapped[str] = mapped_column(String(8), default="az")
+    subject: Mapped[str] = mapped_column(String(32))
+    grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    original_filename: Mapped[str] = mapped_column(String(512))
+    object_key: Mapped[str] = mapped_column(String(512))
+    byte_size: Mapped[int] = mapped_column(Integer, default=0)
+    # queued | processing | ready | error
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    n_questions: Mapped[int] = mapped_column(Integer, default=0)
+    n_flagged: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    uploaded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class AiBrainTestQuestion(Base):
+    """Köhnə testdən çıxarılan sual — yoxlamadan sonra banka yazılır."""
+
+    __tablename__ = "ai_brain_test_questions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    test_id: Mapped[int] = mapped_column(ForeignKey("ai_brain_tests.id", ondelete="CASCADE"), index=True)
+    order_no: Mapped[int] = mapped_column(Integer)
+    qtype: Mapped[str] = mapped_column(String(16), default="mcq")
+    stem: Mapped[str] = mapped_column(Text)
+    options: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    answer_1: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    answer_2: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    topic_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ai_brain_book_topics.id", ondelete="SET NULL"), nullable=True
+    )
+    topic_title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    bloom: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    steps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    difficulty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    has_image: Mapped[bool] = mapped_column(Boolean, default=False)
+    # draft | flagged | approved | rejected | duplicate
+    status: Mapped[str] = mapped_column(String(16), default="draft", index=True)
+    flag_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    stem_hash: Mapped[str] = mapped_column(String(40), index=True)
+    bank_question_id: Mapped[int | None] = mapped_column(
+        ForeignKey("bank_questions.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class AiBrainSource(Base):
     """Dərslik idxalı mənbəyi — admin linki (sayt kataloqu, PDF-li səhifə və ya birbaşa PDF)."""
 
