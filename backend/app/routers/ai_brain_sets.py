@@ -37,7 +37,9 @@ from app.services.ai_brain_set_outputs import (
 )
 from app.services.ai_brain_sets import (
     DEFAULT_SHARES,
+    EXTRA_SUBJECTS,
     FORMATS,
+    PICK_SUBJECT_FORMATS,
     RULE_SUBJECTS,
     build_plan,
     choice_spec,
@@ -90,7 +92,10 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
         raise HTTPException(status_code=400, detail="Bölmə az və ya ru olmalıdır")
     subjects = []
     for s in body.subjects:
-        subject = (s.subject if s.subject in SUBJECTS else None) if is_free(body.format) else RULE_SUBJECTS.get(s.code)
+        if is_free(body.format) or body.format in PICK_SUBJECT_FORMATS:
+            subject = s.subject if s.subject in SUBJECTS or s.subject in EXTRA_SUBJECTS else None
+        else:
+            subject = RULE_SUBJECTS.get(s.code)
         subjects.append({**s.model_dump(), "subject": subject})
     runs = [r.model_dump(exclude_none=True) for r in body.runs]
     try:

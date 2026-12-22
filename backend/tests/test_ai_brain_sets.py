@@ -26,8 +26,26 @@ def test_format_sections_follow_score_rules():
     assert all(s.subject == "tebiet" and s.multi for s in vi if 26 <= s.from_q <= 50)
     cat = format_catalog()
     assert [c["slug"] for c in cat] == ["buraxilis_9", "buraxilis_10_11", "blok", "monitorinq_iv", "monitorinq_vi", "serbest_1", "serbest_2", "serbest_3", "serbest_4"]
-    assert [c["available"] for c in cat[:3]] == [False] * 3 and all(c["available"] for c in cat[3:])
-    assert [c["free"] for c in cat[3:]] == [False, False, True, True, True, True]
+    assert all(c["available"] for c in cat)
+    assert [c["free"] for c in cat] == [False] * 5 + [True] * 4
+    assert [c["pick_subjects"] for c in cat[:3]] == [False, False, True]
+    assert cat[1]["grades"] == [10, 11] and cat[0]["question_count"] == cat[1]["question_count"] == 81 and cat[2]["question_count"] == 90
+
+
+def test_buraxilis_and_blok_sections():
+    b9 = format_sections("buraxilis_9")
+    assert sum(len(s.numbers) for s in b9) == 81
+    q4 = next(s for s in b9 if s.from_q == 4)
+    assert (q4.qtype, q4.parts, q4.letters, q4.subject) == ("choice_group", 4, 2, "ingilis")
+    assert {s.subject for s in format_sections("buraxilis_10_11")} == {"ingilis", "ana_dili", "riyaziyyat"}
+    custom = [{"code": "fenn_1", "subject": "fizika", "title": "Fizika"}, {"code": "fenn_2", "subject": "riyaziyyat"}]
+    blok = format_sections("blok", custom)
+    assert sum(len(s.numbers) for s in blok) == 90
+    assert {s.subject for s in blok if s.code == "fenn_1"} == {"fizika"} and {s.subject for s in blok if s.code == "fenn_3"} == {None}
+    q27 = next(s for s in blok if s.from_q == 27)
+    assert (q27.qtype, q27.parts, q27.letters, q27.title) == ("choice_group", 3, 5, "Fizika")
+    plan = build_plan(blok, {}, DEFAULT_SHARES, seed=1)
+    assert plan[26]["options"] == {"parts": 3, "letters": 5}
 
 
 def test_serbest_sections_and_limit():

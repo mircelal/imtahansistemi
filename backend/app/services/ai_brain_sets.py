@@ -33,12 +33,23 @@ from app.services.storage import StorageService
 logger = logging.getLogger(__name__)
 
 FREE_FORMATS = ("serbest_1", "serbest_2", "serbest_3", "serbest_4")
-FORMATS = ("monitorinq_iv", "monitorinq_vi", *FREE_FORMATS, "serbest")
-LATER_FORMATS = (
-    ("buraxilis_9", "9-buraxılış", "81 tapşırıq · Xarici dil + Tədris dili + Riyaziyyat"),
-    ("buraxilis_10_11", "10–11 buraxılış", "81 tapşırıq · Tədris dili + Riyaziyyat + Xarici dil"),
-    ("blok", "BLOK", "90 tapşırıq · 3 fənn × 30"),
-)
+FIXED_FORMATS = ("buraxilis_9", "buraxilis_10_11", "blok", "monitorinq_iv", "monitorinq_vi")
+FORMATS = (*FIXED_FORMATS, *FREE_FORMATS, "serbest")
+FORMAT_NAMES = {"buraxilis_9": "9-buraxılış", "buraxilis_10_11": "10–11 buraxılış", "blok": "BLOK"}
+FORMAT_GRADES = {"buraxilis_10_11": [10, 11]}
+# 10 və 11-ci sinif kartlarında sual tipləri eynidir; fərq yalnız bal cədvəlindədir.
+RULE_SLUGS = {"buraxilis_10_11": "buraxilis_10"}
+PICK_SUBJECT_FORMATS = ("blok",)
+EXTRA_SUBJECTS = {
+    "fizika": "fizika",
+    "kimya": "kimya",
+    "biologiya": "biologiya",
+    "tarix": "tarix",
+    "cografiya": "coğrafiya",
+    "edebiyyat": "ədəbiyyat",
+    "informatika": "informatika",
+}
+SET_SUBJECT_NAMES = {**SUBJECT_NAMES, **EXTRA_SUBJECTS}
 RUN_QTYPES = ("mcq", "choice_group", "grid_in", "essay", "tf")
 LEVELS = ("easy", "medium", "hard")
 GROUP_SIZE = 4
@@ -88,6 +99,13 @@ def format_sections(fmt: str, custom: list[dict] | None = None, runs: list[dict]
         base = [Section(c, t, sub, a, b, "mcq") for c, t, sub, a, b in spans]
     else:
         base = _rule_sections(fmt)
+        if fmt in PICK_SUBJECT_FORMATS:
+            picked = {str(s["code"]): s for s in custom or []}
+            for sec in base:
+                s = picked.get(sec.code)
+                if s and s.get("subject"):
+                    sec.subject = str(s["subject"])
+                    sec.title = str(s.get("title") or sec.title)
     if not runs:
         return base
     total = max((s.to_q for s in base), default=0)
@@ -117,38 +135,47 @@ def format_sections(fmt: str, custom: list[dict] | None = None, runs: list[dict]
     return out
 
 
-def _rule_sections(fmt: str) -> list[Section]:
-    rule = get_rule(fmt)
-    if rule is None or fmt not in FORMATS:
+def _format_rule(fmt: str):
+    rule = get_rule(RULE_SLUGS.get(fmt, fmt))
+    if rule is None or fmt not in FIXED_FORMATS:
         raise ValueError(f"Naməlum format: {fmt}")
+    return rule
+
+
+def _rule_sections(fmt: str) -> list[Section]:
+    rule = _format_rule(fmt)
     titles = {str(s["code"]): str(s["title"]) for s in rule.subjects_in}
-    return [
-        Section(
-            code=str(sec["subject_code"]),
-            title=titles.get(str(sec["subject_code"]), str(sec["subject_code"])),
-            subject=RULE_SUBJECTS.get(str(sec["subject_code"])),
-            from_q=int(sec["from_q"]),
-            to_q=int(sec["to_q"]),
-            qtype=str(sec["qtype"]),
-            multi=bool(sec.get("multi")),
+    choice = {int(r["from_q"]): r for r in rule.kind_runs or [] if r.get("qtype") == "choice_group"}
+    out = []
+    for sec in rule.sections:
+        run = choice.get(int(sec["from_q"])) if sec["qtype"] == "choice_group" else None
+        out.append(
+            Section(
+                code=str(sec["subject_code"]),
+                title=titles.get(str(sec["subject_code"]), str(sec["subject_code"])),
+                subject=RULE_SUBJECTS.get(str(sec["subject_code"])),
+                from_q=int(sec["from_q"]),
+                to_q=int(sec["to_q"]),
+                qtype=str(sec["qtype"]),
+                multi=bool(sec.get("multi")),
+                parts=int(run.get("parts") or 4) if run else (4 if sec["qtype"] == "choice_group" else None),
+                letters=int(run.get("choices") or 2) if run else (2 if sec["qtype"] == "choice_group" else None),
+            )
         )
-        for sec in rule.sections
-    ]
+    return out
 
 
 def format_catalog() -> list[dict]:
     out = []
-    for slug, name, summary in LATER_FORMATS:
-        out.append({"slug": slug, "name": name, "summary": summary, "available": False, "free": False, "grades": [], "question_count": 0, "subjects": [], "sections": [], "runs": []})
     for fmt in FORMATS:
         if fmt == "serbest":
             continue
         if fmt in FREE_FORMATS:
             name = "Sərbəst-" + fmt[-1]
-            out.append({"slug": fmt, "name": name, "summary": "1–11-ci siniflər · Olimpiada / Bilgi Yarışı", "available": True, "free": True,
+            out.append({"slug": fmt, "name": name, "summary": "1–11-ci siniflər · Olimpiada / Bilgi Yarışı", "available": True, "free": True, "pick_subjects": False,
                         "grades": list(range(1, 12)), "question_count": SERBEST_MAX, "subjects": [], "sections": [], "runs": []})
             continue
-        rule = get_rule(fmt)
+        rule = _format_rule(fmt)
         secs = format_sections(fmt)
         subjects = []
         for s in rule.subjects_in:
@@ -157,11 +184,12 @@ def format_catalog() -> list[dict]:
         out.append(
             {
                 "slug": fmt,
-                "name": rule.name,
-                "summary": f"{rule.question_count} sual · " + " + ".join(s["title"] for s in subjects),
+                "name": FORMAT_NAMES.get(fmt, rule.name),
+                "summary": f"{rule.question_count} sual · " + ("3 fənn × 30, fənləri özünüz seçirsiniz" if fmt in PICK_SUBJECT_FORMATS else " + ".join(s["title"] for s in subjects)),
                 "available": True,
                 "free": False,
-                "grades": list(rule.grades),
+                "pick_subjects": fmt in PICK_SUBJECT_FORMATS,
+                "grades": FORMAT_GRADES.get(fmt, list(rule.grades)),
                 "question_count": rule.question_count,
                 "subjects": subjects,
                 "sections": [{"code": s.code, "from_q": s.from_q, "to_q": s.to_q, "qtype": s.qtype, "multi": s.multi} for s in secs],
@@ -516,7 +544,7 @@ def _old_block(q: AiBrainTestQuestion) -> str:
 
 async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], image: bytes | None, asset: AiBrainAsset | None) -> float:
     s, first = ctx.set, batch[0]
-    subject = SUBJECT_NAMES.get(first.subject or "", first.subject or "ümumi")
+    subject = SET_SUBJECT_NAMES.get(first.subject or "", first.subject or "ümumi")
     passage = first.passage
     extra = ""
     passage_field = ""
@@ -589,7 +617,7 @@ async def _check(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], image
     answers: dict[int, str | None] = {}
     if todo:
         first = todo[0]
-        subject = SUBJECT_NAMES.get(first.subject or "", first.subject or "ümumi")
+        subject = SET_SUBJECT_NAMES.get(first.subject or "", first.subject or "ümumi")
         text = "\n\n".join(question_text(it.number, it) for it in todo)
         if first.passage:
             text = f"Oxu mətni:\n{first.passage}\n\n{text}"

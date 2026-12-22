@@ -27,10 +27,20 @@ import QuestionKindList from "./QuestionKindList";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
 const SUBJECTS: BookSubject[] = ["ana_dili", "riyaziyyat", "ingilis", "tebiet"];
+const EXTRA_SUBJECTS: Record<string, string> = {
+  fizika: "Fizika",
+  kimya: "Kimya",
+  biologiya: "Biologiya",
+  tarix: "Tarix",
+  cografiya: "Coğrafiya",
+  edebiyyat: "Ədəbiyyat",
+  informatika: "İnformatika",
+};
+const BLOK_DEFAULTS = ["riyaziyyat", "fizika", "kimya"];
 const smallBtn = `${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`;
 const numCls = "min-h-8 w-16 rounded-[8px] bg-white px-2 text-[13px] ring-1 ring-slate-200";
 
-type SubjectDraft = SetSubjectInput & { title: string; subject: BookSubject | null; topicsOpen?: boolean };
+type SubjectDraft = SetSubjectInput & { title: string; subject: string | null; topicsOpen?: boolean };
 
 const SHARE_LABELS: Record<keyof SetShares, string> = {
   bank: "Bankdan hazır sual",
@@ -85,10 +95,12 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   const [err, setErr] = useState<string | null>(null);
   const fmt: SetFormat | undefined = formatsQ.data?.find((f) => f.slug === slug);
 
-  const booksFor = (subject: BookSubject | null): AiBrainBook[] =>
+  const nameOf = (subject: string | null) =>
+    !subject ? "Ümumi" : EXTRA_SUBJECTS[subject] ?? subjectLabel(subject as BookSubject, sector);
+  const booksFor = (subject: string | null): AiBrainBook[] =>
     (booksQ.data ?? []).filter((b) => subject && b.subject === subject && b.sector === sector && b.grade_level === grade && b.topics_status === "ready");
 
-  const freshSubject = (code: string, title: string, subject: BookSubject | null, count?: number): SubjectDraft => ({
+  const freshSubject = (code: string, title: string, subject: string | null, count?: number): SubjectDraft => ({
     code,
     title,
     subject,
@@ -102,7 +114,14 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   useEffect(() => {
     if (!fmt) return;
     if (!fmt.grades.includes(grade)) setGrade(fmt.grades[0]);
-    setSubjects(fmt.free ? [freeSubject()] : fmt.subjects.map((s) => freshSubject(s.code, s.title, s.subject)));
+    setSubjects(
+      fmt.free
+        ? [freeSubject()]
+        : fmt.subjects.map((s, k) => {
+            const subject = fmt.pick_subjects ? BLOK_DEFAULTS[k] ?? null : s.subject;
+            return freshSubject(s.code, fmt.pick_subjects ? nameOf(subject) : s.title, subject);
+          }),
+    );
   }, [fmt?.slug, sector, grade, booksQ.data]);
 
   const ranges = useMemo(() => {
@@ -218,24 +237,36 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         {subjects.map((s, i) => {
           const books = booksFor(s.subject);
           const range = fmt?.subjects.find((x) => x.code === s.code);
+          const subjectSelect = (
+            <select
+              className="min-h-8 rounded-[8px] bg-[#e8e8ed] px-2 text-[13px]"
+              value={s.subject ?? ""}
+              onChange={(e) => {
+                const subject = e.target.value || null;
+                patch(i, { subject, title: nameOf(subject), book_ids: booksFor(subject).map((b) => b.id), topic_ids: [] });
+              }}
+            >
+              {SUBJECTS.map((x) => (
+                <option key={x} value={x}>{subjectLabel(x, sector)}</option>
+              ))}
+              {Object.entries(EXTRA_SUBJECTS).map(([x, label]) => (
+                <option key={x} value={x}>{label}</option>
+              ))}
+              {fmt.free ? <option value="">Kitabsız (ümumi)</option> : null}
+            </select>
+          );
           return (
             <div key={s.code} className="space-y-2 rounded-[10px] bg-white p-3 ring-1 ring-slate-200">
               <div className="flex flex-wrap items-center gap-2">
-                {fmt.free ? (
+                {fmt.pick_subjects ? (
                   <>
-                    <select
-                      className="min-h-8 rounded-[8px] bg-[#e8e8ed] px-2 text-[13px]"
-                      value={s.subject ?? ""}
-                      onChange={(e) => {
-                        const subject = (e.target.value || null) as BookSubject | null;
-                        patch(i, { subject, title: subject ? subjectLabel(subject, sector) : "Ümumi", book_ids: booksFor(subject).map((b) => b.id), topic_ids: [] });
-                      }}
-                    >
-                      {SUBJECTS.map((x) => (
-                        <option key={x} value={x}>{subjectLabel(x, sector)}</option>
-                      ))}
-                      <option value="">Kitabsız (ümumi)</option>
-                    </select>
+                    <span className="text-[13px] font-semibold text-[#1d1d1f]">{fmt.subjects[i]?.title}</span>
+                    {subjectSelect}
+                    {range ? <span className="text-[12px] text-[#6e6e73]">№ {range.from_q}–{range.to_q}</span> : null}
+                  </>
+                ) : fmt.free ? (
+                  <>
+                    {subjectSelect}
                     <input
                       type="number"
                       min={1}

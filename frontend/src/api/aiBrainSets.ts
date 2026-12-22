@@ -9,6 +9,7 @@ export type SetFormat = {
   summary: string;
   available: boolean;
   free: boolean;
+  pick_subjects: boolean;
   grades: number[];
   question_count: number;
   subjects: { code: string; title: string; subject: BookSubject | null; from_q: number; to_q: number }[];
@@ -19,7 +20,7 @@ export type SetFormat = {
 export type SetSubjectInput = {
   code: string;
   title?: string;
-  subject?: BookSubject | null;
+  subject?: string | null;
   count?: number;
   book_ids: number[];
   topic_ids: number[];
@@ -34,7 +35,7 @@ export type AiBrainSet = {
   format: string;
   sector: BookSector;
   grade_level: number;
-  config: { subjects: (SetSubjectInput & { subject: BookSubject | null })[]; shares: SetShares } | null;
+  config: { subjects: (SetSubjectInput & { subject: string | null })[]; shares: SetShares } | null;
   status: "queued" | "processing" | "ready" | "error";
   status_message: string | null;
   n_items: number;
