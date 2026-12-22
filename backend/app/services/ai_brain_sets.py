@@ -32,7 +32,14 @@ from app.services.storage import StorageService
 
 logger = logging.getLogger(__name__)
 
-FORMATS = ("monitorinq_iv", "monitorinq_vi", "serbest")
+FREE_FORMATS = ("serbest_1", "serbest_2", "serbest_3", "serbest_4")
+FORMATS = ("monitorinq_iv", "monitorinq_vi", *FREE_FORMATS, "serbest")
+LATER_FORMATS = (
+    ("buraxilis_9", "9-buraxılış", "81 tapşırıq · Xarici dil + Tədris dili + Riyaziyyat"),
+    ("buraxilis_10_11", "10–11 buraxılış", "81 tapşırıq · Tədris dili + Riyaziyyat + Xarici dil"),
+    ("blok", "BLOK", "90 tapşırıq · 3 fənn × 30"),
+)
+FREE_QTYPES = ("mcq", "multi", "tf", "grid_in", "essay")
 LEVELS = ("easy", "medium", "hard")
 GROUP_SIZE = 4
 SERBEST_MAX = 100
@@ -57,18 +64,28 @@ class Section:
         return list(range(self.from_q, self.to_q + 1))
 
 
+def is_free(fmt: str) -> bool:
+    return fmt == "serbest" or fmt in FREE_FORMATS
+
+
 def format_sections(fmt: str, custom: list[dict] | None = None) -> list[Section]:
-    """Formatın nömrə aralıqları. Sərbəstdə fənlər və saylar istifadəçidən gəlir (hamısı qapalı)."""
-    if fmt == "serbest":
+    """Formatın nömrə aralıqları. Sərbəstdə fənlər, sıra və hər fənnin tip aralıqları istifadəçidən gəlir."""
+    if is_free(fmt):
         out, n = [], 1
         for s in custom or []:
-            count = int(s.get("count") or 0)
-            if count <= 0:
-                continue
-            if n + count - 1 > SERBEST_MAX:
-                raise ValueError(f"Sərbəst formatda ən çox {SERBEST_MAX} sual ola bilər")
-            out.append(Section(str(s["code"]), str(s.get("title") or s["code"]), s.get("subject"), n, n + count - 1, "mcq"))
-            n += count
+            runs = s.get("runs") or [{"qtype": "mcq", "count": s.get("count") or 0}]
+            for run in runs:
+                count = int(run.get("count") or 0)
+                if count <= 0:
+                    continue
+                kind = str(run.get("qtype") or "mcq")
+                if kind not in FREE_QTYPES:
+                    raise ValueError(f"Naməlum sual tipi: {kind}")
+                if n + count - 1 > SERBEST_MAX:
+                    raise ValueError(f"Sərbəst formatda ən çox {SERBEST_MAX} sual ola bilər")
+                qtype, multi = ("mcq", True) if kind == "multi" else (kind, False)
+                out.append(Section(str(s["code"]), str(s.get("title") or s["code"]), s.get("subject"), n, n + count - 1, qtype, multi))
+                n += count
         return out
     rule = get_rule(fmt)
     if rule is None or fmt not in FORMATS:
@@ -90,9 +107,15 @@ def format_sections(fmt: str, custom: list[dict] | None = None) -> list[Section]
 
 def format_catalog() -> list[dict]:
     out = []
+    for slug, name, summary in LATER_FORMATS:
+        out.append({"slug": slug, "name": name, "summary": summary, "available": False, "free": False, "grades": [], "question_count": 0, "subjects": [], "sections": []})
     for fmt in FORMATS:
         if fmt == "serbest":
-            out.append({"slug": fmt, "name": "Sərbəst", "grades": list(range(1, 12)), "question_count": SERBEST_MAX, "subjects": [], "sections": []})
+            continue
+        if fmt in FREE_FORMATS:
+            name = "Sərbəst-" + fmt[-1]
+            out.append({"slug": fmt, "name": name, "summary": "1–11-ci siniflər · Olimpiada / Bilgi Yarışı · struktur sizindir", "available": True, "free": True,
+                        "grades": list(range(1, 12)), "question_count": SERBEST_MAX, "subjects": [], "sections": []})
             continue
         rule = get_rule(fmt)
         secs = format_sections(fmt)
@@ -104,6 +127,9 @@ def format_catalog() -> list[dict]:
             {
                 "slug": fmt,
                 "name": rule.name,
+                "summary": f"{rule.question_count} sual · " + " + ".join(s["title"] for s in subjects),
+                "available": True,
+                "free": False,
                 "grades": list(rule.grades),
                 "question_count": rule.question_count,
                 "subjects": subjects,

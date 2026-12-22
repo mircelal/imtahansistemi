@@ -24,7 +24,10 @@ def test_format_sections_follow_score_rules():
     vi = format_sections("monitorinq_vi")
     assert sum(len(s.numbers) for s in vi) == 75
     assert all(s.subject == "tebiet" and s.multi for s in vi if 26 <= s.from_q <= 50)
-    assert [c["slug"] for c in format_catalog()] == ["monitorinq_iv", "monitorinq_vi", "serbest"]
+    cat = format_catalog()
+    assert [c["slug"] for c in cat] == ["buraxilis_9", "buraxilis_10_11", "blok", "monitorinq_iv", "monitorinq_vi", "serbest_1", "serbest_2", "serbest_3", "serbest_4"]
+    assert [c["available"] for c in cat[:3]] == [False] * 3 and all(c["available"] for c in cat[3:])
+    assert [c["free"] for c in cat[3:]] == [False, False, True, True, True, True]
 
 
 def test_serbest_sections_and_limit():
@@ -32,6 +35,21 @@ def test_serbest_sections_and_limit():
     assert [(s.code, s.from_q, s.to_q) for s in secs] == [("r", 1, 30), ("a", 31, 50)]
     with pytest.raises(ValueError):
         format_sections("serbest", [{"code": "x", "count": 101}])
+
+
+def test_free_format_runs_build_structure():
+    custom = [
+        {"code": "r", "subject": "riyaziyyat", "runs": [{"qtype": "mcq", "count": 10}, {"qtype": "grid_in", "count": 3}, {"qtype": "essay", "count": 2}]},
+        {"code": "a", "subject": "ana_dili", "runs": [{"qtype": "multi", "count": 4}, {"qtype": "tf", "count": 0}]},
+    ]
+    secs = format_sections("serbest_2", custom)
+    assert [(s.code, s.from_q, s.to_q, s.qtype, s.multi) for s in secs] == [
+        ("r", 1, 10, "mcq", False), ("r", 11, 13, "grid_in", False), ("r", 14, 15, "essay", False), ("a", 16, 19, "mcq", True)
+    ]
+    plan = build_plan(secs, {}, DEFAULT_SHARES, seed=1)
+    assert [r["number"] for r in plan] == list(range(1, 20)) and plan[-1]["multi"]
+    with pytest.raises(ValueError):
+        format_sections("serbest_1", [{"code": "x", "runs": [{"qtype": "choice_group", "count": 2}]}])
 
 
 def test_split_counts():

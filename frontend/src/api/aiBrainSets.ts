@@ -5,17 +5,24 @@ import type { BookSector, BookSubject } from "./aiBrainBooks";
 export type SetFormat = {
   slug: string;
   name: string;
+  summary: string;
+  available: boolean;
+  free: boolean;
   grades: number[];
   question_count: number;
   subjects: { code: string; title: string; subject: BookSubject | null; from_q: number; to_q: number }[];
   sections: { code: string; from_q: number; to_q: number; qtype: string; multi: boolean }[];
 };
 
+export type SetRunKind = "mcq" | "multi" | "tf" | "grid_in" | "essay";
+export type SetRun = { qtype: SetRunKind; count: number };
+
 export type SetSubjectInput = {
   code: string;
   title?: string;
   subject?: BookSubject | null;
   count?: number;
+  runs?: SetRun[];
   book_ids: number[];
   topic_ids: number[];
   mix: [number, number, number];
@@ -74,6 +81,13 @@ export type SetItem = {
 export const ORIGIN_LABELS: Record<SetItem["origin"], string> = { bank: "Bankdan", variant: "Variant", ai: "Yeni" };
 export const TARGET_LABELS: Record<SetItem["target"], string> = { easy: "asan", medium: "orta", hard: "çətin" };
 export const QTYPE_LABELS: Record<string, string> = { mcq: "Qapalı", multi: "Çoxseçimli", tf: "D/Y", grid_in: "Kodlu", essay: "Yazılı" };
+export const RUN_LABELS: Record<SetRunKind, string> = {
+  mcq: "Qapalı · A–E",
+  multi: "Çoxseçimli",
+  tf: "Doğru / Yanlış",
+  grid_in: "Rəqəm · 0–9",
+  essay: "Yazılı",
+};
 
 export async function listSetFormats(): Promise<SetFormat[]> {
   const { data } = await api.get<SetFormat[]>("/api/ai-brain/sets/formats");

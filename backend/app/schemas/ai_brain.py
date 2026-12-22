@@ -88,11 +88,17 @@ class AiBrainAssetUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=255)
 
 
+class AiBrainSetRunIn(BaseModel):
+    qtype: str = Field(pattern="^(mcq|multi|tf|grid_in|essay)$")
+    count: int = Field(ge=0, le=100)
+
+
 class AiBrainSetSubjectIn(BaseModel):
     code: str = Field(min_length=1, max_length=64)
     title: str | None = Field(default=None, max_length=120)
     subject: str | None = None
     count: int | None = Field(default=None, ge=0, le=100)
+    runs: list[AiBrainSetRunIn] = []
     book_ids: list[int] = []
     topic_ids: list[int] = []
     mix: list[float] = Field(default_factory=lambda: [30, 50, 20], min_length=3, max_length=3)

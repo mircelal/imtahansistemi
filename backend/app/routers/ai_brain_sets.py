@@ -41,6 +41,7 @@ from app.services.ai_brain_sets import (
     build_plan,
     format_catalog,
     format_sections,
+    is_free,
     norm_item_answer,
     recount_set,
     topics_for,
@@ -87,7 +88,7 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
         raise HTTPException(status_code=400, detail="Bölmə az və ya ru olmalıdır")
     subjects = []
     for s in body.subjects:
-        subject = RULE_SUBJECTS.get(s.code) if body.format != "serbest" else (s.subject if s.subject in SUBJECTS else None)
+        subject = (s.subject if s.subject in SUBJECTS else None) if is_free(body.format) else RULE_SUBJECTS.get(s.code)
         subjects.append({**s.model_dump(), "subject": subject})
     try:
         sections = format_sections(body.format, subjects)
