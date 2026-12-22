@@ -57,10 +57,35 @@ class AiBrainBookOut(BaseModel):
     analysis_status: str = "pending"
     analysis_message: str | None = None
     difficulty: float | None = None
+    assets_status: str = "pending"
+    assets_message: str | None = None
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class AiBrainAssetOut(BaseModel):
+    id: int
+    kind: str
+    page_no: int
+    topic_id: int | None = None
+    topic_title: str | None = None
+    category: str | None = None
+    title: str | None = None
+    caption: str | None = None
+    description: str | None = None
+    text: str | None = None
+    word_count: int = 0
+    width: int | None = None
+    height: int | None = None
+    hidden: bool = False
+
+
+class AiBrainAssetUpdate(BaseModel):
+    hidden: bool | None = None
+    description: str | None = Field(default=None, max_length=1000)
+    title: str | None = Field(default=None, max_length=255)
 
 
 class AiBrainBookTopicOut(BaseModel):

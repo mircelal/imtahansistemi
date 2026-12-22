@@ -21,6 +21,7 @@ import {
   type BookSector,
   type BookSubject,
 } from "../../../api/aiBrainBooks";
+import AiBrainBookAssets from "./AiBrainBookAssets";
 import AiBrainBookTopics from "./AiBrainBookTopics";
 import AiBrainDifficultySummary from "./AiBrainDifficultySummary";
 import AiBrainImportPanel from "./AiBrainImportPanel";
@@ -62,6 +63,7 @@ export default function AiBrainBooksPanel() {
   const [filterSubject, setFilterSubject] = useState<BookSubject | "">("");
   const [openId, setOpenId] = useState<number | null>(null);
   const [topicsId, setTopicsId] = useState<number | null>(null);
+  const [assetsId, setAssetsId] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const booksQ = useQuery({
@@ -74,7 +76,9 @@ export default function AiBrainBooksPanel() {
           b.topics_status === "processing" ||
           (b.topics_status === "pending" && (b.status === "ready" || b.status === "partial")) ||
           b.analysis_status === "processing" ||
-          (b.analysis_status === "pending" && b.topics_status === "ready"),
+          (b.analysis_status === "pending" && b.topics_status === "ready") ||
+          b.assets_status === "processing" ||
+          (b.assets_status === "pending" && b.topics_status === "ready"),
       )
         ? 4000
         : false,
@@ -229,6 +233,11 @@ export default function AiBrainBooksPanel() {
                         ) : null}
                       </p>
                     ) : null}
+                    {b.assets_message && b.topics_status === "ready" ? (
+                      <p className={`text-[12px] ${b.assets_status === "error" ? "text-rose-600" : "text-[#3a3a3c]"}`}>
+                        Materiallar: {b.assets_message}
+                      </p>
+                    ) : null}
                   </div>
                   <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_CLS[b.status]}`}>
                     {BOOK_STATUS_LABELS[b.status]}{b.status === "processing" ? ` ${pct}%` : ""}
@@ -245,6 +254,9 @@ export default function AiBrainBooksPanel() {
                   </button>
                   <button type="button" className={`${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`} onClick={() => setTopicsId(topicsId === b.id ? null : b.id)}>
                     {topicsId === b.id ? "Mövzuları bağla" : "Mövzular"}
+                  </button>
+                  <button type="button" className={`${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`} onClick={() => setAssetsId(assetsId === b.id ? null : b.id)}>
+                    {assetsId === b.id ? "Materialları bağla" : "Materiallar"}
                   </button>
                   {b.status === "partial" || b.status === "error" ? (
                     <button type="button" className={`${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`} onClick={() => retryMut.mutate(b.id)}>
@@ -282,6 +294,7 @@ export default function AiBrainBooksPanel() {
                   </button>
                 </div>
                 {topicsId === b.id ? <AiBrainBookTopics book={b} /> : null}
+                {assetsId === b.id ? <AiBrainBookAssets book={b} /> : null}
                 {openId === b.id ? <BookPages book={b} /> : null}
               </li>
             );

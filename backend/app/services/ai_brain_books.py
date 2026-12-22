@@ -413,6 +413,7 @@ async def requeue_failed(db: AsyncSession, book: AiBrainBook) -> None:
 
 async def run_book_loop() -> None:
     from app.database import AsyncSessionLocal
+    from app.services.ai_brain_assets import claim_assets_book, process_assets
     from app.services.ai_brain_difficulty import claim_analysis_book, process_analysis
     from app.services.ai_brain_tests import claim_next_test, process_test
     from app.services.ai_brain_topics import claim_topics_book, process_topics
@@ -435,6 +436,10 @@ async def run_book_loop() -> None:
                 book_id = await claim_analysis_book(db)
                 if book_id is not None:
                     await process_analysis(db, book_id)
+                    continue
+                book_id = await claim_assets_book(db)
+                if book_id is not None:
+                    await process_assets(db, book_id)
                     continue
         except Exception:  # noqa: BLE001
             logger.exception("dərslik emalı alınmadı")

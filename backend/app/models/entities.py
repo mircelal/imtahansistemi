@@ -1611,6 +1611,9 @@ class AiBrainBook(Base):
     analysis_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     difficulty: Mapped[float | None] = mapped_column(Float, nullable=True)
     analysis_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # pending | processing | ready | error — mövzulardan sonra şəkillər və oxu mətnləri
+    assets_status: Mapped[str] = mapped_column(String(16), default="pending")
+    assets_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     uploaded_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -1656,6 +1659,31 @@ class AiBrainBookPage(Base):
     weak: Mapped[bool] = mapped_column(Boolean, default=False)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AiBrainAsset(Base):
+    """Dərslik materialı: kəsilmiş şəkil/sxem və ya oxu mətni — mövzuya və səhifəyə bağlı."""
+
+    __tablename__ = "ai_brain_assets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("ai_brain_books.id", ondelete="CASCADE"), index=True)
+    topic_id: Mapped[int | None] = mapped_column(ForeignKey("ai_brain_book_topics.id", ondelete="SET NULL"), nullable=True)
+    # image | passage
+    kind: Mapped[str] = mapped_column(String(16))
+    page_no: Mapped[int] = mapped_column(Integer)
+    object_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    width: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    height: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # photo | illustration | diagram | chart | map | table | text | decoration | other; passage üçün janr
+    category: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    title: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    caption: Mapped[str | None] = mapped_column(Text, nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    word_count: Mapped[int] = mapped_column(Integer, default=0)
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class AiBrainTest(Base):

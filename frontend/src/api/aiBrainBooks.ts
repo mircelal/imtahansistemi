@@ -28,6 +28,8 @@ export type AiBrainBook = {
   analysis_status: "pending" | "processing" | "ready" | "error";
   analysis_message: string | null;
   difficulty: number | null;
+  assets_status: "pending" | "processing" | "ready" | "error";
+  assets_message: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -74,6 +76,54 @@ export async function getDifficultySummary(): Promise<DifficultyRow[]> {
 
 export async function reanalyzeBook(id: number): Promise<AiBrainBook> {
   const { data } = await api.post<AiBrainBook>(`/api/ai-brain/books/${id}/analysis`);
+  return data;
+}
+
+export type BookAsset = {
+  id: number;
+  kind: "image" | "passage";
+  page_no: number;
+  topic_id: number | null;
+  topic_title: string | null;
+  category: string | null;
+  title: string | null;
+  caption: string | null;
+  description: string | null;
+  text: string | null;
+  word_count: number;
+  width: number | null;
+  height: number | null;
+  hidden: boolean;
+};
+
+export const ASSET_CATEGORY_LABELS: Record<string, string> = {
+  photo: "Foto",
+  illustration: "Rəsm",
+  diagram: "Sxem",
+  chart: "Qrafik",
+  map: "Xəritə",
+  table: "Cədvəl",
+  text: "Mətn qutusu",
+  decoration: "Bəzək",
+  other: "Digər",
+};
+
+export async function listBookAssets(id: number): Promise<BookAsset[]> {
+  const { data } = await api.get<BookAsset[]>(`/api/ai-brain/books/${id}/assets`);
+  return data;
+}
+
+export async function getAssetImage(assetId: number): Promise<Blob> {
+  const { data } = await api.get<Blob>(`/api/ai-brain/books/assets/${assetId}/image`, { responseType: "blob" });
+  return data;
+}
+
+export async function updateAsset(assetId: number, body: { hidden?: boolean; description?: string; title?: string }): Promise<void> {
+  await api.patch(`/api/ai-brain/books/assets/${assetId}`, body);
+}
+
+export async function reextractAssets(id: number): Promise<AiBrainBook> {
+  const { data } = await api.post<AiBrainBook>(`/api/ai-brain/books/${id}/assets/extract`);
   return data;
 }
 

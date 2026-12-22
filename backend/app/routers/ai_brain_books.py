@@ -7,15 +7,17 @@ import json
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_db
 from app.deps import require_admin
-from app.models.entities import AiBrainBook, AiBrainBookPage, AiBrainBookTopic, User
+from app.models.entities import AiBrainAsset, AiBrainBook, AiBrainBookPage, AiBrainBookTopic, User
 from app.schemas.ai_brain import (
+    AiBrainAssetOut,
+    AiBrainAssetUpdate,
     AiBrainBookOut,
     AiBrainBookPageOut,
     AiBrainBookTopicOut,
@@ -23,6 +25,7 @@ from app.schemas.ai_brain import (
     AiBrainBookUpdate,
     AiBrainDifficultyRow,
 )
+from app.services.ai_brain_assets import asset_prefix, topic_for_page
 from app.services.ai_brain_difficulty import book_summary
 from app.services.ai_brain_books import (
     BOOK_EXT,
@@ -161,11 +164,13 @@ async def delete_book(
     key = book.object_key
     await db.delete(book)
     await db.commit()
-    if key:
-        try:
-            await asyncio.to_thread(StorageService().delete_object, get_settings().minio_bucket_uploads, key)
-        except Exception:  # noqa: BLE001
-            pass
+    bucket = get_settings().minio_bucket_uploads
+    try:
+        if key:
+            await asyncio.to_thread(StorageService().delete_object, bucket, key)
+        await asyncio.to_thread(StorageService().delete_prefix, bucket, asset_prefix(book_id))
+    except Exception:  # noqa: BLE001
+        pass
     return {"ok": True}
 
 
@@ -235,6 +240,83 @@ async def reanalyze_book(book_id: int, db: AsyncSession = Depends(get_db), _user
         update(AiBrainBookTopic).where(AiBrainBookTopic.book_id == book_id).values(difficulty=None, metrics_json=None)
     )
     book.analysis_status, book.analysis_message = "pending", "Növbədə"
+    await db.commit()
+    await db.refresh(book)
+    return book
+
+
+@router.get("/{book_id}/assets", response_model=list[AiBrainAssetOut])
+async def list_assets(
+    book_id: int,
+    kind: str | None = Query(None, pattern="^(image|passage)$"),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    await _book(db, book_id)
+    topics = (await db.scalars(select(AiBrainBookTopic).where(AiBrainBookTopic.book_id == book_id))).all()
+    titles = {t.id: t.title for t in topics}
+    ranges = [(t.id, t.start_page, t.end_page) for t in topics]
+    stmt = select(AiBrainAsset).where(AiBrainAsset.book_id == book_id)
+    if kind:
+        stmt = stmt.where(AiBrainAsset.kind == kind)
+    rows = (await db.scalars(stmt.order_by(AiBrainAsset.page_no, AiBrainAsset.id))).all()
+    out = []
+    for a in rows:
+        tid = a.topic_id if a.topic_id in titles else topic_for_page(ranges, a.page_no)
+        out.append(
+            AiBrainAssetOut(
+                id=a.id, kind=a.kind, page_no=a.page_no, topic_id=tid, topic_title=titles.get(tid),
+                category=a.category, title=a.title, caption=a.caption, description=a.description, text=a.text,
+                word_count=a.word_count or 0, width=a.width, height=a.height, hidden=bool(a.hidden),
+            )
+        )
+    return out
+
+
+async def _asset(db: AsyncSession, asset_id: int) -> AiBrainAsset:
+    row = await db.get(AiBrainAsset, asset_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Material tapılmadı")
+    return row
+
+
+@router.get("/assets/{asset_id}/image")
+async def asset_image(asset_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    row = await _asset(db, asset_id)
+    if not row.object_key:
+        raise HTTPException(status_code=404, detail="Şəkil yoxdur")
+    data = await asyncio.to_thread(StorageService().get_bytes, get_settings().minio_bucket_uploads, row.object_key)
+    if not data:
+        raise HTTPException(status_code=404, detail="Şəkil faylı tapılmadı")
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400"})
+
+
+@router.patch("/assets/{asset_id}")
+async def update_asset(
+    asset_id: int,
+    body: AiBrainAssetUpdate,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    row = await _asset(db, asset_id)
+    if body.hidden is not None:
+        row.hidden = body.hidden
+    if body.description is not None:
+        row.description = body.description.strip() or None
+    if body.title is not None:
+        row.title = body.title.strip() or None
+    await db.commit()
+    return {"ok": True}
+
+
+@router.post("/{book_id}/assets/extract", response_model=AiBrainBookOut)
+async def reextract_assets(book_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    book = await _book(db, book_id)
+    if book.topics_status != "ready":
+        raise HTTPException(status_code=409, detail="Əvvəlcə mövzular hazır olmalıdır")
+    if book.assets_status == "processing":
+        raise HTTPException(status_code=409, detail="Materiallar hazırda çıxarılır")
+    book.assets_status, book.assets_message = "pending", "Növbədə"
     await db.commit()
     await db.refresh(book)
     return book
