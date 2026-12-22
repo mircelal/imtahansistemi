@@ -12,6 +12,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-noto-core \
     fonts-noto-extra \
     pandoc \
+    tesseract-ocr \
+    tesseract-ocr-aze \
+    tesseract-ocr-rus \
+    tesseract-ocr-eng \
     # Playwright Chromium deps
     libnss3 \
     libnspr4 \

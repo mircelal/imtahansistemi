@@ -32,6 +32,49 @@ class AiBrainMaterialUpdate(BaseModel):
     notes: str | None = None
 
 
+class AiBrainBookOut(BaseModel):
+    id: int
+    title: str
+    sector: str
+    subject: str
+    grade_level: int | None = None
+    source: str
+    source_url: str | None = None
+    original_filename: str | None = None
+    byte_size: int
+    page_count: int
+    pages_done: int
+    status: str
+    status_message: str | None = None
+    n_text: int
+    n_tesseract: int
+    n_claude: int
+    n_empty: int
+    n_failed: int
+    cost_usd: float
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AiBrainBookUpdate(BaseModel):
+    title: str | None = Field(default=None, max_length=255)
+    sector: str | None = None
+    subject: str | None = None
+    grade_level: int | None = Field(default=None, ge=1, le=11)
+
+
+class AiBrainBookPageOut(BaseModel):
+    page_no: int
+    method: str
+    quality: float | None = None
+    weak: bool
+    cost_usd: float
+    chars: int
+    content: str | None = None
+
+
 class AiBrainTopicOut(BaseModel):
     id: int
     exam_kind: str

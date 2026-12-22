@@ -1,0 +1,241 @@
+"""AI Beyni dərslikləri — yükləmə, siyahı, səhifə mətnləri, yenidən oxutma."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.database import get_db
+from app.deps import require_admin
+from app.models.entities import AiBrainBook, AiBrainBookPage, User
+from app.schemas.ai_brain import AiBrainBookOut, AiBrainBookPageOut, AiBrainBookUpdate
+from app.services.ai_brain_books import (
+    BOOK_EXT,
+    MAX_UPLOAD_BYTES,
+    SECTORS,
+    SUBJECTS,
+    open_document,
+    read_document_page,
+    recount,
+    requeue_failed,
+    save_page,
+    summary_message,
+)
+from app.services.storage import StorageService
+
+router = APIRouter(prefix="/api/ai-brain/books", tags=["ai-brain"])
+
+
+def _check_scope(sector: str | None, subject: str | None, grade: int | None) -> None:
+    if sector is not None and sector not in SECTORS:
+        raise HTTPException(status_code=400, detail="Naməlum bölmə")
+    if subject is not None and subject not in SUBJECTS:
+        raise HTTPException(status_code=400, detail="Naməlum fənn")
+    if grade is not None and not 1 <= grade <= 11:
+        raise HTTPException(status_code=400, detail="Sinif 1–11 olmalıdır")
+
+
+async def _book(db: AsyncSession, book_id: int) -> AiBrainBook:
+    book = await db.get(AiBrainBook, book_id)
+    if book is None:
+        raise HTTPException(status_code=404, detail="Kitab tapılmadı")
+    return book
+
+
+@router.get("", response_model=list[AiBrainBookOut])
+async def list_books(
+    sector: str | None = Query(None),
+    subject: str | None = Query(None),
+    grade_level: int | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    stmt = select(AiBrainBook).order_by(AiBrainBook.sector, AiBrainBook.subject, AiBrainBook.grade_level, AiBrainBook.title)
+    if sector:
+        stmt = stmt.where(AiBrainBook.sector == sector)
+    if subject:
+        stmt = stmt.where(AiBrainBook.subject == subject)
+    if grade_level is not None:
+        stmt = stmt.where(AiBrainBook.grade_level == grade_level)
+    return list((await db.scalars(stmt)).all())
+
+
+@router.post("", response_model=AiBrainBookOut)
+async def upload_book(
+    file: UploadFile = File(...),
+    title: str = Form(...),
+    sector: str = Form(...),
+    subject: str = Form(...),
+    grade_level: int = Form(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    _check_scope(sector, subject, grade_level)
+    fname = (file.filename or "kitab.pdf").replace("\\", "_").replace("/", "_")[:180]
+    if not fname.lower().endswith(BOOK_EXT):
+        raise HTTPException(status_code=400, detail="Yalnız PDF və ya şəkil (PNG, JPG) qəbul olunur")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Boş fayl")
+    if len(raw) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="Fayl 100 MB-dan böyük ola bilməz")
+    try:
+        doc = await asyncio.to_thread(open_document, raw, fname)
+        pages = doc.page_count
+        doc.close()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Fayl açılmadı — zədəli və ya dəstəklənməyən formatdır") from exc
+
+    key = f"ai-brain/books/{uuid.uuid4().hex}_{fname}"
+    await asyncio.to_thread(
+        StorageService().upload_bytes,
+        get_settings().minio_bucket_uploads,
+        key,
+        raw,
+        file.content_type or "application/octet-stream",
+    )
+    book = AiBrainBook(
+        title=title.strip()[:255] or fname,
+        sector=sector,
+        subject=subject,
+        grade_level=grade_level,
+        source="upload",
+        original_filename=fname,
+        object_key=key,
+        byte_size=len(raw),
+        page_count=pages,
+        status="queued",
+        status_message="Növbədə",
+        uploaded_by_id=user.id,
+    )
+    db.add(book)
+    await db.commit()
+    await db.refresh(book)
+    return book
+
+
+@router.patch("/{book_id}", response_model=AiBrainBookOut)
+async def update_book(
+    book_id: int,
+    body: AiBrainBookUpdate,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    book = await _book(db, book_id)
+    _check_scope(body.sector, body.subject, body.grade_level)
+    for field in ("sector", "subject", "grade_level"):
+        value = getattr(body, field)
+        if value is not None:
+            setattr(book, field, value)
+    if body.title is not None and body.title.strip():
+        book.title = body.title.strip()[:255]
+    book.updated_at = datetime.utcnow()
+    await db.commit()
+    await db.refresh(book)
+    return book
+
+
+@router.delete("/{book_id}")
+async def delete_book(
+    book_id: int,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    book = await _book(db, book_id)
+    key = book.object_key
+    await db.delete(book)
+    await db.commit()
+    if key:
+        try:
+            await asyncio.to_thread(StorageService().delete_object, get_settings().minio_bucket_uploads, key)
+        except Exception:  # noqa: BLE001
+            pass
+    return {"ok": True}
+
+
+@router.post("/{book_id}/retry", response_model=AiBrainBookOut)
+async def retry_book(
+    book_id: int,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    book = await _book(db, book_id)
+    if book.status == "processing":
+        raise HTTPException(status_code=409, detail="Kitab hazırda oxunur")
+    await requeue_failed(db, book)
+    await db.commit()
+    await db.refresh(book)
+    return book
+
+
+@router.get("/{book_id}/pages", response_model=list[AiBrainBookPageOut])
+async def list_pages(
+    book_id: int,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    await _book(db, book_id)
+    rows = (
+        await db.scalars(
+            select(AiBrainBookPage).where(AiBrainBookPage.book_id == book_id).order_by(AiBrainBookPage.page_no)
+        )
+    ).all()
+    return [
+        AiBrainBookPageOut(
+            page_no=r.page_no, method=r.method, quality=r.quality, weak=r.weak, cost_usd=r.cost_usd, chars=len(r.content or "")
+        )
+        for r in rows
+    ]
+
+
+@router.get("/{book_id}/pages/{page_no}", response_model=AiBrainBookPageOut)
+async def get_page(
+    book_id: int,
+    page_no: int,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    r = await db.scalar(
+        select(AiBrainBookPage).where(AiBrainBookPage.book_id == book_id, AiBrainBookPage.page_no == page_no)
+    )
+    if r is None:
+        raise HTTPException(status_code=404, detail="Səhifə hələ oxunmayıb")
+    return AiBrainBookPageOut(
+        page_no=r.page_no, method=r.method, quality=r.quality, weak=r.weak, cost_usd=r.cost_usd,
+        chars=len(r.content or ""), content=r.content,
+    )
+
+
+@router.post("/{book_id}/pages/{page_no}/reread", response_model=AiBrainBookPageOut)
+async def reread_page(
+    book_id: int,
+    page_no: int,
+    claude: bool = Query(False),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    book = await _book(db, book_id)
+    if not book.object_key or not 1 <= page_no <= max(book.page_count, 1):
+        raise HTTPException(status_code=400, detail="Səhifə nömrəsi yanlışdır")
+    if book.status == "processing":
+        raise HTTPException(status_code=409, detail="Kitab hazırda oxunur — bitəndən sonra yenidən cəhd edin")
+    data = await asyncio.to_thread(StorageService().get_bytes, get_settings().minio_bucket_uploads, book.object_key)
+    doc = await asyncio.to_thread(open_document, data, book.original_filename or "")
+    try:
+        result = await read_document_page(db, doc, page_no - 1, book, force_claude=claude)
+    finally:
+        doc.close()
+    await save_page(db, book.id, page_no, result)
+    await db.flush()
+    await recount(db, book)
+    if book.status in ("ready", "partial"):
+        book.status = "partial" if book.n_failed else "ready"
+        book.status_message = summary_message(book)
+    await db.commit()
+    return await get_page(book_id, page_no, db, _user)

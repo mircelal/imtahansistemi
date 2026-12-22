@@ -61,7 +61,7 @@ def test_single_alembic_head():
 
     cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     cfg.set_main_option("script_location", str(Path(__file__).resolve().parents[1] / "alembic"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["20261222_0066"]
+    assert ScriptDirectory.from_config(cfg).get_heads() == ["20261222_0067"]
 
 
 def test_routes_registered():

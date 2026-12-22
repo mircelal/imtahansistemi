@@ -1574,6 +1574,62 @@ class AiBrainMaterial(Base):
     )
 
 
+class AiBrainBook(Base):
+    """AI Beyni dərslik: bölmə + fənn + sinif; mətn səhifə-səhifə oxunur."""
+
+    __tablename__ = "ai_brain_books"
+    __table_args__ = (Index("ix_ai_brain_books_scope", "sector", "subject", "grade_level"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(255))
+    sector: Mapped[str] = mapped_column(String(8), default="az")
+    subject: Mapped[str] = mapped_column(String(32))
+    grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source: Mapped[str] = mapped_column(String(16), default="upload")
+    source_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    source_ref: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    original_filename: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    object_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    byte_size: Mapped[int] = mapped_column(Integer, default=0)
+    page_count: Mapped[int] = mapped_column(Integer, default=0)
+    pages_done: Mapped[int] = mapped_column(Integer, default=0)
+    # queued | downloading | processing | ready | partial | error
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    n_text: Mapped[int] = mapped_column(Integer, default=0)
+    n_tesseract: Mapped[int] = mapped_column(Integer, default=0)
+    n_claude: Mapped[int] = mapped_column(Integer, default=0)
+    n_empty: Mapped[int] = mapped_column(Integer, default=0)
+    n_failed: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    uploaded_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class AiBrainBookPage(Base):
+    """Dərslik səhifəsinin oxunmuş mətni — bilik bazasının vahidi."""
+
+    __tablename__ = "ai_brain_book_pages"
+    __table_args__ = (UniqueConstraint("book_id", "page_no", name="uq_ai_brain_book_pages_book_page"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("ai_brain_books.id", ondelete="CASCADE"), index=True)
+    page_no: Mapped[int] = mapped_column(Integer)
+    content: Mapped[str] = mapped_column(Text, default="")
+    # text | tesseract | claude | empty | failed
+    method: Mapped[str] = mapped_column(String(16))
+    quality: Mapped[float | None] = mapped_column(Float, nullable=True)
+    weak: Mapped[bool] = mapped_column(Boolean, default=False)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class AiBrainChunk(Base):
     """AI Beyni bilik bazası parçaları — imtahan növünə görə ayrılır."""
 

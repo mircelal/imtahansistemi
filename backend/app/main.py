@@ -15,6 +15,7 @@ from app.routers import (
     admin_storage,
     admin_ticket_orders,
     ai_brain,
+    ai_brain_books,
     booklet_sales,
     certificates,
     course_booklets,
@@ -87,6 +88,7 @@ app.include_router(student_self_check.router)
 app.include_router(question_media.router)
 app.include_router(question_bank.router)
 app.include_router(ai_brain.router)
+app.include_router(ai_brain_books.router)
 app.include_router(booklet_sales.router)
 app.include_router(course_exam_sales.router)
 app.include_router(admin_course_exam_sales.router)
@@ -139,6 +141,15 @@ async def _start_certificate_sync() -> None:
     from app.services.certificates import run_certificate_loop
 
     app.state.certificate_task = asyncio.create_task(run_certificate_loop())
+
+
+@app.on_event("startup")
+async def _start_book_reader() -> None:
+    import asyncio
+
+    from app.services.ai_brain_books import run_book_loop
+
+    app.state.book_task = asyncio.create_task(run_book_loop())
 
 
 @app.get("/health")
