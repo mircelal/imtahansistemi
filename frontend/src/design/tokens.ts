@@ -2,12 +2,12 @@
 
 export const colors = {
   sidebar: {
-    bg: "#1d1d1f",
-    text: "#a1a1a6",
+    bg: "#16855a",
+    text: "#e6f5ec",
     textActive: "#f5f5f7",
-    muted: "#636366",
-    subtle: "#3a3a3c",
-    accent: "#0a84ff"
+    muted: "#b4e0c9",
+    subtle: "#2b9a6d",
+    accent: "#34d399"
   },
   surface: {
     bg: "#f2f2f7",

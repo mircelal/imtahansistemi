@@ -12,10 +12,10 @@ export default {
           dark: "#0066d6"
         },
         sidebar: {
-          bg: "#1d1d1f",
-          muted: "#636366",
-          subtle: "#3a3a3c",
-          text: "#a1a1a6",
+          bg: "#16855a",
+          muted: "#b4e0c9",
+          subtle: "#2b9a6d",
+          text: "#e6f5ec",
           active: "#f5f5f7"
         },
         surface: {

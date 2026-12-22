@@ -36,9 +36,9 @@ function navLinkClass({ isActive }: { isActive: boolean }) {
   const base =
     "group/nav relative flex h-8 items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium leading-none tracking-tight transition-colors duration-200 ease-out";
   if (isActive) {
-    return `${base} bg-white/[0.11] text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.06)]`;
+    return `${base} bg-white/[0.22] text-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.3)]`;
   }
-  return `${base} text-sidebar-text hover:bg-white/[0.05] hover:text-sidebar-active`;
+  return `${base} text-sidebar-text hover:bg-white/[0.1] hover:text-sidebar-active`;
 }
 
 function NavGroupLabel({ label, collapsed }: { label: string; collapsed: boolean }) {
@@ -140,7 +140,7 @@ export default function Sidebar({
                       const active = navItemActive(item, pathname, search, isActive);
                       return (
                       <>
-                        <span className={`shrink-0 ${active ? "text-brand" : "text-[#86868b]"}`}>{item.icon}</span>
+                        <span className={`shrink-0 ${active ? "text-white" : "text-sidebar-muted"}`}>{item.icon}</span>
                         {!collapsed ? <span className="truncate">{item.label}</span> : null}
                         {collapsed ? (
                           <span className="pointer-events-none absolute left-full z-50 ml-2 hidden whitespace-nowrap rounded-lg bg-[#2c2c2e] px-2.5 py-1.5 text-xs font-medium text-white opacity-0 shadow-lg ring-1 ring-white/10 transition-opacity group-hover/nav:opacity-100 md:group-hover/nav:block">
