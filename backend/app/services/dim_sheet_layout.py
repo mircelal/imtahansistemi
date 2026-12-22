@@ -319,6 +319,7 @@ def mcq_content_bottom_mm(
             bl, _, _ = compute_mcquestion_blocks_with_gt(
                 pw_mm, ph_mm, cols, q_count, gt_anchor,
                 left_mm=left_anchor, bubble_d=bd_f, vgap=vg_f, hgap=hg_f,
+                q_num_w_mm=cfg.get("mcq_q_num_w_mm"),
             )
         bottom = float(gt_anchor)
         if nc_f > 0:
@@ -1014,10 +1015,11 @@ def compute_mcquestion_blocks_with_gt(
     vgap: float | None = None,
     hgap: float | None = None,
     width_mm: float | None = None,
+    q_num_w_mm: float | None = None,
 ) -> tuple[list[dict], float, float]:
     """
     MCQ şəbəkəsi üçün gt_mm birbaşa verilir (sərbəst dizayn / mövqeyə keçirilmiş şəbəkə).
-    left_mm: əks təqdirdə content_left_mm().
+    left_mm: əks təqdirdə content_left_mm(). q_num_w_mm: nömrə sütununun eni (cfg `mcq_q_num_w_mm`).
     """
     lb = L_BASE
     bd = float(bubble_d if bubble_d is not None else lb["bubble_d"])
@@ -1048,7 +1050,7 @@ def compute_mcquestion_blocks_with_gt(
         if q_from > q_count:
             break
         col_left = left + ci * col_w
-        first_bx = col_left + lb["q_num_w"] + bd / 2.0
+        first_bx = col_left + float(q_num_w_mm or lb["q_num_w"]) + bd / 2.0
         blocks.append({
             "qs": list(range(q_from, q_to + 1)),
             "col_x": col_left,
@@ -1143,7 +1145,7 @@ def resolve_mcq_spacing(
             vg = max(3.0, min(14.0, vg))
         hg = horizontal_option_pitch_mm(cfg, bubble_d_mm=bd)
         col_w = avail_w / max(1, int(cols))
-        hg = fit_horizontal_row_pitch(col_w, options, bd, hg)
+        hg = fit_horizontal_row_pitch(col_w, options, bd, hg, q_num_w_mm=cfg.get("mcq_q_num_w_mm"))
         return bd, vg, hg, 0.0
 
     hg = mcq_tower_strip_gap_mm(cfg)

@@ -280,6 +280,7 @@ def prepare_mcq_grid_blocks(
         bl, gt_o, gb_o = compute_mcquestion_blocks_with_gt(
             pw_mm, ph_mm, cols, q_count, gt_anchor,
             left_mm=left_anchor, bubble_d=bd_f, vgap=vg_f, hgap=hg_f,
+            q_num_w_mm=cfg.get("mcq_q_num_w_mm"),
         )
     return bl, gt_o, gb_o, bd_f, vg_f, hg_f, nc_f
 
@@ -426,6 +427,7 @@ def compute_stacked_mcq_blocks(
                 pw_mm, ph_mm, cols, n, block_gt,
                 left_mm=sec_left, bubble_d=bd_f, vgap=vg_f, hgap=hg_f,
                 width_mm=float(sec_w) if sec_w is not None else None,
+                q_num_w_mm=cfg.get("mcq_q_num_w_mm"),
             )
             for blk in bl:
                 blk["qs"] = [fq + q - 1 for q in blk["qs"]]
