@@ -54,6 +54,9 @@ class AiBrainBookOut(BaseModel):
     cost_usd: float
     topics_status: str = "pending"
     topics_message: str | None = None
+    analysis_status: str = "pending"
+    analysis_message: str | None = None
+    difficulty: float | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -69,8 +72,22 @@ class AiBrainBookTopicOut(BaseModel):
     start_page: int | None = None
     end_page: int | None = None
     source: str
+    difficulty: float | None = None
+    metrics: dict | None = None
 
-    model_config = {"from_attributes": True}
+
+class AiBrainDifficultyRow(BaseModel):
+    sector: str
+    subject: str
+    grade_level: int | None = None
+    books: int
+    topics: int
+    difficulty: float
+    bloom: list[int]
+    bloom_avg: float | None = None
+    sentence_len: float | None = None
+    concept_density: float | None = None
+    steps_avg: float | None = None
 
 
 class AiBrainBookTopicIn(BaseModel):

@@ -6,6 +6,7 @@ import {
   METHOD_LABELS,
   SECTOR_LABELS,
   deleteBook,
+  difficultyTone,
   getBookPage,
   gradeLabel,
   listBookPages,
@@ -21,6 +22,7 @@ import {
   type BookSubject,
 } from "../../../api/aiBrainBooks";
 import AiBrainBookTopics from "./AiBrainBookTopics";
+import AiBrainDifficultySummary from "./AiBrainDifficultySummary";
 import AiBrainImportPanel from "./AiBrainImportPanel";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
@@ -70,7 +72,9 @@ export default function AiBrainBooksPanel() {
         (b) =>
           ["queued", "downloading", "processing"].includes(b.status) ||
           b.topics_status === "processing" ||
-          (b.topics_status === "pending" && (b.status === "ready" || b.status === "partial")),
+          (b.topics_status === "pending" && (b.status === "ready" || b.status === "partial")) ||
+          b.analysis_status === "processing" ||
+          (b.analysis_status === "pending" && b.topics_status === "ready"),
       )
         ? 4000
         : false,
@@ -170,6 +174,9 @@ export default function AiBrainBooksPanel() {
         {err ? <p className="text-[13px] text-rose-600">{err}</p> : null}
       </div>
 
+      <AiBrainDifficultySummary
+        refreshKey={(booksQ.data ?? []).map((b) => `${b.id}:${b.analysis_status}:${b.difficulty ?? ""}`).join(",")}
+      />
       <div className="space-y-3 rounded-[14px] bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p className="text-[15px] font-semibold text-[#1d1d1f]">
@@ -211,6 +218,16 @@ export default function AiBrainBooksPanel() {
                     {b.status_message ? <p className="mt-0.5 text-[12px] text-[#3a3a3c]">{b.status_message}</p> : null}
                     {b.topics_message ? (
                       <p className={`text-[12px] ${b.topics_status === "error" ? "text-rose-600" : "text-[#3a3a3c]"}`}>Mövzular: {b.topics_message}</p>
+                    ) : null}
+                    {b.analysis_message && b.topics_status === "ready" ? (
+                      <p className={`text-[12px] ${b.analysis_status === "error" ? "text-rose-600" : "text-[#3a3a3c]"}`}>
+                        Çətinlik: {b.analysis_message}
+                        {b.difficulty != null ? (
+                          <span className={`ml-1.5 rounded-full px-1.5 py-0.5 text-[11px] font-semibold ${difficultyTone(b.difficulty).cls}`}>
+                            {difficultyTone(b.difficulty).label}
+                          </span>
+                        ) : null}
+                      </p>
                     ) : null}
                   </div>
                   <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_CLS[b.status]}`}>

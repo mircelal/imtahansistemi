@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -20,7 +21,9 @@ from app.schemas.ai_brain import (
     AiBrainBookTopicOut,
     AiBrainBookTopicsUpdate,
     AiBrainBookUpdate,
+    AiBrainDifficultyRow,
 )
+from app.services.ai_brain_difficulty import book_summary
 from app.services.ai_brain_books import (
     BOOK_EXT,
     MAX_UPLOAD_BYTES,
@@ -181,16 +184,60 @@ async def retry_book(
     return book
 
 
+@router.get("/difficulty-summary", response_model=list[AiBrainDifficultyRow])
+async def difficulty_summary(db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    books = (await db.scalars(select(AiBrainBook).where(AiBrainBook.analysis_json.is_not(None)))).all()
+    groups: dict[tuple, list[AiBrainBook]] = {}
+    for b in books:
+        groups.setdefault((b.sector, b.subject, b.grade_level), []).append(b)
+    out = []
+    for (sector, subject, grade), bs in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[0][2] or 0)):
+        parsed = [json.loads(b.analysis_json) for b in bs]
+        # kitablar mövzu sayına görə çəkilir
+        s = book_summary([(b.difficulty or 0, {**p, "words": p["topics"]}) for b, p in zip(bs, parsed)])
+        out.append(
+            AiBrainDifficultyRow(
+                sector=sector, subject=subject, grade_level=grade, books=len(bs),
+                topics=sum(p["topics"] for p in parsed),
+                difficulty=s["difficulty"], bloom=s["bloom"], bloom_avg=s["bloom_avg"], sentence_len=s["sentence_len"],
+                concept_density=s["concept_density"], steps_avg=s["steps_avg"],
+            )
+        )
+    return out
+
+
 @router.get("/{book_id}/topics", response_model=list[AiBrainBookTopicOut])
 async def list_topics(book_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
     await _book(db, book_id)
-    return list(
-        (
-            await db.scalars(
-                select(AiBrainBookTopic).where(AiBrainBookTopic.book_id == book_id).order_by(AiBrainBookTopic.order_no)
-            )
-        ).all()
+    rows = (
+        await db.scalars(
+            select(AiBrainBookTopic).where(AiBrainBookTopic.book_id == book_id).order_by(AiBrainBookTopic.order_no)
+        )
+    ).all()
+    return [
+        AiBrainBookTopicOut(
+            id=t.id, order_no=t.order_no, section=t.section, title=t.title, printed_page=t.printed_page,
+            start_page=t.start_page, end_page=t.end_page, source=t.source, difficulty=t.difficulty,
+            metrics=json.loads(t.metrics_json) if t.metrics_json else None,
+        )
+        for t in rows
+    ]
+
+
+@router.post("/{book_id}/analysis", response_model=AiBrainBookOut)
+async def reanalyze_book(book_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    book = await _book(db, book_id)
+    if book.topics_status != "ready":
+        raise HTTPException(status_code=409, detail="Əvvəlcə mövzular hazır olmalıdır")
+    if book.analysis_status == "processing":
+        raise HTTPException(status_code=409, detail="Analiz hazırda gedir")
+    await db.execute(
+        update(AiBrainBookTopic).where(AiBrainBookTopic.book_id == book_id).values(difficulty=None, metrics_json=None)
     )
+    book.analysis_status, book.analysis_message = "pending", "Növbədə"
+    await db.commit()
+    await db.refresh(book)
+    return book
 
 
 @router.put("/{book_id}/topics", response_model=list[AiBrainBookTopicOut])

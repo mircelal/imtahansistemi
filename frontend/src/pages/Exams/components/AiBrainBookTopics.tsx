@@ -2,16 +2,33 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getApiErrorMessage } from "../../../api/answerSheets";
 import {
+  BLOOM_LABELS,
+  difficultyTone,
   extractBookTopics,
   listBookTopics,
+  reanalyzeBook,
   saveBookTopics,
   type AiBrainBook,
   type BookTopicInput,
+  type TopicMetrics,
 } from "../../../api/aiBrainBooks";
 import { examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
 const smallBtn = `${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`;
 const cell = "min-h-8 rounded-[8px] bg-white px-2 text-[13px] ring-1 ring-slate-200";
+
+function metricsTitle(m: TopicMetrics | null) {
+  if (!m) return "";
+  return [
+    `Bloom orta: ${m.bloom_avg ?? "—"} (${m.tasks} tapşırıq)`,
+    m.bloom.some(Boolean) ? m.bloom.map((n, i) => `${BLOOM_LABELS[i]}: ${n}`).join(", ") : null,
+    `Həll addımı orta: ${m.steps_avg ?? "—"}`,
+    `Cümlə uzunluğu: ${m.sentence_len} söz · uzun sözlər ${Math.round(m.long_ratio * 100)}%`,
+    `Yeni anlayışlar (${m.concepts}): ${m.concept_list.slice(0, 12).join(", ")}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
 
 function pagesLabel(start: number | null, end: number | null) {
   if (!start) return "səhifə yoxdur";
@@ -23,7 +40,7 @@ export default function AiBrainBookTopics({ book }: { book: AiBrainBook }) {
   const [draft, setDraft] = useState<BookTopicInput[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const topicsQ = useQuery({
-    queryKey: ["ai-brain-book-topics", book.id, book.topics_status],
+    queryKey: ["ai-brain-book-topics", book.id, book.topics_status, book.analysis_status, book.analysis_message],
     queryFn: () => listBookTopics(book.id),
   });
   const refresh = () =>
@@ -47,7 +64,14 @@ export default function AiBrainBookTopics({ book }: { book: AiBrainBook }) {
     onError: (e: unknown) => setErr(getApiErrorMessage(e) || "Növbəyə qoyulmadı"),
   });
 
+  const analyzeMut = useMutation({
+    mutationFn: () => reanalyzeBook(book.id),
+    onSuccess: refresh,
+    onError: (e: unknown) => setErr(getApiErrorMessage(e) || "Növbəyə qoyulmadı"),
+  });
+
   const topics = topicsQ.data ?? [];
+  const analyzing = book.analysis_status === "processing" || book.analysis_status === "pending";
   const busy = book.topics_status === "processing" || book.topics_status === "pending";
   const readDone = book.status === "ready" || book.status === "partial";
   const patch = (i: number, p: Partial<BookTopicInput>) => setDraft((d) => d!.map((t, j) => (j === i ? { ...t, ...p } : t)));
@@ -88,6 +112,16 @@ export default function AiBrainBookTopics({ book }: { book: AiBrainBook }) {
             }}
           >
             {busy ? "Çıxarılır…" : "Yenidən çıxar"}
+          </button>
+          <button
+            type="button"
+            className={smallBtn}
+            disabled={book.topics_status !== "ready" || analyzing || analyzeMut.isPending}
+            onClick={() => {
+              if (window.confirm("Bütün mövzuların çətinliyi yenidən analiz edilsin? Bu, AI xərci tələb edir.")) analyzeMut.mutate();
+            }}
+          >
+            {analyzing && book.topics_status === "ready" ? "Analiz gedir…" : "Yenidən analiz et"}
           </button>
         </div>
       )}
@@ -143,7 +177,14 @@ export default function AiBrainBookTopics({ book }: { book: AiBrainBook }) {
             {g.items.map((t) => (
               <li key={t.id} className="flex items-baseline justify-between gap-3 rounded-md bg-white px-2 py-1 text-[13px]">
                 <span className="text-[#1d1d1f]">{t.title}</span>
-                <span className="shrink-0 text-[12px] text-[#6e6e73]">{pagesLabel(t.start_page, t.end_page)}</span>
+                <span className="flex shrink-0 items-baseline gap-2 text-[12px] text-[#6e6e73]">
+                  {t.difficulty != null ? (
+                    <span title={metricsTitle(t.metrics)} className={`cursor-help rounded-md px-1.5 py-0.5 text-[11px] font-semibold ${difficultyTone(t.difficulty).cls}`}>
+                      {Math.round(t.difficulty)} · {difficultyTone(t.difficulty).label}
+                    </span>
+                  ) : null}
+                  {pagesLabel(t.start_page, t.end_page)}
+                </span>
               </li>
             ))}
           </ul>

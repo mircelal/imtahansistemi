@@ -25,9 +25,57 @@ export type AiBrainBook = {
   cost_usd: number;
   topics_status: "pending" | "processing" | "ready" | "error";
   topics_message: string | null;
+  analysis_status: "pending" | "processing" | "ready" | "error";
+  analysis_message: string | null;
+  difficulty: number | null;
   created_at: string;
   updated_at: string;
 };
+
+export type TopicMetrics = {
+  words: number;
+  sentence_len: number;
+  long_ratio: number;
+  concepts: number;
+  concept_list: string[];
+  concept_density: number;
+  tasks: number;
+  bloom: number[];
+  bloom_avg: number | null;
+  steps_avg: number | null;
+};
+
+export type DifficultyRow = {
+  sector: BookSector;
+  subject: BookSubject;
+  grade_level: number | null;
+  books: number;
+  topics: number;
+  difficulty: number;
+  bloom: number[];
+  bloom_avg: number | null;
+  sentence_len: number | null;
+  concept_density: number | null;
+  steps_avg: number | null;
+};
+
+export const BLOOM_LABELS = ["Xatırlama", "Anlama", "Tətbiq", "Təhlil", "Qiymətləndirmə", "Yaratma"];
+
+export function difficultyTone(score: number): { label: string; cls: string } {
+  if (score < 35) return { label: "asan", cls: "bg-emerald-100 text-emerald-800" };
+  if (score < 60) return { label: "orta", cls: "bg-amber-100 text-amber-900" };
+  return { label: "çətin", cls: "bg-rose-100 text-rose-800" };
+}
+
+export async function getDifficultySummary(): Promise<DifficultyRow[]> {
+  const { data } = await api.get<DifficultyRow[]>("/api/ai-brain/books/difficulty-summary");
+  return data;
+}
+
+export async function reanalyzeBook(id: number): Promise<AiBrainBook> {
+  const { data } = await api.post<AiBrainBook>(`/api/ai-brain/books/${id}/analysis`);
+  return data;
+}
 
 export type AiBrainBookTopic = {
   id: number;
@@ -38,6 +86,8 @@ export type AiBrainBookTopic = {
   start_page: number | null;
   end_page: number | null;
   source: "toc" | "ai" | "manual";
+  difficulty: number | null;
+  metrics: TopicMetrics | null;
 };
 
 export type BookTopicInput = Pick<AiBrainBookTopic, "section" | "title" | "start_page" | "end_page">;

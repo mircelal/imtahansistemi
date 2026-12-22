@@ -201,14 +201,25 @@ async def extract_topics(db: AsyncSession, book: AiBrainBook) -> tuple[list[Topi
 
 
 async def save_topics(db: AsyncSession, book_id: int, rows: list[TopicRow], source: str) -> None:
+    """Mövzuları əvəz edir; adı və səhifələri dəyişməyən mövzuların çətinlik analizi saxlanılır, kitab yenidən analizə düşür."""
+    kept = {
+        (t.title, t.start_page, t.end_page): (t.difficulty, t.metrics_json)
+        for t in (await db.scalars(select(AiBrainBookTopic).where(AiBrainBookTopic.book_id == book_id))).all()
+        if t.difficulty is not None
+    }
     await db.execute(delete(AiBrainBookTopic).where(AiBrainBookTopic.book_id == book_id))
     for i, r in enumerate(rows, 1):
+        difficulty, metrics = kept.get((r.title, r.start_page, r.end_page), (None, None))
         db.add(
             AiBrainBookTopic(
                 book_id=book_id, order_no=i, section=r.section, title=r.title, printed_page=r.printed_page,
-                start_page=r.start_page, end_page=r.end_page, source=source,
+                start_page=r.start_page, end_page=r.end_page, source=source, difficulty=difficulty, metrics_json=metrics,
             )
         )
+    book = await db.get(AiBrainBook, book_id)
+    if book is not None:
+        book.analysis_status = "pending"
+        book.analysis_message = "Növbədə"
 
 
 async def claim_topics_book(db: AsyncSession) -> int | None:

@@ -1606,6 +1606,11 @@ class AiBrainBook(Base):
     # pending | processing | ready | error — oxunma bitəndən sonra mövzular çıxarılır
     topics_status: Mapped[str] = mapped_column(String(16), default="pending")
     topics_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # pending | processing | ready | error — mövzulardan sonra çətinlik analizi
+    analysis_status: Mapped[str] = mapped_column(String(16), default="pending")
+    analysis_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    difficulty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    analysis_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     uploaded_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -1630,6 +1635,9 @@ class AiBrainBookTopic(Base):
     end_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # toc | ai | manual
     source: Mapped[str] = mapped_column(String(16), default="toc")
+    # 0–100; None = hələ analiz olunmayıb
+    difficulty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    metrics_json: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class AiBrainBookPage(Base):
