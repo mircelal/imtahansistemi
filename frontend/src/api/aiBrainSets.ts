@@ -85,6 +85,8 @@ export async function listSets(): Promise<AiBrainSet[]> {
   return data;
 }
 
+export type SetOrder = "difficulty" | "topic" | "mixed";
+
 export async function createSet(body: {
   title: string;
   format: string;
@@ -92,6 +94,7 @@ export async function createSet(body: {
   grade_level: number;
   subjects: SetSubjectInput[];
   shares: SetShares;
+  order: SetOrder;
 }): Promise<AiBrainSet> {
   const { data } = await api.post<AiBrainSet>("/api/ai-brain/sets", body);
   return data;
@@ -147,11 +150,31 @@ export async function importSetXlsx(id: number, file: File): Promise<{ changed: 
   return data;
 }
 
+export type SetPdfKind = "student" | "teacher" | "key";
+
+const PDF_NAMES: Record<SetPdfKind, string> = { student: "kitabça", teacher: "müəllim nüsxəsi", key: "cavab açarı" };
+
+export async function downloadSetPdf(set: AiBrainSet, kind: SetPdfKind, onlyApproved: boolean): Promise<void> {
+  const { data } = await api.get<Blob>(`/api/ai-brain/sets/${set.id}/export/pdf`, {
+    params: { kind, only_approved: onlyApproved },
+    responseType: "blob",
+    timeout: 180_000,
+  });
+  downloadBlob(data, `${safeName(set.title)} - ${PDF_NAMES[kind]}.pdf`);
+}
+
+export type SetCommitResult = { bank_created: number; bank_linked: number; exam_imported: number; errors: string[] };
+
 export async function commitSet(
   id: number,
-  body: { subject_id: number | null; exam_id: number | null; only_approved: boolean },
-): Promise<{ bank_created: number; exam_imported: number; errors: string[] }> {
-  const { data } = await api.post<{ bank_created: number; exam_imported: number; errors: string[] }>(`/api/ai-brain/sets/${id}/commit`, body);
+  body: { course_id: number | null; subject_id: number | null; exam_id: number | null; only_approved: boolean },
+): Promise<SetCommitResult> {
+  const { data } = await api.post<SetCommitResult>(`/api/ai-brain/sets/${id}/commit`, body);
+  return data;
+}
+
+export async function listBankTargetSubjects(courseId: number | null): Promise<{ id: number; name: string; short_code: string | null }[]> {
+  const { data } = await api.get(`/api/ai-brain/sets/bank-targets/subjects`, { params: courseId ? { course_id: courseId } : {} });
   return data;
 }
 

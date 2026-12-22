@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { deleteBankQuestion, listBankSubjects, listQuestionBank } from "../../api/questionBank";
+import { deleteBankQuestion, listBankSubjects, listQuestionBank, updateBankQuestion, type BankQuestion } from "../../api/questionBank";
 import Button from "../../components/ui/Button";
 import PageHeader from "../../components/ui/PageHeader";
 import { hig } from "../../design/tokens";
@@ -69,6 +69,13 @@ export default function QuestionBankPage() {
 
   const delQMut = useMutation({
     mutationFn: deleteBankQuestion,
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["question-bank"] });
+    }
+  });
+
+  const approveMut = useMutation({
+    mutationFn: (q: BankQuestion) => updateBankQuestion(q.id, { metadata: { ...q.metadata_json, status: "approved" } }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["question-bank"] });
     }
@@ -184,6 +191,7 @@ export default function QuestionBankPage() {
           )}
           {questions.map((q) => {
             const stem = plainTextFromHtml(q.stem);
+            const draft = q.metadata_json?.status === "draft";
             return (
               <div
                 key={q.id}
@@ -205,6 +213,9 @@ export default function QuestionBankPage() {
                     {!stem.trim() ? `Sual #${q.id}` : ""}
                   </p>
                   <p className="mt-0.5 truncate text-[13px] text-[#6e6e73]">
+                    {draft ? (
+                      <span className="mr-1.5 rounded bg-[#fff4e5] px-1.5 py-0.5 text-[12px] font-semibold text-[#b25000]">Qaralama</span>
+                    ) : null}
                     #{q.id}
                     {" · "}
                     {q.subject?.name ?? "Fənn yoxdur"}
@@ -217,6 +228,19 @@ export default function QuestionBankPage() {
                     {q.points} xal
                   </p>
                 </div>
+                {draft ? (
+                  <button
+                    type="button"
+                    className="shrink-0 text-[13px] font-medium text-[#007aff] disabled:opacity-40"
+                    disabled={approveMut.isPending}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      approveMut.mutate(q);
+                    }}
+                  >
+                    Təsdiqlə
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="shrink-0 text-[13px] font-medium text-[#ff3b30]"

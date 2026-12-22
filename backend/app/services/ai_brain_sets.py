@@ -129,13 +129,32 @@ def _levels(n: int, mix: list[float]) -> list[str]:
     return [lvl for lvl, c in zip(LEVELS, split_counts(n, mix)) for _ in range(c)]
 
 
+ORDERS = ("difficulty", "topic", "mixed")
+
+
+def _reorder(rows: list[dict], topics: list, order: str, rng: random.Random) -> None:
+    """Mətn qrupundan kənar sualların sırası: asandan çətinə, mövzuya görə (mövzu daxilində asandan çətinə) və ya qarışıq."""
+    free = [r for r in rows if r["group_no"] is None]
+    pairs = [(r["target"], r["topic_id"], r["topic_title"]) for r in free]
+    if order == "mixed":
+        rng.shuffle(pairs)
+    elif order == "topic":
+        rank = {t[0]: i for i, t in enumerate(topics)}
+        pairs.sort(key=lambda p: (rank.get(p[1], len(rank)), LEVELS.index(p[0])))
+    else:
+        pairs.sort(key=lambda p: LEVELS.index(p[0]))
+    for r, (target, tid, title) in zip(free, pairs):
+        r["target"], r["topic_id"], r["topic_title"] = target, tid, title
+
+
 def build_plan(
     sections: list[Section],
     subjects: dict[str, dict],
     shares: dict[str, int],
     seed: int = 0,
+    order: str = "difficulty",
 ) -> list[dict]:
-    """Hər nömrə üçün: hədəf çətinlik (tip daxilində asandan çətinə), mövzu, mənbə, şəkil/mətn qrupu.
+    """Hər nömrə üçün: hədəf çətinlik (sıra `order`-ə görə), mövzu, mənbə, şəkil/mətn qrupu.
 
     subjects[code] = {"mix": [asan, orta, çətin], "topics": [(id, başlıq, çəki)]}.
     """
@@ -171,6 +190,7 @@ def build_plan(
             if sec.subject in PASSAGE_SUBJECTS and sec.code in last_group:
                 for r in rows:
                     r["group_no"] = last_group[sec.code]
+            _reorder(rows, topics, order, rng)
             items.extend(rows)
             continue
         idx = list(range(n))
@@ -191,6 +211,7 @@ def build_plan(
                 for r, t in zip(grouped[g * GROUP_SIZE : (g + 1) * GROUP_SIZE], pool[g::groups]):
                     r["target"] = t
             idx = [i for i in idx if rows[i]["group_no"] is None]
+        _reorder(rows, topics, order, rng)
         if not sec.multi:
             rng.shuffle(idx)
             k_bank = round(len(idx) * shares.get("bank", 0) / 100)

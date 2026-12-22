@@ -159,6 +159,100 @@ def build_docx(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str, byt
     return buf.getvalue()
 
 
+def plain_key(text: str) -> str:
+    """Təkrar yoxlaması üçün: teqsiz, kiçik hərf, boşluqlar sıxılmış mətn."""
+    import re
+
+    return " ".join(re.sub(r"<[^>]+>", " ", html.unescape(text or "")).lower().split())
+
+
+def _teacher_meta(it: AiBrainSetItem) -> str:
+    lvl = difficulty_level(it.difficulty) if it.difficulty is not None else it.target
+    info = [f"<b>Cavab: {html.escape(answer_of(it) or '—')}</b>", f"çətinlik: {LEVEL_LABELS.get(lvl, lvl)}" + (f" ({it.difficulty:.0f})" if it.difficulty is not None else "")]
+    if it.bloom:
+        info.append(f"Bloom {html.escape(str(it.bloom))}")
+    info.append(ORIGIN_LABELS.get(it.origin, it.origin))
+    if it.topic_title:
+        info.append(html.escape(it.topic_title) + (f", s. {it.source_page}" if it.source_page else ""))
+    out = f'<p class="meta">{" · ".join(info)}</p>'
+    if it.explanation:
+        lab = "Qiymətləndirmə" if it.qtype == "essay" else "İzah"
+        out += f'<div class="expl"><b>{lab}:</b> {_p(it.explanation)}</div>'
+    return out
+
+
+def _key_table(items: list[AiBrainSetItem]) -> str:
+    tds = [f"<td><b>{it.number}.</b> {html.escape(answer_of(it))}</td>" for it in items if it.qtype != "essay"]
+    rows = ["".join(tds[i : i + 5]) for i in range(0, len(tds), 5)]
+    return '<table class="key">' + "".join(f"<tr>{r}</tr>" for r in rows) + "</table>"
+
+
+SET_PDF_CSS = """
+@page { size: A4; margin: 14mm 13mm 16mm 13mm; }
+body { font-family: "Noto Sans", "DejaVu Sans", Arial, sans-serif; font-size: 11pt; line-height: 1.45; color: #111; }
+h1 { text-align: center; font-size: 16pt; margin: 0 0 2px; }
+.sub { text-align: center; color: #555; font-size: 10pt; margin: 0 0 14px; }
+h2 { font-size: 12.5pt; color: #0b5d3b; border-bottom: 1.5px solid #0b5d3b; padding-bottom: 3px; margin: 16px 0 8px; break-after: avoid; }
+.passage { border: 1px solid #bbb; border-radius: 4px; padding: 6px 10px; margin: 8px 0; background: #fafafa; }
+.passage .lead { font-style: italic; color: #444; margin: 0 0 4px; }
+.q { break-inside: avoid; margin: 0 0 12px; }
+.q p { margin: 0.2em 0; }
+.num { font-weight: 700; }
+.q img { max-width: 80mm; height: auto; display: block; margin: 6px 0; }
+.choices { margin: 3px 0 0 6mm; }
+.choices p { margin: 1px 0; }
+.lines div { border-bottom: 1px solid #999; height: 8mm; }
+.grid span { display: inline-block; width: 7mm; height: 8mm; border: 1px solid #555; margin-right: 2px; }
+.meta { color: #444; font-size: 9.5pt; margin-top: 4px; }
+.expl { font-size: 10pt; margin-left: 4mm; }
+.expl p { display: inline; }
+.key { border-collapse: collapse; width: 100%; margin-top: 6px; }
+.key td { border: 1px solid #999; padding: 4px 6px; width: 20%; font-size: 10.5pt; }
+.break { break-before: page; }
+"""
+
+
+def build_set_html(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str, str], *, kind: str) -> str:
+    """kind: student | teacher | key. images: image_url → data URI."""
+    teacher = kind == "teacher"
+    label = {"teacher": " · MÜƏLLİM NÜSXƏSİ", "key": " · CAVAB AÇARI"}.get(kind, "")
+    body = [f"<h1>{html.escape(s.title)}</h1>", f'<p class="sub">{s.grade_level}-ci sinif · {len(items)} sual{label}</p>']
+    if kind == "key":
+        body.append(_key_table(items))
+        essays = [it for it in items if it.qtype == "essay"]
+        for it in essays:
+            body.append(f'<div class="q"><p class="num">{it.number}. (yazılı)</p>{_p(answer_of(it))}' + (f'<div class="expl"><b>Qiymətləndirmə:</b> {_p(it.explanation)}</div>' if it.explanation else "") + "</div>")
+    else:
+        titles = section_titles(s)
+        last_head = last_group = None
+        for it in items:
+            h = f"{titles.get(it.section, it.section)} — {QTYPE_LABELS[qkind(it)]}"
+            if h != last_head:
+                body.append(f"<h2>{html.escape(h)}</h2>")
+                last_head = h
+            if it.group_no is not None and it.group_no != last_group and it.passage:
+                body.append(f'<div class="passage"><p class="lead">Mətni oxuyun və suallara cavab verin.</p>{_p(it.passage)}</div>')
+            last_group = it.group_no
+            q = [f'<div class="q"><p><span class="num">{it.number}.</span> {html.escape(it.stem or "").replace(chr(10), "<br/>")}</p>']
+            if it.image_url and images.get(it.image_url):
+                q.append(f'<img src="{images[it.image_url]}" alt=""/>')
+            if it.qtype == "mcq":
+                q.append('<div class="choices">' + "".join(f"<p><b>{c['key']})</b> {html.escape(c.get('text', ''))}</p>" for c in (it.options or {}).get("choices") or []) + "</div>")
+            elif it.qtype == "tf":
+                q.append('<div class="choices"><p><b>D)</b> Doğru &nbsp;&nbsp; <b>Y)</b> Yanlış</p></div>')
+            elif it.qtype == "grid_in":
+                q.append('<p class="grid">Cavab: <span></span><span></span><span></span></p>')
+            elif not teacher:
+                q.append('<div class="lines">' + "<div></div>" * 5 + "</div>")
+            if teacher:
+                q.append(_teacher_meta(it))
+            q.append("</div>")
+            body.append("".join(q))
+        if teacher:
+            body.append('<h2 class="break">Cavab açarı</h2>' + _key_table(items))
+    return f'<!DOCTYPE html><html lang="az"><head><meta charset="utf-8"/><title>{html.escape(s.title)}</title><style>{SET_PDF_CSS}</style></head><body>{"".join(body)}</body></html>'
+
+
 def build_xlsx(s: AiBrainSet, items: list[AiBrainSetItem]) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font

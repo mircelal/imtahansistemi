@@ -17,6 +17,7 @@ import {
   listSetFormats,
   listSets,
   type SetFormat,
+  type SetOrder,
   type SetShares,
   type SetSubjectInput,
 } from "../../../api/aiBrainSets";
@@ -76,6 +77,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   const [title, setTitle] = useState("");
   const [subjects, setSubjects] = useState<SubjectDraft[]>([]);
   const [shares, setShares] = useState<SetShares>({ bank: 20, variant: 30, image: 15, passage: 40 });
+  const [order, setOrder] = useState<SetOrder>("difficulty");
   const [err, setErr] = useState<string | null>(null);
   const fmt: SetFormat | undefined = formatsQ.data?.find((f) => f.slug === slug);
 
@@ -99,6 +101,12 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   }, [fmt?.slug, sector, grade, booksQ.data]);
 
   const patch = (i: number, p: Partial<SubjectDraft>) => setSubjects((ss) => ss.map((s, j) => (j === i ? { ...s, ...p } : s)));
+  const move = (i: number, d: -1 | 1) =>
+    setSubjects((ss) => {
+      const out = [...ss];
+      [out[i], out[i + d]] = [out[i + d], out[i]];
+      return out;
+    });
   const total = fmt?.slug === "serbest" ? subjects.reduce((n, s) => n + (s.count || 0), 0) : fmt?.question_count ?? 0;
 
   const createMut = useMutation({
@@ -110,6 +118,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         grade_level: grade,
         subjects: subjects.map(({ topicsOpen: _t, ...s }) => s),
         shares,
+        order,
       }),
     onSuccess: (s) => {
       setErr(null);
@@ -175,7 +184,11 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
                     </select>
                     <input type="number" min={1} max={100} className={numCls} value={s.count ?? 0} onChange={(e) => patch(i, { count: Math.max(0, Number(e.target.value)) })} />
                     <span className="text-[12px] text-[#6e6e73]">sual</span>
-                    <button type="button" className="ml-auto text-[12px] text-rose-600" onClick={() => setSubjects((ss) => ss.filter((_, j) => j !== i))}>Sil</button>
+                    <span className="ml-auto flex items-center gap-2">
+                      <button type="button" className="text-[13px] text-[#007aff] disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Yuxarı">↑</button>
+                      <button type="button" className="text-[13px] text-[#007aff] disabled:opacity-30" disabled={i === subjects.length - 1} onClick={() => move(i, 1)} aria-label="Aşağı">↓</button>
+                      <button type="button" className="text-[12px] text-rose-600" onClick={() => setSubjects((ss) => ss.filter((_, j) => j !== i))}>Sil</button>
+                    </span>
                   </>
                 ) : (
                   <p className="text-[14px] font-semibold text-[#1d1d1f]">
@@ -249,7 +262,18 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
             <input type="number" min={0} max={100} className={numCls} value={shares[k]} onChange={(e) => setShares({ ...shares, [k]: Math.max(0, Number(e.target.value)) })} />%
           </label>
         ))}
+        <label className="flex items-center gap-1.5 text-[12px] text-[#3a3a3c]">
+          Fənn daxilində sıra
+          <select className="min-h-8 rounded-[8px] bg-white px-2 text-[12px] ring-1 ring-slate-200" value={order} onChange={(e) => setOrder(e.target.value as SetOrder)}>
+            <option value="difficulty">Asandan çətinə</option>
+            <option value="topic">Mövzuya görə</option>
+            <option value="mixed">Qarışıq</option>
+          </select>
+        </label>
       </div>
+      {fmt?.slug === "serbest" && subjects.length > 1 ? (
+        <p className="text-[12px] text-[#6e6e73]">Fənlər kitabçada bu ardıcıllıqla gəlir, yerini ↑ ↓ ilə dəyişin.</p>
+      ) : null}
       <p className="text-[12px] text-[#6e6e73]">
         Qalan suallar AI tərəfindən yeni yazılır. Bankda və köhnə testlərdə uyğun sual tapılmasa, yerinə yeni sual yazılır. Təxmini xərc: {total} sual × ~2 sent ≈ ${(total * 0.02).toFixed(2)}.
       </p>

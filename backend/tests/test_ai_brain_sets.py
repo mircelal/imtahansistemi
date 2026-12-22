@@ -174,6 +174,30 @@ def test_outputs_docx_xlsx_roundtrip():
     assert "passage" in item_stem_html(out[1])
 
 
+def test_set_html_kinds_and_plain_key():
+    from app.services.ai_brain_set_outputs import build_set_html, output_items, plain_key
+
+    s, items = _done_items()
+    out = output_items(items)
+    student = build_set_html(s, out, {}, kind="student")
+    teacher = build_set_html(s, out, {}, kind="teacher")
+    key = build_set_html(s, out, {}, kind="key")
+    assert "2+2=?" in student and "Bir gün" in student and "Cavab:" in student and "Cavab: B" not in student
+    assert "Cavab: B" in teacher and "Kəsrlər, s. 12" in teacher and 'class="key"' in teacher
+    assert "<b>2.</b> AC" in key and "2+2=?" not in key
+    assert plain_key("<p>Salam,&nbsp;  <b>Dünya</b></p>") == plain_key("salam, dünya")
+
+
+def test_plan_order_topic_and_mixed():
+    cfg = {"riyaz": {"mix": [40, 40, 20], "topics": [(1, "A", 1), (2, "B", 1)]}}
+    secs = format_sections("monitorinq_iv")
+    by_topic = [r for r in build_plan(secs, cfg, {}, seed=5, order="topic") if 41 <= r["number"] <= 56]
+    keys = [(r["topic_id"], ["easy", "medium", "hard"].index(r["target"])) for r in by_topic]
+    assert keys == sorted(keys) and {k[0] for k in keys} == {1, 2}
+    mixed = [r["target"] for r in build_plan(secs, cfg, {}, seed=5, order="mixed") if 41 <= r["number"] <= 56]
+    assert Counter(mixed) == Counter(r["target"] for r in by_topic) and mixed != sorted(mixed, key=["easy", "medium", "hard"].index)
+
+
 def test_make_batches_groups_and_images():
     def it(n, **kw):
         base = dict(number=n, section="s", topic_id=1, qtype="mcq", multi=False, origin="ai", group_no=None, want_image=False)

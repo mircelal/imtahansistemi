@@ -105,6 +105,7 @@ class AiBrainSetCreate(BaseModel):
     grade_level: int = Field(ge=1, le=11)
     subjects: list[AiBrainSetSubjectIn]
     shares: dict[str, int] = {}
+    order: str = Field(default="difficulty", pattern="^(difficulty|topic|mixed)$")
 
 
 class AiBrainSetOut(BaseModel):
@@ -163,6 +164,7 @@ class AiBrainSetDetail(BaseModel):
 
 
 class AiBrainSetCommit(BaseModel):
+    course_id: int | None = None
     subject_id: int | None = None
     exam_id: int | None = None
     only_approved: bool = True
