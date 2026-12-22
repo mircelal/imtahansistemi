@@ -88,6 +88,89 @@ class AiBrainAssetUpdate(BaseModel):
     title: str | None = Field(default=None, max_length=255)
 
 
+class AiBrainSetSubjectIn(BaseModel):
+    code: str = Field(min_length=1, max_length=64)
+    title: str | None = Field(default=None, max_length=120)
+    subject: str | None = None
+    count: int | None = Field(default=None, ge=0, le=100)
+    book_ids: list[int] = []
+    topic_ids: list[int] = []
+    mix: list[float] = Field(default_factory=lambda: [30, 50, 20], min_length=3, max_length=3)
+
+
+class AiBrainSetCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    format: str
+    sector: str
+    grade_level: int = Field(ge=1, le=11)
+    subjects: list[AiBrainSetSubjectIn]
+    shares: dict[str, int] = {}
+
+
+class AiBrainSetOut(BaseModel):
+    model_config = {"from_attributes": True}
+
+    id: int
+    title: str
+    format: str
+    sector: str
+    grade_level: int
+    config: dict | None = None
+    status: str
+    status_message: str | None = None
+    n_items: int
+    n_done: int
+    n_flagged: int
+    cost_usd: float
+    created_at: datetime
+
+
+class AiBrainSetItemOut(BaseModel):
+    model_config = {"from_attributes": True}
+
+    id: int
+    number: int
+    section: str
+    subject: str | None = None
+    qtype: str
+    multi: bool
+    target: str
+    topic_id: int | None = None
+    topic_title: str | None = None
+    origin: str
+    group_no: int | None = None
+    source_question_id: int | None = None
+    asset_id: int | None = None
+    want_image: bool
+    passage: str | None = None
+    stem: str | None = None
+    image_url: str | None = None
+    options: dict | None = None
+    answer_1: str | None = None
+    answer_2: str | None = None
+    explanation: str | None = None
+    bloom: int | None = None
+    steps: int | None = None
+    difficulty: float | None = None
+    source_page: int | None = None
+    status: str
+    flag_reason: str | None = None
+
+
+class AiBrainSetDetail(BaseModel):
+    set: AiBrainSetOut
+    items: list[AiBrainSetItemOut]
+
+
+class AiBrainSetItemUpdate(BaseModel):
+    stem: str | None = Field(default=None, max_length=10000)
+    choices: list[dict] | None = None
+    correct_key: str | None = Field(default=None, max_length=20)
+    explanation: str | None = Field(default=None, max_length=10000)
+    passage: str | None = Field(default=None, max_length=20000)
+    status: str | None = Field(default=None, pattern="^(draft|approved|rejected)$")
+
+
 class AiBrainBookTopicOut(BaseModel):
     id: int
     order_no: int

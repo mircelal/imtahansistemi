@@ -16,6 +16,7 @@ import {
 import { getApiErrorMessage } from "../../../api/answerSheets";
 import { AI_BRAIN_KINDS, type AiBrainExamKind } from "../aiBrainKinds";
 import AiBrainBooksPanel from "./AiBrainBooksPanel";
+import AiBrainSetsPanel from "./AiBrainSetsPanel";
 import AiBrainTestsPanel from "./AiBrainTestsPanel";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
@@ -53,7 +54,7 @@ export default function AiBrainPanel() {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const topicImportRef = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState<"books" | "tests" | "kinds">("books");
+  const [mode, setMode] = useState<"books" | "tests" | "sets" | "kinds">("books");
   const [activeKind, setActiveKind] = useState<AiBrainExamKind | null>(null);
   const [section, setSection] = useState<"materials" | "topics">("materials");
   const [title, setTitle] = useState("");
@@ -184,11 +185,13 @@ export default function AiBrainPanel() {
               ? "Rəsmi dərsliklər — bölmə, fənn və sinif üzrə bilik bazası."
               : mode === "tests"
                 ? "Köhnə testlər — suallara bölünür, AI iki dəfə həll edir, mövzu və çətinlik təyin olunur."
-                : "İmtahan növünü seçin — material və mövzular ayrı saxlanır."}
+                : mode === "sets"
+                  ? "Formata uyğun sual dəsti — hər nömrə öz tipində, izahla və iki müstəqil həllə yoxlanaraq."
+                  : "İmtahan növünü seçin — material və mövzular ayrı saxlanır."}
           </p>
         </div>
         <div className="flex rounded-[10px] bg-[#e8e8ed] p-1">
-          {(["books", "tests", "kinds"] as const).map((m) => (
+          {(["books", "tests", "sets", "kinds"] as const).map((m) => (
             <button
               key={m}
               type="button"
@@ -197,7 +200,7 @@ export default function AiBrainPanel() {
               }`}
               onClick={() => setMode(m)}
             >
-              {m === "books" ? "Dərsliklər" : m === "tests" ? "Köhnə testlər" : "İmtahan materialları"}
+              {m === "books" ? "Dərsliklər" : m === "tests" ? "Köhnə testlər" : m === "sets" ? "Sual yarat" : "İmtahan materialları"}
             </button>
           ))}
         </div>
@@ -205,6 +208,7 @@ export default function AiBrainPanel() {
 
       {mode === "books" ? <AiBrainBooksPanel /> : null}
       {mode === "tests" ? <AiBrainTestsPanel /> : null}
+      {mode === "sets" ? <AiBrainSetsPanel /> : null}
 
       <div className={mode !== "kinds" ? "hidden" : "grid gap-2 sm:grid-cols-2"}>
         {AI_BRAIN_KINDS.map((k) => {

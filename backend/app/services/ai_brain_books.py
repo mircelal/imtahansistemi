@@ -415,12 +415,17 @@ async def run_book_loop() -> None:
     from app.database import AsyncSessionLocal
     from app.services.ai_brain_assets import claim_assets_book, process_assets
     from app.services.ai_brain_difficulty import claim_analysis_book, process_analysis
+    from app.services.ai_brain_sets import claim_next_set, process_set
     from app.services.ai_brain_tests import claim_next_test, process_test
     from app.services.ai_brain_topics import claim_topics_book, process_topics
 
     while True:
         try:
             async with AsyncSessionLocal() as db:
+                set_id = await claim_next_set(db)
+                if set_id is not None:
+                    await process_set(db, set_id)
+                    continue
                 test_id = await claim_next_test(db)
                 if test_id is not None:
                     await process_test(db, test_id)

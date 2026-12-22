@@ -1686,6 +1686,69 @@ class AiBrainAsset(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class AiBrainSet(Base):
+    """Formata uyğun sual dəsti: hər nömrə üçün plan (mövzu, çətinlik, mənbə) və yaradılmış sual."""
+
+    __tablename__ = "ai_brain_sets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(255))
+    format: Mapped[str] = mapped_column(String(32))
+    sector: Mapped[str] = mapped_column(String(8))
+    grade_level: Mapped[int] = mapped_column(Integer)
+    config: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # queued | processing | ready | error
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    n_items: Mapped[int] = mapped_column(Integer, default=0)
+    n_done: Mapped[int] = mapped_column(Integer, default=0)
+    n_flagged: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class AiBrainSetItem(Base):
+    __tablename__ = "ai_brain_set_items"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    set_id: Mapped[int] = mapped_column(ForeignKey("ai_brain_sets.id", ondelete="CASCADE"), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    section: Mapped[str] = mapped_column(String(64))
+    subject: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    qtype: Mapped[str] = mapped_column(String(16))
+    multi: Mapped[bool] = mapped_column(Boolean, default=False)
+    # easy | medium | hard
+    target: Mapped[str] = mapped_column(String(8))
+    topic_id: Mapped[int | None] = mapped_column(ForeignKey("ai_brain_book_topics.id", ondelete="SET NULL"), nullable=True)
+    topic_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    # bank | variant | ai
+    origin: Mapped[str] = mapped_column(String(16), default="ai")
+    group_no: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_question_id: Mapped[int | None] = mapped_column(
+        ForeignKey("ai_brain_test_questions.id", ondelete="SET NULL"), nullable=True
+    )
+    asset_id: Mapped[int | None] = mapped_column(ForeignKey("ai_brain_assets.id", ondelete="SET NULL"), nullable=True)
+    want_image: Mapped[bool] = mapped_column(Boolean, default=False)
+    passage: Mapped[str | None] = mapped_column(Text, nullable=True)
+    stem: Mapped[str | None] = mapped_column(Text, nullable=True)
+    image_url: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    options: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    answer_1: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    answer_2: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    bloom: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    steps: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    difficulty: Mapped[float | None] = mapped_column(Float, nullable=True)
+    source_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # pending | draft | flagged | approved | rejected | error
+    status: Mapped[str] = mapped_column(String(16), default="pending")
+    flag_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    bank_question_id: Mapped[int | None] = mapped_column(ForeignKey("bank_questions.id", ondelete="SET NULL"), nullable=True)
+
+
 class AiBrainTest(Base):
     """Köhnə test sənədi (Word/PDF): suallara bölünür, AI iki dəfə həll edir, mövzu və çətinlik təyin olunur."""
 

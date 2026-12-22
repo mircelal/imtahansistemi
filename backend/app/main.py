@@ -17,6 +17,7 @@ from app.routers import (
     ai_brain,
     ai_brain_books,
     ai_brain_sources,
+    ai_brain_sets,
     ai_brain_tests,
     booklet_sales,
     certificates,
@@ -93,6 +94,7 @@ app.include_router(ai_brain.router)
 app.include_router(ai_brain_books.router)
 app.include_router(ai_brain_sources.router)
 app.include_router(ai_brain_tests.router)
+app.include_router(ai_brain_sets.router)
 app.include_router(booklet_sales.router)
 app.include_router(course_exam_sales.router)
 app.include_router(admin_course_exam_sales.router)

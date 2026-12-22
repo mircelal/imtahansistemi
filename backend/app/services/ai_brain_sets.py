@@ -1,0 +1,644 @@
+"""AI Beyni sual dəstləri: format strukturu → hər nömrə üçün plan → bank / variant / yeni AI sualı, izah və ikinci müstəqil həll."""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import logging
+import random
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.models.entities import (
+    AiBrainAsset,
+    AiBrainBookPage,
+    AiBrainBookTopic,
+    AiBrainSet,
+    AiBrainSetItem,
+    AiBrainTest,
+    AiBrainTestQuestion,
+)
+from app.services.ai_brain_books import LEASE_S, OcrUnavailable, claude_chat
+from app.services.ai_brain_tests import SUBJECT_NAMES, difficulty_level, norm_answer, question_difficulty
+from app.services.ai_question_generate import _extract_json_object
+from app.services.exam_score_rules import get_rule
+from app.services.exam_score_rules.common import multi_select_letters
+from app.services.storage import StorageService
+
+logger = logging.getLogger(__name__)
+
+FORMATS = ("monitorinq_iv", "monitorinq_vi", "serbest")
+LEVELS = ("easy", "medium", "hard")
+GROUP_SIZE = 4
+SERBEST_MAX = 100
+RULE_SUBJECTS = {"tedris_dili": "ana_dili", "az_dil": "ana_dili", "riyaz": "riyaziyyat", "tebiet": "tebiet", "xarici": "ingilis"}
+IMAGE_SUBJECTS = {"riyaziyyat", "tebiet"}
+PASSAGE_SUBJECTS = {"ana_dili", "ingilis"}
+DEFAULT_SHARES = {"bank": 20, "variant": 30, "image": 15, "passage": 40}
+
+
+@dataclass
+class Section:
+    code: str
+    title: str
+    subject: str | None
+    from_q: int
+    to_q: int
+    qtype: str
+    multi: bool = False
+
+    @property
+    def numbers(self) -> list[int]:
+        return list(range(self.from_q, self.to_q + 1))
+
+
+def format_sections(fmt: str, custom: list[dict] | None = None) -> list[Section]:
+    """Formatın nömrə aralıqları. Sərbəstdə fənlər və saylar istifadəçidən gəlir (hamısı qapalı)."""
+    if fmt == "serbest":
+        out, n = [], 1
+        for s in custom or []:
+            count = int(s.get("count") or 0)
+            if count <= 0:
+                continue
+            if n + count - 1 > SERBEST_MAX:
+                raise ValueError(f"Sərbəst formatda ən çox {SERBEST_MAX} sual ola bilər")
+            out.append(Section(str(s["code"]), str(s.get("title") or s["code"]), s.get("subject"), n, n + count - 1, "mcq"))
+            n += count
+        return out
+    rule = get_rule(fmt)
+    if rule is None or fmt not in FORMATS:
+        raise ValueError(f"Naməlum format: {fmt}")
+    titles = {str(s["code"]): str(s["title"]) for s in rule.subjects_in}
+    return [
+        Section(
+            code=str(sec["subject_code"]),
+            title=titles.get(str(sec["subject_code"]), str(sec["subject_code"])),
+            subject=RULE_SUBJECTS.get(str(sec["subject_code"])),
+            from_q=int(sec["from_q"]),
+            to_q=int(sec["to_q"]),
+            qtype=str(sec["qtype"]),
+            multi=bool(sec.get("multi")),
+        )
+        for sec in rule.sections
+    ]
+
+
+def format_catalog() -> list[dict]:
+    out = []
+    for fmt in FORMATS:
+        if fmt == "serbest":
+            out.append({"slug": fmt, "name": "Sərbəst", "grades": list(range(1, 12)), "question_count": SERBEST_MAX, "subjects": [], "sections": []})
+            continue
+        rule = get_rule(fmt)
+        secs = format_sections(fmt)
+        subjects = []
+        for s in rule.subjects_in:
+            code = str(s["code"])
+            subjects.append({"code": code, "title": str(s["title"]), "subject": RULE_SUBJECTS.get(code), "from_q": int(s["from_q"]), "to_q": int(s["to_q"])})
+        out.append(
+            {
+                "slug": fmt,
+                "name": rule.name,
+                "grades": list(rule.grades),
+                "question_count": rule.question_count,
+                "subjects": subjects,
+                "sections": [{"code": s.code, "from_q": s.from_q, "to_q": s.to_q, "qtype": s.qtype, "multi": s.multi} for s in secs],
+            }
+        )
+    return out
+
+
+def split_counts(n: int, weights: list[float]) -> list[int]:
+    """n-i çəkilərə görə tam ədədlərə bölür (ən böyük qalıq üsulu)."""
+    total = sum(max(0.0, w) for w in weights)
+    if n <= 0 or total <= 0:
+        return [0] * len(weights)
+    raw = [n * max(0.0, w) / total for w in weights]
+    out = [int(r) for r in raw]
+    for i in sorted(range(len(raw)), key=lambda i: raw[i] - out[i], reverse=True)[: n - sum(out)]:
+        out[i] += 1
+    return out
+
+
+def _levels(n: int, mix: list[float]) -> list[str]:
+    return [lvl for lvl, c in zip(LEVELS, split_counts(n, mix)) for _ in range(c)]
+
+
+def build_plan(
+    sections: list[Section],
+    subjects: dict[str, dict],
+    shares: dict[str, int],
+    seed: int = 0,
+) -> list[dict]:
+    """Hər nömrə üçün: hədəf çətinlik (tip daxilində asandan çətinə), mövzu, mənbə, şəkil/mətn qrupu.
+
+    subjects[code] = {"mix": [asan, orta, çətin], "topics": [(id, başlıq, çəki)]}.
+    """
+    rng = random.Random(seed)
+    items: list[dict] = []
+    group_no = 0
+    last_group: dict[str, int] = {}
+    for sec in sections:
+        cfg = subjects.get(sec.code) or {}
+        nums = sec.numbers
+        n = len(nums)
+        targets = _levels(n, cfg.get("mix") or [30, 50, 20])
+        topics = cfg.get("topics") or []
+        topic_seq = [t for t, c in zip(topics, split_counts(n, [w for _, _, w in topics])) for _ in range(c)]
+        rng.shuffle(topic_seq)
+        rows = [
+            {
+                "number": num,
+                "section": sec.code,
+                "subject": sec.subject,
+                "qtype": sec.qtype,
+                "multi": sec.multi,
+                "target": targets[i],
+                "topic_id": topic_seq[i][0] if topic_seq else None,
+                "topic_title": topic_seq[i][1] if topic_seq else None,
+                "origin": "ai",
+                "group_no": None,
+                "want_image": False,
+            }
+            for i, num in enumerate(nums)
+        ]
+        if sec.qtype == "essay":
+            if sec.subject in PASSAGE_SUBJECTS and sec.code in last_group:
+                for r in rows:
+                    r["group_no"] = last_group[sec.code]
+            items.extend(rows)
+            continue
+        idx = list(range(n))
+        if sec.subject in PASSAGE_SUBJECTS and sec.qtype == "mcq" and not sec.multi:
+            groups = min(n // GROUP_SIZE, round(n * shares.get("passage", 0) / 100 / GROUP_SIZE))
+            for g in range(groups):
+                group_no += 1
+                for r in rows[n - (groups - g) * GROUP_SIZE : n - (groups - g - 1) * GROUP_SIZE]:
+                    r["group_no"] = group_no
+                last_group[sec.code] = group_no
+            grouped = [r for r in rows if r["group_no"] is not None]
+            free = [r for r in rows if r["group_no"] is None]
+            mix = cfg.get("mix") or [30, 50, 20]
+            for r, t in zip(free, _levels(len(free), mix)):
+                r["target"] = t
+            pool = _levels(len(grouped), mix)
+            for g in range(groups):
+                for r, t in zip(grouped[g * GROUP_SIZE : (g + 1) * GROUP_SIZE], pool[g::groups]):
+                    r["target"] = t
+            idx = [i for i in idx if rows[i]["group_no"] is None]
+        if not sec.multi:
+            rng.shuffle(idx)
+            k_bank = round(len(idx) * shares.get("bank", 0) / 100)
+            k_var = round(len(idx) * shares.get("variant", 0) / 100)
+            for i in idx[:k_bank]:
+                rows[i]["origin"] = "bank"
+            for i in idx[k_bank : k_bank + k_var]:
+                rows[i]["origin"] = "variant"
+        if sec.subject in IMAGE_SUBJECTS:
+            ai_idx = [i for i in range(n) if rows[i]["origin"] == "ai"]
+            for i in rng.sample(ai_idx, round(len(ai_idx) * shares.get("image", 0) / 100)):
+                rows[i]["want_image"] = True
+        items.extend(rows)
+    return items
+
+
+BATCH = 5
+TOPIC_PAGES = 8
+TOPIC_CHARS = 7000
+EXAMPLES = 3
+IMAGE_CATEGORIES = ("diagram", "chart", "map", "illustration", "photo")
+
+QTYPE_RULES = {
+    "mcq": "qapalı sual: dəqiq 5 variant (A–E), yalnız biri doğru; answer — doğru hərf.",
+    "multi": "bir neçə doğru fikir seçilən sual: dəqiq 5 variant (A–E), 2 və ya 3-ü doğru; stem doğru fikirləri seçməyi istəsin; "
+    "answer — bütün doğru hərflər, məsələn AC.",
+    "tf": "doğru/yanlış sualı; answer — T və ya F.",
+    "grid_in": "variantsız kodlaşdırılan sual: cavab 0–999 arası tam ədəd; choices boş; answer — ədəd.",
+    "essay": "açıq yazılı tapşırıq; choices boş; answer — qısa nümunə cavab; explanation — qiymətləndirmə meyarı (nə yazılarsa 1 bal).",
+}
+
+GEN_PROMPT = """Sən {grade}-ci sinif {subject} üzrə təcrübəli test müəllifisən. {lang}
+Sual tipləri (hər sualın yanında [tip] yazılıb):
+{qrule}
+Suallar verilən mövzu və sinif səviyyəsi çərçivəsində, dərslikdəki termin və üsullarla olsun; dərslik mətnini köçürmə.
+Çətinlik: easy — 1 addım, xatırlama və ya anlama; medium — 2–3 addım, tətbiq; hard — 4 və daha çox addım, təhlil.
+Distraktorlar inandırıcı olsun: tipik şagird səhvlərindən çıxsın. Şərt birmənalı, yalnız bir düzgün cavab (çoxseçimlidə — göstərilən sayda).
+Hər sual üçün şagirdə aydın olan addım-addım izah yaz (2–6 qısa addım, hesablamalarla).
+{extra}Yalnız JSON qaytar: {{{passage_field}"items":[{{"n":nömrə,"stem":"sualın mətni","choices":[{{"key":"A","text":"..."}}],"answer":"...","explanation":"...","bloom":1-6,"steps":1-10,"source_page":səhifə və ya null}}]}}
+bloom: 1 xatırlama, 2 anlama, 3 tətbiq, 4 təhlil, 5 qiymətləndirmə, 6 yaratma. source_page — sualın əsaslandığı [səh N] nişanı."""
+
+CHECK_PROMPT = """Sən {grade}-ci sinif {subject} üzrə ekspertsən. Hər sualı özün, müstəqil həll et.
+Yalnız JSON qaytar: {{"answers":[{{"n":nömrə,"work":"qısa həll","answer":"qapalıda hərf (bir neçə doğru varsa hamısı, məsələn AC), T/F və ya ədəd"}}]}}"""
+
+
+def lang_rule(sector: str, subject: str | None) -> str:
+    base = "Sualları rus dilində yaz." if sector == "ru" else "Sualları Azərbaycan dilində (latın qrafikası) yaz."
+    if subject == "ingilis":
+        return "Sualların mətni ingilis dilində olsun (sinif səviyyəsinə uyğun sadə ingilis dili)."
+    return base
+
+
+def norm_item_answer(item_qtype: str, multi: bool, raw) -> str | None:
+    if item_qtype == "mcq" and multi:
+        letters = "".join(ch for ch in multi_select_letters(raw) if ch <= "E")
+        return letters or None
+    return norm_answer(item_qtype, raw)
+
+
+def parse_generated(raw: dict) -> tuple[dict[int, dict], str | None]:
+    out: dict[int, dict] = {}
+    for it in raw.get("items") or []:
+        if not isinstance(it, dict):
+            continue
+        try:
+            n = int(it.get("n"))
+        except (TypeError, ValueError):
+            continue
+        choices = [
+            {"key": str(c.get("key") or chr(65 + i)).strip().upper()[:1], "text": str(c.get("text") or "").strip()}
+            for i, c in enumerate(it.get("choices") or [])
+            if isinstance(c, dict) and str(c.get("text") or "").strip()
+        ][:5]
+        out[n] = {
+            "stem": str(it.get("stem") or "").strip(),
+            "choices": choices,
+            "answer": it.get("answer"),
+            "explanation": str(it.get("explanation") or "").strip() or None,
+            "bloom": _int(it.get("bloom"), 1, 6),
+            "steps": _int(it.get("steps"), 1, 10),
+            "source_page": _int(it.get("source_page"), 1, 2000),
+        }
+    passage = str(raw.get("passage") or "").strip() or None
+    return out, passage
+
+
+def _int(v, lo: int, hi: int) -> int | None:
+    try:
+        return min(hi, max(lo, int(v)))
+    except (TypeError, ValueError):
+        return None
+
+
+def judge(item_qtype: str, multi: bool, choices: list[dict], a1, a2) -> tuple[str, str | None]:
+    """(status, səbəb): iki həll üst-üstə düşürsə draft, əks halda flagged."""
+    if item_qtype == "essay":
+        return "draft", None
+    if item_qtype == "mcq" and len(choices) < 4:
+        return "flagged", "Variantlar natamamdır"
+    if a1 is None:
+        return "flagged", "Cavab tapılmadı"
+    if item_qtype == "grid_in" and not a1.lstrip("-").isdigit():
+        return "flagged", "Kod cavabı tam ədəd deyil"
+    if a2 != a1:
+        return "flagged", f"İki həll fərqlidir: {a1} / {a2 or '—'}"
+    return "draft", None
+
+
+def question_text(n: int, it: AiBrainSetItem) -> str:
+    lines = [f"#{n}. {it.stem}"]
+    for c in (it.options or {}).get("choices") or []:
+        lines.append(f"{c['key']}) {c.get('text', '')}")
+    return "\n".join(lines)
+
+
+def _qkey(it: AiBrainSetItem) -> str:
+    return "multi" if it.qtype == "mcq" and it.multi else it.qtype
+
+
+class _Ctx:
+    """Bir dəstin emalı üçün keş: mövzu mətnləri, istifadə olunmuş mənbələr."""
+
+    def __init__(self, s: AiBrainSet) -> None:
+        self.set = s
+        cfg = s.config or {}
+        self.books = {str(x["code"]): [int(b) for b in x.get("book_ids") or []] for x in cfg.get("subjects") or []}
+        self.topic_text: dict[int, str] = {}
+        self.used_q: set[int] = set()
+        self.used_assets: set[int] = set()
+
+
+async def _topic_text(db: AsyncSession, ctx: _Ctx, topic_id: int | None) -> str:
+    if topic_id is None:
+        return ""
+    if topic_id not in ctx.topic_text:
+        t = await db.get(AiBrainBookTopic, topic_id)
+        text = ""
+        if t is not None and t.start_page:
+            last = min(t.end_page or t.start_page, t.start_page + TOPIC_PAGES - 1)
+            rows = (
+                await db.execute(
+                    select(AiBrainBookPage.page_no, AiBrainBookPage.content)
+                    .where(AiBrainBookPage.book_id == t.book_id, AiBrainBookPage.page_no.between(t.start_page, last))
+                    .order_by(AiBrainBookPage.page_no)
+                )
+            ).all()
+            text = "\n".join(f"[səh {p}]\n{c or ''}" for p, c in rows)[:TOPIC_CHARS]
+        ctx.topic_text[topic_id] = text
+    return ctx.topic_text[topic_id]
+
+
+def _old_questions(ctx: _Ctx, it: AiBrainSetItem, *, in_bank: bool):
+    s = ctx.set
+    stmt = (
+        select(AiBrainTestQuestion)
+        .join(AiBrainTest, AiBrainTest.id == AiBrainTestQuestion.test_id)
+        .where(
+            AiBrainTest.sector == s.sector,
+            AiBrainTest.subject == it.subject,
+            AiBrainTest.grade_level == s.grade_level,
+            AiBrainTestQuestion.qtype == it.qtype,
+            AiBrainTestQuestion.has_image.is_(False),
+            AiBrainTestQuestion.status.in_(("draft", "approved")),
+        )
+    )
+    if in_bank:
+        stmt = stmt.where(AiBrainTestQuestion.bank_question_id.is_not(None))
+    if ctx.used_q:
+        stmt = stmt.where(AiBrainTestQuestion.id.not_in(ctx.used_q))
+    return stmt
+
+
+async def _pick_old(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, *, in_bank: bool) -> AiBrainTestQuestion | None:
+    rows = (await db.scalars(_old_questions(ctx, it, in_bank=in_bank).limit(200))).all()
+    rows = [q for q in rows if (q.options or {}).get("correct_key") or q.qtype == "essay"]
+    if not rows:
+        return None
+    rows.sort(key=lambda q: (q.topic_id != it.topic_id, difficulty_level(q.difficulty) != it.target, random.random()))
+    ctx.used_q.add(rows[0].id)
+    return rows[0]
+
+
+async def _examples(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem) -> list[AiBrainTestQuestion]:
+    if it.topic_id is None:
+        return []
+    stmt = _old_questions(ctx, it, in_bank=False).where(AiBrainTestQuestion.topic_id == it.topic_id).limit(EXAMPLES)
+    return list((await db.scalars(stmt)).all())
+
+
+async def _pick_asset(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, kind: str) -> AiBrainAsset | None:
+    books = ctx.books.get(it.section) or []
+    if not books:
+        return None
+    stmt = select(AiBrainAsset).where(AiBrainAsset.book_id.in_(books), AiBrainAsset.kind == kind, AiBrainAsset.hidden.is_(False))
+    if kind == "image":
+        stmt = stmt.where(AiBrainAsset.category.in_(IMAGE_CATEGORIES))
+    else:
+        stmt = stmt.where(AiBrainAsset.word_count.between(60, 700))
+    if ctx.used_assets:
+        stmt = stmt.where(AiBrainAsset.id.not_in(ctx.used_assets))
+    rows = (await db.scalars(stmt.limit(300))).all()
+    if not rows:
+        return None
+    rows = sorted(rows, key=lambda a: (a.topic_id != it.topic_id, random.random()))
+    ctx.used_assets.add(rows[0].id)
+    return rows[0]
+
+
+def _copy_old(it: AiBrainSetItem, q: AiBrainTestQuestion) -> None:
+    it.source_question_id = q.id
+    it.stem, it.options = q.stem, dict(q.options or {})
+    it.answer_1, it.answer_2 = q.answer_1, q.answer_2
+    it.explanation, it.bloom, it.steps, it.difficulty = q.explanation, q.bloom, q.steps, q.difficulty
+    if q.topic_id:
+        it.topic_id, it.topic_title = q.topic_id, q.topic_title or it.topic_title
+    it.status, it.flag_reason = "draft", None
+
+
+def _old_block(q: AiBrainTestQuestion) -> str:
+    lines = [q.stem]
+    for c in (q.options or {}).get("choices") or []:
+        lines.append(f"{c['key']}) {c.get('text', '')}")
+    key = (q.options or {}).get("correct_key")
+    if key:
+        lines.append(f"Cavab: {key}")
+    return "\n".join(lines)
+
+
+async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], image: bytes | None, asset: AiBrainAsset | None) -> float:
+    s, first = ctx.set, batch[0]
+    subject = SUBJECT_NAMES.get(first.subject or "", first.subject or "ümumi")
+    passage = first.passage
+    extra = ""
+    passage_field = ""
+    if first.group_no is not None and not passage:
+        extra += f"Əvvəlcə {s.grade_level}-ci sinif üçün 120–200 sözlük orijinal oxu mətni yaz (passage), suallar həmin mətnə aid olsun.\n"
+        passage_field = '"passage":"oxu mətni",'
+    parts: list[str] = []
+    topic = await _topic_text(db, ctx, first.topic_id)
+    if first.topic_title:
+        parts.append(f"Mövzu: «{first.topic_title}»")
+    if topic:
+        parts.append(f"Dərslik mətni:\n{topic}")
+    examples = await _examples(db, ctx, first)
+    if examples:
+        parts.append("Köhnə testlərimizdən nümunələr (üslub üçün, köçürmə):\n\n" + "\n\n".join(_old_block(q) for q in examples))
+    if passage:
+        parts.append(f"Oxu mətni (suallar bu mətnə aid olsun):\n{passage}")
+    tasks = []
+    for it in batch:
+        line = f"#{it.number} [{_qkey(it)}] çətinlik: {it.target}"
+        if it.origin == "variant" and it.source_question_id:
+            q = await db.get(AiBrainTestQuestion, it.source_question_id)
+            if q is not None:
+                line += " — bu sualın variantını yaz (rəqəmləri, adları, konteksti dəyiş; quruluş və çətinlik eyni qalsın):\n" + _old_block(q)
+        if image is not None:
+            line += " — sual verilən şəkilə əsaslansın, şəkil sualın yanında çap olunacaq («şəkildə…» deyə istinad et)."
+            if asset is not None and asset.description:
+                line += f" Şəklin təsviri: {asset.description}"
+        tasks.append(line)
+    parts.append("Yazılacaq suallar:\n" + "\n".join(tasks))
+    content: list[dict] | str = "\n\n".join(parts)
+    if image is not None:
+        b64 = base64.b64encode(image).decode("ascii")
+        content = [{"type": "text", "text": content}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]
+    prompt = GEN_PROMPT.format(
+        grade=s.grade_level, subject=subject, lang=lang_rule(s.sector, first.subject),
+        qrule="\n".join(f"[{k}] {QTYPE_RULES[k]}" for k in dict.fromkeys(_qkey(it) for it in batch)),
+        extra=extra, passage_field=passage_field,
+    )
+    reply, cost = await claude_chat(db, [{"role": "system", "content": prompt}, {"role": "user", "content": content}], max_tokens=6000)
+    got, new_passage = parse_generated(_extract_json_object(reply))
+    for it in batch:
+        g = got.get(it.number)
+        if not g or not g["stem"]:
+            it.status, it.flag_reason = "error", "AI bu nömrəyə sual qaytarmadı"
+            continue
+        if new_passage and it.group_no is not None:
+            it.passage = new_passage
+        a1 = norm_item_answer(it.qtype, it.multi, g["answer"])
+        opts: dict = {"choices": g["choices"] if it.qtype == "mcq" else [], "correct_key": a1}
+        if it.qtype == "essay":
+            opts["model_answer"] = str(g["answer"] or "")
+        it.stem, it.options, it.answer_1 = g["stem"], opts, a1 if it.qtype != "essay" else None
+        it.explanation, it.bloom, it.steps, it.source_page = g["explanation"], g["bloom"], g["steps"], g["source_page"]
+        it.difficulty = question_difficulty(it.bloom, it.steps)
+        it.status = "checking"
+    return cost
+
+
+async def _check(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], image: bytes | None) -> float:
+    todo = [it for it in batch if it.status == "checking" and it.qtype != "essay"]
+    cost = 0.0
+    answers: dict[int, str | None] = {}
+    if todo:
+        first = todo[0]
+        subject = SUBJECT_NAMES.get(first.subject or "", first.subject or "ümumi")
+        text = "\n\n".join(question_text(it.number, it) for it in todo)
+        if first.passage:
+            text = f"Oxu mətni:\n{first.passage}\n\n{text}"
+        content: list[dict] | str = text
+        if image is not None:
+            b64 = base64.b64encode(image).decode("ascii")
+            content = [{"type": "text", "text": text}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]
+        prompt = CHECK_PROMPT.format(grade=ctx.set.grade_level, subject=subject)
+        reply, cost = await claude_chat(db, [{"role": "system", "content": prompt}, {"role": "user", "content": content}], max_tokens=3000)
+        for a in _extract_json_object(reply).get("answers") or []:
+            if isinstance(a, dict):
+                try:
+                    answers[int(a.get("n"))] = a.get("answer")
+                except (TypeError, ValueError):
+                    continue
+    for it in batch:
+        if it.status != "checking":
+            continue
+        if it.qtype != "essay":
+            it.answer_2 = norm_item_answer(it.qtype, it.multi, answers.get(it.number))
+        it.status, it.flag_reason = judge(it.qtype, it.multi, (it.options or {}).get("choices") or [], it.answer_1, it.answer_2)
+    return cost
+
+
+async def _store_image(asset: AiBrainAsset) -> tuple[bytes | None, str | None]:
+    if not asset.object_key:
+        return None, None
+    storage, bucket = StorageService(), get_settings().minio_bucket_uploads
+    data = await asyncio.to_thread(storage.get_bytes, bucket, asset.object_key)
+    if not data:
+        return None, None
+    name = f"{uuid.uuid4().hex}.jpg"
+    await asyncio.to_thread(storage.upload_bytes, bucket, f"questions/{name}", data, "image/jpeg")
+    return data, f"/api/media/questions/{name}"
+
+
+def make_batches(items: list[AiBrainSetItem]) -> list[list[AiBrainSetItem]]:
+    """Eyni oxu mətni qrupu birlikdə; şəkilli sual tək; qalanları fənn+mövzu+tip üzrə 5-lik."""
+    groups: dict[tuple, list[AiBrainSetItem]] = {}
+    out: list[list[AiBrainSetItem]] = []
+    for it in sorted(items, key=lambda x: x.number):
+        if it.want_image:
+            out.append([it])
+            continue
+        key = ("g", it.group_no) if it.group_no is not None else (it.section, it.topic_id, _qkey(it), it.origin == "variant")
+        groups.setdefault(key, []).append(it)
+    for key, rows in groups.items():
+        size = len(rows) if key[0] == "g" else BATCH
+        out.extend(rows[i : i + size] for i in range(0, len(rows), size))
+    return sorted(out, key=lambda b: b[0].number)
+
+
+async def recount_set(db: AsyncSession, s: AiBrainSet) -> None:
+    rows = (await db.execute(select(AiBrainSetItem.status, func.count()).where(AiBrainSetItem.set_id == s.id).group_by(AiBrainSetItem.status))).all()
+    counts = dict(rows)
+    s.n_items = sum(counts.values())
+    s.n_done = sum(c for st, c in counts.items() if st not in ("pending", "checking"))
+    s.n_flagged = counts.get("flagged", 0) + counts.get("error", 0)
+
+
+async def claim_next_set(db: AsyncSession) -> int | None:
+    now = datetime.utcnow()
+    stmt = (
+        select(AiBrainSet)
+        .where(
+            or_(
+                AiBrainSet.status == "queued",
+                and_(AiBrainSet.status == "processing", or_(AiBrainSet.lease_until.is_(None), AiBrainSet.lease_until < now)),
+            )
+        )
+        .order_by(AiBrainSet.id)
+        .limit(1)
+    )
+    if db.bind.dialect.name == "postgresql":
+        stmt = stmt.with_for_update(skip_locked=True)
+    s = await db.scalar(stmt)
+    if s is None:
+        await db.rollback()
+        return None
+    s.status, s.status_message, s.lease_until = "processing", "Suallar yaradılır…", now + timedelta(seconds=LEASE_S)
+    await db.commit()
+    return s.id
+
+
+async def process_set(db: AsyncSession, set_id: int) -> None:
+    s = await db.get(AiBrainSet, set_id)
+    if s is None:
+        return
+    ctx = _Ctx(s)
+    all_items = (await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.set_id == set_id))).all()
+    ctx.used_q = {it.source_question_id for it in all_items if it.source_question_id}
+    ctx.used_assets = {it.asset_id for it in all_items if it.asset_id}
+    pending = [it for it in all_items if it.status in ("pending", "checking")]
+    passages: dict[int, str | None] = {it.group_no: it.passage for it in all_items if it.group_no is not None and it.passage}
+
+    for it in pending:
+        if it.origin in ("bank", "variant") and not it.source_question_id:
+            q = await _pick_old(db, ctx, it, in_bank=it.origin == "bank")
+            if q is None:
+                it.origin = "ai"
+            elif it.origin == "bank":
+                _copy_old(it, q)
+            else:
+                it.source_question_id = q.id
+        if it.group_no is not None and it.group_no not in passages:
+            asset = await _pick_asset(db, ctx, it, "passage")
+            passages[it.group_no] = asset.text if asset else None
+            if asset:
+                it.asset_id = asset.id
+        if it.group_no is not None:
+            it.passage = passages.get(it.group_no)
+    await db.commit()
+
+    todo = [it for it in pending if it.status in ("pending", "checking")]
+    ai_off = False
+    for k, batch in enumerate(make_batches(todo), 1):
+        image = asset = None
+        try:
+            if batch[0].want_image:
+                asset = await _pick_asset(db, ctx, batch[0], "image")
+                if asset is not None:
+                    image, url = await _store_image(asset)
+                    if image is not None:
+                        batch[0].asset_id, batch[0].image_url = asset.id, url
+            if any(it.status == "pending" for it in batch):
+                s.cost_usd = (s.cost_usd or 0) + await _generate(db, ctx, batch, image, asset)
+            s.cost_usd = (s.cost_usd or 0) + await _check(db, ctx, batch, image)
+        except OcrUnavailable:
+            ai_off = True
+            break
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("dəst %s nömrə %s yaradılmadı: %s", set_id, batch[0].number, exc)
+            for it in batch:
+                it.status, it.flag_reason = "error", f"Yaradılmadı: {exc}"[:300]
+        await recount_set(db, s)
+        s.status_message = f"Yaradılır: {s.n_done}/{s.n_items}"
+        s.lease_until = datetime.utcnow() + timedelta(seconds=LEASE_S)
+        await db.commit()
+
+    await recount_set(db, s)
+    if ai_off:
+        s.status, s.status_message = "error", "AI deaktivdir — suallar yaradılmadı"
+    else:
+        s.status = "ready"
+        s.status_message = f"{s.n_done}/{s.n_items} sual hazır" + (f" · {s.n_flagged} yoxlanmalı" if s.n_flagged else "")
+    s.lease_until = None
+    await db.commit()
+
+
+async def topics_for(db: AsyncSession, book_ids: list[int], topic_ids: list[int]) -> list[tuple[int, str, float]]:
+    stmt = select(AiBrainBookTopic).where(AiBrainBookTopic.start_page.is_not(None))
+    stmt = stmt.where(AiBrainBookTopic.id.in_(topic_ids)) if topic_ids else stmt.where(AiBrainBookTopic.book_id.in_(book_ids or [-1]))
+    rows = (await db.scalars(stmt.order_by(AiBrainBookTopic.book_id, AiBrainBookTopic.order_no))).all()
+    return [(t.id, t.title, float((t.end_page or t.start_page) - t.start_page + 1)) for t in rows]
