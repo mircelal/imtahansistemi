@@ -52,10 +52,36 @@ class AiBrainBookOut(BaseModel):
     n_empty: int
     n_failed: int
     cost_usd: float
+    topics_status: str = "pending"
+    topics_message: str | None = None
     created_at: datetime
     updated_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class AiBrainBookTopicOut(BaseModel):
+    id: int
+    order_no: int
+    section: str | None = None
+    title: str
+    printed_page: int | None = None
+    start_page: int | None = None
+    end_page: int | None = None
+    source: str
+
+    model_config = {"from_attributes": True}
+
+
+class AiBrainBookTopicIn(BaseModel):
+    section: str | None = Field(default=None, max_length=255)
+    title: str = Field(min_length=1, max_length=512)
+    start_page: int | None = Field(default=None, ge=1)
+    end_page: int | None = Field(default=None, ge=1)
+
+
+class AiBrainBookTopicsUpdate(BaseModel):
+    items: list[AiBrainBookTopicIn] = Field(max_length=500)
 
 
 class AiBrainBookUpdate(BaseModel):
@@ -73,6 +99,53 @@ class AiBrainBookPageOut(BaseModel):
     cost_usd: float
     chars: int
     content: str | None = None
+
+
+class AiBrainSourceCreate(BaseModel):
+    url: str = Field(min_length=8, max_length=1024)
+    name: str | None = Field(default=None, max_length=255)
+
+
+class AiBrainSourceOut(BaseModel):
+    id: int
+    name: str
+    url: str
+    kind: str
+    item_count: int
+    status_message: str | None = None
+    scanned_at: datetime | None = None
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AiBrainSourceItemOut(BaseModel):
+    id: int
+    url: str
+    title: str
+    sector: str | None = None
+    subject: str | None = None
+    grade_level: int | None = None
+    part: int | None = None
+    book_id: int | None = None
+    book_status: str | None = None
+
+
+class AiBrainImportItem(BaseModel):
+    id: int
+    sector: str
+    subject: str
+    grade_level: int = Field(ge=1, le=11)
+    title: str | None = Field(default=None, max_length=255)
+
+
+class AiBrainImportRequest(BaseModel):
+    items: list[AiBrainImportItem] = Field(min_length=1, max_length=500)
+
+
+class AiBrainImportResult(BaseModel):
+    created: int
+    skipped: int
 
 
 class AiBrainTopicOut(BaseModel):

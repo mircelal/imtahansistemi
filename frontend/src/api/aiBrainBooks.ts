@@ -23,9 +23,39 @@ export type AiBrainBook = {
   n_empty: number;
   n_failed: number;
   cost_usd: number;
+  topics_status: "pending" | "processing" | "ready" | "error";
+  topics_message: string | null;
   created_at: string;
   updated_at: string;
 };
+
+export type AiBrainBookTopic = {
+  id: number;
+  order_no: number;
+  section: string | null;
+  title: string;
+  printed_page: number | null;
+  start_page: number | null;
+  end_page: number | null;
+  source: "toc" | "ai" | "manual";
+};
+
+export type BookTopicInput = Pick<AiBrainBookTopic, "section" | "title" | "start_page" | "end_page">;
+
+export async function listBookTopics(id: number): Promise<AiBrainBookTopic[]> {
+  const { data } = await api.get<AiBrainBookTopic[]>(`/api/ai-brain/books/${id}/topics`);
+  return data;
+}
+
+export async function saveBookTopics(id: number, items: BookTopicInput[]): Promise<AiBrainBookTopic[]> {
+  const { data } = await api.put<AiBrainBookTopic[]>(`/api/ai-brain/books/${id}/topics`, { items });
+  return data;
+}
+
+export async function extractBookTopics(id: number): Promise<AiBrainBook> {
+  const { data } = await api.post<AiBrainBook>(`/api/ai-brain/books/${id}/topics/extract`);
+  return data;
+}
 
 export type AiBrainBookPage = {
   page_no: number;
@@ -122,6 +152,60 @@ export async function listBookPages(id: number): Promise<AiBrainBookPage[]> {
 
 export async function getBookPage(id: number, pageNo: number): Promise<AiBrainBookPage> {
   const { data } = await api.get<AiBrainBookPage>(`/api/ai-brain/books/${id}/pages/${pageNo}`);
+  return data;
+}
+
+export type AiBrainSource = {
+  id: number;
+  name: string;
+  url: string;
+  kind: "trims" | "page" | "pdf";
+  item_count: number;
+  status_message: string | null;
+  scanned_at: string | null;
+  created_at: string;
+};
+
+export type AiBrainSourceItem = {
+  id: number;
+  url: string;
+  title: string;
+  sector: BookSector | null;
+  subject: BookSubject | null;
+  grade_level: number | null;
+  part: number | null;
+  book_id: number | null;
+  book_status: AiBrainBook["status"] | null;
+};
+
+export type ImportPick = { id: number; sector: BookSector; subject: BookSubject; grade_level: number };
+
+export async function listSources(): Promise<AiBrainSource[]> {
+  const { data } = await api.get<AiBrainSource[]>("/api/ai-brain/sources");
+  return data;
+}
+
+export async function addSource(url: string, name?: string): Promise<AiBrainSource> {
+  const { data } = await api.post<AiBrainSource>("/api/ai-brain/sources", { url, name: name || null });
+  return data;
+}
+
+export async function rescanSource(id: number): Promise<AiBrainSource> {
+  const { data } = await api.post<AiBrainSource>(`/api/ai-brain/sources/${id}/scan`);
+  return data;
+}
+
+export async function deleteSource(id: number): Promise<void> {
+  await api.delete(`/api/ai-brain/sources/${id}`);
+}
+
+export async function listSourceItems(id: number): Promise<AiBrainSourceItem[]> {
+  const { data } = await api.get<AiBrainSourceItem[]>(`/api/ai-brain/sources/${id}/items`);
+  return data;
+}
+
+export async function importSourceItems(id: number, items: ImportPick[]): Promise<{ created: number; skipped: number }> {
+  const { data } = await api.post<{ created: number; skipped: number }>(`/api/ai-brain/sources/${id}/import`, { items });
   return data;
 }
 

@@ -1603,6 +1603,9 @@ class AiBrainBook(Base):
     n_failed: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    # pending | processing | ready | error — oxunma bitəndən sonra mövzular çıxarılır
+    topics_status: Mapped[str] = mapped_column(String(16), default="pending")
+    topics_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     uploaded_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -1610,6 +1613,23 @@ class AiBrainBook(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
     )
+
+
+class AiBrainBookTopic(Base):
+    """Dərslik mövzusu: bölmə → mövzu, PDF səhifə aralığı ilə."""
+
+    __tablename__ = "ai_brain_book_topics"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    book_id: Mapped[int] = mapped_column(ForeignKey("ai_brain_books.id", ondelete="CASCADE"), index=True)
+    order_no: Mapped[int] = mapped_column(Integer)
+    section: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    title: Mapped[str] = mapped_column(String(512))
+    printed_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    start_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    end_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # toc | ai | manual
+    source: Mapped[str] = mapped_column(String(16), default="toc")
 
 
 class AiBrainBookPage(Base):
@@ -1628,6 +1648,40 @@ class AiBrainBookPage(Base):
     weak: Mapped[bool] = mapped_column(Boolean, default=False)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AiBrainSource(Base):
+    """Dərslik idxalı mənbəyi — admin linki (sayt kataloqu, PDF-li səhifə və ya birbaşa PDF)."""
+
+    __tablename__ = "ai_brain_sources"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+    url: Mapped[str] = mapped_column(String(1024), unique=True)
+    # trims | page | pdf
+    kind: Mapped[str] = mapped_column(String(16))
+    item_count: Mapped[int] = mapped_column(Integer, default=0)
+    status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    scanned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AiBrainSourceItem(Base):
+    """Mənbədə tapılan kitab; idxal olunanda AiBrainBook.source_ref = ref."""
+
+    __tablename__ = "ai_brain_source_items"
+    __table_args__ = (UniqueConstraint("source_id", "ref", name="uq_ai_brain_source_items_source_ref"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("ai_brain_sources.id", ondelete="CASCADE"), index=True)
+    ref: Mapped[str] = mapped_column(String(64))
+    url: Mapped[str] = mapped_column(String(1024))
+    title: Mapped[str] = mapped_column(String(512))
+    sector: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    part: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
 class AiBrainChunk(Base):

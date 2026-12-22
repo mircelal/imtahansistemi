@@ -20,6 +20,8 @@ import {
   type BookSector,
   type BookSubject,
 } from "../../../api/aiBrainBooks";
+import AiBrainBookTopics from "./AiBrainBookTopics";
+import AiBrainImportPanel from "./AiBrainImportPanel";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
 const SUBJECTS: BookSubject[] = ["ana_dili", "riyaziyyat", "ingilis", "tebiet"];
@@ -57,13 +59,21 @@ export default function AiBrainBooksPanel() {
   const [filterSector, setFilterSector] = useState<BookSector | "">("");
   const [filterSubject, setFilterSubject] = useState<BookSubject | "">("");
   const [openId, setOpenId] = useState<number | null>(null);
+  const [topicsId, setTopicsId] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const booksQ = useQuery({
     queryKey: ["ai-brain-books"],
     queryFn: listBooks,
     refetchInterval: (q) =>
-      (q.state.data ?? []).some((b) => ["queued", "downloading", "processing"].includes(b.status)) ? 4000 : false,
+      (q.state.data ?? []).some(
+        (b) =>
+          ["queued", "downloading", "processing"].includes(b.status) ||
+          b.topics_status === "processing" ||
+          (b.topics_status === "pending" && (b.status === "ready" || b.status === "partial")),
+      )
+        ? 4000
+        : false,
   });
   const refresh = () => qc.invalidateQueries({ queryKey: ["ai-brain-books"] });
 
@@ -105,6 +115,7 @@ export default function AiBrainBooksPanel() {
 
   return (
     <div className="space-y-4">
+      <AiBrainImportPanel />
       <div className="space-y-3 rounded-[14px] bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
         <div>
           <p className="text-[15px] font-semibold text-[#1d1d1f]">Dərslik yüklə</p>
@@ -198,6 +209,9 @@ export default function AiBrainBooksPanel() {
                       {SECTOR_LABELS[b.sector]} · {subjectLabel(b.subject, b.sector)} · {gradeLabel(b.grade_level)} · {b.page_count} səhifə · {mb(b.byte_size)}
                     </p>
                     {b.status_message ? <p className="mt-0.5 text-[12px] text-[#3a3a3c]">{b.status_message}</p> : null}
+                    {b.topics_message ? (
+                      <p className={`text-[12px] ${b.topics_status === "error" ? "text-rose-600" : "text-[#3a3a3c]"}`}>Mövzular: {b.topics_message}</p>
+                    ) : null}
                   </div>
                   <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_CLS[b.status]}`}>
                     {BOOK_STATUS_LABELS[b.status]}{b.status === "processing" ? ` ${pct}%` : ""}
@@ -211,6 +225,9 @@ export default function AiBrainBooksPanel() {
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button type="button" className={`${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`} onClick={() => setOpenId(openId === b.id ? null : b.id)}>
                     {openId === b.id ? "Bağla" : "Səhifələr"}
+                  </button>
+                  <button type="button" className={`${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`} onClick={() => setTopicsId(topicsId === b.id ? null : b.id)}>
+                    {topicsId === b.id ? "Mövzuları bağla" : "Mövzular"}
                   </button>
                   {b.status === "partial" || b.status === "error" ? (
                     <button type="button" className={`${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`} onClick={() => retryMut.mutate(b.id)}>
@@ -247,6 +264,7 @@ export default function AiBrainBooksPanel() {
                     Sil
                   </button>
                 </div>
+                {topicsId === b.id ? <AiBrainBookTopics book={b} /> : null}
                 {openId === b.id ? <BookPages book={b} /> : null}
               </li>
             );

@@ -13,8 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.deps import require_admin
-from app.models.entities import AiBrainBook, AiBrainBookPage, User
-from app.schemas.ai_brain import AiBrainBookOut, AiBrainBookPageOut, AiBrainBookUpdate
+from app.models.entities import AiBrainBook, AiBrainBookPage, AiBrainBookTopic, User
+from app.schemas.ai_brain import (
+    AiBrainBookOut,
+    AiBrainBookPageOut,
+    AiBrainBookTopicOut,
+    AiBrainBookTopicsUpdate,
+    AiBrainBookUpdate,
+)
 from app.services.ai_brain_books import (
     BOOK_EXT,
     MAX_UPLOAD_BYTES,
@@ -27,6 +33,7 @@ from app.services.ai_brain_books import (
     save_page,
     summary_message,
 )
+from app.services.ai_brain_topics import TopicRow, save_topics
 from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/ai-brain/books", tags=["ai-brain"])
@@ -169,6 +176,58 @@ async def retry_book(
     if book.status == "processing":
         raise HTTPException(status_code=409, detail="Kitab hazırda oxunur")
     await requeue_failed(db, book)
+    await db.commit()
+    await db.refresh(book)
+    return book
+
+
+@router.get("/{book_id}/topics", response_model=list[AiBrainBookTopicOut])
+async def list_topics(book_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    await _book(db, book_id)
+    return list(
+        (
+            await db.scalars(
+                select(AiBrainBookTopic).where(AiBrainBookTopic.book_id == book_id).order_by(AiBrainBookTopic.order_no)
+            )
+        ).all()
+    )
+
+
+@router.put("/{book_id}/topics", response_model=list[AiBrainBookTopicOut])
+async def replace_topics(
+    book_id: int,
+    body: AiBrainBookTopicsUpdate,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    book = await _book(db, book_id)
+    rows = [
+        TopicRow(
+            section=(t.section or "").strip() or None,
+            title=t.title.strip(),
+            printed_page=None,
+            start_page=t.start_page,
+            end_page=max(t.end_page, t.start_page) if t.end_page and t.start_page else t.end_page,
+        )
+        for t in body.items
+        if t.title.strip()
+    ]
+    await save_topics(db, book.id, rows, "manual")
+    book.topics_status = "ready"
+    book.topics_message = f"{len(rows)} mövzu · əl ilə düzəldilib"
+    await db.commit()
+    return await list_topics(book_id, db, _user)
+
+
+@router.post("/{book_id}/topics/extract", response_model=AiBrainBookOut)
+async def reextract_topics(book_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    book = await _book(db, book_id)
+    if book.status not in ("ready", "partial"):
+        raise HTTPException(status_code=409, detail="Kitab hələ oxunub qurtarmayıb")
+    if book.topics_status == "processing":
+        raise HTTPException(status_code=409, detail="Mövzular hazırda çıxarılır")
+    book.topics_status = "pending"
+    book.topics_message = "Növbədə"
     await db.commit()
     await db.refresh(book)
     return book

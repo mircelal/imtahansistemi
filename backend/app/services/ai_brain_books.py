@@ -8,6 +8,7 @@ import json
 import logging
 import re
 import shutil
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Awaitable, Callable
@@ -18,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.entities import AiBrainBook, AiBrainBookPage
+from app.services.ai_brain_sources import download_book
 from app.services.ai_settings_store import resolve_ai_settings
 from app.services.storage import StorageService
 
@@ -186,14 +188,10 @@ async def tesseract_png(png: bytes, langs: str) -> tuple[str, float]:
 
 
 async def claude_image_text(db: AsyncSession, jpeg: bytes) -> tuple[str, float]:
-    ai = await resolve_ai_settings(db)
-    if not ai.enabled or not (ai.api_key or "").strip():
-        raise OcrUnavailable
     b64 = base64.b64encode(jpeg).decode("ascii")
-    body = {
-        "model": ai.model,
-        "max_tokens": 4000,
-        "messages": [
+    return await claude_chat(
+        db,
+        [
             {"role": "system", "content": CLAUDE_PROMPT},
             {
                 "role": "user",
@@ -203,7 +201,16 @@ async def claude_image_text(db: AsyncSession, jpeg: bytes) -> tuple[str, float]:
                 ],
             },
         ],
-    }
+        max_tokens=4000,
+    )
+
+
+async def claude_chat(db: AsyncSession, messages: list[dict], *, max_tokens: int) -> tuple[str, float]:
+    """(cavab mətni, xərc $). AI söndürülübsə OcrUnavailable."""
+    ai = await resolve_ai_settings(db)
+    if not ai.enabled or not (ai.api_key or "").strip():
+        raise OcrUnavailable
+    body = {"model": ai.model, "max_tokens": max_tokens, "messages": messages}
     async with httpx.AsyncClient(timeout=180.0) as client:
         resp = await client.post(
             f"{ai.base_url.rstrip('/')}/chat/completions",
@@ -340,16 +347,27 @@ async def process_book(db: AsyncSession, book_id: int) -> None:
     book = await db.get(AiBrainBook, book_id)
     if book is None:
         return
+    stage = "Fayl açılmadı"
     try:
-        if not book.object_key:
+        bucket = get_settings().minio_bucket_uploads
+        if not book.object_key and book.source_url:
+            stage = "Endirilmədi"
+            book.status_message = "Endirilir…"
+            await db.commit()
+            data, fname = await download_book(book.source_url)
+            key = f"ai-brain/books/{uuid.uuid4().hex}_{fname}"
+            await asyncio.to_thread(StorageService().upload_bytes, bucket, key, data, "application/pdf")
+            book.object_key, book.original_filename, book.byte_size = key, fname, len(data)
+            await db.commit()
+            stage = "Fayl açılmadı"
+        elif not book.object_key:
             raise ValueError("Fayl yoxdur")
-        data = await asyncio.to_thread(
-            StorageService().get_bytes, get_settings().minio_bucket_uploads, book.object_key
-        )
+        else:
+            data = await asyncio.to_thread(StorageService().get_bytes, bucket, book.object_key)
         doc = await asyncio.to_thread(open_document, data, book.original_filename or "")
     except Exception as exc:  # noqa: BLE001
         book.status = "error"
-        book.status_message = f"Fayl açılmadı: {exc}"[:500]
+        book.status_message = f"{stage}: {exc}"[:500]
         book.lease_until = None
         await db.commit()
         return
@@ -395,6 +413,7 @@ async def requeue_failed(db: AsyncSession, book: AiBrainBook) -> None:
 
 async def run_book_loop() -> None:
     from app.database import AsyncSessionLocal
+    from app.services.ai_brain_topics import claim_topics_book, process_topics
 
     while True:
         try:
@@ -402,6 +421,10 @@ async def run_book_loop() -> None:
                 book_id = await claim_next_book(db)
                 if book_id is not None:
                     await process_book(db, book_id)
+                    continue
+                book_id = await claim_topics_book(db)
+                if book_id is not None:
+                    await process_topics(db, book_id)
                     continue
         except Exception:  # noqa: BLE001
             logger.exception("dərslik emalı alınmadı")
