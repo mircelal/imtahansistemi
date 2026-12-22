@@ -346,7 +346,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
 
 export default function AiBrainSetsPanel() {
   const qc = useQueryClient();
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(true);
   const [openId, setOpenId] = useState<number | null>(null);
   const setsQ = useQuery({
     queryKey: ["ai-brain-sets"],

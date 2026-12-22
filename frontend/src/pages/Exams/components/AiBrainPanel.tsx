@@ -54,7 +54,7 @@ export default function AiBrainPanel() {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const topicImportRef = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState<"books" | "tests" | "sets" | "kinds">("books");
+  const [mode, setMode] = useState<"books" | "tests" | "sets" | "kinds">("sets");
   const [activeKind, setActiveKind] = useState<AiBrainExamKind | null>(null);
   const [section, setSection] = useState<"materials" | "topics">("materials");
   const [title, setTitle] = useState("");
@@ -568,11 +568,11 @@ export default function AiBrainPanel() {
             </>
           )}
         </div>
-      ) : (
+      ) : mode === "kinds" ? (
         <p className="rounded-[14px] bg-[#f2f2f7]/80 px-4 py-6 text-center text-sm text-slate-500">
           Başlamaq üçün yuxarıdan imtahan növünü seçin.
         </p>
-      )}
+      ) : null}
     </div>
   );
 }
