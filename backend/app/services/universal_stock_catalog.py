@@ -705,6 +705,7 @@ def _layout_m6_answers(cfg: dict[str, Any], y_ans: float) -> None:
     cfg["mcq_force_horizontal"] = True
     cfg["mcq_vgap_mm"] = row
     cfg["mcq_hgap_mm"] = 6.2
+    cfg["mcq_q_num_w_mm"] = 6.0
     x0, w = 14.0, _A4_RIGHT_MM - 14.0
     half = w / 2
 
