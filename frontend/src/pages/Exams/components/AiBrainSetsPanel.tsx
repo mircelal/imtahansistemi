@@ -17,14 +17,13 @@ import {
   listSetFormats,
   listSets,
   type SetFormat,
-  RUN_LABELS,
   type SetOrder,
-  type SetRun,
-  type SetRunKind,
   type SetShares,
   type SetSubjectInput,
 } from "../../../api/aiBrainSets";
+import { kindRunCoverageError, type KindRun } from "../kindRuns";
 import AiBrainSetView from "./AiBrainSetView";
+import QuestionKindList from "./QuestionKindList";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
 const SUBJECTS: BookSubject[] = ["ana_dili", "riyaziyyat", "ingilis", "tebiet"];
@@ -74,7 +73,9 @@ function SubjectTopics({ draft, onChange }: { draft: SubjectDraft; onChange: (id
 function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   const formatsQ = useQuery({ queryKey: ["ai-brain-set-formats"], queryFn: listSetFormats });
   const booksQ = useQuery({ queryKey: ["ai-brain-books"], queryFn: listBooks });
+  const [picked, setPicked] = useState<string | null>(null);
   const [slug, setSlug] = useState<string | null>(null);
+  const [runs, setRuns] = useState<KindRun[]>([]);
   const [sector, setSector] = useState<BookSector>("az");
   const [grade, setGrade] = useState(4);
   const [title, setTitle] = useState("");
@@ -87,16 +88,16 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   const booksFor = (subject: BookSubject | null): AiBrainBook[] =>
     (booksQ.data ?? []).filter((b) => subject && b.subject === subject && b.sector === sector && b.grade_level === grade && b.topics_status === "ready");
 
-  const freshSubject = (code: string, title: string, subject: BookSubject | null, runs?: SetRun[]): SubjectDraft => ({
+  const freshSubject = (code: string, title: string, subject: BookSubject | null, count?: number): SubjectDraft => ({
     code,
     title,
     subject,
-    runs,
+    count,
     book_ids: booksFor(subject).map((b) => b.id),
     topic_ids: [],
     mix: [30, 50, 20],
   });
-  const freeSubject = () => freshSubject(`f${Date.now()}`, subjectLabel("riyaziyyat", sector), "riyaziyyat", [{ qtype: "mcq", count: 20 }]);
+  const freeSubject = () => freshSubject(`f${Date.now()}`, subjectLabel("riyaziyyat", sector), "riyaziyyat", 20);
 
   useEffect(() => {
     if (!fmt) return;
@@ -104,25 +105,23 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
     setSubjects(fmt.free ? [freeSubject()] : fmt.subjects.map((s) => freshSubject(s.code, s.title, s.subject)));
   }, [fmt?.slug, sector, grade, booksQ.data]);
 
-  const structure = useMemo(() => {
-    if (!fmt) return [];
-    if (!fmt.free) {
-      const titleOf = (code: string) => fmt.subjects.find((x) => x.code === code)?.title ?? code;
-      return fmt.sections.map((s) => ({ from: s.from_q, to: s.to_q, title: titleOf(s.code), kind: s.multi ? "multi" : s.qtype }));
-    }
-    const out: { from: number; to: number; title: string; kind: string }[] = [];
+  const ranges = useMemo(() => {
     let n = 1;
-    for (const s of subjects) {
-      for (const r of s.runs ?? []) {
-        if (r.count <= 0) continue;
-        out.push({ from: n, to: n + r.count - 1, title: s.title, kind: r.qtype });
-        n += r.count;
-      }
-    }
-    return out;
-  }, [fmt, subjects]);
-  const patchRun = (i: number, k: number, p: Partial<SetRun>) =>
-    patch(i, { runs: (subjects[i].runs ?? []).map((r, j) => (j === k ? { ...r, ...p } : r)) });
+    return subjects.map((s) => {
+      const r = { from: n, to: n + (s.count ?? 0) - 1 };
+      n += s.count ?? 0;
+      return r;
+    });
+  }, [subjects]);
+  const total = fmt?.free ? subjects.reduce((n, s) => n + (s.count ?? 0), 0) : fmt?.question_count ?? 0;
+
+  useEffect(() => {
+    if (fmt) setRuns(fmt.free ? [{ from_q: 1, to_q: Math.max(1, total), qtype: "mcq" }] : fmt.runs.map((r) => ({ ...r })));
+  }, [fmt?.slug]);
+  useEffect(() => {
+    if (fmt?.free && total > 0) setRuns((rs) => (rs.length === 1 && rs[0].qtype === "mcq" ? [{ ...rs[0], from_q: 1, to_q: total }] : rs));
+  }, [total]);
+  const runsError = total ? kindRunCoverageError(runs, total) : null;
 
   const patch = (i: number, p: Partial<SubjectDraft>) => setSubjects((ss) => ss.map((s, j) => (j === i ? { ...s, ...p } : s)));
   const move = (i: number, d: -1 | 1) =>
@@ -131,8 +130,6 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
       [out[i], out[i + d]] = [out[i + d], out[i]];
       return out;
     });
-  const total = fmt?.free ? structure.reduce((n, r) => n + r.to - r.from + 1, 0) : fmt?.question_count ?? 0;
-
   const createMut = useMutation({
     mutationFn: () =>
       createSet({
@@ -141,6 +138,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         sector,
         grade_level: grade,
         subjects: subjects.map(({ topicsOpen: _t, ...s }) => s),
+        runs,
         shares,
         order,
       }),
@@ -153,7 +151,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
 
   if (!fmt) {
     return (
-      <div className="space-y-2 rounded-[12px] bg-[#f5f5f7] p-3">
+      <div className="space-y-3 rounded-[12px] bg-white p-3 ring-1 ring-slate-200">
         <p className="text-[13px] font-semibold text-[#1d1d1f]">1. İmtahan formatını seçin</p>
         {formatsQ.isLoading ? <p className="text-[12px] text-[#6e6e73]">Yüklənir…</p> : null}
         <div className="grid gap-2 sm:grid-cols-2">
@@ -162,16 +160,24 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
               key={f.slug}
               type="button"
               disabled={!f.available}
-              onClick={() => setSlug(f.slug)}
-              className="rounded-[12px] bg-white px-3 py-2.5 text-left ring-1 ring-slate-200 hover:ring-[#007aff]/40 disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={() => setPicked(f.slug)}
+              onDoubleClick={() => setSlug(f.slug)}
+              className={`rounded-[12px] px-3 py-2.5 text-left ring-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                picked === f.slug ? "bg-white ring-[#007aff]/40" : "bg-[#f2f2f7] ring-transparent hover:bg-[#e8e8ed]"
+              }`}
             >
               <span className="flex items-center gap-2 text-[15px] font-medium text-[#1d1d1f]">
                 {f.name}
                 {!f.available ? <span className="rounded bg-[#e8e8ed] px-1.5 text-[11px] font-normal text-[#6e6e73]">sonra</span> : null}
               </span>
-              <span className="text-[11px] text-[#6e6e73]">{f.summary}</span>
+              <span className="block text-[11px] text-[#6e6e73]">{f.summary}</span>
             </button>
           ))}
+        </div>
+        <div className="flex justify-end">
+          <button type="button" className={examPrimaryBtn} disabled={!picked} onClick={() => setSlug(picked)}>
+            İrəli
+          </button>
         </div>
       </div>
     );
@@ -206,24 +212,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         </label>
       </div>
 
-      <div className="rounded-[10px] bg-white p-2 ring-1 ring-slate-200">
-        <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-[#6e6e73]">
-          Struktur · {total} sual{fmt.free ? " · fənləri və tipləri aşağıda qurun" : " · rəsmi formata görə"}
-        </p>
-        {structure.length ? (
-          <ul className="divide-y divide-slate-100">
-            {structure.map((r) => (
-              <li key={`${r.from}-${r.kind}`} className="flex items-center gap-3 px-1 py-1 text-[13px]">
-                <span className="w-16 font-mono text-[12px] text-[#3a3a3c]">{r.from === r.to ? r.from : `${r.from}–${r.to}`}</span>
-                <span className="w-40 truncate text-[#1d1d1f]">{r.title}</span>
-                <span className="text-[#6e6e73]">{RUN_LABELS[r.kind as SetRunKind] ?? r.kind}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="px-1 text-[12px] text-[#6e6e73]">Hələ sual yoxdur</p>
-        )}
-      </div>
+      <QuestionKindList runs={runs} questionCount={total} onChange={setRuns} />
 
       <div className="space-y-2">
         {subjects.map((s, i) => {
@@ -247,7 +236,17 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
                       ))}
                       <option value="">Kitabsız (ümumi)</option>
                     </select>
-                    <span className="text-[12px] text-[#6e6e73]">{(s.runs ?? []).reduce((n, r) => n + r.count, 0)} sual</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      className={numCls}
+                      value={s.count ?? 0}
+                      onChange={(e) => patch(i, { count: Math.max(0, Math.min(100, Number(e.target.value))) })}
+                    />
+                    <span className="text-[12px] text-[#6e6e73]">
+                      sual{s.count ? ` · № ${ranges[i].from}–${ranges[i].to}` : ""}
+                    </span>
                     <span className="ml-auto flex items-center gap-2">
                       <button type="button" className="text-[13px] text-[#007aff] disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Yuxarı">↑</button>
                       <button type="button" className="text-[13px] text-[#007aff] disabled:opacity-30" disabled={i === subjects.length - 1} onClick={() => move(i, 1)} aria-label="Aşağı">↓</button>
@@ -279,36 +278,6 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
                   ))}
                 </span>
               </div>
-              {fmt.free ? (
-                <div className="space-y-1">
-                  {(s.runs ?? []).map((r, k) => (
-                    <div key={k} className="flex items-center gap-2">
-                      <select
-                        className="min-h-8 rounded-[8px] bg-[#f2f2f7] px-2 text-[13px]"
-                        value={r.qtype}
-                        onChange={(e) => patchRun(i, k, { qtype: e.target.value as SetRunKind })}
-                      >
-                        {(Object.keys(RUN_LABELS) as SetRunKind[]).map((q) => (
-                          <option key={q} value={q}>{RUN_LABELS[q]}</option>
-                        ))}
-                      </select>
-                      <input type="number" min={1} max={100} className={numCls} value={r.count} onChange={(e) => patchRun(i, k, { count: Math.max(0, Number(e.target.value)) })} />
-                      <span className="text-[12px] text-[#6e6e73]">sual</span>
-                      <button
-                        type="button"
-                        className="text-[12px] text-rose-600 disabled:opacity-30"
-                        disabled={(s.runs ?? []).length < 2}
-                        onClick={() => patch(i, { runs: (s.runs ?? []).filter((_, j) => j !== k) })}
-                      >
-                        Sil
-                      </button>
-                    </div>
-                  ))}
-                  <button type="button" className="text-[12px] text-[#007aff]" onClick={() => patch(i, { runs: [...(s.runs ?? []), { qtype: "essay", count: 1 }] })}>
-                    + Tip aralığı
-                  </button>
-                </div>
-              ) : null}
               {s.subject ? (
                 books.length ? (
                   <div className="space-y-1">
@@ -368,7 +337,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         Qalan suallar AI tərəfindən yeni yazılır. Bankda və köhnə testlərdə uyğun sual tapılmasa, yerinə yeni sual yazılır. Təxmini xərc: {total} sual × ~2 sent ≈ ${(total * 0.02).toFixed(2)}.
       </p>
       {err ? <p className="text-[12px] text-rose-600">{err}</p> : null}
-      <button type="button" className={examPrimaryBtn} disabled={!subjects.length || !total || createMut.isPending} onClick={() => createMut.mutate()}>
+      <button type="button" className={examPrimaryBtn} disabled={!subjects.length || !total || !!runsError || createMut.isPending} onClick={() => createMut.mutate()}>
         {createMut.isPending ? "Yaradılır…" : `${total} sual yarat`}
       </button>
     </div>

@@ -37,19 +37,42 @@ def test_serbest_sections_and_limit():
         format_sections("serbest", [{"code": "x", "count": 101}])
 
 
-def test_free_format_runs_build_structure():
-    custom = [
-        {"code": "r", "subject": "riyaziyyat", "runs": [{"qtype": "mcq", "count": 10}, {"qtype": "grid_in", "count": 3}, {"qtype": "essay", "count": 2}]},
-        {"code": "a", "subject": "ana_dili", "runs": [{"qtype": "multi", "count": 4}, {"qtype": "tf", "count": 0}]},
+def test_kind_runs_build_structure():
+    custom = [{"code": "r", "subject": "riyaziyyat", "count": 15}, {"code": "a", "subject": "ana_dili", "count": 5}]
+    runs = [
+        {"from_q": 1, "to_q": 3, "qtype": "mcq"},
+        {"from_q": 4, "to_q": 4, "qtype": "choice_group", "parts": 4, "choices": 2},
+        {"from_q": 5, "to_q": 12, "qtype": "mcq"},
+        {"from_q": 13, "to_q": 15, "qtype": "grid_in", "rows": 1},
+        {"from_q": 16, "to_q": 19, "qtype": "mcq"},
+        {"from_q": 20, "to_q": 20, "qtype": "essay", "lines": 9},
     ]
-    secs = format_sections("serbest_2", custom)
-    assert [(s.code, s.from_q, s.to_q, s.qtype, s.multi) for s in secs] == [
-        ("r", 1, 10, "mcq", False), ("r", 11, 13, "grid_in", False), ("r", 14, 15, "essay", False), ("a", 16, 19, "mcq", True)
+    secs = format_sections("serbest_2", custom, runs)
+    assert [(s.code, s.from_q, s.to_q, s.qtype) for s in secs] == [
+        ("r", 1, 3, "mcq"), ("r", 4, 4, "choice_group"), ("r", 5, 12, "mcq"), ("r", 13, 15, "grid_in"), ("a", 16, 19, "mcq"), ("a", 20, 20, "essay")
     ]
+    assert (secs[1].parts, secs[1].letters) == (4, 2)
     plan = build_plan(secs, {}, DEFAULT_SHARES, seed=1)
-    assert [r["number"] for r in plan] == list(range(1, 20)) and plan[-1]["multi"]
+    assert [r["number"] for r in plan] == list(range(1, 21))
+    assert plan[3]["options"] == {"parts": 4, "letters": 2} and plan[3]["origin"] == "ai"
     with pytest.raises(ValueError):
-        format_sections("serbest_1", [{"code": "x", "runs": [{"qtype": "choice_group", "count": 2}]}])
+        format_sections("serbest_1", custom, runs[:-1])
+    vi = format_sections("monitorinq_vi", None, [{"from_q": 1, "to_q": 75, "qtype": "mcq"}])
+    assert [(s.from_q, s.to_q, s.multi) for s in vi] == [(1, 25, False), (26, 50, True), (51, 75, False)]
+
+
+def test_choice_group_answers_and_bank():
+    from app.services.ai_brain_set_outputs import bank_qtype, item_bank_options, item_stem_html
+
+    assert norm_item_answer("choice_group", False, "a, b, a, a") == "ABAA"
+    bands = [{"key": str(i), "text": f"Bənd {i}"} for i in range(1, 5)]
+    assert judge("choice_group", False, bands, "ABAA", "ABAA") == ("draft", None)
+    assert judge("choice_group", False, bands, "ABA", "ABA")[0] == "flagged"
+    it = AiBrainSetItem(qtype="choice_group", multi=False, stem="Doğru (A) və ya yanlış (B)?", passage=None, image_url=None,
+                        options={"choices": bands, "correct_key": "ABAA", "parts": 4, "letters": 2})
+    assert bank_qtype(it).value == "grid_in"
+    assert item_bank_options(it) == {"answer_length": 4, "alphabet": "choice_2", "correct_key": "ABAA"}
+    assert "1) Bənd 1" in item_stem_html(it)
 
 
 def test_split_counts():

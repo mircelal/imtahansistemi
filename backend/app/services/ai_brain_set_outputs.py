@@ -9,7 +9,7 @@ from app.models.entities import AiBrainSet, AiBrainSetItem, QuestionType
 from app.services.ai_brain_tests import difficulty_level
 
 KEYS = "ABCDE"
-QTYPE_LABELS = {"mcq": "Qapalı", "multi": "Çoxseçimli", "tf": "Doğru/Yanlış", "grid_in": "Kodlu", "essay": "Yazılı"}
+QTYPE_LABELS = {"mcq": "Qapalı", "multi": "Çoxseçimli", "tf": "Doğru/Yanlış", "grid_in": "Kodlu", "essay": "Yazılı", "choice_group": "Uyğunluq"}
 ORIGIN_LABELS = {"bank": "Bankdan", "variant": "Köhnə sualın variantı", "ai": "Yeni (AI)"}
 LEVEL_LABELS = {"easy": "asan", "medium": "orta", "hard": "çətin"}
 XLSX_HEAD = ["id", "№", "Fənn", "Tip", "Mövzu", "Səhifə", "Hədəf", "Çətinlik", "Bloom", "Mənbə", "Status", "Sual", *KEYS, "Cavab", "İzah"]
@@ -40,11 +40,18 @@ def _p(text: str) -> str:
     return "<p>" + html.escape(text or "").replace("\n", "<br/>") + "</p>"
 
 
+def bank_qtype(it: AiBrainSetItem) -> QuestionType:
+    """Uyğunluq sualı cavab kartında hər bənd üçün hərf sütunu olan grid_in kimi saxlanır."""
+    return QuestionType.GRID_IN if it.qtype == "choice_group" else QuestionType(it.qtype)
+
+
 def item_stem_html(it: AiBrainSetItem) -> str:
     parts = []
     if it.passage:
         parts.append(f'<div class="passage">{_p(it.passage)}</div>')
     parts.append(_p(it.stem or ""))
+    if it.qtype == "choice_group":
+        parts.extend(_p(f"{c['key']}) {c.get('text', '')}") for c in (it.options or {}).get("choices") or [])
     if it.image_url:
         parts.append(f'<p><img src="{html.escape(it.image_url)}" alt=""/></p>')
     return "".join(parts)
@@ -64,6 +71,9 @@ def item_bank_options(it: AiBrainSetItem) -> dict | None:
         return out
     if it.qtype == "tf":
         return normalize_bank_options(QuestionType.TF, {"correct_key": key or "T"})
+    if it.qtype == "choice_group":
+        parts, letters = int(opts.get("parts") or len(key) or 4), int(opts.get("letters") or 2)
+        return normalize_bank_options(QuestionType.GRID_IN, {"answer_length": parts, "alphabet": f"choice_{letters}", "correct_key": key})
     if it.qtype == "grid_in":
         return normalize_bank_options(QuestionType.GRID_IN, {"answer_length": max(1, len(key or "0")), "alphabet": "digits", "correct_key": key})
     return normalize_bank_options(QuestionType.ESSAY, {"max_lines": 8, "rubric": it.explanation or "", "model_answer": str(opts.get("model_answer") or "")})
@@ -108,7 +118,7 @@ def build_docx(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str, byt
         qp.add_run(it.stem or "")
         if it.image_url and images.get(it.image_url):
             doc.add_picture(BytesIO(images[it.image_url]), width=Mm(80))
-        if it.qtype == "mcq":
+        if it.qtype in ("mcq", "choice_group"):
             for c in (it.options or {}).get("choices") or []:
                 cp = doc.add_paragraph()
                 cp.paragraph_format.left_indent = Mm(6)
@@ -236,7 +246,7 @@ def build_set_html(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str,
             q = [f'<div class="q"><p><span class="num">{it.number}.</span> {html.escape(it.stem or "").replace(chr(10), "<br/>")}</p>']
             if it.image_url and images.get(it.image_url):
                 q.append(f'<img src="{images[it.image_url]}" alt=""/>')
-            if it.qtype == "mcq":
+            if it.qtype in ("mcq", "choice_group"):
                 q.append('<div class="choices">' + "".join(f"<p><b>{c['key']})</b> {html.escape(c.get('text', ''))}</p>" for c in (it.options or {}).get("choices") or []) + "</div>")
             elif it.qtype == "tf":
                 q.append('<div class="choices"><p><b>D)</b> Doğru &nbsp;&nbsp; <b>Y)</b> Yanlış</p></div>')

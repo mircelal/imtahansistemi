@@ -96,7 +96,26 @@ function ItemCard({ it, onSaved }: { it: SetItem; onSaved: () => void }) {
       {busy ? <p className="text-[13px] text-[#6e6e73]">{it.want_image ? "Şəkilli sual yazılır…" : "Yazılır…"}</p> : null}
       {it.stem ? <p className="whitespace-pre-wrap text-[14px] text-[#1d1d1f]">{it.stem}</p> : null}
       {it.image_url ? <MediaImage url={it.image_url} /> : null}
-      {choices.length ? (
+      {it.qtype === "choice_group" && choices.length ? (
+        <ul className="space-y-1">
+          {choices.map((c, i) => (
+            <li key={c.key} className="flex items-center gap-2 text-[13px]">
+              <span className="flex-1">{c.key}) {c.text}</span>
+              {"ABCDE".slice(0, it.options?.letters ?? 2).split("").map((l) => (
+                <button
+                  key={l}
+                  type="button"
+                  disabled={busy}
+                  className={`h-7 w-7 rounded-full text-[12px] ring-1 ${key[i] === l ? "bg-emerald-50 font-semibold text-emerald-900 ring-emerald-300" : "ring-slate-200 hover:bg-[#f5f5f7]"}`}
+                  onClick={() => save.mutate({ correct_key: choices.map((_, j) => (j === i ? l : key[j] ?? "A")).join("") })}
+                >
+                  {l}
+                </button>
+              ))}
+            </li>
+          ))}
+        </ul>
+      ) : choices.length ? (
         <ul className="grid gap-1 sm:grid-cols-2">
           {choices.map((c) => (
             <li key={c.key}>
@@ -115,7 +134,7 @@ function ItemCard({ it, onSaved }: { it: SetItem; onSaved: () => void }) {
           ))}
         </ul>
       ) : null}
-      {!busy && it.stem && it.qtype !== "mcq" ? (
+      {!busy && it.stem && it.qtype !== "mcq" && it.qtype !== "choice_group" ? (
         <label className="flex items-center gap-2 text-[12px] text-[#3a3a3c]">
           {it.qtype === "essay" ? "Nümunə cavab" : "Düzgün cavab"}
           {it.qtype === "essay" ? (

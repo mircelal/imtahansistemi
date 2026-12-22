@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.deps import ensure_exam_content_write, require_admin
-from app.models.entities import AiBrainSet, AiBrainSetItem, BankQuestion, BankSubject, Course, Question, QuestionType, User
+from app.models.entities import AiBrainSet, AiBrainSetItem, BankQuestion, BankSubject, Course, Question, User
 from app.schemas.ai_brain import (
     AiBrainSetCommit,
     AiBrainSetCreate,
@@ -25,6 +25,7 @@ from app.schemas.ai_brain import (
 )
 from app.services.ai_brain_books import SECTORS, SUBJECTS
 from app.services.ai_brain_set_outputs import (
+    bank_qtype,
     build_docx,
     build_set_html,
     build_xlsx,
@@ -39,6 +40,7 @@ from app.services.ai_brain_sets import (
     FORMATS,
     RULE_SUBJECTS,
     build_plan,
+    choice_spec,
     format_catalog,
     format_sections,
     is_free,
@@ -90,8 +92,9 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
     for s in body.subjects:
         subject = (s.subject if s.subject in SUBJECTS else None) if is_free(body.format) else RULE_SUBJECTS.get(s.code)
         subjects.append({**s.model_dump(), "subject": subject})
+    runs = [r.model_dump(exclude_none=True) for r in body.runs]
     try:
-        sections = format_sections(body.format, subjects)
+        sections = format_sections(body.format, subjects, runs)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if not sections:
@@ -107,7 +110,7 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
         format=body.format,
         sector=body.sector,
         grade_level=body.grade_level,
-        config={"subjects": subjects, "shares": shares, "order": body.order},
+        config={"subjects": subjects, "shares": shares, "order": body.order, "runs": runs},
         status="queued",
         status_message="Növbədə",
         created_by_id=user.id,
@@ -162,10 +165,10 @@ async def update_item(item_id: int, body: AiBrainSetItemUpdate, db: AsyncSession
     opts = dict(it.options or {})
     if body.stem is not None:
         it.stem = body.stem.strip()
-    if body.choices is not None and it.qtype == "mcq":
+    if body.choices is not None and it.qtype in ("mcq", "choice_group"):
         opts["choices"] = [
-            {"key": str(c.get("key") or chr(65 + i)).strip().upper()[:1], "text": str(c.get("text") or "").strip()}
-            for i, c in enumerate(body.choices[:5])
+            {"key": str(c.get("key") or chr(65 + i)).strip().upper()[:2], "text": str(c.get("text") or "").strip()}
+            for i, c in enumerate(body.choices[:12])
             if isinstance(c, dict)
         ]
     if body.correct_key is not None:
@@ -343,7 +346,7 @@ async def commit_set(set_id: int, body: AiBrainSetCommit, db: AsyncSession = Dep
                 course_id=body.course_id,
                 subject_id=body.subject_id,
                 difficulty=difficulty_level(it.difficulty) if it.difficulty is not None else it.target,
-                qtype=QuestionType(it.qtype),
+                qtype=bank_qtype(it),
                 stem=sanitize_question_html(item_stem_html(it)),
                 options=opts,
                 points=1.0,
@@ -429,7 +432,9 @@ async def regenerate_item(item_id: int, db: AsyncSession = Depends(get_db), _use
         raise HTTPException(status_code=409, detail="Sual hələ yaradılır")
     it.origin, it.source_question_id = "ai", None
     it.asset_id, it.image_url = None, None
-    it.stem = it.options = it.answer_1 = it.answer_2 = it.explanation = None
+    spec = choice_spec(it)
+    it.stem = it.answer_1 = it.answer_2 = it.explanation = None
+    it.options = {"parts": spec[0], "letters": spec[1]} if spec else None
     it.bloom = it.steps = it.difficulty = it.source_page = None
     it.status, it.flag_reason = "pending", None
     s = await _set(db, it.set_id)

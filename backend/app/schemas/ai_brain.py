@@ -89,8 +89,13 @@ class AiBrainAssetUpdate(BaseModel):
 
 
 class AiBrainSetRunIn(BaseModel):
-    qtype: str = Field(pattern="^(mcq|multi|tf|grid_in|essay)$")
-    count: int = Field(ge=0, le=100)
+    from_q: int = Field(ge=1, le=200)
+    to_q: int = Field(ge=1, le=200)
+    qtype: str = Field(pattern="^(mcq|choice_group|grid_in|essay|tf)$")
+    parts: int | None = Field(default=None, ge=1, le=12)
+    choices: int | None = Field(default=None, ge=2, le=5)
+    lines: int | None = Field(default=None, ge=1, le=40)
+    rows: int | None = Field(default=None, ge=1, le=8)
 
 
 class AiBrainSetSubjectIn(BaseModel):
@@ -98,7 +103,6 @@ class AiBrainSetSubjectIn(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     subject: str | None = None
     count: int | None = Field(default=None, ge=0, le=100)
-    runs: list[AiBrainSetRunIn] = []
     book_ids: list[int] = []
     topic_ids: list[int] = []
     mix: list[float] = Field(default_factory=lambda: [30, 50, 20], min_length=3, max_length=3)
@@ -112,6 +116,7 @@ class AiBrainSetCreate(BaseModel):
     subjects: list[AiBrainSetSubjectIn]
     shares: dict[str, int] = {}
     order: str = Field(default="difficulty", pattern="^(difficulty|topic|mixed)$")
+    runs: list[AiBrainSetRunIn] = []
 
 
 class AiBrainSetOut(BaseModel):

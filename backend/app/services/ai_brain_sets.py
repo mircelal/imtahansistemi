@@ -39,7 +39,7 @@ LATER_FORMATS = (
     ("buraxilis_10_11", "10–11 buraxılış", "81 tapşırıq · Tədris dili + Riyaziyyat + Xarici dil"),
     ("blok", "BLOK", "90 tapşırıq · 3 fənn × 30"),
 )
-FREE_QTYPES = ("mcq", "multi", "tf", "grid_in", "essay")
+RUN_QTYPES = ("mcq", "choice_group", "grid_in", "essay", "tf")
 LEVELS = ("easy", "medium", "hard")
 GROUP_SIZE = 4
 SERBEST_MAX = 100
@@ -58,6 +58,8 @@ class Section:
     to_q: int
     qtype: str
     multi: bool = False
+    parts: int | None = None
+    letters: int | None = None
 
     @property
     def numbers(self) -> list[int]:
@@ -68,25 +70,54 @@ def is_free(fmt: str) -> bool:
     return fmt == "serbest" or fmt in FREE_FORMATS
 
 
-def format_sections(fmt: str, custom: list[dict] | None = None) -> list[Section]:
-    """Formatın nömrə aralıqları. Sərbəstdə fənlər, sıra və hər fənnin tip aralıqları istifadəçidən gəlir."""
+def format_sections(fmt: str, custom: list[dict] | None = None, runs: list[dict] | None = None) -> list[Section]:
+    """Formatın nömrə aralıqları: fənn aralıqları × sual tipi aralıqları (cavab kartındakı «Sual tipi» siyahısı).
+
+    Sərbəstdə fənlər və saylar istifadəçidən gəlir; `runs` verilməyibsə rəsmi tiplər (sərbəstdə hamısı qapalı) götürülür.
+    """
     if is_free(fmt):
-        out, n = [], 1
+        spans, n = [], 1
         for s in custom or []:
-            runs = s.get("runs") or [{"qtype": "mcq", "count": s.get("count") or 0}]
-            for run in runs:
-                count = int(run.get("count") or 0)
-                if count <= 0:
-                    continue
-                kind = str(run.get("qtype") or "mcq")
-                if kind not in FREE_QTYPES:
-                    raise ValueError(f"Naməlum sual tipi: {kind}")
-                if n + count - 1 > SERBEST_MAX:
-                    raise ValueError(f"Sərbəst formatda ən çox {SERBEST_MAX} sual ola bilər")
-                qtype, multi = ("mcq", True) if kind == "multi" else (kind, False)
-                out.append(Section(str(s["code"]), str(s.get("title") or s["code"]), s.get("subject"), n, n + count - 1, qtype, multi))
-                n += count
-        return out
+            count = int(s.get("count") or 0)
+            if count <= 0:
+                continue
+            if n + count - 1 > SERBEST_MAX:
+                raise ValueError(f"Sərbəst formatda ən çox {SERBEST_MAX} sual ola bilər")
+            spans.append((str(s["code"]), str(s.get("title") or s["code"]), s.get("subject"), n, n + count - 1))
+            n += count
+        base = [Section(c, t, sub, a, b, "mcq") for c, t, sub, a, b in spans]
+    else:
+        base = _rule_sections(fmt)
+    if not runs:
+        return base
+    total = max((s.to_q for s in base), default=0)
+    kind: dict[int, dict] = {}
+    for r in runs:
+        q = str(r.get("qtype") or "mcq")
+        if q not in RUN_QTYPES:
+            raise ValueError(f"Naməlum sual tipi: {q}")
+        for num in range(int(r["from_q"]), int(r["to_q"]) + 1):
+            kind[num] = r
+    missing = [num for num in range(1, total + 1) if num not in kind]
+    if missing:
+        raise ValueError(f"Struktur natamamdır: {missing[0]}-ci sualın tipi seçilməyib")
+    out: list[Section] = []
+    for sec in base:
+        for num in sec.numbers:
+            r = kind[num]
+            q = str(r.get("qtype") or "mcq")
+            parts = max(1, min(12, int(r.get("parts") or 4))) if q == "choice_group" else None
+            letters = max(2, min(5, int(r.get("choices") or 2))) if q == "choice_group" else None
+            multi = sec.multi and q == "mcq"
+            prev = out[-1] if out else None
+            if prev and prev.to_q == num - 1 and (prev.code, prev.qtype, prev.multi, prev.parts, prev.letters) == (sec.code, q, multi, parts, letters):
+                prev.to_q = num
+            else:
+                out.append(Section(sec.code, sec.title, sec.subject, num, num, q, multi, parts, letters))
+    return out
+
+
+def _rule_sections(fmt: str) -> list[Section]:
     rule = get_rule(fmt)
     if rule is None or fmt not in FORMATS:
         raise ValueError(f"Naməlum format: {fmt}")
@@ -108,14 +139,14 @@ def format_sections(fmt: str, custom: list[dict] | None = None) -> list[Section]
 def format_catalog() -> list[dict]:
     out = []
     for slug, name, summary in LATER_FORMATS:
-        out.append({"slug": slug, "name": name, "summary": summary, "available": False, "free": False, "grades": [], "question_count": 0, "subjects": [], "sections": []})
+        out.append({"slug": slug, "name": name, "summary": summary, "available": False, "free": False, "grades": [], "question_count": 0, "subjects": [], "sections": [], "runs": []})
     for fmt in FORMATS:
         if fmt == "serbest":
             continue
         if fmt in FREE_FORMATS:
             name = "Sərbəst-" + fmt[-1]
-            out.append({"slug": fmt, "name": name, "summary": "1–11-ci siniflər · Olimpiada / Bilgi Yarışı · struktur sizindir", "available": True, "free": True,
-                        "grades": list(range(1, 12)), "question_count": SERBEST_MAX, "subjects": [], "sections": []})
+            out.append({"slug": fmt, "name": name, "summary": "1–11-ci siniflər · Olimpiada / Bilgi Yarışı", "available": True, "free": True,
+                        "grades": list(range(1, 12)), "question_count": SERBEST_MAX, "subjects": [], "sections": [], "runs": []})
             continue
         rule = get_rule(fmt)
         secs = format_sections(fmt)
@@ -134,6 +165,7 @@ def format_catalog() -> list[dict]:
                 "question_count": rule.question_count,
                 "subjects": subjects,
                 "sections": [{"code": s.code, "from_q": s.from_q, "to_q": s.to_q, "qtype": s.qtype, "multi": s.multi} for s in secs],
+                "runs": [{k: v for k, v in r.items() if k in ("from_q", "to_q", "qtype", "parts", "choices", "lines", "rows")} for r in rule.kind_runs or []],
             }
         )
     return out
@@ -209,6 +241,7 @@ def build_plan(
                 "origin": "ai",
                 "group_no": None,
                 "want_image": False,
+                "options": {"parts": sec.parts, "letters": sec.letters} if sec.qtype == "choice_group" else None,
             }
             for i, num in enumerate(nums)
         ]
@@ -238,7 +271,7 @@ def build_plan(
                     r["target"] = t
             idx = [i for i in idx if rows[i]["group_no"] is None]
         _reorder(rows, topics, order, rng)
-        if not sec.multi:
+        if not sec.multi and sec.qtype != "choice_group":
             rng.shuffle(idx)
             k_bank = round(len(idx) * shares.get("bank", 0) / 100)
             k_var = round(len(idx) * shares.get("variant", 0) / 100)
@@ -267,6 +300,9 @@ QTYPE_RULES = {
     "tf": "doğru/yanlış sualı; answer — T və ya F.",
     "grid_in": "variantsız kodlaşdırılan sual: cavab 0–999 arası tam ədəd; choices boş; answer — ədəd.",
     "essay": "açıq yazılı tapşırıq; choices boş; answer — qısa nümunə cavab; explanation — qiymətləndirmə meyarı (nə yazılarsa 1 bal).",
+    "choice_group": "uyğunluq (bəndli) sual: stem-də ümumi tapşırıq və hər bənd üçün seçiləcək cavab hərflərinin mənası "
+    "(məs. A — doğru, B — yanlış; və ya A–D sütunu); choices — bəndlər, key 1, 2, 3…, text — bəndin mətni; "
+    "answer — hər bənd üçün bir hərf ardıcıl, məsələn ABAA. Bənd və hərf sayı sualın yanında yazılıb.",
 }
 
 GEN_PROMPT = """Sən {grade}-ci sinif {subject} üzrə təcrübəli test müəllifisən. {lang}
@@ -280,7 +316,7 @@ Hər sual üçün şagirdə aydın olan addım-addım izah yaz (2–6 qısa add�
 bloom: 1 xatırlama, 2 anlama, 3 tətbiq, 4 təhlil, 5 qiymətləndirmə, 6 yaratma. source_page — sualın əsaslandığı [səh N] nişanı."""
 
 CHECK_PROMPT = """Sən {grade}-ci sinif {subject} üzrə ekspertsən. Hər sualı özün, müstəqil həll et.
-Yalnız JSON qaytar: {{"answers":[{{"n":nömrə,"work":"qısa həll","answer":"qapalıda hərf (bir neçə doğru varsa hamısı, məsələn AC), T/F və ya ədəd"}}]}}"""
+Yalnız JSON qaytar: {{"answers":[{{"n":nömrə,"work":"qısa həll","answer":"qapalıda hərf (bir neçə doğru varsa hamısı, məsələn AC), uyğunluqda hər bənd üçün hərf (məsələn ABAA), T/F və ya ədəd"}}]}}"""
 
 
 def lang_rule(sector: str, subject: str | None) -> str:
@@ -291,6 +327,8 @@ def lang_rule(sector: str, subject: str | None) -> str:
 
 
 def norm_item_answer(item_qtype: str, multi: bool, raw) -> str | None:
+    if item_qtype == "choice_group":
+        return "".join(ch for ch in str(raw or "").upper() if ch in "ABCDE") or None
     if item_qtype == "mcq" and multi:
         letters = "".join(ch for ch in multi_select_letters(raw) if ch <= "E")
         return letters or None
@@ -307,10 +345,10 @@ def parse_generated(raw: dict) -> tuple[dict[int, dict], str | None]:
         except (TypeError, ValueError):
             continue
         choices = [
-            {"key": str(c.get("key") or chr(65 + i)).strip().upper()[:1], "text": str(c.get("text") or "").strip()}
+            {"key": str(c.get("key") or chr(65 + i)).strip().upper().rstrip(").:")[:2], "text": str(c.get("text") or "").strip()}
             for i, c in enumerate(it.get("choices") or [])
             if isinstance(c, dict) and str(c.get("text") or "").strip()
-        ][:5]
+        ][:12]
         out[n] = {
             "stem": str(it.get("stem") or "").strip(),
             "choices": choices,
@@ -339,6 +377,8 @@ def judge(item_qtype: str, multi: bool, choices: list[dict], a1, a2) -> tuple[st
         return "flagged", "Variantlar natamamdır"
     if a1 is None:
         return "flagged", "Cavab tapılmadı"
+    if item_qtype == "choice_group" and len(a1) != len(choices):
+        return "flagged", "Cavab hərflərinin sayı bəndlərin sayına uyğun deyil"
     if item_qtype == "grid_in" and not a1.lstrip("-").isdigit():
         return "flagged", "Kod cavabı tam ədəd deyil"
     if a2 != a1:
@@ -351,6 +391,14 @@ def question_text(n: int, it: AiBrainSetItem) -> str:
     for c in (it.options or {}).get("choices") or []:
         lines.append(f"{c['key']}) {c.get('text', '')}")
     return "\n".join(lines)
+
+
+def choice_spec(it: AiBrainSetItem) -> tuple[int, int] | None:
+    """Uyğunluq sualı üçün (bənd sayı, hər bənddə hərf sayı)."""
+    if it.qtype != "choice_group":
+        return None
+    opts = it.options or {}
+    return int(opts.get("parts") or 4), int(opts.get("letters") or 2)
 
 
 def _qkey(it: AiBrainSetItem) -> str:
@@ -489,6 +537,9 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
     tasks = []
     for it in batch:
         line = f"#{it.number} [{_qkey(it)}] çətinlik: {it.target}"
+        spec = choice_spec(it)
+        if spec:
+            line += f" — {spec[0]} bənd, hər bənd üçün hərflər: {'/'.join('ABCDE'[: spec[1]])}"
         if it.origin == "variant" and it.source_question_id:
             q = await db.get(AiBrainTestQuestion, it.source_question_id)
             if q is not None:
@@ -518,7 +569,11 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
         if new_passage and it.group_no is not None:
             it.passage = new_passage
         a1 = norm_item_answer(it.qtype, it.multi, g["answer"])
-        opts: dict = {"choices": g["choices"] if it.qtype == "mcq" else [], "correct_key": a1}
+        opts: dict = {"choices": g["choices"] if it.qtype in ("mcq", "choice_group") else [], "correct_key": a1}
+        spec = choice_spec(it)
+        if spec:
+            opts["choices"] = opts["choices"][: spec[0]]
+            opts["parts"], opts["letters"] = spec
         if it.qtype == "essay":
             opts["model_answer"] = str(g["answer"] or "")
         it.stem, it.options, it.answer_1 = g["stem"], opts, a1 if it.qtype != "essay" else None
