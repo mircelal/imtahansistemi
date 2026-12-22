@@ -328,6 +328,7 @@ class AiBrainSourceItemOut(BaseModel):
     subject: str | None = None
     grade_level: int | None = None
     part: int | None = None
+    file_name: str | None = None
     book_id: int | None = None
     book_status: str | None = None
 
@@ -342,6 +343,7 @@ class AiBrainImportItem(BaseModel):
 
 class AiBrainImportRequest(BaseModel):
     items: list[AiBrainImportItem] = Field(min_length=1, max_length=500)
+    target: str = Field(default="book", pattern="^(book|test)$")
 
 
 class AiBrainImportResult(BaseModel):

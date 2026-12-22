@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models.entities import AiBrainBook, AiBrainBookPage
 from app.services.ai_brain_sources import download_book
+from app.services.ai_brain_telegram import download as tg_download, is_telegram
 from app.services.ai_settings_store import resolve_ai_settings
 from app.services.storage import StorageService
 
@@ -354,9 +355,13 @@ async def process_book(db: AsyncSession, book_id: int) -> None:
             stage = "Endirilmədi"
             book.status_message = "Endirilir…"
             await db.commit()
-            data, fname = await download_book(book.source_url)
+            if is_telegram(book.source_url):
+                data, fname = await tg_download(db, book.source_url)
+            else:
+                data, fname = await download_book(book.source_url)
             key = f"ai-brain/books/{uuid.uuid4().hex}_{fname}"
-            await asyncio.to_thread(StorageService().upload_bytes, bucket, key, data, "application/pdf")
+            mime = "application/pdf" if fname.lower().endswith(".pdf") else "image/png" if fname.lower().endswith(".png") else "image/jpeg"
+            await asyncio.to_thread(StorageService().upload_bytes, bucket, key, data, mime)
             book.object_key, book.original_filename, book.byte_size = key, fname, len(data)
             await db.commit()
             stage = "Fayl açılmadı"

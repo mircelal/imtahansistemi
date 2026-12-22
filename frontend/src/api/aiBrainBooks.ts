@@ -259,7 +259,7 @@ export type AiBrainSource = {
   id: number;
   name: string;
   url: string;
-  kind: "trims" | "page" | "pdf";
+  kind: "trims" | "page" | "pdf" | "telegram";
   item_count: number;
   status_message: string | null;
   scanned_at: string | null;
@@ -274,6 +274,7 @@ export type AiBrainSourceItem = {
   subject: BookSubject | null;
   grade_level: number | null;
   part: number | null;
+  file_name: string | null;
   book_id: number | null;
   book_status: AiBrainBook["status"] | null;
 };
@@ -304,8 +305,39 @@ export async function listSourceItems(id: number): Promise<AiBrainSourceItem[]> 
   return data;
 }
 
-export async function importSourceItems(id: number, items: ImportPick[]): Promise<{ created: number; skipped: number }> {
-  const { data } = await api.post<{ created: number; skipped: number }>(`/api/ai-brain/sources/${id}/import`, { items });
+export async function importSourceItems(
+  id: number,
+  items: ImportPick[],
+  target: "book" | "test" = "book",
+): Promise<{ created: number; skipped: number }> {
+  const { data } = await api.post<{ created: number; skipped: number }>(`/api/ai-brain/sources/${id}/import`, { items, target });
+  return data;
+}
+
+export type TelegramStatus = { configured: boolean; status: "none" | "code" | "password" | "ready"; phone: string | null; account: string | null };
+
+export async function telegramStatus(): Promise<TelegramStatus> {
+  const { data } = await api.get<TelegramStatus>("/api/ai-brain/telegram/status");
+  return data;
+}
+
+export async function telegramSendCode(phone: string): Promise<TelegramStatus> {
+  const { data } = await api.post<TelegramStatus>("/api/ai-brain/telegram/send-code", { phone });
+  return data;
+}
+
+export async function telegramSignIn(code: string): Promise<TelegramStatus> {
+  const { data } = await api.post<TelegramStatus>("/api/ai-brain/telegram/sign-in", { code });
+  return data;
+}
+
+export async function telegramPassword(password: string): Promise<TelegramStatus> {
+  const { data } = await api.post<TelegramStatus>("/api/ai-brain/telegram/password", { password });
+  return data;
+}
+
+export async function telegramLogout(): Promise<TelegramStatus> {
+  const { data } = await api.post<TelegramStatus>("/api/ai-brain/telegram/logout");
   return data;
 }
 

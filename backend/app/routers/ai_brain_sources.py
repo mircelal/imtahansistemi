@@ -2,15 +2,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import re
+import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.database import get_db
 from app.deps import require_admin
-from app.models.entities import AiBrainBook, AiBrainSource, AiBrainSourceItem, User
+from app.models.entities import AiBrainBook, AiBrainSource, AiBrainSourceItem, AiBrainTest, User
 from app.schemas.ai_brain import (
     AiBrainImportRequest,
     AiBrainImportResult,
@@ -27,6 +31,11 @@ from app.services.ai_brain_sources import (
     normalize_url,
     scan_source,
 )
+from app.services.ai_brain_telegram import BOOK_EXT as BOOK_FILE_EXT, TEST_EXT as TEST_FILE_EXT
+from app.services.ai_brain_telegram import download as tg_download
+from app.services.ai_brain_telegram import file_name_of, is_telegram, scan as tg_scan
+from app.services.ai_brain_tests import MAX_TEST_BYTES
+from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/ai-brain/sources", tags=["ai-brain"])
 
@@ -38,8 +47,10 @@ async def _source(db: AsyncSession, source_id: int) -> AiBrainSource:
     return src
 
 
-async def _fetch(url: str) -> tuple[str, str, list[FoundBook]]:
+async def _fetch(url: str, db: AsyncSession) -> tuple[str, str, list[FoundBook]]:
     try:
+        if is_telegram(url):
+            return await tg_scan(db, url)
         return await scan_source(url)
     except SourceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -55,7 +66,8 @@ async def _store(db: AsyncSession, src: AiBrainSource, kind: str, found: list[Fo
         if ref in known:
             continue
         known.add(ref)
-        db.add(AiBrainSourceItem(source_id=src.id, ref=ref, url=b.url[:1024], title=b.title[:512], **guess_meta(b.title)))
+        fname = file_name_of(b.title) if kind == "telegram" else None
+        db.add(AiBrainSourceItem(source_id=src.id, ref=ref, url=b.url[:1024], title=b.title[:512], file_name=fname, **guess_meta(b.title)))
         added += 1
     src.kind = kind
     src.item_count = len(known)
@@ -73,8 +85,8 @@ async def add_source(body: AiBrainSourceCreate, db: AsyncSession = Depends(get_d
     url = normalize_url(body.url)
     if await db.scalar(select(AiBrainSource.id).where(AiBrainSource.url == url)):
         raise HTTPException(status_code=409, detail="Bu link artıq əlavə olunub")
-    kind, name, found = await _fetch(url)
-    src = AiBrainSource(name=(body.name or "").strip()[:255] or name[:255], url=url, kind=kind)
+    kind, name, found = await _fetch(url, db)
+    src = AiBrainSource(name=(body.name or "").strip()[:255] or name[:255], url=url[:1024], kind=kind)
     db.add(src)
     await db.flush()
     await _store(db, src, kind, found)
@@ -86,7 +98,7 @@ async def add_source(body: AiBrainSourceCreate, db: AsyncSession = Depends(get_d
 @router.post("/{source_id}/scan", response_model=AiBrainSourceOut)
 async def rescan_source(source_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
     src = await _source(db, source_id)
-    kind, _name, found = await _fetch(src.url)
+    kind, _name, found = await _fetch(src.url, db)
     await _store(db, src, kind, found)
     await db.commit()
     await db.refresh(src)
@@ -121,7 +133,7 @@ async def list_items(source_id: int, db: AsyncSession = Depends(get_db), _user: 
     return [
         AiBrainSourceItemOut(
             id=i.id, url=i.url, title=i.title, sector=i.sector, subject=i.subject, grade_level=i.grade_level,
-            part=i.part, book_id=books.get(i.ref, (None, None))[0], book_status=books.get(i.ref, (None, None))[1],
+            part=i.part, file_name=i.file_name, book_id=books.get(i.ref, (None, None))[0], book_status=books.get(i.ref, (None, None))[1],
         )
         for i in items
     ]
@@ -144,6 +156,11 @@ async def import_items(
             select(AiBrainSourceItem).where(AiBrainSourceItem.source_id == source_id, AiBrainSourceItem.id.in_(list(wanted)))
         )
     ).all()
+    if body.target == "test":
+        return await _import_tests(db, items, wanted, user)
+    bad = [i.file_name for i in items if i.file_name and not i.file_name.lower().endswith(BOOK_FILE_EXT)]
+    if bad:
+        raise HTTPException(status_code=400, detail=f"Dərslik üçün yalnız PDF və şəkil olar: {bad[0]}")
     existing = set(
         (await db.scalars(select(AiBrainBook.source_ref).where(AiBrainBook.source_ref.in_([i.ref for i in items] or [""])))).all()
     )
@@ -155,7 +172,7 @@ async def import_items(
         item.sector, item.subject, item.grade_level = sel.sector, sel.subject, sel.grade_level
         db.add(
             AiBrainBook(
-                title=((sel.title or "").strip() or item.title)[:255],
+                title=((sel.title or "").strip() or re.sub(r"\s*\[[^\[\]]+\]$", "", item.title))[:255],
                 sector=sel.sector,
                 subject=sel.subject,
                 grade_level=sel.grade_level,
@@ -164,6 +181,36 @@ async def import_items(
                 source_ref=item.ref,
                 status="queued",
                 status_message="Növbədə — endiriləcək",
+                uploaded_by_id=user.id,
+            )
+        )
+        created += 1
+    await db.commit()
+    return AiBrainImportResult(created=created, skipped=len(wanted) - created)
+
+
+async def _import_tests(db: AsyncSession, items, wanted: dict, user: User) -> AiBrainImportResult:
+    """Telegram fayllarını «Köhnə testlər»ə qoyur: fayl dərhal endirilir və emal növbəsinə düşür."""
+    bucket = get_settings().minio_bucket_uploads
+    created = 0
+    for item in items:
+        fname = item.file_name or ""
+        if not fname.lower().endswith(TEST_FILE_EXT):
+            raise HTTPException(status_code=400, detail=f"Test üçün yalnız PDF və Word (.docx) olar: {fname or item.title}")
+        sel = wanted[item.id]
+        try:
+            data, fname = await tg_download(db, item.url)
+        except SourceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if len(data) > MAX_TEST_BYTES:
+            raise HTTPException(status_code=400, detail=f"{fname}: fayl 50 MB-dan böyükdür")
+        key = f"ai-brain/tests/{uuid.uuid4().hex}_{fname}"
+        await asyncio.to_thread(StorageService().upload_bytes, bucket, key, data, "application/octet-stream")
+        title = ((sel.title or "").strip() or re.sub(r"\s*\[[^\[\]]+\]$", "", item.title))[:255]
+        db.add(
+            AiBrainTest(
+                title=title, sector=sel.sector, subject=sel.subject, grade_level=sel.grade_level,
+                original_filename=fname, object_key=key, byte_size=len(data), status="queued", status_message="Növbədə",
                 uploaded_by_id=user.id,
             )
         )

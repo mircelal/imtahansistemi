@@ -1837,7 +1837,24 @@ class AiBrainSourceItem(Base):
     subject: Mapped[str | None] = mapped_column(String(32), nullable=True)
     grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
     part: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Telegram faylının adı (mənbə Telegramdırsa); idxalda dərslik/test seçimini müəyyən edir
+    file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AiBrainTelegramAuth(Base):
+    """Telegram hesabının girişi — bir sətir (id=1). Sessiya və gözləyən giriş şifrələnmiş saxlanır."""
+
+    __tablename__ = "ai_brain_telegram_auth"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # none | code | password | ready
+    status: Mapped[str] = mapped_column(String(16), default="none")
+    phone_masked: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    account_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    session_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    pending_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
 class AiBrainChunk(Base):

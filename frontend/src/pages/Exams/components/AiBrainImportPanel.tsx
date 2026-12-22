@@ -12,6 +12,11 @@ import {
   listSources,
   rescanSource,
   subjectLabel,
+  telegramLogout,
+  telegramPassword,
+  telegramSendCode,
+  telegramSignIn,
+  telegramStatus,
   type AiBrainSource,
   type AiBrainSourceItem,
   type BookSector,
@@ -25,7 +30,71 @@ const GRADES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 const PILOT = 3;
 const smallBtn = `${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`;
 const smallSelect = "min-h-8 rounded-[10px] bg-[#e8e8ed] px-2 text-[13px]";
-const KIND_LABELS: Record<AiBrainSource["kind"], string> = { trims: "trims kataloqu", page: "PDF-li səhifə", pdf: "Tək PDF" };
+const KIND_LABELS: Record<AiBrainSource["kind"], string> = { trims: "trims kataloqu", page: "PDF-li səhifə", pdf: "Tək PDF", telegram: "Telegram kanalı" };
+
+function TelegramConnect() {
+  const qc = useQueryClient();
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [password, setPassword] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const st = useQuery({ queryKey: ["ai-brain-telegram"], queryFn: telegramStatus });
+  const done = (s: unknown) => {
+    setErr(null);
+    setCode("");
+    setPassword("");
+    qc.setQueryData(["ai-brain-telegram"], s);
+  };
+  const fail = (e: unknown) => setErr(getApiErrorMessage(e) || "Alınmadı");
+  const sendMut = useMutation({ mutationFn: () => telegramSendCode(phone.trim()), onSuccess: done, onError: fail });
+  const codeMut = useMutation({ mutationFn: () => telegramSignIn(code.trim()), onSuccess: done, onError: fail });
+  const passMut = useMutation({ mutationFn: () => telegramPassword(password), onSuccess: done, onError: fail });
+  const outMut = useMutation({ mutationFn: telegramLogout, onSuccess: done, onError: fail });
+  const s = st.data;
+  if (!s) return null;
+  return (
+    <div className="space-y-2 rounded-[12px] bg-[#f5f5f7] p-3">
+      <p className="text-[13px] font-semibold text-[#1d1d1f]">Telegram hesabı</p>
+      {!s.configured ? (
+        <p className="text-[12px] text-amber-800">Serverdə TELEGRAM_API_ID və TELEGRAM_API_HASH yazılmayıb.</p>
+      ) : s.status === "ready" ? (
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          <span className="text-emerald-800">Bağlıdır{s.account ? ` · ${s.account}` : ""}{s.phone ? ` · ${s.phone}` : ""}</span>
+          <button type="button" className={smallBtn} disabled={outMut.isPending} onClick={() => outMut.mutate()}>Çıxış</button>
+        </div>
+      ) : s.status === "code" ? (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className={examLabel}>
+            Telegram-a gələn kod ({s.phone})
+            <input className={examInput} value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" autoComplete="one-time-code" />
+          </label>
+          <button type="button" className={examPrimaryBtn} disabled={code.trim().length < 3 || codeMut.isPending} onClick={() => codeMut.mutate()}>Təsdiqlə</button>
+          <button type="button" className={smallBtn} onClick={() => sendMut.mutate()}>Kodu yenidən göndər</button>
+        </div>
+      ) : s.status === "password" ? (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className={examLabel}>
+            İki addımlı şifrə
+            <input className={examInput} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="off" />
+          </label>
+          <button type="button" className={examPrimaryBtn} disabled={!password || passMut.isPending} onClick={() => passMut.mutate()}>Təsdiqlə</button>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-end gap-2">
+          <label className={examLabel}>
+            Telefon nömrəsi
+            <input className={examInput} value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+994..." autoComplete="off" />
+          </label>
+          <button type="button" className={examPrimaryBtn} disabled={phone.trim().length < 8 || sendMut.isPending} onClick={() => sendMut.mutate()}>
+            {sendMut.isPending ? "Göndərilir…" : "Kod istə"}
+          </button>
+        </div>
+      )}
+      <p className="text-[12px] text-[#6e6e73]">Hesab yalnız açıq kanalları oxuyur, mesaj göndərmir. Kodu və şifrəni yalnız burada yazın.</p>
+      {err ? <p className="text-[12px] text-rose-600">{err}</p> : null}
+    </div>
+  );
+}
 
 export default function AiBrainImportPanel() {
   const qc = useQueryClient();
@@ -64,8 +133,8 @@ export default function AiBrainImportPanel() {
       <div>
         <p className="text-[15px] font-semibold text-[#1d1d1f]">Linklərdən idxal</p>
         <p className="mt-0.5 text-[12px] text-[#6e6e73]">
-          Kitab kataloqunun, PDF-li səhifənin və ya birbaşa PDF-in linkini əlavə edin. Sistem kitabları tapır, fənn və sinfi addan
-          təxmin edir — yoxlayıb seçdiklərinizi gətirin. Gətirilən kitablar endirilib avtomatik oxunur.
+          Kitab kataloqunun, PDF-li səhifənin, birbaşa PDF-in və ya açıq Telegram kanalının (t.me/...) linkini əlavə edin. Sistem
+          kitabları tapır, fənn və sinfi addan təxmin edir — yoxlayıb seçdiklərinizi gətirin. Gətirilən kitablar endirilib avtomatik oxunur.
         </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-[1fr_220px_auto] sm:items-end">
@@ -82,6 +151,7 @@ export default function AiBrainImportPanel() {
         </button>
       </div>
       {err ? <p className="text-[13px] text-rose-600">{err}</p> : null}
+      <TelegramConnect />
 
       {(sourcesQ.data ?? []).length ? (
         <ul className="divide-y divide-slate-100">
@@ -135,6 +205,13 @@ function SourceItems({ source }: { source: AiBrainSource }) {
   const [edits, setEdits] = useState<Record<number, Edit>>({});
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [msg, setMsg] = useState<string | null>(null);
+  const [target, setTarget] = useState<"book" | "test">("book");
+  const tg = source.kind === "telegram";
+  const fits = (i: AiBrainSourceItem) => {
+    if (!i.file_name) return true;
+    const n = i.file_name.toLowerCase();
+    return target === "book" ? /\.(pdf|png|jpe?g)$/.test(n) : /\.(pdf|docx)$/.test(n);
+  };
 
   const itemsQ = useQuery({
     queryKey: ["ai-brain-source-items", source.id],
@@ -155,7 +232,7 @@ function SourceItems({ source }: { source: AiBrainSource }) {
       (grade === "" || i.grade_level === grade) &&
       (!q || i.title.toLowerCase().includes(q)),
   );
-  const ready = (i: AiBrainSourceItem) => !i.book_id && !!i.sector && !!i.subject && !!i.grade_level;
+  const ready = (i: AiBrainSourceItem) => (tg && target === "test" ? true : !i.book_id) && fits(i) && !!i.sector && !!i.subject && !!i.grade_level;
   const chosen = items.filter((i) => picked.has(i.id) && ready(i));
 
   const edit = (id: number, patch: Edit) => setEdits((e) => ({ ...e, [id]: { ...e[id], ...patch } }));
@@ -172,13 +249,19 @@ function SourceItems({ source }: { source: AiBrainSource }) {
       importSourceItems(
         source.id,
         list.map((i) => ({ id: i.id, sector: i.sector!, subject: i.subject!, grade_level: i.grade_level! })),
+        target,
       ),
     onSuccess: async (r) => {
-      setMsg(`${r.created} kitab növbəyə qoyuldu${r.skipped ? `, ${r.skipped} artıq var idi` : ""}. «Dərsliklər» siyahısında izləyin.`);
+      setMsg(
+        target === "test"
+          ? `${r.created} test «Köhnə testlər»ə qoyuldu.`
+          : `${r.created} kitab növbəyə qoyuldu${r.skipped ? `, ${r.skipped} artıq var idi` : ""}. «Dərsliklər» siyahısında izləyin.`,
+      );
       setPicked(new Set());
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["ai-brain-source-items", source.id] }),
         qc.invalidateQueries({ queryKey: ["ai-brain-books"] }),
+        qc.invalidateQueries({ queryKey: ["ai-brain-tests"] }),
       ]);
     },
     onError: (e: unknown) => setMsg(getApiErrorMessage(e) || "Gətirilmədi"),
@@ -209,6 +292,24 @@ function SourceItems({ source }: { source: AiBrainSource }) {
         <input className={`${smallSelect} min-w-[180px] flex-1`} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Adda axtar…" />
       </div>
 
+      {tg ? (
+        <div className="flex flex-wrap items-center gap-2 text-[13px]">
+          <span className="text-[#3a3a3c]">Seçilənlər hara getsin:</span>
+          {(["book", "test"] as const).map((t) => (
+            <button
+              key={t}
+              type="button"
+              className={`${smallBtn} ${target === t ? "!bg-[#007aff] !text-white" : ""}`}
+              onClick={() => {
+                setTarget(t);
+                setPicked(new Set());
+              }}
+            >
+              {t === "book" ? "Dərslik (PDF, şəkil)" : "Köhnə test (PDF, Word)"}
+            </button>
+          ))}
+        </div>
+      ) : null}
       <div className="flex flex-wrap items-center gap-2 text-[13px]">
         <span className="text-[#3a3a3c]">
           {visible.length} kitab göstərilir · seçilib: <b>{chosen.length}</b>
@@ -249,8 +350,9 @@ function SourceItems({ source }: { source: AiBrainSource }) {
             />
             <a href={i.url} target="_blank" rel="noreferrer" className="min-w-[200px] flex-1 text-[13px] text-[#1d1d1f] hover:text-[#007aff]">
               {i.title}
+              {!fits(i) ? <span className="ml-2 text-[11px] text-[#6e6e73]">bu seçimə uyğun deyil</span> : null}
             </a>
-            {i.book_id ? (
+            {i.book_id && !(tg && target === "test") ? (
               <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
                 Gətirilib · {i.book_status ? BOOK_STATUS_LABELS[i.book_status] : ""}
               </span>

@@ -29,4 +29,6 @@ pytest==8.3.5
 playwright==1.49.1
 nh3==0.2.20
 beautifulsoup4==4.12.3
+telethon==1.44.0
+cryptography==44.0.3
 lxml==5.3.1

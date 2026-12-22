@@ -86,6 +86,10 @@ class Settings(BaseSettings):
     ai_chat_enabled: bool = True
     ai_chat_max_history: int = 12
 
+    # Telegram (açıq kanallardan dərslik/test idxalı) — my.telegram.org-dan alınır
+    telegram_api_id: int | None = None
+    telegram_api_hash: str | None = None
+
     # Kurs PDF kitabça satışı (Sessiya→növ→sinif). Son mərhələyə qədər OFF.
     booklet_course_sales_enabled: bool = False
     # M4: entitlement view token müddəti (dəqiqə)
