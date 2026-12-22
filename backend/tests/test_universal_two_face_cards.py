@@ -73,6 +73,18 @@ def test_universal_single_page_cards_cover_all_questions():
         assert cfg["mcq_bubble_d_mm"] >= 3.3, name
 
 
+def test_universal_card_rows_stay_beside_side_fields():
+    from app.services.answer_sheet_stock import prepare_stock_template_config
+    from app.services.layout_audit import audit_answer_sheet_layout, layout_publishability_issues
+
+    for cap, name, _desc in UNIVERSAL_CARDS:
+        raw = universal_card_config(cap)
+        cfg = prepare_stock_template_config(raw, cap)
+        assert [s["top_mm"] for s in cfg["mcq_sections"]] == [s["top_mm"] for s in raw["mcq_sections"]], name
+        assert {f["id"] for f in cfg["identity_fields"]} >= {"ad", "sn", "fn", "sch", "student_code", "cl", "sec", "var"}
+        assert not layout_publishability_issues(audit_answer_sheet_layout(cfg)), name
+
+
 def test_trim_stock_config_shows_only_exam_questions():
     from app.services.answer_sheet_stock import trim_stock_config_for_exam
 

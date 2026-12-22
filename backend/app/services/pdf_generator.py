@@ -759,57 +759,7 @@ def _draw_identity_section(
             field_w_mm = float(f.get("box_w_mm", 175.0))
             if not layout_ff:
                 field_w_mm = (pw - field_lm - L_BASE["margin"] * mm) / mm
-            dbar_top_pt = _rl(ph, y + dbar_h)
-            body_top_pt = _rl(ph, y + total_h)
-            c.saveState()
-            _draw_block_header(c, field_lm, dbar_top_pt, field_w_mm * mm, dbar_h * mm)
-            c.setFont(_FB, 6.5)
-            title = str(f.get("label", "Bəyannamə"))[:40]
-            c.drawCentredString(field_lm + (field_w_mm * mm) / 2.0, dbar_top_pt + 1.2 * mm, title)
-            c.setStrokeColor(C_MAG_ST)
-            c.setLineWidth(0.5)
-            c.setFillColorRGB(1, 1, 1)
-            c.rect(field_lm, body_top_pt, field_w_mm * mm, body_h * mm, fill=1, stroke=1)
-            c.setFillColorRGB(0.15, 0.15, 0.15)
-            c.setFont(_FN, 7)
-            text = str(
-                f.get(
-                    "text",
-                    "Mən bu cavab kartındakı məlumatların düzgünlüyünü təsdiq edirəm.",
-                )
-            )
-            # Simple wrap
-            max_chars = max(20, int(field_w_mm / 1.7))
-            words = text.split()
-            lines_out: list[str] = []
-            cur = ""
-            for w in words:
-                trial = f"{cur} {w}".strip()
-                if len(trial) <= max_chars:
-                    cur = trial
-                else:
-                    if cur:
-                        lines_out.append(cur)
-                    cur = w
-            if cur:
-                lines_out.append(cur)
-            ty = body_top_pt + body_h * mm - 4.2 * mm
-            for line in lines_out[:4]:
-                c.drawString(field_lm + 2.5 * mm, ty, line[:90])
-                ty -= 3.2 * mm
-            sig = str(f.get("signature_label", "İmza"))
-            sig_y = body_top_pt + 3.5 * mm
-            c.setFont(_FN, 7)
-            c.drawRightString(field_lm + field_w_mm * mm - 48 * mm, sig_y, f"{sig}:")
-            c.setStrokeColorRGB(0.2, 0.2, 0.2)
-            c.setLineWidth(0.6)
-            c.line(
-                field_lm + field_w_mm * mm - 45 * mm,
-                sig_y - 0.5 * mm,
-                field_lm + field_w_mm * mm - 3 * mm,
-                sig_y - 0.5 * mm,
-            )
-            c.restoreState()
+            _draw_declaration(c, ph, field_lm, y, field_w_mm, body_h, f)
             if not layout_ff:
                 y += total_h
 
@@ -1111,13 +1061,69 @@ def _draw_footer(c: canvas.Canvas, pw: float, ph: float, sheet_uuid: str, *, qr_
     c.restoreState()
 
 
+def _draw_declaration(
+    c: canvas.Canvas, ph: float, x_pt: float, y_mm: float, w_mm: float, body_h: float, f: dict[str, Any]
+) -> None:
+    """Təsdiq bloku: başlıq zolağı, mətn və «İmza:» xətti (yalnız çap). Boş mətn/imza — sadə qeyd qutusu."""
+    dbar_h = _IDENTITY_FIELD_HEADER_MM
+    dbar_top_pt = _rl(ph, y_mm + dbar_h)
+    body_top_pt = _rl(ph, y_mm + dbar_h + body_h)
+    c.saveState()
+    _draw_block_header(c, x_pt, dbar_top_pt, w_mm * mm, dbar_h * mm)
+    c.setFont(_FB, 6.5)
+    title = str(f.get("label", "Bəyannamə"))[:40]
+    c.drawCentredString(x_pt + (w_mm * mm) / 2.0, dbar_top_pt + 1.2 * mm, title)
+    c.setStrokeColor(C_MAG_ST)
+    c.setLineWidth(0.5)
+    c.setFillColorRGB(1, 1, 1)
+    c.rect(x_pt, body_top_pt, w_mm * mm, body_h * mm, fill=1, stroke=1)
+    c.setFillColorRGB(0.15, 0.15, 0.15)
+    c.setFont(_FN, 7)
+    text = str(f.get("text", "Mən bu cavab kartındakı məlumatların düzgünlüyünü təsdiq edirəm."))
+    max_chars = max(20, int(w_mm / 1.7))
+    lines_out: list[str] = []
+    cur = ""
+    for w in text.split():
+        trial = f"{cur} {w}".strip()
+        if len(trial) <= max_chars:
+            cur = trial
+        else:
+            if cur:
+                lines_out.append(cur)
+            cur = w
+    if cur:
+        lines_out.append(cur)
+    ty = body_top_pt + body_h * mm - 4.2 * mm
+    for line in lines_out[:4]:
+        c.drawString(x_pt + 2.5 * mm, ty, line[:90])
+        ty -= 3.2 * mm
+    sig = str(f.get("signature_label", "İmza"))
+    if not sig:
+        c.restoreState()
+        return
+    sig_y = body_top_pt + 3.5 * mm
+    c.setFont(_FN, 7)
+    c.drawRightString(x_pt + w_mm * mm - 48 * mm, sig_y, f"{sig}:")
+    c.setStrokeColorRGB(0.2, 0.2, 0.2)
+    c.setLineWidth(0.6)
+    c.line(x_pt + w_mm * mm - 45 * mm, sig_y - 0.5 * mm, x_pt + w_mm * mm - 3 * mm, sig_y - 0.5 * mm)
+    c.restoreState()
+
+
 def _draw_info_boxes(c: canvas.Canvas, ph: float, config: dict[str, Any], *, page: int = 1) -> None:
     """Əlyazma məlumat qutusu (Ad, Soyad, ...) + qaralama nümunələri (Düzgün / Səhv).
 
     Yalnız çap üçündür — OMR sahəsi deyil. `info_boxes`: [{page, x_mm, y_mm, w_mm}] (hündürlük avtomatik).
+    `kind: "declaration"` — təsdiq bloku, ölçü `w_mm` × `h_mm`.
     """
     for box in config.get("info_boxes") or []:
         if int(box.get("page") or 1) != page:
+            continue
+        if box.get("kind") == "declaration":
+            _draw_declaration(
+                c, ph, float(box["x_mm"]) * mm, float(box["y_mm"]), float(box["w_mm"]),
+                float(box["h_mm"]) - _IDENTITY_FIELD_HEADER_MM, box,
+            )
             continue
         x = float(box["x_mm"])
         y = float(box["y_mm"])

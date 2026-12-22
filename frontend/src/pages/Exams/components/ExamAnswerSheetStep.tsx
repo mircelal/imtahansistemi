@@ -22,6 +22,7 @@ import {
 type ExamSheetMeta = {
   course_id: number | null;
   question_count: number;
+  grading_config?: Record<string, unknown> | null;
   answer_sheet_preset_id?: number | null;
   answer_sheet_preset?: { id: number; name: string } | null;
   stock_sheet_id?: number | null;
@@ -206,9 +207,18 @@ export default function ExamAnswerSheetStep({
 
   const recommendedStockId = (() => {
     if (qc < 1 || stocks.length === 0) return null;
-    const sorted = [...stocks]
-      .filter((s) => s.max_question_count >= qc)
-      .sort((a, b) => a.max_question_count - b.max_question_count || a.id - b.id);
+    const fitting = stocks.filter((s) => s.max_question_count >= qc);
+    const gc = exam?.grading_config ?? {};
+    const ruleCard = String(gc.answer_card ?? "").trim();
+    const byRule = ruleCard ? fitting.find((s) => s.name === ruleCard) : undefined;
+    if (byRule) return byRule.id;
+    // Qaydasız (sərbəst) imtahan: 1–8 sinif CK tipli 100 suallıq kart (100-dən çox sualda 125-lik).
+    const plain = String(gc.score_rule ?? "").trim()
+      ? []
+      : fitting.filter((s) => /^Universal · \d+ sual · A4/.test(s.name) && s.max_question_count >= 100);
+    const sorted = [...(plain.length ? plain : fitting)].sort(
+      (a, b) => a.max_question_count - b.max_question_count || a.id - b.id,
+    );
     return sorted[0]?.id ?? null;
   })();
 

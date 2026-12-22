@@ -783,28 +783,92 @@ def _finish(cfg: dict[str, Any], layout: dict[str, Any], paper: str) -> dict[str
     return cfg
 
 
-def universal_card_config(question_count: int) -> dict[str, Any]:
-    """Tək A4 vərəq (125/100/75/50/30 sual): yuxarıda ad-soyad cədvəli, aşağı solda 25-lik MCQ zolaqları."""
-    from app.services.dim_sheet_layout import identity_zone_top_mm  # noqa: F401
+def _c18_identity_layout(cfg: dict[str, Any], rx: float) -> dict[str, Any]:
+    """1–8 sinif CK nümunəsi: yuxarıda ad, soyad, ata adı; cavabların sağında məktəb və iş nömrəsi,
+    xarici dil, sinif 0–11, bölmə, variant və məlumat qutusu."""
+    from app.services.dim_identity import _field_height_mm, _field_width_mm
+    from app.services.dim_sheet_layout import config_with_identity_matched_to_mcq, identity_zone_top_mm
 
+    s = _PROFILES["A4D"]
+    p = s["p"]
+    eff = config_with_identity_matched_to_mcq(dict(cfg), s["bd"], True)
+
+    def W(f: dict[str, Any]) -> float:
+        return _field_width_mm(f, eff)
+
+    def H(f: dict[str, Any]) -> float:
+        return _field_height_mm(f, eff)
+
+    def vl(i: str, label: str, x: float, y: float) -> dict[str, Any]:
+        return {"kind": "vertical_letters", "id": i, "label": label, "columns": 13, "col_pitch_mm": p,
+                "bubble_pitch_mm": p, "x_mm": round(x, 2), "y_mm": round(y, 2)}
+
+    def dg(i: str, label: str, n: int) -> dict[str, Any]:
+        return {"kind": "digits", "id": i, "label": label, "count": n, "x_mm": 0.0, "y_mm": 0.0}
+
+    def mc(i: str, label: str, opts: list[str]) -> dict[str, Any]:
+        return {"kind": "mcq", "id": i, "label": label, "options": opts, "x_mm": 0.0, "y_mm": 0.0}
+
+    def put(f: dict[str, Any], x: float, y: float) -> None:
+        f["x_mm"], f["y_mm"] = round(x, 2), round(y, 2)
+
+    y0 = identity_zone_top_mm() + 3.0
+    ad = vl("ad", "ADINIZ", 14.0, y0)
+    gap = (_A4_RIGHT_MM - 14.0 - 3 * W(ad)) / 2
+    sn = vl("sn", "SOYADINIZ", 14.0 + W(ad) + gap, y0)
+    fn = vl("fn", "ATA ADINIZ", sn["x_mm"] + W(sn) + gap, y0)
+    y1 = y0 + H(ad) + 1.5
+
+    sch, sc = dg("sch", "Məktəb №", 3), dg("student_code", "İş nömrəsi", 7)
+    lang = mc("lang", "Xarici dil", ["En", "Ru", "Fr", "De", "—"])
+    put(sch, rx, y1)
+    put(sc, rx + W(sch) + 3.0, y1)
+    put(lang, sc["x_mm"] + W(sc) + 3.0, y1)
+    if lang["x_mm"] + W(lang) > _A4_RIGHT_MM:
+        raise ValueError("Şəxsiyyət sütunları eninə sığmır")
+    sec, var = mc("sec", "Bölmə", ["A", "R"]), mc("var", "Variant", ["A", "B", "C", "D"])
+    put(var, lang["x_mm"], lang["y_mm"] + H(lang) + 2.0)
+    put(sec, lang["x_mm"], var["y_mm"] + H(var) + 2.0)
+    if var["x_mm"] + W(var) > _A4_RIGHT_MM:
+        raise ValueError("Variant sahəsi eninə sığmır")
+    cl = mc("cl", "Sinif", [str(n) for n in range(12)])
+    put(cl, rx, max(y1 + max(H(sch), H(sc)), sec["y_mm"] + H(sec)) + 2.0)
+    info_y = cl["y_mm"] + H(cl) + 2.0
+    info = {"page": 1, "x_mm": round(rx, 2), "y_mm": round(info_y, 2), "w_mm": 74.0, "row_mm": 4.4}
+    return {"fields": [ad, sn, fn, sch, sc, lang, cl, sec, var], "y1": y1, "info": info, "col_bottom": info_y, "x0": 14.0}
+
+
+def universal_card_config(question_count: int) -> dict[str, Any]:
+    """Tək A4 vərəq (1–8 sinif CK nümunəsi): yuxarıda ad/soyad/ata adı, aşağı solda 25-lik «CAVABLAR»
+    sıraları, sağda məktəb/iş nömrəsi, sinif, bölmə, variant. Tutum 125/100/75/50/30 — yalnız sıra sayı."""
     qc = int(question_count)
-    prof = "A4D" if qc > 100 else "A4"
-    pw, ph = _PAGE_MM["A4"]
     cfg = dict(_BASE)
-    cfg.update(_profile_cfg(prof))
+    cfg.update(_profile_cfg("A4D"))
     cfg.update({"question_count": qc, "two_page_layout": False, "single_page_layout": True})
-    layout = _identity_layout("A4", prof, cfg)
     row_h, strip = _row_height(cfg, "A4")
-    secs = _mcq_items([(a, min(a + 24, qc)) for a in range(1, qc + 1, 25)], strip, 102.0)
-    # row_h artıq grid_top_pad daxildir — sətirlər arası kiçik gy kifayətdir.
-    flow = _PanelFlow([(14.0, 116.0)], layout["y1"], _BOTTOM_MM, gx=2.5, gy=0.35)
+    rx = round(14.0 + 25 * strip + 1.0 + 3.0, 2)
+    cfg["mcq_beside_identity_from_x_mm"] = rx
+    layout = _c18_identity_layout(cfg, rx)
+    flow = _PanelFlow([(14.0, rx - 3.0)], layout["y1"], _BOTTOM_MM, gx=2.5, gy=0.15)
     sections = []
-    for a, b in secs:
+    for a in range(1, qc + 1, 25):
+        b = min(a + 24, qc)
         x, y = flow.place((b - a + 1) * strip + 1.0, row_h)
         sections.append({"title": "", "from_q": a, "to_q": b, "top_mm": round(y, 2), "left_mm": round(x, 2)})
     cfg["mcq_sections"] = sections
     cfg["open_blocks"] = []
-    return _finish(cfg, layout, "A4")
+    decl_y = flow.y + flow.rh + 2.0
+    info = layout["info"]
+    # info qutusu: 6 sətir + 3 mm, 2 mm ara, 15 mm qaralama nümunəsi (pdf_generator._draw_info_boxes)
+    decl_bottom = info["y_mm"] + info["row_mm"] * 6 + 3.0 + 2.0 + 15.0
+    cfg = _finish(cfg, layout, "A4")
+    if decl_bottom - decl_y >= 12.0:
+        cfg["info_boxes"].append({
+            "kind": "declaration", "page": 1, "label": "Qeyd", "text": "", "signature_label": "",
+            "x_mm": 14.0, "y_mm": round(decl_y, 2),
+            "w_mm": round(rx - 3.0 - 14.0, 2), "h_mm": round(decl_bottom - decl_y, 2),
+        })
+    return cfg
 
 
 def _choice_group_specs(raw: list[Any] | None) -> list[dict[str, int]]:
@@ -1032,7 +1096,7 @@ def two_face_card_config(
 # (tutum, ad, təsvir)
 UNIVERSAL_CARDS: list[tuple[int, str, str]] = [
     (125, "Universal · 125 sual · A4", "1–8 sinif tipli böyük kart: 125 sual (A–E), şəxsi məlumat, variant, bölmə, xarici dil."),
-    (100, "Universal · 100 sual · A4", "100 suala qədər imtahanlar (A–E). A–D imtahanlara da yarayır."),
+    (100, "Universal · 100 sual · A4", "Sərbəst imtahanların kartı (1–8 sinif CK nümunəsi): 100 sual (A–E), ad/soyad/ata adı, məktəb və iş nömrəsi, sinif 0–11."),
     (75, "Universal · 75 sual · A4 (monitorinq)", "3–6 sinif monitorinq tipli kart: 75 suala qədər (A–E)."),
     (50, "Universal · 50 sual · A4", "50 suala qədər qısa imtahanlar (A–E)."),
     (30, "Universal · 30 sual · A4", "30 suala qədər sınaq/test (A–E)."),
@@ -1181,14 +1245,18 @@ async def ensure_universal_stocks(db: AsyncSession, admin: User) -> list[AnswerS
         existing = by_name.get(name)
         if existing is not None:
             old_cfg = dict(existing.template_config or {})
-            if old_cfg.get("palette") != CARD_PALETTE:
-                new_cfg = {**old_cfg, "palette": CARD_PALETTE}
+            fresh = prepare_stock_template_config(universal_card_config(cap), cap)
+            layout_keys = ("identity_fields", "mcq_sections", "info_boxes", "mcq_beside_identity_from_x_mm")
+            if old_cfg.get("palette") != CARD_PALETTE or any(old_cfg.get(k) != fresh.get(k) for k in layout_keys):
+                new_cfg = {**fresh, "palette": CARD_PALETTE}
+                new_cfg["omr_template"] = get_omr_template(new_cfg)
                 pdf_bytes, _ = generate_answer_sheet_pdf(
                     new_cfg, exam_id=0, sheet_uuid=str(existing.stock_uuid), stock_mode=True
                 )
                 pdf_path = existing.pdf_path or f"stocks/{existing.stock_uuid}.pdf"
                 storage.upload_bytes(settings.minio_bucket_sheets, pdf_path, pdf_bytes, "application/pdf")
                 existing.template_config = new_cfg
+                existing.description = desc
                 existing.pdf_path = pdf_path
                 touched.append(existing)
             continue

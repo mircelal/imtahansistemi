@@ -199,7 +199,10 @@ def identity_zone_top_mm() -> float:
 
 
 def identity_fields_bottom_mm(cfg: dict[str, Any]) -> float:
-    """Sərbəst dizayn: bütün identity_fields alt kənarı (mm, kağız yuxarısından)."""
+    """Sərbəst dizayn: identity_fields alt kənarı (mm, kağız yuxarısından).
+
+    `mcq_beside_identity_from_x_mm` — bu x-dən sağdakı sahələr MCQ-nin yanındadır, nəzərə alınmır.
+    """
     from app.services.dim_identity import _field_height_mm, resolve_identity_fields
 
     zone_top = identity_zone_top_mm()
@@ -207,7 +210,10 @@ def identity_fields_bottom_mm(cfg: dict[str, Any]) -> float:
     if not fields:
         return zone_top + 10.0
     mx = zone_top + 3.0
+    beside_x = cfg.get("mcq_beside_identity_from_x_mm")
     for f in fields:
+        if beside_x is not None and float(f.get("x_mm", 0.0)) >= float(beside_x):
+            continue
         y0 = float(f.get("y_mm", zone_top))
         mx = max(mx, y0 + _field_height_mm(f, cfg))
     return float(mx)
