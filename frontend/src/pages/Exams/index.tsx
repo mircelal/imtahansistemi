@@ -92,7 +92,6 @@ import ExamSettingsEditor from "./components/ExamSettingsEditor";
 import ExamWizardStepper from "./components/ExamWizardStepper";
 import ExamQuestionBankPicker from "./components/ExamQuestionBankPicker";
 import ExamQuestionEditor from "./components/ExamQuestionEditor";
-import AiBrainCreateWizard from "./components/AiBrainCreateWizard";
 import AiBrainPanel from "./components/AiBrainPanel";
 import ExamQuestionsPanel, { ExamCsvImportZone, ExamDocxImportZone, type QuestionAddMode } from "./components/ExamQuestionsPanel";
 import ExamWizardGuide from "./components/ExamWizardGuide";
@@ -364,7 +363,6 @@ function ExamsWizardPage() {
   const [step1SubSection, setStep1SubSection] = useState<ExamStep1SubSection>("suallar");
   const [questionAddMode, setQuestionAddMode] = useState<QuestionAddMode>("ai");
   /** AI yolu: AI Beyni | İmtahan yarat */
-  const [aiQuestionsTab, setAiQuestionsTab] = useState<"brain" | "create">("brain");
   const [gradingSaveError, setGradingSaveError] = useState<string | null>(null);
   const [gradingSavedOk, setGradingSavedOk] = useState(false);
   const [bulkBankMsg, setBulkBankMsg] = useState<string | null>(null);
@@ -2027,7 +2025,7 @@ function ExamsWizardPage() {
                     : useSessionForm
                       ? "Ad və sinifləri seçin, sonra davam edin."
                       : createIntent === "questions"
-                        ? "AI Beyni və imtahan yaratma."
+                        ? "AI Beyni — dərsliklər, köhnə testlər və sual dəsti."
                         : "Hazır kitabça — açar və cavab kartı."}
             </p>
           </div>
@@ -2712,35 +2710,9 @@ function ExamsWizardPage() {
 
       {step === 0 && examId == null && useSingleExamForm && createIntent === "questions" && user?.role === "admin" ? (
         <div className="space-y-4">
-          <div className="flex rounded-[12px] bg-[#e8e8ed] p-1">
-            <button
-              type="button"
-              className={`flex-1 rounded-[10px] py-2 text-[13px] font-semibold transition ${
-                aiQuestionsTab === "brain" ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
-              }`}
-              onClick={() => setAiQuestionsTab("brain")}
-            >
-              AI Beyni
-            </button>
-            <button
-              type="button"
-              className={`flex-1 rounded-[10px] py-2 text-[13px] font-semibold transition ${
-                aiQuestionsTab === "create" ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
-              }`}
-              onClick={() => setAiQuestionsTab("create")}
-            >
-              İmtahan yarat
-            </button>
+          <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70 sm:p-5">
+            <AiBrainPanel />
           </div>
-          {aiQuestionsTab === "brain" ? (
-            <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70 sm:p-5">
-              <AiBrainPanel />
-            </div>
-          ) : (
-            <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200/70 sm:p-5">
-              <AiBrainCreateWizard />
-            </div>
-          )}
         </div>
       ) : null}
 
