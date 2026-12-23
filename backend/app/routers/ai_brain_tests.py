@@ -6,7 +6,7 @@ import asyncio
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -26,6 +26,7 @@ from app.schemas.ai_brain import (
     AiBrainTestOut,
     AiBrainTestQuestionOut,
     AiBrainTestQuestionUpdate,
+    AiBrainTestSource,
     AiBrainTopicOption,
 )
 from app.services.ai_brain_books import SECTORS, SUBJECTS
@@ -33,6 +34,7 @@ from app.services.ai_brain_sets import FORMATS, is_free
 from app.services.ai_brain_tests import (
     EXTRA_SUBJECTS,
     MAX_TEST_BYTES,
+    USABLE_STATUSES,
     TEST_EXT,
     bank_options,
     difficulty_level,
@@ -128,6 +130,34 @@ async def retry_test(test_id: int, db: AsyncSession = Depends(get_db), _user: Us
     await db.commit()
     await db.refresh(test)
     return test
+
+
+@router.get("/sources", response_model=list[AiBrainTestSource])
+async def test_sources(sector: str = Query(...), db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    """Sual dəsti üçün mənbə seçimi: hər hazır test və onun fənlər üzrə istifadəyə yararlı sual sayı."""
+    tests = (await db.scalars(select(AiBrainTest).where(AiBrainTest.sector == sector, AiBrainTest.status == "ready"))).all()
+    rows = (
+        await db.execute(
+            select(AiBrainTestQuestion.test_id, func.coalesce(AiBrainTestQuestion.subject, AiBrainTest.subject), func.count())
+            .join(AiBrainTest, AiBrainTest.id == AiBrainTestQuestion.test_id)
+            .where(
+                AiBrainTest.sector == sector,
+                AiBrainTestQuestion.status.in_(USABLE_STATUSES),
+                AiBrainTestQuestion.has_image.is_(False),
+            )
+            .group_by(AiBrainTestQuestion.test_id, func.coalesce(AiBrainTestQuestion.subject, AiBrainTest.subject))
+        )
+    ).all()
+    counts: dict[int, dict[str, int]] = {}
+    for tid, subject, n in rows:
+        counts.setdefault(tid, {})[subject] = n
+    return [
+        AiBrainTestSource(
+            id=t.id, title=t.title, sector=t.sector, format=t.format, grade_level=t.grade_level,
+            subjects=t.subjects or [t.subject], counts=counts.get(t.id, {}),
+        )
+        for t in sorted(tests, key=lambda t: t.id, reverse=True)
+    ]
 
 
 @router.get("/topic-options", response_model=list[AiBrainTopicOption])

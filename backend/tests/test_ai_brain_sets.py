@@ -268,3 +268,16 @@ def test_make_batches_groups_and_images():
     sizes = sorted(len(b) for b in batches)
     assert sizes == [1, 2, 2, 5]
     assert [b[0].number for b in batches] == sorted(b[0].number for b in batches)
+
+
+def test_old_questions_respect_picked_tests():
+    from app.models.entities import AiBrainSet
+    from app.services.ai_brain_sets import _Ctx, _old_questions
+
+    s = AiBrainSet(id=1, title="t", format="buraxilis_9", sector="az", grade_level=9,
+                   config={"subjects": [{"code": "riy", "test_ids": [7, 8]}, {"code": "ana"}]})
+    ctx = _Ctx(s)
+    picked = str(_old_questions(ctx, AiBrainSetItem(section="riy", subject="riyaziyyat", qtype="mcq"), in_bank=True).compile())
+    assert "ai_brain_tests.id IN" in picked and "bank_question_id IS NOT NULL" not in picked and "grade_level" not in picked
+    auto = str(_old_questions(ctx, AiBrainSetItem(section="ana", subject="ana_dili", qtype="mcq"), in_bank=True).compile())
+    assert "bank_question_id IS NOT NULL" in auto and "grade_level" in auto

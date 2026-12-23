@@ -27,6 +27,7 @@ import {
 import { listSamples } from "../../../api/aiBrainSamples";
 import { kindRunCoverageError, type KindRun } from "../kindRuns";
 import AiBrainSetView from "./AiBrainSetView";
+import AiBrainSourcePicker, { sourceSummary, type SourcePick } from "./AiBrainSourcePicker";
 import QuestionKindList from "./QuestionKindList";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
@@ -86,6 +87,8 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   const [subjects, setSubjects] = useState<SubjectDraft[]>([]);
   const [shares, setShares] = useState<SetShares>({ bank: 20, variant: 30, image: 15, passage: 40 });
   const [order, setOrder] = useState<SetOrder>("difficulty");
+  const [sources, setSources] = useState<SourcePick>({});
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const fmt: SetFormat | undefined = formatsQ.data?.find((f) => f.slug === slug);
 
@@ -166,7 +169,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         format: slug ?? "",
         sector,
         grade_level: grade,
-        subjects: subjects.map(({ topicsOpen: _t, ...s }) => s),
+        subjects: subjects.map(({ topicsOpen: _t, ...s }) => ({ ...s, test_ids: (s.subject && sources[s.subject]) || [] })),
         runs,
         shares,
         order,
@@ -382,6 +385,12 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
             <input type="number" min={0} max={100} className={numCls} value={shares[k]} onChange={(e) => setShares({ ...shares, [k]: Math.max(0, Number(e.target.value)) })} />%
           </label>
         ))}
+        <span className="flex items-center gap-1.5 text-[12px] text-[#3a3a3c]">
+          <button type="button" className={smallBtn} onClick={() => setPickerOpen(true)}>
+            Mənbə seç
+          </button>
+          {sourceSummary(sources, sector)}
+        </span>
         <label className="flex items-center gap-1.5 text-[12px] text-[#3a3a3c]">
           Fənn daxilində sıra
           <select className="min-h-8 rounded-[8px] bg-white px-2 text-[12px] ring-1 ring-slate-200" value={order} onChange={(e) => setOrder(e.target.value as SetOrder)}>
@@ -397,6 +406,17 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
       <p className="text-[12px] text-[#6e6e73]">
         Qalan suallar AI tərəfindən yeni yazılır. Bankda və köhnə testlərdə uyğun sual tapılmasa, yerinə yeni sual yazılır. Təxmini xərc: {total} sual × ~2 sent ≈ ${(total * 0.02).toFixed(2)}.
       </p>
+      {pickerOpen ? (
+        <AiBrainSourcePicker
+          sector={sector}
+          format={slug ?? ""}
+          grade={grade}
+          subjects={subjects.map((s) => s.subject).filter((s): s is string => !!s)}
+          value={sources}
+          onChange={setSources}
+          onClose={() => setPickerOpen(false)}
+        />
+      ) : null}
       {err ? <p className="text-[12px] text-rose-600">{err}</p> : null}
       <button type="button" className={examPrimaryBtn} disabled={!subjects.length || !total || !!runsError || createMut.isPending} onClick={() => createMut.mutate()}>
         {createMut.isPending ? "Yaradılır…" : `${total} sual yarat`}

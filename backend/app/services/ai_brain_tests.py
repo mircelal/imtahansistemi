@@ -27,6 +27,7 @@ CHUNK_CHARS = 9000
 SOLVE_BATCH = 8
 MAX_TOPICS = 150
 QTYPES = ("mcq", "tf", "grid_in", "essay")
+USABLE_STATUSES = ("draft", "approved")
 SUBJECT_NAMES = {"ana_dili": "ana dili", "riyaziyyat": "riyaziyyat", "ingilis": "ingilis dili", "tebiet": "təbiət"}
 EXTRA_SUBJECTS = {
     "fizika": "fizika",

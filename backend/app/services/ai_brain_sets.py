@@ -25,7 +25,7 @@ from app.models.entities import (
 )
 from app.services.ai_brain_books import LEASE_S, OcrUnavailable, claude_chat
 from app.services.ai_brain_samples import SampleRef, load_sample, sample_parts, too_similar
-from app.services.ai_brain_tests import EXTRA_SUBJECTS, SUBJECT_NAMES, difficulty_level, norm_answer, question_difficulty
+from app.services.ai_brain_tests import EXTRA_SUBJECTS, SUBJECT_NAMES, USABLE_STATUSES, difficulty_level, norm_answer, question_difficulty
 from app.services.ai_question_generate import _extract_json_object
 from app.services.exam_score_rules import get_rule
 from app.services.exam_score_rules.common import multi_select_letters
@@ -432,6 +432,7 @@ class _Ctx:
         self.set = s
         cfg = s.config or {}
         self.books = {str(x["code"]): [int(b) for b in x.get("book_ids") or []] for x in cfg.get("subjects") or []}
+        self.tests = {str(x["code"]): [int(t) for t in x.get("test_ids") or []] for x in cfg.get("subjects") or []}
         self.topic_text: dict[int, str] = {}
         self.used_q: set[int] = set()
         self.used_assets: set[int] = set()
@@ -460,20 +461,27 @@ async def _topic_text(db: AsyncSession, ctx: _Ctx, topic_id: int | None) -> str:
 
 def _old_questions(ctx: _Ctx, it: AiBrainSetItem, *, in_bank: bool):
     s = ctx.set
+    picked = ctx.tests.get(it.section) or []
     stmt = (
         select(AiBrainTestQuestion)
         .join(AiBrainTest, AiBrainTest.id == AiBrainTestQuestion.test_id)
         .where(
-            AiBrainTest.sector == s.sector,
             func.coalesce(AiBrainTestQuestion.subject, AiBrainTest.subject) == it.subject,
-            AiBrainTest.grade_level == s.grade_level,
             AiBrainTestQuestion.qtype == it.qtype,
             AiBrainTestQuestion.has_image.is_(False),
-            AiBrainTestQuestion.status.in_(("draft", "approved")),
+            AiBrainTestQuestion.status.in_(USABLE_STATUSES),
         )
     )
+    if picked:
+        # Seçilmiş PDF-lər: başqa sinif və ya imtahan növündən də ola bilər; banka yazılmamış «Hazır» suallar da götürülür.
+        return _not_used(ctx, stmt.where(AiBrainTest.id.in_(picked)))
+    stmt = stmt.where(AiBrainTest.sector == s.sector, AiBrainTest.grade_level == s.grade_level)
     if in_bank:
         stmt = stmt.where(AiBrainTestQuestion.bank_question_id.is_not(None))
+    return _not_used(ctx, stmt)
+
+
+def _not_used(ctx: _Ctx, stmt):
     if ctx.used_q:
         stmt = stmt.where(AiBrainTestQuestion.id.not_in(ctx.used_q))
     return stmt
