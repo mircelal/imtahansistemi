@@ -102,6 +102,7 @@ export async function createSet(body: {
   runs: KindRun[];
   shares: SetShares;
   order: SetOrder;
+  sample_id?: number | null;
 }): Promise<AiBrainSet> {
   const { data } = await api.post<AiBrainSet>("/api/ai-brain/sets", body);
   return data;

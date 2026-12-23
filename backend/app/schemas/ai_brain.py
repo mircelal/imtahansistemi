@@ -117,6 +117,35 @@ class AiBrainSetCreate(BaseModel):
     shares: dict[str, int] = {}
     order: str = Field(default="difficulty", pattern="^(difficulty|topic|mixed)$")
     runs: list[AiBrainSetRunIn] = []
+    sample_id: int | None = None
+
+
+class AiBrainSampleOut(BaseModel):
+    id: int
+    title: str
+    format: str
+    sector: str
+    grade_level: int | None = None
+    original_filename: str
+    byte_size: int
+    page_count: int
+    status: str
+    status_message: str | None = None
+    n_questions: int
+    cost_usd: float
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class AiBrainSampleQuestionOut(BaseModel):
+    id: int
+    number: int
+    kind: str | None = None
+    text: str
+    pages: list[int] | None = None
+
+    model_config = {"from_attributes": True}
 
 
 class AiBrainSetOut(BaseModel):

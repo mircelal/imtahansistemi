@@ -18,6 +18,7 @@ import {
   type TestQuestionPatch,
   type TestQuestionStatus,
 } from "../../../api/aiBrainTests";
+import AiBrainSamplesPanel from "./AiBrainSamplesPanel";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
 const SUBJECTS: BookSubject[] = ["ana_dili", "riyaziyyat", "ingilis", "tebiet"];
@@ -32,6 +33,32 @@ const STATUS_CLS: Record<AiBrainTest["status"], string> = {
 const STATUS_LABELS: Record<AiBrainTest["status"], string> = { queued: "Növbədə", processing: "Emal olunur", ready: "Hazır", error: "Xəta" };
 
 export default function AiBrainTestsPanel() {
+  const [tab, setTab] = useState<"base" | "samples">("base");
+  return (
+    <div className="space-y-3">
+      <div className="inline-flex rounded-[10px] bg-[#e8e8ed] p-0.5">
+        {(
+          [
+            ["base", "Ümumi baza"],
+            ["samples", "Format nümunələri"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTab(id)}
+            className={`rounded-[8px] px-3 py-1.5 text-[13px] font-medium ${tab === id ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === "base" ? <TestsBase /> : <AiBrainSamplesPanel />}
+    </div>
+  );
+}
+
+function TestsBase() {
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);

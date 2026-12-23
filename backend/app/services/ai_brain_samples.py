@@ -1,0 +1,228 @@
+"""AI Beyni — format nümunələri.
+
+Nümunə imtahan PDF-i səhifə-səhifə şəkil kimi AI-yə göstərilir, suallar nömrələri ilə ayrılır.
+Sual dəsti yaradılanda hər nömrə üçün nümunədəki eyni nömrənin mətni və səhifə şəkli generasiyaya əlavə olunur.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import difflib
+import logging
+import re
+from datetime import datetime, timedelta
+
+from sqlalchemy import and_, delete, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.models.entities import AiBrainSample, AiBrainSampleQuestion
+from app.services.ai_brain_books import LEASE_S, OcrUnavailable, claude_chat, open_document
+from app.services.ai_question_generate import _extract_json_object
+from app.services.storage import StorageService
+
+logger = logging.getLogger(__name__)
+
+MAX_SAMPLE_BYTES = 50 * 1024 * 1024
+MAX_SAMPLE_PAGES = 60
+PAGE_DPI = 110
+BATCH_PAGES = 2
+SIMILAR = 0.8
+KINDS = ("mcq", "multi", "choice_group", "grid_in", "essay", "tf", "other")
+
+SPLIT_PROMPT = """Sən imtahan redaktorusan. Şəkildə nümunə imtahanın bir səhifəsi var. Səhifədəki bütün sualları nömrələri ilə çıxar.
+Yalnız JSON qaytar: {"questions":[{"n":sualın nömrəsi,"kind":"mcq|multi|choice_group|grid_in|essay|tf|other","text":"sualın tam mətni"}]}
+Qaydalar:
+- n — sualın imtahandakı nömrəsi (səhifədə yazılan). Nömrəsi görünməyən mətni (təlimat, başlıq) at.
+- text — şərt, variantlar (A) ... E)), bəndlər (1. 2. 3. ...), cədvəl və ya şəklin qısa təsviri, cavab yeri və tələb (məsələn «cavabı xanaya yazın», «ən azı 120 söz») daxil olmaqla.
+- Cavabı YAZMA. Mətni olduğu kimi saxla, yalnız aşkar OCR səhvlərini düzəlt.
+- kind: mcq — bir düzgün variant; multi — bir neçə düzgün variant; choice_group — bəndlər üçün hərf seçimi (doğru/yanlış, uyğunluq);
+  grid_in — cavab ədəd/kod kimi yazılır; essay — açıq yazılı cavab; tf — doğru/yanlış; other — digər.
+- Sual əvvəlki səhifədən davam edirsə, eyni nömrə ilə yaz."""
+
+
+def too_similar(a: str, b: str) -> bool:
+    norm = lambda t: re.sub(r"[\W_]+", " ", (t or "").replace("İ", "i").lower()).strip()  # noqa: E731
+    x, y = norm(a), norm(b)
+    if len(x) < 40 or len(y) < 40:
+        return False
+    return difflib.SequenceMatcher(None, x, y).ratio() >= SIMILAR
+
+
+def parse_page(raw: dict) -> list[dict]:
+    out = []
+    for q in raw.get("questions") or []:
+        if not isinstance(q, dict):
+            continue
+        try:
+            n = int(q.get("n"))
+        except (TypeError, ValueError):
+            continue
+        text = str(q.get("text") or "").strip()
+        if not 1 <= n <= 300 or len(text) < 3:
+            continue
+        kind = str(q.get("kind") or "other").lower()
+        out.append({"n": n, "kind": kind if kind in KINDS else "other", "text": text})
+    return out
+
+
+def merge_pages(found: list[tuple[int, list[dict]]]) -> dict[int, dict]:
+    """(səhifə, suallar) siyahısını nömrə üzrə birləşdirir; davam edən sualın mətni əlavə olunur."""
+    out: dict[int, dict] = {}
+    for page_no, items in found:
+        for q in items:
+            cur = out.get(q["n"])
+            if cur is None:
+                out[q["n"]] = {"kind": q["kind"], "text": q["text"], "pages": [page_no]}
+                continue
+            if page_no not in cur["pages"]:
+                cur["pages"].append(page_no)
+                cur["text"] = f"{cur['text']}\n{q['text']}"
+            if cur["kind"] == "other":
+                cur["kind"] = q["kind"]
+    return out
+
+
+def page_key(sample: AiBrainSample, page_no: int) -> str:
+    return f"ai-brain/samples/{sample.id}/p{page_no}.jpg"
+
+
+async def page_image(sample: AiBrainSample, page_no: int) -> bytes | None:
+    try:
+        return await asyncio.to_thread(StorageService().get_bytes, get_settings().minio_bucket_uploads, page_key(sample, page_no))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def claim_next_sample(db: AsyncSession) -> int | None:
+    now = datetime.utcnow()
+    stmt = (
+        select(AiBrainSample)
+        .where(
+            or_(
+                AiBrainSample.status == "queued",
+                and_(AiBrainSample.status == "processing", or_(AiBrainSample.lease_until.is_(None), AiBrainSample.lease_until < now)),
+            )
+        )
+        .order_by(AiBrainSample.id)
+        .limit(1)
+    )
+    if db.bind.dialect.name == "postgresql":
+        stmt = stmt.with_for_update(skip_locked=True)
+    sample = await db.scalar(stmt)
+    if sample is None:
+        await db.rollback()
+        return None
+    sample.status, sample.status_message = "processing", "Oxunur…"
+    sample.lease_until = now + timedelta(seconds=LEASE_S)
+    await db.commit()
+    return sample.id
+
+
+async def process_sample(db: AsyncSession, sample_id: int) -> None:
+    sample = await db.get(AiBrainSample, sample_id)
+    if sample is None:
+        return
+    storage, bucket = StorageService(), get_settings().minio_bucket_uploads
+    try:
+        await db.execute(delete(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id))
+        data = await asyncio.to_thread(storage.get_bytes, bucket, sample.object_key)
+        doc = await asyncio.to_thread(open_document, data, sample.original_filename)
+        found: list[tuple[int, list[dict]]] = []
+        cost = 0.0
+        try:
+            sample.page_count = min(doc.page_count, MAX_SAMPLE_PAGES)
+            for i in range(sample.page_count):
+                page = doc[i]
+                jpeg = await asyncio.to_thread(lambda p=page: p.get_pixmap(dpi=PAGE_DPI).tobytes("jpeg", jpg_quality=80))
+                await asyncio.to_thread(storage.upload_bytes, bucket, page_key(sample, i + 1), jpeg, "image/jpeg")
+                b64 = base64.b64encode(jpeg).decode("ascii")
+                reply, c = await claude_chat(
+                    db,
+                    [
+                        {"role": "system", "content": SPLIT_PROMPT},
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": f"Səhifə {i + 1}."},
+                                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                            ],
+                        },
+                    ],
+                    max_tokens=8000,
+                )
+                cost += c
+                found.append((i + 1, parse_page(_extract_json_object(reply))))
+                sample.status_message = f"Oxunur {i + 1}/{sample.page_count}"
+                sample.lease_until = datetime.utcnow() + timedelta(seconds=LEASE_S)
+                await db.commit()
+        finally:
+            doc.close()
+        merged = merge_pages(found)
+        for n, q in sorted(merged.items()):
+            db.add(AiBrainSampleQuestion(sample_id=sample.id, number=n, kind=q["kind"], text=q["text"][:20000], pages=q["pages"]))
+        sample.n_questions = len(merged)
+        sample.cost_usd = (sample.cost_usd or 0) + cost
+        nums = sorted(merged)
+        gaps = [n for n in range(1, (nums[-1] if nums else 0) + 1) if n not in merged]
+        sample.status = "ready" if merged else "error"
+        sample.status_message = (
+            f"{len(merged)} sual · xərc {sample.cost_usd:.2f} $" + (f" · tapılmayan nömrələr: {', '.join(map(str, gaps[:10]))}" if gaps else "")
+            if merged
+            else "Nömrəli sual tapılmadı"
+        )
+    except OcrUnavailable:
+        sample.status, sample.status_message = "error", "AI deaktivdir — Admin → Sistem ayarları → AI"
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("nümunə %s emal olunmadı", sample_id)
+        sample.status, sample.status_message = "error", f"Emal alınmadı: {exc}"[:500]
+    sample.lease_until = None
+    await db.commit()
+
+
+class SampleRef:
+    """Bir dəstin generasiyası üçün nümunə keşi."""
+
+    def __init__(self, sample: AiBrainSample, questions: dict[int, AiBrainSampleQuestion]) -> None:
+        self.sample = sample
+        self.questions = questions
+        self.images: dict[int, bytes | None] = {}
+
+    async def image(self, page_no: int) -> bytes | None:
+        if page_no not in self.images:
+            self.images[page_no] = await page_image(self.sample, page_no)
+        return self.images[page_no]
+
+
+async def load_sample(db: AsyncSession, sample_id: int | None) -> SampleRef | None:
+    if not sample_id:
+        return None
+    sample = await db.get(AiBrainSample, int(sample_id))
+    if sample is None or sample.status != "ready":
+        return None
+    rows = (await db.scalars(select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id))).all()
+    return SampleRef(sample, {q.number: q for q in rows})
+
+
+async def sample_parts(ref: SampleRef | None, numbers: list[int]) -> tuple[str, list[bytes]]:
+    """Generasiya üçün: nömrələrin nümunə mətni və ən çox BATCH_PAGES səhifə şəkli."""
+    if ref is None:
+        return "", []
+    qs = [ref.questions[n] for n in numbers if n in ref.questions]
+    if not qs:
+        return "", []
+    lines = [
+        "Format nümunəsi — bu nömrələr rəsmi nümunədə belə qurulub. Quruluşu, tapşırıq tipini, bənd və variant sayını, "
+        "həcmi və cavab formasını eyni saxla; məzmunu (mətn, rəqəm, ad, kontekst) tamamilə yeni yaz, nümunəni köçürmə."
+    ]
+    pages: list[int] = []
+    for q in qs:
+        lines.append(f"Nümunə #{q.number} (səh {', '.join(map(str, q.pages or []))}):\n{q.text}")
+        for p in q.pages or []:
+            if p not in pages:
+                pages.append(p)
+    images = [img for p in pages[:BATCH_PAGES] if (img := await ref.image(p))]
+    if images:
+        lines.append("Nümunə səhifələrinin şəkli əlavə olunub (yalnız forma üçün).")
+    return "\n\n".join(lines), images

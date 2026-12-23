@@ -1,0 +1,117 @@
+"""AI Beyni format nümunələri — nümunə imtahan PDF-i yükləmə, baxış, silmə."""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import Response
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.database import get_db
+from app.deps import require_admin
+from app.models.entities import AiBrainSample, AiBrainSampleQuestion, User
+from app.schemas.ai_brain import AiBrainSampleOut, AiBrainSampleQuestionOut
+from app.services.ai_brain_books import SECTORS
+from app.services.ai_brain_samples import MAX_SAMPLE_BYTES, page_image, page_key
+from app.services.ai_brain_sets import FORMATS, is_free
+from app.services.storage import StorageService
+
+router = APIRouter(prefix="/api/ai-brain/samples", tags=["ai-brain"])
+
+
+async def _sample(db: AsyncSession, sample_id: int) -> AiBrainSample:
+    sample = await db.get(AiBrainSample, sample_id)
+    if sample is None:
+        raise HTTPException(status_code=404, detail="Nümunə tapılmadı")
+    return sample
+
+
+@router.get("", response_model=list[AiBrainSampleOut])
+async def list_samples(
+    format: str | None = Query(None), db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)
+):
+    stmt = select(AiBrainSample).order_by(AiBrainSample.id.desc())
+    if format:
+        stmt = stmt.where(AiBrainSample.format == format)
+    return list((await db.scalars(stmt)).all())
+
+
+@router.post("", response_model=AiBrainSampleOut)
+async def upload_sample(
+    file: UploadFile = File(...),
+    title: str = Form(...),
+    format: str = Form(...),
+    sector: str = Form(...),
+    grade_level: int | None = Form(None),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_admin),
+):
+    if format not in FORMATS or is_free(format):
+        raise HTTPException(status_code=400, detail="Format seçilməyib")
+    if sector not in SECTORS or (grade_level is not None and not 1 <= grade_level <= 11):
+        raise HTTPException(status_code=400, detail="Bölmə və ya sinif yanlışdır")
+    fname = (file.filename or "numune.pdf").replace("\\", "_").replace("/", "_")[:180]
+    if not fname.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Yalnız PDF qəbul olunur")
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Boş fayl")
+    if len(raw) > MAX_SAMPLE_BYTES:
+        raise HTTPException(status_code=400, detail="Fayl 50 MB-dan böyük ola bilməz")
+    key = f"ai-brain/samples/src/{uuid.uuid4().hex}_{fname}"
+    await asyncio.to_thread(StorageService().upload_bytes, get_settings().minio_bucket_uploads, key, raw, "application/pdf")
+    sample = AiBrainSample(
+        title=title.strip()[:255] or fname, format=format, sector=sector, grade_level=grade_level,
+        original_filename=fname, object_key=key, byte_size=len(raw), status="queued", status_message="Növbədə",
+        uploaded_by_id=user.id,
+    )
+    db.add(sample)
+    await db.commit()
+    await db.refresh(sample)
+    return sample
+
+
+@router.delete("/{sample_id}")
+async def delete_sample(sample_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    sample = await _sample(db, sample_id)
+    keys = [sample.object_key] + [page_key(sample, p) for p in range(1, sample.page_count + 1)]
+    await db.delete(sample)
+    await db.commit()
+    storage, bucket = StorageService(), get_settings().minio_bucket_uploads
+    for key in keys:
+        try:
+            await asyncio.to_thread(storage.delete_object, bucket, key)
+        except Exception:  # noqa: BLE001
+            pass
+    return {"ok": True}
+
+
+@router.post("/{sample_id}/retry", response_model=AiBrainSampleOut)
+async def retry_sample(sample_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    sample = await _sample(db, sample_id)
+    if sample.status == "processing":
+        raise HTTPException(status_code=409, detail="Nümunə hazırda emal olunur")
+    sample.status, sample.status_message, sample.n_questions = "queued", "Növbədə", 0
+    await db.commit()
+    await db.refresh(sample)
+    return sample
+
+
+@router.get("/{sample_id}/questions", response_model=list[AiBrainSampleQuestionOut])
+async def list_sample_questions(sample_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    await _sample(db, sample_id)
+    stmt = select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample_id).order_by(AiBrainSampleQuestion.number)
+    return list((await db.scalars(stmt)).all())
+
+
+@router.get("/{sample_id}/pages/{page_no}")
+async def sample_page(sample_id: int, page_no: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    sample = await _sample(db, sample_id)
+    data = await page_image(sample, page_no)
+    if not data:
+        raise HTTPException(status_code=404, detail="Səhifə tapılmadı")
+    return Response(content=data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})

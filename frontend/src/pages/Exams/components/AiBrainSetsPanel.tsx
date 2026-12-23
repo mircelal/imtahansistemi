@@ -21,6 +21,7 @@ import {
   type SetShares,
   type SetSubjectInput,
 } from "../../../api/aiBrainSets";
+import { listSamples } from "../../../api/aiBrainSamples";
 import { kindRunCoverageError, type KindRun } from "../kindRuns";
 import AiBrainSetView from "./AiBrainSetView";
 import QuestionKindList from "./QuestionKindList";
@@ -142,6 +143,17 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   }, [total]);
   const runsError = total ? kindRunCoverageError(runs, total) : null;
 
+  const samplesQ = useQuery({
+    queryKey: ["ai-brain-samples", slug],
+    queryFn: () => listSamples(slug ?? undefined),
+    enabled: !!fmt && !fmt.free,
+  });
+  const readySamples = (samplesQ.data ?? []).filter((s) => s.status === "ready" && s.sector === sector);
+  const [sampleId, setSampleId] = useState<number | null>(null);
+  useEffect(() => {
+    setSampleId((readySamples.find((s) => s.grade_level === grade) ?? readySamples[0])?.id ?? null);
+  }, [samplesQ.data, sector, grade]);
+
   const patch = (i: number, p: Partial<SubjectDraft>) => setSubjects((ss) => ss.map((s, j) => (j === i ? { ...s, ...p } : s)));
   const move = (i: number, d: -1 | 1) =>
     setSubjects((ss) => {
@@ -160,6 +172,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         runs,
         shares,
         order,
+        sample_id: fmt?.free ? null : sampleId,
       }),
     onSuccess: (s) => {
       setErr(null);
@@ -230,6 +243,24 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
           <input className={examInput} value={title} placeholder={`${fmt?.name ?? ""} · ${gradeLabel(grade)}`} onChange={(e) => setTitle(e.target.value)} />
         </label>
       </div>
+      {!fmt.free ? (
+        <label className="block space-y-1">
+          <span className={examLabel}>Format nümunəsi</span>
+          <select className={examInput} value={sampleId ?? ""} onChange={(e) => setSampleId(e.target.value ? Number(e.target.value) : null)}>
+            <option value="">Nümunəsiz</option>
+            {readySamples.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title} · {s.n_questions} sual{s.grade_level ? ` · ${gradeLabel(s.grade_level)}` : ""}
+              </option>
+            ))}
+          </select>
+          <span className="block text-[11px] text-[#6e6e73]">
+            {readySamples.length
+              ? "Hər nömrə nümunədəki eyni nömrənin formasında, amma fərqli məzmunla yazılır."
+              : "Bu format üçün hazır nümunə yoxdur — «Köhnə testlər → Format nümunələri»ndən yükləyin."}
+          </span>
+        </label>
+      ) : null}
 
       <QuestionKindList runs={runs} questionCount={total} onChange={setRuns} />
 

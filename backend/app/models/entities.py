@@ -1842,6 +1842,44 @@ class AiBrainSourceItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class AiBrainSample(Base):
+    """Format nümunəsi: rəsmi/nümunə imtahan PDF-i; hər nömrənin forması sual yaradanda AI-yə göstərilir."""
+
+    __tablename__ = "ai_brain_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(255))
+    format: Mapped[str] = mapped_column(String(32), index=True)
+    sector: Mapped[str] = mapped_column(String(8), default="az")
+    grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    original_filename: Mapped[str] = mapped_column(String(512))
+    object_key: Mapped[str] = mapped_column(String(512))
+    byte_size: Mapped[int] = mapped_column(Integer, default=0)
+    page_count: Mapped[int] = mapped_column(Integer, default=0)
+    # queued | processing | ready | error
+    status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
+    status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    n_questions: Mapped[int] = mapped_column(Integer, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    uploaded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AiBrainSampleQuestion(Base):
+    """Nümunədəki bir nömrə: mətni və hansı səhifə(lər)də olduğu."""
+
+    __tablename__ = "ai_brain_sample_questions"
+    __table_args__ = (UniqueConstraint("sample_id", "number", name="uq_ai_brain_sample_questions_number"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    sample_id: Mapped[int] = mapped_column(ForeignKey("ai_brain_samples.id", ondelete="CASCADE"), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    text: Mapped[str] = mapped_column(Text, default="")
+    pages: Mapped[list | None] = mapped_column(JSON, nullable=True)
+
+
 class AiBrainTelegramAuth(Base):
     """Telegram hesabının girişi — bir sətir (id=1). Sessiya və gözləyən giriş şifrələnmiş saxlanır."""
 

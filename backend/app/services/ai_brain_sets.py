@@ -24,6 +24,7 @@ from app.models.entities import (
     AiBrainTestQuestion,
 )
 from app.services.ai_brain_books import LEASE_S, OcrUnavailable, claude_chat
+from app.services.ai_brain_samples import SampleRef, load_sample, sample_parts, too_similar
 from app.services.ai_brain_tests import SUBJECT_NAMES, difficulty_level, norm_answer, question_difficulty
 from app.services.ai_question_generate import _extract_json_object
 from app.services.exam_score_rules import get_rule
@@ -443,6 +444,7 @@ class _Ctx:
         self.topic_text: dict[int, str] = {}
         self.used_q: set[int] = set()
         self.used_assets: set[int] = set()
+        self.sample: SampleRef | None = None
 
 
 async def _topic_text(db: AsyncSession, ctx: _Ctx, topic_id: int | None) -> str:
@@ -577,11 +579,16 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
             if asset is not None and asset.description:
                 line += f" Şəklin təsviri: {asset.description}"
         tasks.append(line)
+    sample_text, sample_images = await sample_parts(ctx.sample, [it.number for it in batch])
+    if sample_text:
+        parts.append(sample_text)
     parts.append("Yazılacaq suallar:\n" + "\n".join(tasks))
     content: list[dict] | str = "\n\n".join(parts)
-    if image is not None:
-        b64 = base64.b64encode(image).decode("ascii")
-        content = [{"type": "text", "text": content}, {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]
+    images = ([image] if image is not None else []) + sample_images
+    if images:
+        content = [{"type": "text", "text": content}] + [
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64.b64encode(img).decode('ascii')}"}} for img in images
+        ]
     prompt = GEN_PROMPT.format(
         grade=s.grade_level, subject=subject, lang=lang_rule(s.sector, first.subject),
         qrule="\n".join(f"[{k}] {QTYPE_RULES[k]}" for k in dict.fromkeys(_qkey(it) for it in batch)),
@@ -608,6 +615,9 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
         it.explanation, it.bloom, it.steps, it.source_page = g["explanation"], g["bloom"], g["steps"], g["source_page"]
         it.difficulty = question_difficulty(it.bloom, it.steps)
         it.status = "checking"
+        sq = ctx.sample.questions.get(it.number) if ctx.sample else None
+        if sq is not None and too_similar(it.stem, sq.text):
+            it.status, it.flag_reason = "flagged", "Nümunə sualına çox oxşayır"
     return cost
 
 
@@ -707,6 +717,7 @@ async def process_set(db: AsyncSession, set_id: int) -> None:
     if s is None:
         return
     ctx = _Ctx(s)
+    ctx.sample = await load_sample(db, (s.config or {}).get("sample_id"))
     all_items = (await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.set_id == set_id))).all()
     ctx.used_q = {it.source_question_id for it in all_items if it.source_question_id}
     ctx.used_assets = {it.asset_id for it in all_items if it.asset_id}

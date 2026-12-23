@@ -16,6 +16,7 @@ from app.routers import (
     admin_ticket_orders,
     ai_brain,
     ai_brain_books,
+    ai_brain_samples,
     ai_brain_sources,
     ai_brain_telegram,
     ai_brain_sets,
@@ -94,6 +95,7 @@ app.include_router(question_bank.router)
 app.include_router(ai_brain.router)
 app.include_router(ai_brain_books.router)
 app.include_router(ai_brain_sources.router)
+app.include_router(ai_brain_samples.router)
 app.include_router(ai_brain_telegram.router)
 app.include_router(ai_brain_tests.router)
 app.include_router(ai_brain_sets.router)

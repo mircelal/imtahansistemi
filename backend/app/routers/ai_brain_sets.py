@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.deps import ensure_exam_content_write, require_admin
-from app.models.entities import AiBrainSet, AiBrainSetItem, BankQuestion, BankSubject, Course, Question, User
+from app.models.entities import AiBrainSample, AiBrainSet, AiBrainSetItem, BankQuestion, BankSubject, Course, Question, User
 from app.schemas.ai_brain import (
     AiBrainSetCommit,
     AiBrainSetCreate,
@@ -107,6 +107,10 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
     shares = {k: max(0, min(100, int(body.shares.get(k, v)))) for k, v in DEFAULT_SHARES.items()}
     if shares["bank"] + shares["variant"] > 100:
         raise HTTPException(status_code=400, detail="Bank və variant payının cəmi 100%-dən çox ola bilməz")
+    if body.sample_id is not None:
+        sample = await db.get(AiBrainSample, body.sample_id)
+        if sample is None or sample.status != "ready" or sample.format != body.format:
+            raise HTTPException(status_code=400, detail="Format nümunəsi hazır deyil və ya bu formata aid deyil")
     plan_cfg = {}
     for s in subjects:
         plan_cfg[s["code"]] = {"mix": s["mix"], "topics": await topics_for(db, s["book_ids"], s["topic_ids"])}
@@ -115,7 +119,7 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
         format=body.format,
         sector=body.sector,
         grade_level=body.grade_level,
-        config={"subjects": subjects, "shares": shares, "order": body.order, "runs": runs},
+        config={"subjects": subjects, "shares": shares, "order": body.order, "runs": runs, "sample_id": body.sample_id},
         status="queued",
         status_message="Növbədə",
         created_by_id=user.id,
