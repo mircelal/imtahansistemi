@@ -15,7 +15,14 @@ class BookletRenderError(RuntimeError):
     pass
 
 
-def _sync_html_to_pdf(html: str, *, base_url: str | None = None) -> bytes:
+def _sync_html_to_pdf(
+    html: str,
+    *,
+    base_url: str | None = None,
+    margin: dict | None = None,
+    header_template: str | None = None,
+    footer_template: str | None = None,
+) -> bytes:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -41,10 +48,11 @@ def _sync_html_to_pdf(html: str, *, base_url: str | None = None) -> bytes:
             pdf = page.pdf(
                 format="A4",
                 print_background=True,
-                margin={"top": "12mm", "bottom": "14mm", "left": "10mm", "right": "10mm"},
+                margin=margin or {"top": "12mm", "bottom": "14mm", "left": "10mm", "right": "10mm"},
                 display_header_footer=True,
-                header_template="<div></div>",
-                footer_template=(
+                header_template=header_template or "<div></div>",
+                footer_template=footer_template
+                or (
                     '<div style="font-size:9px;width:100%;text-align:center;'
                     'color:#555;font-family:DejaVu Sans,Arial,sans-serif;">'
                     'Səhifə <span class="pageNumber"></span> / <span class="totalPages"></span>'
@@ -56,9 +64,23 @@ def _sync_html_to_pdf(html: str, *, base_url: str | None = None) -> bytes:
             browser.close()
 
 
-async def html_to_pdf_bytes(html: str, *, base_url: str | None = None) -> bytes:
+async def html_to_pdf_bytes(
+    html: str,
+    *,
+    base_url: str | None = None,
+    margin: dict | None = None,
+    header_template: str | None = None,
+    footer_template: str | None = None,
+) -> bytes:
     """Run Playwright in a worker thread (async-friendly)."""
-    return await asyncio.to_thread(_sync_html_to_pdf, html, base_url=base_url)
+    return await asyncio.to_thread(
+        _sync_html_to_pdf,
+        html,
+        base_url=base_url,
+        margin=margin,
+        header_template=header_template,
+        footer_template=footer_template,
+    )
 
 
 async def generate_enterprise_booklet_pdf(**kwargs: Any) -> bytes:

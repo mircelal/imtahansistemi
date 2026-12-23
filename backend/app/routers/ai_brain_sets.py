@@ -37,6 +37,7 @@ from app.schemas.ai_brain import (
     AiBrainSetOut,
 )
 from app.services.ai_brain_books import SECTORS, SUBJECTS
+from app.services.ai_brain_sample_design import header_for, merge_sample_pdfs, sample_pdf_design
 from app.services.ai_brain_samples import load_layout
 from app.services.ai_brain_set_outputs import (
     bank_qtype,
@@ -328,12 +329,54 @@ async def export_pdf(
     s = await _set(db, set_id)
     items = await _booklet_items(db, set_id, only_approved)
     images = {} if kind == "key" else {u: "data:image/jpeg;base64," + base64.b64encode(b).decode() for u, b in (await _load_images(items)).items()}
+    design = await _sample_design(db, s) if kind != "key" else None
     try:
-        data = await html_to_pdf_bytes(build_set_html(s, items, images, kind=kind))
+        if design:
+            data = await _sample_pdf(s, items, images, kind, design)
+        else:
+            data = await html_to_pdf_bytes(build_set_html(s, items, images, kind=kind))
     except BookletRenderError as exc:
         raise HTTPException(status_code=503, detail=f"PDF yaradılmadı: {exc}") from exc
     suffix = {"student": "kitabca", "teacher": "muellim", "key": "cavab acari"}[kind]
     return _download(data, f"{s.title} - {suffix}.pdf", "application/pdf")
+
+
+async def _sample_design(db: AsyncSession, s: AiBrainSet) -> dict | None:
+    sid = (s.config or {}).get("sample_id")
+    sample = await db.get(AiBrainSample, sid) if sid else None
+    if sample is None or not sample.object_key:
+        return None
+    try:
+        raw = await asyncio.to_thread(StorageService().get_bytes, get_settings().minio_bucket_uploads, sample.object_key)
+        return await asyncio.to_thread(sample_pdf_design, raw) if raw else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+async def _sample_pdf(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str, str], kind: str, design: dict) -> bytes:
+    titles = {str(x["code"]): str(x.get("title") or x["code"]) for x in (s.config or {}).get("subjects") or []}
+    groups: list[tuple[str, list[AiBrainSetItem]]] = []
+    for it in items:
+        title = titles.get(it.section, it.section)
+        if not groups or groups[-1][0] != title:
+            groups.append((title, []))
+        groups[-1][1].append(it)
+    margin = {
+        "top": f"{design['header_mm'] + 4}mm",
+        "bottom": f"{design['footer_mm'] + 4}mm",
+        "left": "12mm",
+        "right": "12mm",
+    }
+    footer = (
+        f'<div style="width:100%;padding:0 8mm;"><img src="{design["footer"]}" style="width:100%;height:{design["footer_mm"]}mm;object-fit:fill;"/></div>'
+    )
+    parts = []
+    for title, group in groups:
+        header = header_for(design, title)
+        head = f'<div style="width:100%;padding:4mm 8mm 0;"><img src="{header}" style="width:100%;height:{design["header_mm"]}mm;object-fit:fill;"/></div>'
+        html = build_set_html(s, group, images, kind=kind, design=design)
+        parts.append(await html_to_pdf_bytes(html, margin=margin, header_template=head, footer_template=footer))
+    return await asyncio.to_thread(merge_sample_pdfs, parts, design)
 
 
 async def _booklet_items(db: AsyncSession, set_id: int, only_approved: bool) -> list[AiBrainSetItem]:

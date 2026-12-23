@@ -233,6 +233,26 @@ def test_outputs_docx_xlsx_roundtrip():
     assert "passage" in item_stem_html(out[1])
 
 
+def test_sample_pdf_design_follows_uploaded_layout():
+    from pathlib import Path
+
+    from app.services.ai_brain_sample_design import header_for, sample_pdf_design
+    from app.services.ai_brain_set_outputs import build_set_html
+
+    grade1 = Path(r"C:\Users\Admin™\OneDrive\Desktop\nümunələr\1-ci sinif sinaq 2.pdf")
+    grade4 = Path(r"C:\Users\Admin™\OneDrive\Downloads\4cu sinif monitorinq sınaq.cdr.pdf")
+    if not grade1.is_file() or not grade4.is_file():
+        return
+    d1 = sample_pdf_design(grade1.read_bytes())
+    d4 = sample_pdf_design(grade4.read_bytes())
+    assert d1["columns"] == 2 and d4["columns"] == 1
+    assert header_for(d1, "Azərbaycan dili").startswith("data:image/png")
+    assert "riyaziyyat" in d1["headers"] and d1["footer"].startswith("data:image/png")
+    s, items = _done_items()
+    html = build_set_html(s, items, {}, kind="student", design=d1)
+    assert 'class="sheet cols2"' in html and "2+2=?" in html and "— Qapalı" not in html
+
+
 def test_set_html_kinds_and_plain_key():
     from app.services.ai_brain_set_outputs import build_set_html, output_items, plain_key
 

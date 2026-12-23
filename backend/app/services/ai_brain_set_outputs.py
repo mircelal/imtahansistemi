@@ -222,11 +222,40 @@ h2 { font-size: 12.5pt; color: #0b5d3b; border-bottom: 1.5px solid #0b5d3b; padd
 """
 
 
-def build_set_html(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str, str], *, kind: str) -> str:
-    """kind: student | teacher | key. images: image_url → data URI."""
+SAMPLE_PDF_CSS = """
+@page { size: A4; margin: 0; }
+body { font-family: "Segoe UI", "Noto Sans", Arial, sans-serif; font-size: 11.5pt; line-height: 1.35; color: #1a1a1a; margin: 0; }
+.note { text-align: center; font-size: 10pt; margin: 0 0 6px; color: #b42318; font-weight: 700; }
+.sheet { column-gap: 8mm; }
+.sheet.cols2 { column-count: 2; column-rule: 1.3px dashed #e31c23; }
+.passage { margin: 0 0 8px; text-align: justify; break-inside: avoid; }
+.passage .lead { font-weight: 700; text-align: center; margin: 0 0 4px; }
+.q { break-inside: avoid; margin: 0 0 10px; }
+.q p { margin: 0.15em 0; }
+.num, .choices b { color: #e31c23; font-weight: 700; }
+.q img { max-width: 100%; max-height: 38mm; height: auto; display: block; margin: 4px 0; }
+.choices { margin: 2px 0 0 2mm; }
+.choices p { margin: 1px 0; }
+.lines div { border-bottom: 1px solid #999; height: 7mm; }
+.grid span { display: inline-block; width: 7mm; height: 8mm; border: 1px solid #555; margin-right: 2px; }
+.meta { color: #444; font-size: 9pt; margin-top: 3px; }
+.expl { font-size: 9.5pt; }
+h2 { font-size: 12pt; margin: 12px 0 6px; }
+.key { border-collapse: collapse; width: 100%; }
+.key td { border: 1px solid #999; padding: 4px 6px; width: 20%; font-size: 10.5pt; }
+.break { break-before: page; }
+"""
+
+
+def build_set_html(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str, str], *, kind: str, design: dict | None = None) -> str:
+    """kind: student | teacher | key. images: image_url → data URI. design: format nümunəsinin dizaynı."""
     teacher = kind == "teacher"
     label = {"teacher": " · MÜƏLLİM NÜSXƏSİ", "key": " · CAVAB AÇARI"}.get(kind, "")
-    body = [f"<h1>{html.escape(s.title)}</h1>", f'<p class="sub">{s.grade_level}-ci sinif · {len(items)} sual{label}</p>']
+    if design and kind != "key":
+        body = [f'<p class="note">{html.escape(s.title)}{label}</p>' if teacher else ""]
+        body.append(f'<div class="sheet{" cols2" if design.get("columns") == 2 else ""}">')
+    else:
+        body = [f"<h1>{html.escape(s.title)}</h1>", f'<p class="sub">{s.grade_level}-ci sinif · {len(items)} sual{label}</p>']
     if kind == "key":
         body.append(_key_table(items))
         essays = [it for it in items if it.qtype == "essay"]
@@ -237,11 +266,12 @@ def build_set_html(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str,
         last_head = last_group = None
         for it in items:
             h = f"{titles.get(it.section, it.section)} — {QTYPE_LABELS[qkind(it)]}"
-            if h != last_head:
+            if h != last_head and not design:
                 body.append(f"<h2>{html.escape(h)}</h2>")
                 last_head = h
             if it.group_no is not None and it.group_no != last_group and it.passage:
-                body.append(f'<div class="passage"><p class="lead">Mətni oxuyun və suallara cavab verin.</p>{_p(it.passage)}</div>')
+                lead = "Mətni oxuyun." if design else "Mətni oxuyun və suallara cavab verin."
+                body.append(f'<div class="passage"><p class="lead">{lead}</p>{_p(it.passage)}</div>')
             last_group = it.group_no
             q = [f'<div class="q"><p><span class="num">{it.number}.</span> {html.escape(it.stem or "").replace(chr(10), "<br/>")}</p>']
             if it.image_url and images.get(it.image_url):
@@ -258,9 +288,12 @@ def build_set_html(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str,
                 q.append(_teacher_meta(it))
             q.append("</div>")
             body.append("".join(q))
+        if design and kind != "key":
+            body.append("</div>")
         if teacher:
             body.append('<h2 class="break">Cavab açarı</h2>' + _key_table(items))
-    return f'<!DOCTYPE html><html lang="az"><head><meta charset="utf-8"/><title>{html.escape(s.title)}</title><style>{SET_PDF_CSS}</style></head><body>{"".join(body)}</body></html>'
+    css = SAMPLE_PDF_CSS if design and kind != "key" else SET_PDF_CSS
+    return f'<!DOCTYPE html><html lang="az"><head><meta charset="utf-8"/><title>{html.escape(s.title)}</title><style>{css}</style></head><body>{"".join(body)}</body></html>'
 
 
 def build_xlsx(s: AiBrainSet, items: list[AiBrainSetItem]) -> bytes:
