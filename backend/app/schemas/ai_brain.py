@@ -125,6 +125,38 @@ class AiBrainTestSource(BaseModel):
     counts: dict[str, int]
 
 
+class AiBrainBankCard(BaseModel):
+    """«Bankdan hazır suallar» / «Köhnə sualların variantı» kartı."""
+
+    format: str | None = None
+    grade: int | None = Field(default=None, ge=1, le=11)
+    source: str = Field(default="all", pattern="^(all|book|exam)$")
+    counts: dict[str, int] = {}
+
+
+class AiBrainImageCard(BaseModel):
+    source: str = Field(default="book", pattern="^(book|exam)$")
+    counts: dict[str, int] = {}
+
+
+class AiBrainPassagePer(BaseModel):
+    texts: int = Field(default=0, ge=0, le=20)
+    sentences: int = Field(default=8, ge=3, le=40)
+    questions: int = Field(default=4, ge=1, le=10)
+
+
+class AiBrainPassageCard(BaseModel):
+    source: str = Field(default="book", pattern="^(book|exam)$")
+    per: dict[str, AiBrainPassagePer] = {}
+
+
+class AiBrainSetCards(BaseModel):
+    bank: AiBrainBankCard = AiBrainBankCard()
+    variant: AiBrainBankCard = AiBrainBankCard()
+    images: AiBrainImageCard = AiBrainImageCard()
+    passages: AiBrainPassageCard = AiBrainPassageCard()
+
+
 class AiBrainSetCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     format: str
@@ -132,6 +164,7 @@ class AiBrainSetCreate(BaseModel):
     grade_level: int = Field(ge=1, le=11)
     subjects: list[AiBrainSetSubjectIn]
     shares: dict[str, int] = {}
+    cards: AiBrainSetCards | None = None
     order: str = Field(default="difficulty", pattern="^(difficulty|topic|mixed)$")
     runs: list[AiBrainSetRunIn] = []
     sample_id: int | None = None
@@ -304,6 +337,8 @@ class AiBrainTestOut(BaseModel):
     byte_size: int
     status: str
     status_message: str | None = None
+    assets_status: str | None = None
+    assets_message: str | None = None
     n_questions: int
     n_flagged: int
     cost_usd: float

@@ -21,13 +21,12 @@ import {
   listSets,
   type SetFormat,
   type SetOrder,
-  type SetShares,
   type SetSubjectInput,
 } from "../../../api/aiBrainSets";
 import { listSamples } from "../../../api/aiBrainSamples";
 import { kindRunCoverageError, type KindRun } from "../kindRuns";
+import AiBrainSetCards, { cardsPayload, defaultCards, type CardRow, type CardsDraft } from "./AiBrainSetCards";
 import AiBrainSetView from "./AiBrainSetView";
-import AiBrainSourcePicker, { sourceSummary, type SourcePick } from "./AiBrainSourcePicker";
 import QuestionKindList from "./QuestionKindList";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
@@ -36,14 +35,6 @@ const smallBtn = `${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`;
 const numCls = "min-h-8 w-16 rounded-[8px] bg-white px-2 text-[13px] ring-1 ring-slate-200";
 
 type SubjectDraft = SetSubjectInput & { title: string; subject: string | null; topicsOpen?: boolean };
-
-const SHARE_LABELS: Partial<Record<keyof SetShares, string>> = {
-  bank: "Bankdan hazır sual",
-  variant: "Köhnə sualın variantı",
-  passage: "Oxu mətninə aid (dil fənləri)",
-};
-const IMAGE_SUBJECTS = ["riyaziyyat", "tebiet"];
-const defaultImages = (subject: string | null, n: number) => (subject && IMAGE_SUBJECTS.includes(subject) ? Math.round(n * 0.1) : 0);
 
 function SubjectTopics({ draft, onChange }: { draft: SubjectDraft; onChange: (ids: number[]) => void }) {
   const [topics, setTopics] = useState<{ id: number; title: string; book: number }[] | null>(null);
@@ -86,10 +77,8 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   const [grade, setGrade] = useState(4);
   const [title, setTitle] = useState("");
   const [subjects, setSubjects] = useState<SubjectDraft[]>([]);
-  const [shares, setShares] = useState<SetShares>({ bank: 20, variant: 30, image: 15, passage: 40 });
+  const [cards, setCards] = useState<CardsDraft | null>(null);
   const [order, setOrder] = useState<SetOrder>("difficulty");
-  const [sources, setSources] = useState<SourcePick>({});
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const fmt: SetFormat | undefined = formatsQ.data?.find((f) => f.slug === slug);
 
@@ -98,12 +87,11 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   const booksFor = (subject: string | null): AiBrainBook[] =>
     (booksQ.data ?? []).filter((b) => subject && b.subject === subject && b.sector === sector && b.grade_level === grade && b.topics_status === "ready");
 
-  const freshSubject = (code: string, title: string, subject: string | null, count?: number, size?: number): SubjectDraft => ({
+  const freshSubject = (code: string, title: string, subject: string | null, count?: number): SubjectDraft => ({
     code,
     title,
     subject,
     count,
-    images: defaultImages(subject, size ?? count ?? 0),
     book_ids: booksFor(subject).map((b) => b.id),
     topic_ids: [],
     mix: [30, 50, 20],
@@ -118,7 +106,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         ? [freeSubject()]
         : fmt.subjects.map((s, k) => {
             const subject = fmt.pick_subjects ? BLOK_DEFAULTS[k] ?? null : s.subject;
-            return freshSubject(s.code, fmt.pick_subjects ? nameOf(subject) : s.title, subject, undefined, s.to_q - s.from_q + 1);
+            return freshSubject(s.code, fmt.pick_subjects ? nameOf(subject) : s.title, subject);
           }),
     );
   }, [fmt?.slug, sector, grade, booksQ.data]);
@@ -132,6 +120,15 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
     });
   }, [subjects]);
   const total = fmt?.free ? subjects.reduce((n, s) => n + (s.count ?? 0), 0) : fmt?.question_count ?? 0;
+
+  const cardRows: CardRow[] = subjects.map((s) => {
+    const fs = fmt?.subjects.find((x) => x.code === s.code);
+    return { code: s.code, title: s.title, subject: s.subject, size: fmt?.free || !fs ? s.count ?? 0 : fs.to_q - fs.from_q + 1 };
+  });
+  const rowsKey = cardRows.map((r) => `${r.code}:${r.subject}:${r.size}`).join(",");
+  useEffect(() => {
+    setCards((prev) => defaultCards(cardRows, prev ?? undefined));
+  }, [rowsKey]);
 
   useEffect(() => {
     if (fmt) setRuns(fmt.free ? [{ from_q: 1, to_q: Math.max(1, total), qtype: "mcq" }] : fmt.runs.map((r) => ({ ...r })));
@@ -171,9 +168,9 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         format: slug ?? "",
         sector,
         grade_level: grade,
-        subjects: subjects.map(({ topicsOpen: _t, ...s }) => ({ ...s, test_ids: (s.subject && sources[s.subject]) || [] })),
+        subjects: subjects.map(({ topicsOpen: _t, ...s }) => s),
         runs,
-        shares,
+        cards: cards ? cardsPayload(cards) : undefined,
         order,
         sample_id: fmt?.free ? null : sampleId,
       }),
@@ -343,18 +340,6 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
                     />
                   ))}
                 </span>
-                <span className="flex items-center gap-1 text-[12px] text-[#6e6e73]">
-                  Şəkilli sual
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    className={numCls}
-                    value={s.images ?? 0}
-                    onChange={(e) => patch(i, { images: Math.max(0, Math.round(Number(e.target.value))) })}
-                  />
-                  ədəd
-                </span>
               </div>
               {s.subject ? (
                 books.length ? (
@@ -392,19 +377,10 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         ) : null}
       </div>
 
+      {cards && cardRows.length ? (
+        <AiBrainSetCards sector={sector} grade={grade} formats={formatsQ.data ?? []} rows={cardRows} value={cards} onChange={setCards} />
+      ) : null}
       <div className="flex flex-wrap gap-x-4 gap-y-2">
-        {(Object.keys(SHARE_LABELS) as (keyof SetShares)[]).map((k) => (
-          <label key={k} className="flex items-center gap-1.5 text-[12px] text-[#3a3a3c]">
-            {SHARE_LABELS[k]}
-            <input type="number" min={0} max={100} className={numCls} value={shares[k]} onChange={(e) => setShares({ ...shares, [k]: Math.max(0, Number(e.target.value)) })} />%
-          </label>
-        ))}
-        <span className="flex items-center gap-1.5 text-[12px] text-[#3a3a3c]">
-          <button type="button" className={smallBtn} onClick={() => setPickerOpen(true)}>
-            Mənbə seç
-          </button>
-          {sourceSummary(sources, sector)}
-        </span>
         <label className="flex items-center gap-1.5 text-[12px] text-[#3a3a3c]">
           Fənn daxilində sıra
           <select className="min-h-8 rounded-[8px] bg-white px-2 text-[12px] ring-1 ring-slate-200" value={order} onChange={(e) => setOrder(e.target.value as SetOrder)}>
@@ -420,17 +396,6 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
       <p className="text-[12px] text-[#6e6e73]">
         Qalan suallar AI tərəfindən yeni yazılır. Bankda və köhnə testlərdə uyğun sual tapılmasa, yerinə yeni sual yazılır. Təxmini xərc: {total} sual × ~2 sent ≈ ${(total * 0.02).toFixed(2)}.
       </p>
-      {pickerOpen ? (
-        <AiBrainSourcePicker
-          sector={sector}
-          format={slug ?? ""}
-          grade={grade}
-          subjects={subjects.map((s) => s.subject).filter((s): s is string => !!s)}
-          value={sources}
-          onChange={setSources}
-          onClose={() => setPickerOpen(false)}
-        />
-      ) : null}
       {err ? <p className="text-[12px] text-rose-600">{err}</p> : null}
       <button type="button" className={examPrimaryBtn} disabled={!subjects.length || !total || !!runsError || createMut.isPending} onClick={() => createMut.mutate()}>
         {createMut.isPending ? "Yaradılır…" : `${total} sual yarat`}

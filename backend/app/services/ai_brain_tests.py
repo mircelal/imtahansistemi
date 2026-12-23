@@ -387,6 +387,7 @@ async def process_test(db: AsyncSession, test_id: int) -> None:
     try:
         await db.execute(delete(AiBrainTestQuestion).where(AiBrainTestQuestion.test_id == test.id))
         pages, cost = await _read_pages(db, test)
+        test.page_texts = pages
         found: list[dict] = []
         tail = ""
         chunks = chunk_texts([p for p in pages if p.strip()])
@@ -422,6 +423,7 @@ async def process_test(db: AsyncSession, test_id: int) -> None:
         test.cost_usd = (test.cost_usd or 0) + cost
         await recount_test(db, test)
         test.status = "ready" if qs else "error"
+        test.assets_status = "queued" if qs else None
         test.status_message = (
             f"{test.n_questions} sual · {test.n_flagged} yoxlanmalı · xərc {test.cost_usd:.2f} $" if qs else "Sual tapılmadı"
         )

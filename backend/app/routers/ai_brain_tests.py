@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.deps import require_admin
 from app.models.entities import (
+    AiBrainAsset,
     AiBrainBook,
     AiBrainBookTopic,
     AiBrainTest,
@@ -107,13 +108,16 @@ async def upload_test(
 @router.delete("/{test_id}")
 async def delete_test(test_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
     test = await _test(db, test_id)
-    key = test.object_key
+    keys = [test.object_key]
+    keys += [k for k in (await db.scalars(select(AiBrainAsset.object_key).where(AiBrainAsset.test_id == test_id))).all() if k]
+    await db.execute(delete(AiBrainAsset).where(AiBrainAsset.test_id == test_id))
     await db.delete(test)
     await db.commit()
-    try:
-        await asyncio.to_thread(StorageService().delete_object, get_settings().minio_bucket_uploads, key)
-    except Exception:  # noqa: BLE001
-        pass
+    for key in keys:
+        try:
+            await asyncio.to_thread(StorageService().delete_object, get_settings().minio_bucket_uploads, key)
+        except Exception:  # noqa: BLE001
+            pass
     return {"ok": True}
 
 

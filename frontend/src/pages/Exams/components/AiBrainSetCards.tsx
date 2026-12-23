@@ -1,0 +1,432 @@
+import type { ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { gradeLabel, type BookSector } from "../../../api/aiBrainBooks";
+import {
+  availableCounts,
+  type BankCard,
+  type CardSource,
+  type PassagePer,
+  type SetCards,
+  type SetFormat,
+} from "../../../api/aiBrainSets";
+
+export type CardKey = keyof SetCards;
+export type CardsDraft = SetCards & { off: Record<CardKey, string[]> };
+export type CardRow = { code: string; title: string; subject: string | null; size: number };
+
+const IMAGE_DEFAULT = ["riyaziyyat", "tebiet", "fizika", "kimya", "biologiya", "cografiya"];
+const PASSAGE_DEFAULT = ["ana_dili", "ingilis", "rus_dili", "edebiyyat"];
+const SENTENCES = Array.from({ length: 17 }, (_, i) => i + 4);
+const PER_TEXT = [2, 3, 4, 5, 6];
+
+export function defaultCards(rows: CardRow[], prev?: CardsDraft): CardsDraft {
+  const by = <T,>(f: (r: CardRow) => T) => Object.fromEntries(rows.map((r) => [r.code, f(r)]));
+  const isPassage = (r: CardRow) => !!r.subject && PASSAGE_DEFAULT.includes(r.subject);
+  return {
+    bank: { format: prev?.bank.format ?? null, grade: prev?.bank.grade ?? null, source: prev?.bank.source ?? "all", counts: by((r) => Math.round(r.size * 0.2)) },
+    variant: { format: prev?.variant.format ?? null, grade: prev?.variant.grade ?? null, source: prev?.variant.source ?? "all", counts: by((r) => Math.round(r.size * 0.3)) },
+    images: { source: prev?.images.source ?? "book", counts: by((r) => (r.subject && IMAGE_DEFAULT.includes(r.subject) ? Math.round(r.size * 0.1) : 0)) },
+    passages: { source: prev?.passages.source ?? "book", per: by((r) => ({ texts: isPassage(r) ? 1 : 0, sentences: 8, questions: 4 })) },
+    off: {
+      bank: [],
+      variant: [],
+      images: rows.filter((r) => !r.subject || !IMAGE_DEFAULT.includes(r.subject)).map((r) => r.code),
+      passages: rows.filter((r) => !isPassage(r)).map((r) => r.code),
+    },
+  };
+}
+
+export function cardsPayload(d: CardsDraft): SetCards {
+  const zero = (key: CardKey, counts: Record<string, number>) =>
+    Object.fromEntries(Object.entries(counts).map(([c, n]) => [c, d.off[key].includes(c) ? 0 : n]));
+  return {
+    bank: { ...d.bank, counts: zero("bank", d.bank.counts) },
+    variant: { ...d.variant, counts: zero("variant", d.variant.counts) },
+    images: { ...d.images, counts: zero("images", d.images.counts) },
+    passages: {
+      ...d.passages,
+      per: Object.fromEntries(Object.entries(d.passages.per).map(([c, p]) => [c, d.off.passages.includes(c) ? { ...p, texts: 0 } : p])),
+    },
+  };
+}
+
+const sel = "min-h-9 w-full rounded-[8px] bg-white px-2 text-[13px] ring-1 ring-slate-200";
+const th = "px-2 py-2 text-left text-[12px] font-semibold text-[#3a3a3c]";
+const td = "px-2 py-1.5 text-[13px]";
+
+function Icon({ path }: { path: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className="h-[18px] w-[18px] shrink-0 text-[#2563eb]" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round">
+      <path d={path} />
+    </svg>
+  );
+}
+
+const ICONS: Record<string, string> = {
+  book: "M2 5c3-1 6-1 10 1 4-2 7-2 10-1v14c-3-1-6-1-10 1-4-2-7-2-10-1zM12 6v14",
+  calc: "M6 3h12v18H6zM9 7h6M9 11h1M12 11h1M15 11h0M9 14h1M12 14h1M15 14h0M9 17h1M12 17h1",
+  leaf: "M5 19c0-9 6-14 15-14 0 9-5 15-14 15M5 19l7-7",
+  atom: "M12 12h.01M4 12c0-2 4-4 8-4s8 2 8 4-4 4-8 4-8-2-8-4zM8 5c2-1 5 2 7 6s2 8 1 9-5-2-7-6-2-8-1-9z",
+  globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
+  flask: "M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3",
+  doc: "M6 3h8l4 4v14H6zM14 3v4h4",
+};
+const SUBJECT_ICON: Record<string, string> = {
+  ana_dili: "book", edebiyyat: "book", riyaziyyat: "calc", tebiet: "leaf", biologiya: "leaf", hayat_bilgisi: "leaf",
+  fizika: "atom", cografiya: "globe", kimya: "flask",
+};
+
+function SubjectIcon({ subject }: { subject: string | null }) {
+  if (subject === "ingilis" || subject === "rus_dili") {
+    return (
+      <span className="flex h-[18px] min-w-[22px] items-center justify-center rounded-full text-[9px] font-bold text-[#2563eb] ring-1 ring-[#2563eb]">
+        {subject === "ingilis" ? "EN" : "RU"}
+      </span>
+    );
+  }
+  return <Icon path={ICONS[SUBJECT_ICON[subject ?? ""] ?? "doc"]} />;
+}
+
+function Stepper({ value, max, onChange, disabled }: { value: number; max: number; onChange: (n: number) => void; disabled?: boolean }) {
+  const set = (n: number) => onChange(Math.max(0, Math.min(max, Math.round(n) || 0)));
+  const btn = "flex h-8 w-8 items-center justify-center text-[16px] text-[#3a3a3c] disabled:opacity-30";
+  return (
+    <span className={`inline-flex items-center rounded-[8px] bg-white ring-1 ring-slate-200 ${disabled ? "opacity-40" : ""}`}>
+      <button type="button" className={btn} disabled={disabled || value <= 0} onClick={() => set(value - 1)}>
+        −
+      </button>
+      <input
+        className="h-8 w-10 bg-transparent text-center text-[13px] font-semibold outline-none"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => set(Number(e.target.value))}
+      />
+      <button type="button" className={btn} disabled={disabled || value >= max} onClick={() => set(value + 1)}>
+        +
+      </button>
+    </span>
+  );
+}
+
+const HEAD_ICONS: Record<string, string> = {
+  bank: "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6",
+  variant: "M4 12a8 8 0 0 1 14-5l2 2M20 4v5h-5M20 12a8 8 0 0 1-14 5l-2-2M4 20v-5h5",
+  image: "M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15.5 9.5h.01",
+  passage: "M2 5c3-1 6-1 10 1 4-2 7-2 10-1v14c-3-1-6-1-10 1-4-2-7-2-10-1zM12 6v14M5 9h4M5 12h4M15 9h4M15 12h4",
+};
+
+function Card({ title, icon, tone, children }: { title: string; icon: string; tone: string; children: ReactNode }) {
+  return (
+    <section className="rounded-[14px] bg-white ring-1 ring-slate-200">
+      <header className={`flex items-center gap-2 rounded-t-[14px] border-b border-slate-200 px-4 py-3 ${tone}`}>
+        <svg viewBox="0 0 24 24" className="h-6 w-6 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+          <path d={HEAD_ICONS[icon]} />
+        </svg>
+        <h4 className="text-[15px] font-bold text-[#1d1d1f]">{title}</h4>
+      </header>
+      <div className="space-y-3 p-4">{children}</div>
+    </section>
+  );
+}
+
+function Radio<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <div>
+      <p className="mb-1 text-[12px] font-semibold text-[#3a3a3c]">Mənbə</p>
+      <div className="flex flex-wrap gap-x-5 gap-y-1">
+        {options.map(([v, label]) => (
+          <label key={v} className="flex items-center gap-1.5 text-[13px]">
+            <input type="radio" checked={value === v} onChange={() => onChange(v)} />
+            {label}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type Props = {
+  sector: BookSector;
+  grade: number;
+  formats: SetFormat[];
+  rows: CardRow[];
+  value: CardsDraft;
+  onChange: (d: CardsDraft) => void;
+};
+
+function Table({ head, children }: { head: ReactNode; children: ReactNode }) {
+  return (
+    <div className="overflow-x-auto rounded-[10px] ring-1 ring-slate-200">
+      <table className="w-full">
+        <thead className="bg-slate-50">{head}</thead>
+        <tbody className="divide-y divide-slate-100">{children}</tbody>
+      </table>
+    </div>
+  );
+}
+
+export default function AiBrainSetCards({ sector, grade, formats, rows, value, onChange }: Props) {
+  const toggle = (key: CardKey, code: string, on: boolean) =>
+    onChange({ ...value, off: { ...value.off, [key]: on ? value.off[key].filter((c) => c !== code) : [...value.off[key], code] } });
+  const allOn = (key: CardKey) => rows.every((r) => !value.off[key].includes(r.code));
+  const toggleAll = (key: CardKey) => onChange({ ...value, off: { ...value.off, [key]: allOn(key) ? rows.map((r) => r.code) : [] } });
+  const isOn = (key: CardKey, code: string) => !value.off[key].includes(code);
+  const headCheck = (key: CardKey) => (
+    <th className="w-8 px-2 py-2">
+      <input type="checkbox" checked={allOn(key)} onChange={() => toggleAll(key)} />
+    </th>
+  );
+  const nameCell = (r: CardRow) => (
+    <td className={td}>
+      <span className="flex items-center gap-2">
+        <SubjectIcon subject={r.subject} />
+        {r.title}
+      </span>
+    </td>
+  );
+
+  const imgAvail = useQuery({
+    queryKey: ["ai-brain-available", sector, "image", grade],
+    queryFn: () => availableCounts({ sector, kind: "image", grade, source: "exam" }),
+    enabled: value.images.source === "exam",
+  });
+  const passAvail = useQuery({
+    queryKey: ["ai-brain-available", sector, "passage", grade],
+    queryFn: () => availableCounts({ sector, kind: "passage", grade, source: "exam" }),
+    enabled: value.passages.source === "exam",
+  });
+  const examHint = (counts: Record<string, number> | undefined, subject: string | null, unit: string) =>
+    counts && subject ? <span className="ml-1 text-[11px] text-[#6e6e73]">(imtahanda {counts[subject] ?? 0} {unit})</span> : null;
+
+  const bankCard = (key: "bank" | "variant", title: string, icon: string, tone: string, hint: string) => (
+    <BankCardView
+      key={key}
+      cardKey={key}
+      title={title}
+      icon={icon}
+      tone={tone}
+      hint={hint}
+      sector={sector}
+      grade={grade}
+      formats={formats}
+      rows={rows}
+      card={value[key]}
+      other={value[key === "bank" ? "variant" : "bank"].counts}
+      isOn={(c) => isOn(key, c)}
+      headCheck={headCheck(key)}
+      nameCell={nameCell}
+      onToggle={(c, on) => toggle(key, c, on)}
+      onCard={(card) => onChange({ ...value, [key]: card })}
+    />
+  );
+
+  return (
+    <div className="grid gap-3 xl:grid-cols-2">
+      {bankCard("bank", "Bankdan hazır suallar", "bank", "bg-blue-50/60 text-[#1d4ed8]", "Sual olduğu kimi götürülür")}
+      {bankCard("variant", "Köhnə sualların variantı", "variant", "bg-amber-50/60 text-amber-600", "AI sualın rəqəmlərini, adlarını dəyişib yeni variant yazır")}
+
+      <Card title="Şəkilli və sxemli suallar" icon="image" tone="bg-violet-50/60 text-violet-600">
+        <Radio
+          value={value.images.source}
+          options={[["book", "Kitabdan"], ["exam", "İmtahandan"]]}
+          onChange={(source) => onChange({ ...value, images: { ...value.images, source } })}
+        />
+        <Table
+          head={
+            <tr>
+              {headCheck("images")}
+              <th className={th}>Fənn</th>
+              <th className={`${th} text-center`}>Şəkilli / Sxemli sual sayı</th>
+            </tr>
+          }
+        >
+          {rows.map((r) => (
+            <tr key={r.code}>
+              <td className="px-2">
+                <input type="checkbox" checked={isOn("images", r.code)} onChange={(e) => toggle("images", r.code, e.target.checked)} />
+              </td>
+              <td className={td}>
+                <span className="flex items-center gap-2">
+                  <SubjectIcon subject={r.subject} />
+                  {r.title}
+                  {value.images.source === "exam" ? examHint(imgAvail.data, r.subject, "şəkil") : null}
+                </span>
+              </td>
+              <td className={`${td} text-center`}>
+                <Stepper
+                  value={value.images.counts[r.code] ?? 0}
+                  max={r.size}
+                  disabled={!isOn("images", r.code)}
+                  onChange={(n) => onChange({ ...value, images: { ...value.images, counts: { ...value.images.counts, [r.code]: n } } })}
+                />
+              </td>
+            </tr>
+          ))}
+        </Table>
+      </Card>
+
+      <Card title="Oxu mətninə aid suallar" icon="passage" tone="bg-emerald-50/60 text-emerald-600">
+        <Radio
+          value={value.passages.source}
+          options={[["book", "Kitabdan"], ["exam", "İmtahandan"]]}
+          onChange={(source) => onChange({ ...value, passages: { ...value.passages, source } })}
+        />
+        <Table
+          head={
+            <tr>
+              {headCheck("passages")}
+              <th className={th}>Fənn</th>
+              <th className={th}>Mətnin həcmi (cümlə sayı)</th>
+              <th className={th}>Sual / mətn</th>
+              <th className={`${th} text-center`}>Mətn sayı</th>
+            </tr>
+          }
+        >
+          {rows.map((r) => {
+            const p: PassagePer = value.passages.per[r.code] ?? { texts: 0, sentences: 8, questions: 4 };
+            const on = isOn("passages", r.code);
+            const set = (q: Partial<PassagePer>) =>
+              onChange({ ...value, passages: { ...value.passages, per: { ...value.passages.per, [r.code]: { ...p, ...q } } } });
+            return (
+              <tr key={r.code}>
+                <td className="px-2">
+                  <input type="checkbox" checked={on} onChange={(e) => toggle("passages", r.code, e.target.checked)} />
+                </td>
+                <td className={td}>
+                  <span className="flex items-center gap-2">
+                    <SubjectIcon subject={r.subject} />
+                    {r.title}
+                    {value.passages.source === "exam" ? examHint(passAvail.data, r.subject, "mətn") : null}
+                  </span>
+                </td>
+                <td className={td}>
+                  <select className={sel} disabled={!on} value={p.sentences} onChange={(e) => set({ sentences: Number(e.target.value) })}>
+                    {SENTENCES.map((n) => (
+                      <option key={n} value={n}>
+                        {n} cümlə
+                      </option>
+                    ))}
+                  </select>
+                </td>
+                <td className={td}>
+                  <select className={sel} disabled={!on} value={p.questions} onChange={(e) => set({ questions: Number(e.target.value) })}>
+                    {PER_TEXT.map((n) => (
+                      <option key={n} value={n}>
+                        {n} sual
+                      </option>
+                    ))}
+                  </select>
+                </td>
+                <td className={`${td} text-center`}>
+                  <Stepper value={p.texts} max={Math.max(0, Math.floor(r.size / p.questions))} disabled={!on} onChange={(texts) => set({ texts })} />
+                </td>
+              </tr>
+            );
+          })}
+        </Table>
+      </Card>
+    </div>
+  );
+}
+
+function BankCardView(props: {
+  cardKey: "bank" | "variant";
+  title: string;
+  icon: string;
+  tone: string;
+  hint: string;
+  sector: BookSector;
+  grade: number;
+  formats: SetFormat[];
+  rows: CardRow[];
+  card: BankCard;
+  other: Record<string, number>;
+  isOn: (code: string) => boolean;
+  headCheck: ReactNode;
+  nameCell: (r: CardRow) => ReactNode;
+  onToggle: (code: string, on: boolean) => void;
+  onCard: (c: BankCard) => void;
+}) {
+  const { card, sector, grade, rows } = props;
+  const g = card.grade ?? grade;
+  const availQ = useQuery({
+    queryKey: ["ai-brain-available", sector, "questions", card.format, g, card.source],
+    queryFn: () => availableCounts({ sector, format: card.format, grade: g, source: card.source }),
+  });
+  const fixed = props.formats.filter((f) => !f.free);
+  return (
+    <Card title={props.title} icon={props.icon} tone={props.tone}>
+      <div className="grid gap-2 sm:grid-cols-3">
+        <label className="space-y-1">
+          <span className="text-[12px] font-semibold text-[#3a3a3c]">
+            İmtahan növü <span className="text-rose-600">*</span>
+          </span>
+          <select className={sel} value={card.format ?? ""} onChange={(e) => props.onCard({ ...card, format: e.target.value || null })}>
+            <option value="">Hamısı</option>
+            {fixed.map((f) => (
+              <option key={f.slug} value={f.slug}>
+                {f.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-1">
+          <span className="text-[12px] font-semibold text-[#3a3a3c]">
+            Sinif <span className="text-rose-600">*</span>
+          </span>
+          <select className={sel} value={g} onChange={(e) => props.onCard({ ...card, grade: Number(e.target.value) })}>
+            {Array.from({ length: 11 }, (_, i) => i + 1).map((n) => (
+              <option key={n} value={n}>
+                {gradeLabel(n)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="space-y-1">
+          <span className="text-[12px] font-semibold text-[#3a3a3c]">Mənbə</span>
+          <select className={sel} value={card.source} onChange={(e) => props.onCard({ ...card, source: e.target.value as CardSource })}>
+            <option value="all">Hamısı (Kitab + İmtahan)</option>
+            <option value="book">Kitab</option>
+            <option value="exam">İmtahan</option>
+          </select>
+        </label>
+      </div>
+      <Table
+        head={
+          <tr>
+            {props.headCheck}
+            <th className={th}>Fənn</th>
+            <th className={th}>Mövcud sual (PDF)</th>
+            <th className={`${th} text-center`}>Götürüləcək sual sayı</th>
+          </tr>
+        }
+      >
+        {rows.map((r) => {
+          const avail = r.subject ? availQ.data?.[r.subject] ?? 0 : 0;
+          const on = props.isOn(r.code);
+          const n = card.counts[r.code] ?? 0;
+          return (
+            <tr key={r.code}>
+              <td className="px-2">
+                <input type="checkbox" checked={on} onChange={(e) => props.onToggle(r.code, e.target.checked)} />
+              </td>
+              {props.nameCell(r)}
+              <td className={`${td} ${avail < n && on ? "text-amber-700" : "text-[#3a3a3c]"}`}>
+                {availQ.isLoading ? "…" : `${avail.toLocaleString("az")} sual`}
+              </td>
+              <td className={`${td} text-center`}>
+                <Stepper
+                  value={n}
+                  max={Math.max(0, r.size - (props.other[r.code] ?? 0))}
+                  disabled={!on}
+                  onChange={(v) => props.onCard({ ...card, counts: { ...card.counts, [r.code]: v } })}
+                />
+              </td>
+            </tr>
+          );
+        })}
+      </Table>
+      <p className="text-[11px] text-[#6e6e73]">{props.hint}. Mövcud sual azdırsa, çatmayanların yerinə AI yeni sual yazır.</p>
+    </Card>
+  );
+}

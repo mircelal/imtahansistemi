@@ -24,12 +24,30 @@ export type SetSubjectInput = {
   count?: number;
   book_ids: number[];
   topic_ids: number[];
-  test_ids?: number[];
-  images?: number;
   mix: [number, number, number];
 };
 
 export type SetShares = { bank: number; variant: number; image: number; passage: number };
+
+export type CardSource = "all" | "book" | "exam";
+export type BankCard = { format: string | null; grade: number | null; source: CardSource; counts: Record<string, number> };
+export type ImageCard = { source: "book" | "exam"; counts: Record<string, number> };
+export type PassagePer = { texts: number; sentences: number; questions: number };
+export type PassageCard = { source: "book" | "exam"; per: Record<string, PassagePer> };
+export type SetCards = { bank: BankCard; variant: BankCard; images: ImageCard; passages: PassageCard };
+
+export async function availableCounts(params: {
+  sector: BookSector;
+  kind?: "questions" | "image" | "passage";
+  format?: string | null;
+  grade?: number | null;
+  source: CardSource;
+}): Promise<Record<string, number>> {
+  const { data } = await api.get<Record<string, number>>("/api/ai-brain/sets/available", {
+    params: { ...params, format: params.format || undefined, grade: params.grade || undefined },
+  });
+  return data;
+}
 
 export type AiBrainSet = {
   id: number;
@@ -123,7 +141,8 @@ export async function createSet(body: {
   grade_level: number;
   subjects: SetSubjectInput[];
   runs: KindRun[];
-  shares: SetShares;
+  shares?: SetShares;
+  cards?: SetCards;
   order: SetOrder;
   sample_id?: number | null;
 }): Promise<AiBrainSet> {

@@ -8,13 +8,25 @@ import re
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_db
 from app.deps import ensure_exam_content_write, require_admin
-from app.models.entities import AiBrainSample, AiBrainSet, AiBrainSetItem, BankQuestion, BankSubject, Course, Question, User
+from app.models.entities import (
+    AiBrainAsset,
+    AiBrainSample,
+    AiBrainSet,
+    AiBrainSetItem,
+    AiBrainTest,
+    AiBrainTestQuestion,
+    BankQuestion,
+    BankSubject,
+    Course,
+    Question,
+    User,
+)
 from app.schemas.ai_brain import (
     AiBrainSetCommit,
     AiBrainSetCreate,
@@ -39,10 +51,14 @@ from app.services.ai_brain_sets import (
     DEFAULT_SHARES,
     EXTRA_SUBJECTS,
     FORMATS,
+    IMAGE_CATEGORIES,
     PICK_SUBJECT_FORMATS,
     RULE_SUBJECTS,
+    book_questions,
     build_plan,
     choice_spec,
+    exam_questions,
+    test_assets,
     format_catalog,
     format_sections,
     is_free,
@@ -77,6 +93,41 @@ async def _item(db: AsyncSession, item_id: int) -> AiBrainSetItem:
 @router.get("/formats")
 async def list_formats(_user: User = Depends(require_admin)):
     return format_catalog()
+
+
+@router.get("/available")
+async def available(
+    sector: str,
+    kind: str = Query("questions", pattern="^(questions|image|passage)$"),
+    format: str | None = None,
+    grade: int | None = Query(None, ge=1, le=11),
+    source: str = Query("all", pattern="^(all|book|exam)$"),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+) -> dict[str, int]:
+    """Kartlardakı «Mövcud» sütunu: fənn kodu → hazır sual (və ya imtahan şəkli/mətni) sayı."""
+    counts: dict[str, int] = {}
+    if kind != "questions":
+        if source == "exam":
+            stmt = test_assets(sector, grade, None, kind)
+            if kind == "image":
+                stmt = stmt.where(AiBrainAsset.category.in_(IMAGE_CATEGORIES))
+            rows = await db.execute(stmt.with_only_columns(AiBrainAsset.subject, func.count()).group_by(AiBrainAsset.subject))
+            counts = {str(s): int(n) for s, n in rows.all() if s}
+        return counts
+    fmt = format or None
+    if source in ("all", "exam"):
+        subj = func.coalesce(AiBrainTestQuestion.subject, AiBrainTest.subject)
+        rows = await db.execute(exam_questions(sector, fmt, grade).with_only_columns(subj, func.count()).group_by(subj))
+        for s, n in rows.all():
+            if s:
+                counts[str(s)] = counts.get(str(s), 0) + int(n)
+    if source in ("all", "book"):
+        stmt = book_questions(sector, fmt, grade).with_only_columns(AiBrainSetItem.subject, func.count()).group_by(AiBrainSetItem.subject)
+        for s, n in (await db.execute(stmt)).all():
+            if s:
+                counts[str(s)] = counts.get(str(s), 0) + int(n)
+    return counts
 
 
 @router.get("", response_model=list[AiBrainSetOut])
@@ -116,19 +167,23 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
         plan_cfg[s["code"]] = {
             "mix": s["mix"], "images": s.get("images"), "topics": await topics_for(db, s["book_ids"], s["topic_ids"]),
         }
+    cards = body.cards.model_dump() if body.cards is not None else None
+    config = {"subjects": subjects, "shares": shares, "order": body.order, "runs": runs, "sample_id": body.sample_id}
+    if cards is not None:
+        config["cards"] = cards
     row = AiBrainSet(
         title=body.title.strip(),
         format=body.format,
         sector=body.sector,
         grade_level=body.grade_level,
-        config={"subjects": subjects, "shares": shares, "order": body.order, "runs": runs, "sample_id": body.sample_id},
+        config=config,
         status="queued",
         status_message="Növbədə",
         created_by_id=user.id,
     )
     db.add(row)
     await db.flush()
-    plan = build_plan(sections, plan_cfg, shares, seed=row.id, order=body.order)
+    plan = build_plan(sections, plan_cfg, shares, seed=row.id, order=body.order, cards=cards)
     for p in plan:
         db.add(AiBrainSetItem(set_id=row.id, status="pending", **p))
     row.n_items = len(plan)

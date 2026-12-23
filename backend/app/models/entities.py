@@ -1667,7 +1667,10 @@ class AiBrainAsset(Base):
     __tablename__ = "ai_brain_assets"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    book_id: Mapped[int] = mapped_column(ForeignKey("ai_brain_books.id", ondelete="CASCADE"), index=True)
+    # Dərslikdən (book_id) və ya köhnə testdən (test_id) — biri dolu olur.
+    book_id: Mapped[int | None] = mapped_column(ForeignKey("ai_brain_books.id", ondelete="CASCADE"), index=True, nullable=True)
+    test_id: Mapped[int | None] = mapped_column(ForeignKey("ai_brain_tests.id", ondelete="CASCADE"), index=True, nullable=True)
+    subject: Mapped[str | None] = mapped_column(String(32), nullable=True)
     topic_id: Mapped[int | None] = mapped_column(ForeignKey("ai_brain_book_topics.id", ondelete="SET NULL"), nullable=True)
     # image | passage
     kind: Mapped[str] = mapped_column(String(16))
@@ -1730,6 +1733,8 @@ class AiBrainSetItem(Base):
     source_question_id: Mapped[int | None] = mapped_column(
         ForeignKey("ai_brain_test_questions.id", ondelete="SET NULL"), nullable=True
     )
+    # «Kitab» mənbəli bank/variant: başqa dəstin təsdiqlənmiş sualı.
+    source_item_id: Mapped[int | None] = mapped_column(ForeignKey("ai_brain_set_items.id", ondelete="SET NULL"), nullable=True)
     asset_id: Mapped[int | None] = mapped_column(ForeignKey("ai_brain_assets.id", ondelete="SET NULL"), nullable=True)
     want_image: Mapped[bool] = mapped_column(Boolean, default=False)
     passage: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -1772,6 +1777,11 @@ class AiBrainTest(Base):
     n_flagged: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    page_texts: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # Şəkil və oxu mətni çıxarma: None | queued | processing | ready | error
+    assets_status: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    assets_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assets_lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     uploaded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

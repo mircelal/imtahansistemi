@@ -231,16 +231,31 @@ def build_plan(
     shares: dict[str, int],
     seed: int = 0,
     order: str = "difficulty",
+    cards: dict | None = None,
 ) -> list[dict]:
     """Hər nömrə üçün: hədəf çətinlik (sıra `order`-ə görə), mövzu, mənbə, şəkil/mətn qrupu.
 
     subjects[code] = {"mix": [asan, orta, çətin], "topics": [(id, başlıq, çəki)], "images": şəkilli sual sayı və ya None}.
+    cards verilibsə (bank, variant, images, passages kartları) faizlər yerinə fənn üzrə saylar işlənir.
     """
     rng = random.Random(seed)
     items: list[dict] = []
     group_no = 0
     last_group: dict[str, int] = {}
     images_left: dict[str, int] = {}
+    left: dict[tuple[str, str], int] = {}
+
+    def take(card: str, code: str, k: int) -> int:
+        """Kartın bu fənn üçün qalan sayından k-ya qədər götürür."""
+        c = (cards or {}).get(card) or {}
+        key = (card, code)
+        if key not in left:
+            raw = (c.get("per") or {}).get(code, {}).get("texts", 0) if card == "passages" else (c.get("counts") or {}).get(code, 0)
+            left[key] = max(0, int(raw or 0))
+        got = min(k, left[key])
+        left[key] -= got
+        return got
+
     for sec in sections:
         cfg = subjects.get(sec.code) or {}
         nums = sec.numbers
@@ -274,11 +289,19 @@ def build_plan(
             items.extend(rows)
             continue
         idx = list(range(n))
-        if sec.subject in PASSAGE_SUBJECTS and sec.qtype == "mcq" and not sec.multi:
+        size = GROUP_SIZE
+        groups = 0
+        if cards is not None:
+            if sec.qtype == "mcq" and not sec.multi:
+                per = ((cards.get("passages") or {}).get("per") or {}).get(sec.code) or {}
+                size = max(1, int(per.get("questions") or GROUP_SIZE))
+                groups = take("passages", sec.code, n // size)
+        elif sec.subject in PASSAGE_SUBJECTS and sec.qtype == "mcq" and not sec.multi:
             groups = min(n // GROUP_SIZE, round(n * shares.get("passage", 0) / 100 / GROUP_SIZE))
+        if groups:
             for g in range(groups):
                 group_no += 1
-                for r in rows[n - (groups - g) * GROUP_SIZE : n - (groups - g - 1) * GROUP_SIZE]:
+                for r in rows[n - (groups - g) * size : n - (groups - g - 1) * size]:
                     r["group_no"] = group_no
                 last_group[sec.code] = group_no
             grouped = [r for r in rows if r["group_no"] is not None]
@@ -288,20 +311,26 @@ def build_plan(
                 r["target"] = t
             pool = _levels(len(grouped), mix)
             for g in range(groups):
-                for r, t in zip(grouped[g * GROUP_SIZE : (g + 1) * GROUP_SIZE], pool[g::groups]):
+                for r, t in zip(grouped[g * size : (g + 1) * size], pool[g::groups]):
                     r["target"] = t
             idx = [i for i in idx if rows[i]["group_no"] is None]
         _reorder(rows, topics, order, rng)
         if not sec.multi and sec.qtype != "choice_group":
             rng.shuffle(idx)
-            k_bank = round(len(idx) * shares.get("bank", 0) / 100)
-            k_var = round(len(idx) * shares.get("variant", 0) / 100)
+            if cards is not None:
+                k_bank = take("bank", sec.code, len(idx))
+                k_var = take("variant", sec.code, len(idx) - k_bank)
+            else:
+                k_bank = round(len(idx) * shares.get("bank", 0) / 100)
+                k_var = round(len(idx) * shares.get("variant", 0) / 100)
             for i in idx[:k_bank]:
                 rows[i]["origin"] = "bank"
             for i in idx[k_bank : k_bank + k_var]:
                 rows[i]["origin"] = "variant"
         ai_idx = [i for i in range(n) if rows[i]["origin"] == "ai" and rows[i]["group_no"] is None]
-        if cfg.get("images") is not None:
+        if cards is not None:
+            k = take("images", sec.code, len(ai_idx))
+        elif cfg.get("images") is not None:
             left = images_left.setdefault(sec.code, int(cfg["images"]))
             k = min(len(ai_idx), left)
             images_left[sec.code] = left - k
@@ -439,8 +468,10 @@ class _Ctx:
         cfg = s.config or {}
         self.books = {str(x["code"]): [int(b) for b in x.get("book_ids") or []] for x in cfg.get("subjects") or []}
         self.tests = {str(x["code"]): [int(t) for t in x.get("test_ids") or []] for x in cfg.get("subjects") or []}
+        self.cards: dict | None = cfg.get("cards")
         self.topic_text: dict[int, str] = {}
         self.used_q: set[int] = set()
+        self.used_items: set[int] = set()
         self.used_assets: set[int] = set()
         self.sample: SampleRef | None = None
 
@@ -493,7 +524,74 @@ def _not_used(ctx: _Ctx, stmt):
     return stmt
 
 
-async def _pick_old(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, *, in_bank: bool) -> AiBrainTestQuestion | None:
+CARD_SOURCES = ("all", "book", "exam")
+
+
+def exam_questions(sector: str, fmt: str | None, grade: int | None):
+    """«İmtahan» mənbəyi: köhnə test PDF-lərindən çıxarılmış, istifadəyə yararlı şəkilsiz suallar."""
+    stmt = (
+        select(AiBrainTestQuestion)
+        .join(AiBrainTest, AiBrainTest.id == AiBrainTestQuestion.test_id)
+        .where(AiBrainTest.sector == sector, AiBrainTestQuestion.has_image.is_(False), AiBrainTestQuestion.status.in_(USABLE_STATUSES))
+    )
+    if fmt:
+        stmt = stmt.where(AiBrainTest.format == fmt)
+    if grade:
+        stmt = stmt.where(AiBrainTest.grade_level == grade)
+    return stmt
+
+
+def book_questions(sector: str, fmt: str | None, grade: int | None, exclude_set: int | None = None):
+    """«Kitab» mənbəyi: dərsliklərdən AI ilə yaradılıb təsdiqlənmiş (və ya banka yazılmış) suallar."""
+    stmt = (
+        select(AiBrainSetItem)
+        .join(AiBrainSet, AiBrainSet.id == AiBrainSetItem.set_id)
+        .where(
+            AiBrainSet.sector == sector,
+            AiBrainSetItem.origin == "ai",
+            AiBrainSetItem.asset_id.is_(None),
+            AiBrainSetItem.group_no.is_(None),
+            or_(AiBrainSetItem.status == "approved", AiBrainSetItem.bank_question_id.is_not(None)),
+        )
+    )
+    if fmt:
+        stmt = stmt.where(AiBrainSet.format == fmt)
+    if grade:
+        stmt = stmt.where(AiBrainSet.grade_level == grade)
+    if exclude_set:
+        stmt = stmt.where(AiBrainSet.id != exclude_set)
+    return stmt
+
+
+async def _pick_card(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, card: dict) -> AiBrainTestQuestion | AiBrainSetItem | None:
+    s = ctx.set
+    fmt, grade = card.get("format") or None, card.get("grade") or s.grade_level
+    source = card.get("source") or "all"
+    rows: list = []
+    if source in ("all", "exam"):
+        stmt = exam_questions(s.sector, fmt, grade).where(
+            func.coalesce(AiBrainTestQuestion.subject, AiBrainTest.subject) == it.subject, AiBrainTestQuestion.qtype == it.qtype
+        )
+        rows += (await db.scalars(_not_used(ctx, stmt).limit(200))).all()
+    if source in ("all", "book"):
+        stmt = book_questions(s.sector, fmt, grade, s.id).where(
+            AiBrainSetItem.subject == it.subject, AiBrainSetItem.qtype == it.qtype, AiBrainSetItem.multi == it.multi
+        )
+        if ctx.used_items:
+            stmt = stmt.where(AiBrainSetItem.id.not_in(ctx.used_items))
+        rows += (await db.scalars(stmt.limit(200))).all()
+    rows = [q for q in rows if (q.options or {}).get("correct_key") or q.qtype == "essay"]
+    if not rows:
+        return None
+    rows.sort(key=lambda q: (q.topic_id != it.topic_id, difficulty_level(q.difficulty) != it.target, random.random()))
+    q = rows[0]
+    (ctx.used_items if isinstance(q, AiBrainSetItem) else ctx.used_q).add(q.id)
+    return q
+
+
+async def _pick_old(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, *, in_bank: bool) -> AiBrainTestQuestion | AiBrainSetItem | None:
+    if ctx.cards is not None:
+        return await _pick_card(db, ctx, it, ctx.cards.get("bank" if in_bank else "variant") or {})
     rows = (await db.scalars(_old_questions(ctx, it, in_bank=in_bank).limit(200))).all()
     rows = [q for q in rows if (q.options or {}).get("correct_key") or q.qtype == "essay"]
     if not rows:
@@ -503,6 +601,21 @@ async def _pick_old(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, *, in_bank:
     return rows[0]
 
 
+def _set_source(it: AiBrainSetItem, q: AiBrainTestQuestion | AiBrainSetItem) -> None:
+    if isinstance(q, AiBrainSetItem):
+        it.source_item_id = q.id
+    else:
+        it.source_question_id = q.id
+
+
+async def _source_of(db: AsyncSession, it: AiBrainSetItem) -> AiBrainTestQuestion | AiBrainSetItem | None:
+    if it.source_question_id:
+        return await db.get(AiBrainTestQuestion, it.source_question_id)
+    if it.source_item_id:
+        return await db.get(AiBrainSetItem, it.source_item_id)
+    return None
+
+
 async def _examples(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem) -> list[AiBrainTestQuestion]:
     if it.topic_id is None:
         return []
@@ -510,27 +623,53 @@ async def _examples(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem) -> list[AiB
     return list((await db.scalars(stmt)).all())
 
 
+WORDS_PER_SENTENCE = 10
+
+
+def passage_cfg(ctx: _Ctx, section: str) -> dict:
+    return (((ctx.cards or {}).get("passages") or {}).get("per") or {}).get(section) or {}
+
+
+def test_assets(sector: str, grade: int | None, subject: str | None, kind: str):
+    """«İmtahandan» mənbəyi: köhnə testlərdən çıxarılmış şəkil/mətnlər."""
+    stmt = (
+        select(AiBrainAsset)
+        .join(AiBrainTest, AiBrainTest.id == AiBrainAsset.test_id)
+        .where(AiBrainTest.sector == sector, AiBrainAsset.kind == kind, AiBrainAsset.hidden.is_(False))
+    )
+    if grade:
+        stmt = stmt.where(AiBrainTest.grade_level == grade)
+    if subject:
+        stmt = stmt.where(AiBrainAsset.subject == subject)
+    return stmt
+
+
 async def _pick_asset(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, kind: str) -> AiBrainAsset | None:
-    books = ctx.books.get(it.section) or []
-    if not books:
-        return None
-    stmt = select(AiBrainAsset).where(AiBrainAsset.book_id.in_(books), AiBrainAsset.kind == kind, AiBrainAsset.hidden.is_(False))
+    card = (ctx.cards or {}).get("images" if kind == "image" else "passages") or {}
+    if card.get("source") == "exam":
+        stmt = test_assets(ctx.set.sector, ctx.set.grade_level, it.subject, kind)
+    else:
+        books = ctx.books.get(it.section) or []
+        if not books:
+            return None
+        stmt = select(AiBrainAsset).where(AiBrainAsset.book_id.in_(books), AiBrainAsset.kind == kind, AiBrainAsset.hidden.is_(False))
     if kind == "image":
         stmt = stmt.where(AiBrainAsset.category.in_(IMAGE_CATEGORIES))
     else:
-        stmt = stmt.where(AiBrainAsset.word_count.between(60, 700))
+        stmt = stmt.where(AiBrainAsset.word_count.between(30, 700))
     if ctx.used_assets:
         stmt = stmt.where(AiBrainAsset.id.not_in(ctx.used_assets))
     rows = (await db.scalars(stmt.limit(300))).all()
     if not rows:
         return None
-    rows = sorted(rows, key=lambda a: (a.topic_id != it.topic_id, random.random()))
+    want = int(passage_cfg(ctx, it.section).get("sentences") or 0) * WORDS_PER_SENTENCE
+    rows = sorted(rows, key=lambda a: (a.topic_id != it.topic_id, abs((a.word_count or 0) - want) // 40 if want else 0, random.random()))
     ctx.used_assets.add(rows[0].id)
     return rows[0]
 
 
-def _copy_old(it: AiBrainSetItem, q: AiBrainTestQuestion) -> None:
-    it.source_question_id = q.id
+def _copy_old(it: AiBrainSetItem, q: AiBrainTestQuestion | AiBrainSetItem) -> None:
+    _set_source(it, q)
     it.stem, it.options = q.stem, dict(q.options or {})
     it.answer_1, it.answer_2 = q.answer_1, q.answer_2
     it.explanation, it.bloom, it.steps, it.difficulty = q.explanation, q.bloom, q.steps, q.difficulty
@@ -556,7 +695,9 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
     extra = ""
     passage_field = ""
     if first.group_no is not None and not passage:
-        extra += f"Əvvəlcə {s.grade_level}-ci sinif üçün 120–200 sözlük orijinal oxu mətni yaz (passage), suallar həmin mətnə aid olsun.\n"
+        sentences = passage_cfg(ctx, first.section).get("sentences")
+        size = f"təxminən {int(sentences)} cümləlik" if sentences else "120–200 sözlük"
+        extra += f"Əvvəlcə {s.grade_level}-ci sinif üçün {size} orijinal oxu mətni yaz (passage), suallar həmin mətnə aid olsun.\n"
         passage_field = '"passage":"oxu mətni",'
     parts: list[str] = []
     topic = await _topic_text(db, ctx, first.topic_id)
@@ -575,8 +716,8 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
         spec = choice_spec(it)
         if spec:
             line += f" — {spec[0]} bənd, hər bənd üçün hərflər: {'/'.join('ABCDE'[: spec[1]])}"
-        if it.origin == "variant" and it.source_question_id:
-            q = await db.get(AiBrainTestQuestion, it.source_question_id)
+        if it.origin == "variant":
+            q = await _source_of(db, it)
             if q is not None:
                 line += " — bu sualın variantını yaz (rəqəmləri, adları, konteksti dəyiş; quruluş və çətinlik eyni qalsın):\n" + _old_block(q)
         if image is not None:
@@ -725,19 +866,20 @@ async def process_set(db: AsyncSession, set_id: int) -> None:
     ctx.sample = await load_sample(db, (s.config or {}).get("sample_id"))
     all_items = (await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.set_id == set_id))).all()
     ctx.used_q = {it.source_question_id for it in all_items if it.source_question_id}
+    ctx.used_items = {it.source_item_id for it in all_items if it.source_item_id}
     ctx.used_assets = {it.asset_id for it in all_items if it.asset_id}
     pending = [it for it in all_items if it.status in ("pending", "checking")]
     passages: dict[int, str | None] = {it.group_no: it.passage for it in all_items if it.group_no is not None and it.passage}
 
     for it in pending:
-        if it.origin in ("bank", "variant") and not it.source_question_id:
+        if it.origin in ("bank", "variant") and not (it.source_question_id or it.source_item_id):
             q = await _pick_old(db, ctx, it, in_bank=it.origin == "bank")
             if q is None:
                 it.origin = "ai"
             elif it.origin == "bank":
                 _copy_old(it, q)
             else:
-                it.source_question_id = q.id
+                _set_source(it, q)
         if it.group_no is not None and it.group_no not in passages:
             asset = await _pick_asset(db, ctx, it, "passage")
             passages[it.group_no] = asset.text if asset else None

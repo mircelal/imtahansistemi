@@ -13,6 +13,8 @@ export type AiBrainTest = {
   byte_size: number;
   status: "queued" | "processing" | "ready" | "error";
   status_message: string | null;
+  assets_status?: string | null;
+  assets_message?: string | null;
   n_questions: number;
   n_flagged: number;
   cost_usd: number;
@@ -117,21 +119,6 @@ export async function commitTestQuestions(id: number, questionIds: number[]): Pr
   const { data } = await api.post<{ created: number; skipped: string[] }>(`/api/ai-brain/tests/${id}/commit`, {
     question_ids: questionIds,
   });
-  return data;
-}
-
-export type AiBrainTestSource = {
-  id: number;
-  title: string;
-  sector: BookSector;
-  format: string | null;
-  grade_level: number | null;
-  subjects: string[];
-  counts: Record<string, number>;
-};
-
-export async function listTestSources(sector: BookSector): Promise<AiBrainTestSource[]> {
-  const { data } = await api.get<AiBrainTestSource[]>("/api/ai-brain/tests/sources", { params: { sector } });
   return data;
 }
 

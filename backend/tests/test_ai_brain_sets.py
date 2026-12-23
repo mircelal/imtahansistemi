@@ -292,3 +292,50 @@ def test_plan_images_per_subject_count():
     assert by["riyaziyyat"] == 3 and by["ana_dili"] == 2 and len(codes) >= 2
     none = build_plan(secs, {c: {"images": 0} for c in codes}, {"image": 50}, seed=2)
     assert not any(r["want_image"] for r in none)
+
+
+def test_card_queries_filter_source():
+    from sqlalchemy import func
+    from sqlalchemy.dialects import postgresql
+
+    from app.models.entities import AiBrainTest, AiBrainTestQuestion
+    from app.services.ai_brain_sets import book_questions, exam_questions, test_assets
+
+    subj = func.coalesce(AiBrainTestQuestion.subject, AiBrainTest.subject)
+    exam = str(exam_questions("az", "blok", 9).with_only_columns(subj, func.count()).group_by(subj).compile(dialect=postgresql.dialect()))
+    assert "JOIN ai_brain_tests" in exam and "ai_brain_tests.format" in exam and "ai_brain_tests.grade_level" in exam
+    book = str(book_questions("az", None, 4, exclude_set=7).compile(dialect=postgresql.dialect()))
+    assert "JOIN ai_brain_sets" in book and "ai_brain_sets.format" not in book and "bank_question_id IS NOT NULL" in book
+    assets = str(test_assets("ru", 5, "ingilis", "passage").compile(dialect=postgresql.dialect()))
+    assert "ai_brain_assets.test_id" in assets and "ai_brain_assets.subject" in assets
+
+
+def test_parse_test_classes_subject_fallback():
+    from app.services.ai_brain_test_assets import parse_test_classes
+
+    raw = {"items": [{"n": 1, "category": "diagram", "subject": "riyaziyyat", "description": "Üçbucaq"}, {"n": 2, "category": "xyz", "subject": "kimya"}]}
+    got = parse_test_classes(raw, 3, ["ana_dili", "riyaziyyat"])
+    assert got[0] == ("diagram", "riyaziyyat", "Üçbucaq")
+    assert got[1] == ("other", "ana_dili", "")
+    assert got[2] == (None, "ana_dili", "")
+
+
+def test_plan_cards_counts_per_subject():
+    secs = format_sections("monitorinq_iv")
+    code_of = {s.subject: s.code for s in secs}
+    riy, ana = code_of["riyaziyyat"], code_of["ana_dili"]
+    cards = {
+        "bank": {"counts": {riy: 2}},
+        "variant": {"counts": {riy: 3, ana: 1}},
+        "images": {"counts": {riy: 2}},
+        "passages": {"per": {ana: {"texts": 2, "sentences": 8, "questions": 3}}},
+    }
+    plan = build_plan(secs, {}, DEFAULT_SHARES, seed=4, cards=cards)
+    by = Counter((r["subject"], r["origin"]) for r in plan)
+    assert by[("riyaziyyat", "bank")] == 2 and by[("riyaziyyat", "variant")] == 3
+    assert by[("ana_dili", "variant")] == 1 and by[("ana_dili", "bank")] == 0
+    assert sum(r["want_image"] for r in plan if r["subject"] == "riyaziyyat") == 2
+    assert not any(r["want_image"] for r in plan if r["subject"] != "riyaziyyat")
+    groups = Counter(r["group_no"] for r in plan if r["group_no"] is not None and r["qtype"] == "mcq")
+    assert len(groups) == 2 and set(groups.values()) == {3}
+    assert all(r["subject"] == "ana_dili" for r in plan if r["group_no"] is not None)

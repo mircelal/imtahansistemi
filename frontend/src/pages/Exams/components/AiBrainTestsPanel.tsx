@@ -194,6 +194,11 @@ function TestsBase() {
                       .join(" · ")}
                   </p>
                   {t.status_message ? <p className="mt-0.5 text-[12px] text-[#3a3a3c]">{t.status_message}</p> : null}
+                  {t.assets_status ? (
+                    <p className={`mt-0.5 text-[12px] ${t.assets_status === "error" ? "text-rose-600" : "text-[#6e6e73]"}`}>
+                      Şəkil və oxu mətni: {t.assets_status === "queued" ? "növbədə" : t.assets_message ?? "…"}
+                    </p>
+                  ) : null}
                 </div>
                 <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_CLS[t.status]}`}>{STATUS_LABELS[t.status]}</span>
               </div>
