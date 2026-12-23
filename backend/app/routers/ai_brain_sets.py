@@ -56,6 +56,7 @@ from app.services.ai_brain_sets import (
     IMAGE_CATEGORIES,
     PICK_SUBJECT_FORMATS,
     RULE_SUBJECTS,
+    ai_bank_questions,
     book_questions,
     build_plan,
     choice_spec,
@@ -115,7 +116,7 @@ async def available(
     kind: str = Query("questions", pattern="^(questions|image|passage)$"),
     format: str | None = None,
     grade: int | None = Query(None, ge=1, le=11),
-    source: str = Query("all", pattern="^(all|book|exam)$"),
+    source: str = Query("all", pattern="^(all|book|exam|ai)$"),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(require_admin),
 ) -> dict[str, int]:
@@ -141,6 +142,9 @@ async def available(
         for s, n in (await db.execute(stmt)).all():
             if s:
                 counts[str(s)] = counts.get(str(s), 0) + int(n)
+    if source in ("all", "ai"):
+        for q in await ai_bank_questions(db, sector, grade, fmt=fmt):
+            counts[q.subject] = counts.get(q.subject, 0) + 1
     return counts
 
 

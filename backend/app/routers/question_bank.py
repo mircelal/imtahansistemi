@@ -7,7 +7,7 @@ from sqlalchemy.orm import selectinload
 
 from app.database import get_db
 from app.deps import ensure_exam_content_write, get_current_user
-from app.models.entities import BankQuestion, BankSubject, Question, QuestionType, User, UserRole
+from app.models.entities import BankQuestion, BankSubject, Exam, Question, QuestionType, User, UserRole
 from app.schemas.ai_question_generate import AiCommitRequest, AiCommitResult, AiGenerateResult
 from app.schemas.bank_subjects import BankSubjectCreate, BankSubjectOut, BankSubjectUpdate
 from app.schemas.question_bank import (
@@ -18,6 +18,7 @@ from app.schemas.question_bank import (
     BankSubjectBrief,
     QuestionFromBankCreate,
 )
+from app.services.ai_brain_sets import ai_scope
 from app.services.ai_question_generate import generate_questions
 from app.services.answer_key_from_question import ensure_answer_key_from_question
 from app.services.bank_question_options import normalize_bank_options
@@ -299,7 +300,7 @@ async def ai_commit_questions(
                 errors.append(f"#{i + 1}: boş sual atıldı")
                 continue
             meta = dict(item.metadata or {})
-            meta.setdefault("source", "ai")
+            meta["source"] = "ai"
             row = BankQuestion(
                 course_id=scope,
                 subject_id=payload.subject_id,
@@ -321,6 +322,18 @@ async def ai_commit_questions(
         except Exception as exc:  # noqa: BLE001
             skipped += 1
             errors.append(f"#{i + 1}: {exc}")
+
+    exam = await db.get(Exam, payload.exam_id) if payload.exam_id is not None else None
+    for bank in created_rows:
+        meta = dict(bank.metadata_json or {})
+        sec, grd, kind = ai_scope(meta, exam)
+        if sec:
+            meta["sector"] = sec
+        if grd:
+            meta["grade_level"] = grd
+        if kind:
+            meta["format"] = kind
+        bank.metadata_json = meta
 
     exam_imported = 0
     if payload.exam_id is not None and created_rows:

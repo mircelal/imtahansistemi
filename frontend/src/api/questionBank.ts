@@ -246,7 +246,7 @@ export async function commitAiQuestions(payload: {
       options: q.options,
       points: q.points,
       explanation_text: q.explanation_text,
-      metadata: { source: "ai", ...(q.metadata && typeof q.metadata === "object" ? q.metadata : {}) },
+      metadata: { ...(q.metadata && typeof q.metadata === "object" ? q.metadata : {}), source: "ai" },
     })),
     subject_id: payload.subject_id ?? null,
     exam_id: payload.exam_id ?? null,

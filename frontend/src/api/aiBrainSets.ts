@@ -29,7 +29,7 @@ export type SetSubjectInput = {
 
 export type SetShares = { bank: number; variant: number; image: number; passage: number };
 
-export type CardSource = "all" | "book" | "exam";
+export type CardSource = "all" | "book" | "exam" | "ai";
 export type BankCard = { format: string | null; grade: number | null; source: CardSource; counts: Record<string, number> };
 export type ImageCard = { source: "book" | "exam"; counts: Record<string, number> };
 export type PassagePer = { texts: number; sentences: number; questions: number };

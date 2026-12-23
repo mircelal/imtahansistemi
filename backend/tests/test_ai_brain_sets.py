@@ -355,6 +355,31 @@ def test_sample_layout_and_plan_follow_sample():
     assert by_n[38]["want_image"]
 
 
+def test_ai_scope_uses_dim_model_and_grade():
+    from app.services.ai_brain_sets import ai_scope
+
+    assert ai_scope({"source": "ai", "dim_model": "monitorinq_4"}) == ("az", 4, "monitorinq_iv")
+    assert ai_scope({"source": "ai", "grade_level": 11, "sector": "rus", "format": "blok"}) == ("ru", 11, "blok")
+    assert ai_scope({"source": "ai"}) == (None, None, None)
+    assert ai_scope({"source": "ai", "grade_level": 6}) == (None, 6, "monitorinq_vi")
+
+
+def test_bank_pick_reads_ai_bank_question():
+    from types import SimpleNamespace
+
+    from app.models.entities import QuestionType
+    from app.services.ai_brain_sets import BankPick
+
+    row = SimpleNamespace(
+        id=5, qtype=QuestionType.MCQ, stem="<p>2 + 2 neçədir?</p>", explanation_text="Toplama", subject_id=1,
+        options={"choices": [{"key": "A", "html": "<p>3</p>"}, {"key": "B", "html": "<p>4</p>"}], "correct_key": "B"},
+        metadata_json={"source": "ai", "difficulty_score": 20},
+    )
+    q = BankPick(row, "riyaziyyat")
+    assert q.stem == "2 + 2 neçədir?" and q.options["choices"][1] == {"key": "B", "text": "4"}
+    assert q.answer_1 == "B" and q.difficulty == 20 and q.bank
+
+
 def test_plan_cards_counts_per_subject():
     secs = format_sections("monitorinq_iv")
     code_of = {s.subject: s.code for s in secs}

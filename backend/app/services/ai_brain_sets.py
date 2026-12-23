@@ -6,6 +6,7 @@ import asyncio
 import base64
 import logging
 import random
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -22,6 +23,11 @@ from app.models.entities import (
     AiBrainSetItem,
     AiBrainTest,
     AiBrainTestQuestion,
+    BankQuestion,
+    BankSubject,
+    Exam,
+    Question,
+    QuestionType,
 )
 from app.services.ai_brain_books import LEASE_S, OcrUnavailable, claude_chat
 from app.services.ai_brain_samples import SampleRef, load_sample, sample_parts, too_similar
@@ -502,6 +508,7 @@ class _Ctx:
         self.topic_text: dict[int, str] = {}
         self.used_q: set[int] = set()
         self.used_items: set[int] = set()
+        self.used_bank: set[int] = set()
         self.used_assets: set[int] = set()
         self.sample: SampleRef | None = None
 
@@ -554,7 +561,122 @@ def _not_used(ctx: _Ctx, stmt):
     return stmt
 
 
-CARD_SOURCES = ("all", "book", "exam")
+CARD_SOURCES = ("all", "book", "exam", "ai")
+AI_BANK_SOURCES = ("ai", "ai_compose", "dim_catalog")
+
+
+class BankPick:
+    """Sual bankındakı AI sualı — köhnə test sualı kimi oxunur (stem, options, answer_1…)."""
+
+    def __init__(self, row: BankQuestion, subject: str) -> None:
+        import html as _html
+
+        plain = lambda t: " ".join(re.sub(r"<[^>]+>", " ", _html.unescape(str(t or ""))).split())  # noqa: E731
+        meta = row.metadata_json or {}
+        opts = row.options or {}
+        self.id = row.id
+        self.bank = True
+        self.subject = subject
+        self.qtype = "mcq" if row.qtype == QuestionType.MCQ else str(getattr(row.qtype, "value", row.qtype))
+        self.stem = plain(row.stem)
+        self.options = {
+            "choices": [{"key": c.get("key"), "text": plain(c.get("html") or c.get("text"))} for c in opts.get("choices") or [] if isinstance(c, dict)],
+            "correct_key": opts.get("correct_key"),
+        }
+        self.answer_1 = opts.get("correct_key")
+        self.answer_2 = None
+        self.explanation = row.explanation_text
+        self.bloom, self.steps = meta.get("bloom"), meta.get("steps")
+        self.difficulty = meta.get("difficulty_score")
+        self.topic_id, self.topic_title = meta.get("topic_id"), meta.get("topic_title")
+
+
+DIM_SCOPE = {
+    "monitorinq_4": (4, "monitorinq_iv", "az"),
+    "monitorinq_6": (6, "monitorinq_vi", "az"),
+    "buraxilis_9_2026": (9, "buraxilis_9", "az"),
+    "buraxilis_10_2026": (10, "buraxilis_10_11", "az"),
+    "buraxilis_11_2026": (11, "buraxilis_10_11", "az"),
+    "blok": (None, "blok", "az"),
+}
+GRADE_FORMAT = {4: "monitorinq_iv", 6: "monitorinq_vi", 9: "buraxilis_9"}
+
+
+def sector_code(value) -> str | None:
+    raw = str(value or "").strip().lower()
+    if raw in ("az", "aze"):
+        return "az"
+    if raw in ("ru", "rus"):
+        return "ru"
+    return None
+
+
+def exam_format(category, grade: int | None) -> str | None:
+    cat = str(getattr(category, "value", category) or "")
+    if cat == "blok":
+        return "blok"
+    if cat == "buraxilis" and grade == 9:
+        return "buraxilis_9"
+    if cat == "buraxilis" and grade in (10, 11):
+        return "buraxilis_10_11"
+    return GRADE_FORMAT.get(grade or 0)
+
+
+def ai_scope(meta: dict, exam=None) -> tuple[str | None, int | None, str | None]:
+    """AI sualının bölməsi, sinfi və imtahan növü: metadata, DİM modeli, sonra bağlı imtahan."""
+    try:
+        grade = int(meta["grade_level"]) if meta.get("grade_level") else None
+    except (TypeError, ValueError):
+        grade = None
+    sector = sector_code(meta.get("sector") or meta.get("language_section"))
+    fmt = str(meta.get("format") or meta.get("exam_format") or "") or None
+    dim = DIM_SCOPE.get(str(meta.get("dim_model") or ""))
+    if dim:
+        grade = grade or dim[0]
+        fmt = fmt or dim[1]
+        sector = sector or dim[2]
+    if exam is not None:
+        grade = grade or exam.grade_level
+        sector = sector or sector_code(exam.language_section)
+        fmt = fmt or exam_format(exam.exam_category, grade)
+    if not fmt:
+        fmt = GRADE_FORMAT.get(grade or 0)
+    return sector, grade, fmt
+
+
+async def ai_bank_questions(db: AsyncSession, sector: str, grade: int | None, subject: str | None = None, fmt: str | None = None) -> list[BankPick]:
+    """«AI» mənbəyi: sual bankında AI ilə yaradılmış suallar (köhnə test və dəst sualları ayrıca mənbələrdir)."""
+    rows = (await db.scalars(select(BankQuestion).where(BankQuestion.qtype == QuestionType.MCQ).limit(5000))).all()
+    subjects = (await db.scalars(select(BankSubject))).all()
+    code_of = {s.id: (s.short_code or "") for s in subjects}
+    picked: list[tuple[BankQuestion, str, dict]] = []
+    for row in rows:
+        meta = row.metadata_json or {}
+        if meta.get("source") not in AI_BANK_SOURCES or not (row.options or {}).get("correct_key"):
+            continue
+        code = str(meta.get("subject") or meta.get("subject_code") or meta.get("subject_short_code") or code_of.get(row.subject_id or -1, ""))
+        if not code or (subject and code != subject):
+            continue
+        picked.append((row, code, meta))
+    linked: dict[int, list] = {}
+    if picked:
+        for bid, exam in (await db.execute(select(Question.bank_question_id, Exam).join(Exam, Exam.id == Question.exam_id).where(Question.bank_question_id.in_([r.id for r, _, _ in picked])))).all():
+            linked.setdefault(int(bid), []).append(exam)
+    out: list[BankPick] = []
+    for row, code, meta in picked:
+        exams = linked.get(row.id) or [None]
+        scopes = {ai_scope(meta, exam) for exam in exams}
+        if len(scopes) != 1:
+            continue
+        sec, grd, kind = scopes.pop()
+        if sec != sector:
+            continue
+        if grade and grd != grade:
+            continue
+        if fmt and kind != fmt:
+            continue
+        out.append(BankPick(row, code))
+    return out
 
 
 def exam_questions(sector: str, fmt: str | None, grade: int | None):
@@ -610,6 +732,8 @@ async def _pick_card(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, card: dict
         if ctx.used_items:
             stmt = stmt.where(AiBrainSetItem.id.not_in(ctx.used_items))
         rows += (await db.scalars(stmt.limit(200))).all()
+    if source in ("all", "ai") and it.qtype == "mcq" and not it.multi:
+        rows += [q for q in await ai_bank_questions(db, s.sector, grade, it.subject, fmt) if q.id not in ctx.used_bank][:200]
     rows = [q for q in rows if (q.options or {}).get("correct_key") or q.qtype == "essay"]
     n_ch = int((it.options or {}).get("n_choices") or 0)
     if n_ch:
@@ -618,7 +742,7 @@ async def _pick_card(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, card: dict
         return None
     rows.sort(key=lambda q: (q.topic_id != it.topic_id, difficulty_level(q.difficulty) != it.target, random.random()))
     q = rows[0]
-    (ctx.used_items if isinstance(q, AiBrainSetItem) else ctx.used_q).add(q.id)
+    (ctx.used_bank if isinstance(q, BankPick) else ctx.used_items if isinstance(q, AiBrainSetItem) else ctx.used_q).add(q.id)
     return q
 
 
@@ -634,8 +758,10 @@ async def _pick_old(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, *, in_bank:
     return rows[0]
 
 
-def _set_source(it: AiBrainSetItem, q: AiBrainTestQuestion | AiBrainSetItem) -> None:
-    if isinstance(q, AiBrainSetItem):
+def _set_source(it: AiBrainSetItem, q: AiBrainTestQuestion | AiBrainSetItem | BankPick) -> None:
+    if isinstance(q, BankPick):
+        it.source_bank_id = q.id
+    elif isinstance(q, AiBrainSetItem):
         it.source_item_id = q.id
     else:
         it.source_question_id = q.id
@@ -646,6 +772,9 @@ async def _source_of(db: AsyncSession, it: AiBrainSetItem) -> AiBrainTestQuestio
         return await db.get(AiBrainTestQuestion, it.source_question_id)
     if it.source_item_id:
         return await db.get(AiBrainSetItem, it.source_item_id)
+    if it.source_bank_id:
+        row = await db.get(BankQuestion, it.source_bank_id)
+        return BankPick(row, it.subject or "") if row is not None else None
     return None
 
 
@@ -701,7 +830,7 @@ async def _pick_asset(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, kind: str
     return rows[0]
 
 
-def _copy_old(it: AiBrainSetItem, q: AiBrainTestQuestion | AiBrainSetItem) -> None:
+def _copy_old(it: AiBrainSetItem, q: AiBrainTestQuestion | AiBrainSetItem | BankPick) -> None:
     _set_source(it, q)
     n_ch = (it.options or {}).get("n_choices")
     it.stem, it.options = q.stem, {**dict(q.options or {}), **({"n_choices": n_ch} if n_ch else {})}
@@ -918,12 +1047,13 @@ async def process_set(db: AsyncSession, set_id: int) -> None:
     all_items = (await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.set_id == set_id))).all()
     ctx.used_q = {it.source_question_id for it in all_items if it.source_question_id}
     ctx.used_items = {it.source_item_id for it in all_items if it.source_item_id}
+    ctx.used_bank = {it.source_bank_id for it in all_items if it.source_bank_id}
     ctx.used_assets = {it.asset_id for it in all_items if it.asset_id}
     pending = [it for it in all_items if it.status in ("pending", "checking")]
     passages: dict[int, str | None] = {it.group_no: it.passage for it in all_items if it.group_no is not None and it.passage}
 
     for it in pending:
-        if it.origin in ("bank", "variant") and not (it.source_question_id or it.source_item_id):
+        if it.origin in ("bank", "variant") and not (it.source_question_id or it.source_item_id or it.source_bank_id):
             q = await _pick_old(db, ctx, it, in_bank=it.origin == "bank")
             if q is None:
                 it.origin = "ai"

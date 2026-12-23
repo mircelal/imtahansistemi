@@ -469,9 +469,10 @@ function BankCardView(props: {
         <label className="space-y-1">
           <span className="text-[12px] font-semibold text-[#3a3a3c]">Mənbə</span>
           <select className={sel} value={card.source} onChange={(e) => props.onCard({ ...card, source: e.target.value as CardSource })}>
-            <option value="all">Hamısı (Kitab + İmtahan)</option>
+            <option value="all">Hamısı (Kitab + İmtahan + AI)</option>
             <option value="book">Kitab</option>
             <option value="exam">İmtahan</option>
+            <option value="ai">AI</option>
           </select>
         </label>
       </div>

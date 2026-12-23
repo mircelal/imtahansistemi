@@ -131,7 +131,7 @@ class AiBrainBankCard(BaseModel):
 
     format: str | None = None
     grade: int | None = Field(default=None, ge=1, le=11)
-    source: str = Field(default="all", pattern="^(all|book|exam)$")
+    source: str = Field(default="all", pattern="^(all|book|exam|ai)$")
     counts: dict[str, int] = {}
 
 

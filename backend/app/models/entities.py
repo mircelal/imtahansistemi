@@ -1735,6 +1735,8 @@ class AiBrainSetItem(Base):
     )
     # «Kitab» mənbəli bank/variant: başqa dəstin təsdiqlənmiş sualı.
     source_item_id: Mapped[int | None] = mapped_column(ForeignKey("ai_brain_set_items.id", ondelete="SET NULL"), nullable=True)
+    # «AI» mənbəyi: sual bankındakı AI sualı.
+    source_bank_id: Mapped[int | None] = mapped_column(ForeignKey("bank_questions.id", ondelete="SET NULL"), nullable=True)
     asset_id: Mapped[int | None] = mapped_column(ForeignKey("ai_brain_assets.id", ondelete="SET NULL"), nullable=True)
     want_image: Mapped[bool] = mapped_column(Boolean, default=False)
     passage: Mapped[str | None] = mapped_column(Text, nullable=True)
