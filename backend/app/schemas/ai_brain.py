@@ -279,6 +279,8 @@ class AiBrainTestOut(BaseModel):
     title: str
     sector: str
     subject: str
+    subjects: list[str] | None = None
+    format: str | None = None
     grade_level: int | None = None
     original_filename: str
     byte_size: int
@@ -295,6 +297,7 @@ class AiBrainTestOut(BaseModel):
 class AiBrainTestQuestionOut(BaseModel):
     id: int
     order_no: int
+    subject: str | None = None
     qtype: str
     stem: str
     options: dict | None = None

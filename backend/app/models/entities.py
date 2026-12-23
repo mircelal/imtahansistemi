@@ -1758,6 +1758,9 @@ class AiBrainTest(Base):
     title: Mapped[str] = mapped_column(String(255))
     sector: Mapped[str] = mapped_column(String(8), default="az")
     subject: Mapped[str] = mapped_column(String(32))
+    # Bir neçə fənli test (buraxılış, blok): hər sualın fənni ayrıca yazılır; subject — birinci fənn.
+    subjects: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    format: Mapped[str | None] = mapped_column(String(32), nullable=True)
     grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
     original_filename: Mapped[str] = mapped_column(String(512))
     object_key: Mapped[str] = mapped_column(String(512))
@@ -1782,6 +1785,7 @@ class AiBrainTestQuestion(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     test_id: Mapped[int] = mapped_column(ForeignKey("ai_brain_tests.id", ondelete="CASCADE"), index=True)
     order_no: Mapped[int] = mapped_column(Integer)
+    subject: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     qtype: Mapped[str] = mapped_column(String(16), default="mcq")
     stem: Mapped[str] = mapped_column(Text)
     options: Mapped[dict | None] = mapped_column(JSON, nullable=True)

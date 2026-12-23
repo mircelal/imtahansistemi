@@ -28,6 +28,20 @@ SOLVE_BATCH = 8
 MAX_TOPICS = 150
 QTYPES = ("mcq", "tf", "grid_in", "essay")
 SUBJECT_NAMES = {"ana_dili": "ana dili", "riyaziyyat": "riyaziyyat", "ingilis": "ingilis dili", "tebiet": "təbiət"}
+EXTRA_SUBJECTS = {
+    "fizika": "fizika",
+    "kimya": "kimya",
+    "biologiya": "biologiya",
+    "tarix": "tarix",
+    "cografiya": "coğrafiya",
+    "edebiyyat": "ədəbiyyat",
+    "informatika": "informatika",
+}
+ALL_SUBJECT_NAMES = {**SUBJECT_NAMES, **EXTRA_SUBJECTS}
+MULTI_SUBJECT_RULE = (
+    "\n- Test bir neçə fəndəndir: {names}. Hər sual üçün \"subject\" sahəsinə həmin fənnin kodunu yaz ({codes}). "
+    "Fənn bölmə başlığından (məsələn «Riyaziyyat», «Ana dili») və sualın məzmunundan bilinir; başlıq görünmürsə əvvəlki sualın fənnini saxla."
+)
 
 SPLIT_PROMPT = (
     "Sən test redaktorusan. Aşağıda köhnə test sənədinin bir hissəsinin mətni var (OCR ola bilər). Sualları ayır.\n"
@@ -100,6 +114,28 @@ def difficulty_level(score: float | None) -> str:
     return "medium" if score < 60 else "hard"
 
 
+def test_subjects(test: AiBrainTest) -> list[str]:
+    return [s for s in test.subjects or [] if s] or [test.subject]
+
+
+def split_prompt(subjects: list[str]) -> str:
+    if len(subjects) < 2:
+        return SPLIT_PROMPT
+    names = ", ".join(f"{s} — {ALL_SUBJECT_NAMES.get(s, s)}" for s in subjects)
+    return SPLIT_PROMPT + MULTI_SUBJECT_RULE.format(names=names, codes="|".join(subjects))
+
+
+def fill_subjects(items: list[dict], subjects: list[str], start: str | None = None) -> str | None:
+    """Fənni tanınmayan suala əvvəlki sualın fənni verilir; ilk suallar üçün birinci fənn."""
+    cur = start
+    for it in items:
+        s = it.get("subject")
+        if s in subjects:
+            cur = s
+        it["subject"] = cur or subjects[0]
+    return cur
+
+
 def parse_split(raw: dict) -> tuple[list[dict], str]:
     out = []
     for q in raw.get("questions") or []:
@@ -118,7 +154,10 @@ def parse_split(raw: dict) -> tuple[list[dict], str]:
             qtype = "mcq" if choices else "essay"
         if qtype == "mcq" and len(choices) < 2:
             qtype = "essay"
-        out.append({"qtype": qtype, "stem": stem, "choices": choices if qtype == "mcq" else [], "has_image": bool(q.get("has_image"))})
+        out.append({
+            "qtype": qtype, "stem": stem, "choices": choices if qtype == "mcq" else [], "has_image": bool(q.get("has_image")),
+            "subject": str(q.get("subject") or "").strip().lower() or None,
+        })
     return out, str(raw.get("tail") or "").strip()
 
 
@@ -192,14 +231,14 @@ async def _read_pages(db: AsyncSession, test: AiBrainTest) -> tuple[list[str], f
     return pages, cost
 
 
-async def _topics(db: AsyncSession, test: AiBrainTest) -> dict[str, tuple[int, str]]:
+async def _topics(db: AsyncSession, test: AiBrainTest, subject: str) -> dict[str, tuple[int, str]]:
     rows = (
         await db.execute(
             select(AiBrainBookTopic.id, AiBrainBookTopic.title, AiBrainBookTopic.section)
             .join(AiBrainBook, AiBrainBook.id == AiBrainBookTopic.book_id)
             .where(
                 AiBrainBook.sector == test.sector,
-                AiBrainBook.subject == test.subject,
+                AiBrainBook.subject == subject,
                 AiBrainBook.grade_level == test.grade_level,
             )
             .order_by(AiBrainBook.id, AiBrainBookTopic.order_no)
@@ -209,8 +248,8 @@ async def _topics(db: AsyncSession, test: AiBrainTest) -> dict[str, tuple[int, s
     return {f"T{tid}": (tid, f"{section} — {title}" if section else title) for tid, title, section in rows}
 
 
-async def _solve(db: AsyncSession, test: AiBrainTest, qs: list[AiBrainTestQuestion], topics: dict) -> float:
-    grade, subject = test.grade_level or "?", SUBJECT_NAMES.get(test.subject, test.subject)
+async def _solve(db: AsyncSession, test: AiBrainTest, qs: list[AiBrainTestQuestion], topics: dict, subject_code: str) -> float:
+    grade, subject = test.grade_level or "?", ALL_SUBJECT_NAMES.get(subject_code, subject_code)
     topic_lines = "\n".join(f"{k}: {v[1]}" for k, v in topics.items()) or "(siyahı yoxdur — topic=null yaz)"
     cost = 0.0
     for start in range(0, len(qs), SOLVE_BATCH):
@@ -350,12 +389,15 @@ async def process_test(db: AsyncSession, test_id: int) -> None:
         found: list[dict] = []
         tail = ""
         chunks = chunk_texts([p for p in pages if p.strip()])
+        subjects = test_subjects(test)
+        prompt, cur = split_prompt(subjects), None
         for n, chunk in enumerate(chunks, 1):
             reply, c = await claude_chat(
-                db, [{"role": "system", "content": SPLIT_PROMPT}, {"role": "user", "content": (tail + "\n" + chunk).strip()}], max_tokens=8000
+                db, [{"role": "system", "content": prompt}, {"role": "user", "content": (tail + "\n" + chunk).strip()}], max_tokens=8000
             )
             cost += c
             items, tail = parse_split(_extract_json_object(reply))
+            cur = fill_subjects(items, subjects, cur)
             found.extend(items)
             test.status_message = f"Suallar ayrılır {n}/{len(chunks)} · {len(found)} sual"
             test.lease_until = datetime.utcnow() + timedelta(seconds=LEASE_S)
@@ -363,7 +405,7 @@ async def process_test(db: AsyncSession, test_id: int) -> None:
         qs = []
         for i, it in enumerate(found, 1):
             q = AiBrainTestQuestion(
-                test_id=test.id, order_no=i, qtype=it["qtype"], stem=it["stem"],
+                test_id=test.id, order_no=i, subject=it["subject"], qtype=it["qtype"], stem=it["stem"],
                 options={"choices": it["choices"]} if it["choices"] else {}, has_image=it["has_image"],
                 stem_hash=stem_hash(it["stem"], it["choices"]),
             )
@@ -372,7 +414,10 @@ async def process_test(db: AsyncSession, test_id: int) -> None:
         await db.flush()
         await mark_duplicates(db, test, qs)
         todo = [q for q in qs if q.status != "duplicate"]
-        cost += await _solve(db, test, todo, await _topics(db, test))
+        for subject in subjects:
+            part = [q for q in todo if q.subject == subject]
+            if part:
+                cost += await _solve(db, test, part, await _topics(db, test, subject), subject)
         test.cost_usd = (test.cost_usd or 0) + cost
         await recount_test(db, test)
         test.status = "ready" if qs else "error"

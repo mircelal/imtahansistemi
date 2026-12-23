@@ -29,7 +29,9 @@ from app.schemas.ai_brain import (
     AiBrainTopicOption,
 )
 from app.services.ai_brain_books import SECTORS, SUBJECTS
+from app.services.ai_brain_sets import FORMATS, is_free
 from app.services.ai_brain_tests import (
+    EXTRA_SUBJECTS,
     MAX_TEST_BYTES,
     TEST_EXT,
     bank_options,
@@ -62,13 +64,19 @@ async def upload_test(
     file: UploadFile = File(...),
     title: str = Form(...),
     sector: str = Form(...),
-    subject: str = Form(...),
+    subjects: str = Form(...),
     grade_level: int = Form(...),
+    format: str | None = Form(None),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin),
 ):
-    if sector not in SECTORS or subject not in SUBJECTS or not 1 <= grade_level <= 11:
+    picked = list(dict.fromkeys(s.strip() for s in subjects.split(",") if s.strip()))
+    if sector not in SECTORS or not picked or not 1 <= grade_level <= 11:
         raise HTTPException(status_code=400, detail="Bölmə, fənn və ya sinif yanlışdır")
+    if any(s not in SUBJECTS and s not in EXTRA_SUBJECTS for s in picked):
+        raise HTTPException(status_code=400, detail="Naməlum fənn")
+    if format and (format not in FORMATS or is_free(format)):
+        raise HTTPException(status_code=400, detail="Naməlum imtahan növü")
     fname = (file.filename or "test.pdf").replace("\\", "_").replace("/", "_")[:180]
     if not fname.lower().endswith(TEST_EXT):
         raise HTTPException(status_code=400, detail="Yalnız Word (.docx) və ya PDF qəbul olunur")
@@ -82,7 +90,8 @@ async def upload_test(
         StorageService().upload_bytes, get_settings().minio_bucket_uploads, key, raw, file.content_type or "application/octet-stream"
     )
     test = AiBrainTest(
-        title=title.strip()[:255] or fname, sector=sector, subject=subject, grade_level=grade_level,
+        title=title.strip()[:255] or fname, sector=sector, subject=picked[0], subjects=picked, format=format or None,
+        grade_level=grade_level,
         original_filename=fname, object_key=key, byte_size=len(raw), status="queued", status_message="Növbədə",
         uploaded_by_id=user.id,
     )
@@ -233,7 +242,7 @@ async def commit_questions(
                 "source": "old_test",
                 "ai_brain_test_id": test.id,
                 "sector": test.sector,
-                "subject": test.subject,
+                "subject": q.subject or test.subject,
                 "grade_level": test.grade_level,
                 "topic_id": q.topic_id,
                 "topic_title": q.topic_title,

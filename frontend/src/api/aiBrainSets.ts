@@ -81,6 +81,17 @@ export const ORIGIN_LABELS: Record<SetItem["origin"], string> = { bank: "Bankdan
 export const TARGET_LABELS: Record<SetItem["target"], string> = { easy: "asan", medium: "orta", hard: "çətin" };
 export const QTYPE_LABELS: Record<string, string> = { mcq: "Qapalı", multi: "Çoxseçimli", tf: "D/Y", grid_in: "Kodlu", essay: "Yazılı", choice_group: "Uyğunluq" };
 
+export const EXTRA_SUBJECTS: Record<string, string> = {
+  fizika: "Fizika",
+  kimya: "Kimya",
+  biologiya: "Biologiya",
+  tarix: "Tarix",
+  cografiya: "Coğrafiya",
+  edebiyyat: "Ədəbiyyat",
+  informatika: "İnformatika",
+};
+export const BLOK_DEFAULTS = ["riyaziyyat", "fizika", "kimya"];
+
 export async function listSetFormats(): Promise<SetFormat[]> {
   const { data } = await api.get<SetFormat[]>("/api/ai-brain/sets/formats");
   return data;

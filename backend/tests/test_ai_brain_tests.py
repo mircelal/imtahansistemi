@@ -62,6 +62,24 @@ def test_parse_split():
     assert tail == "7. Yarımçıq"
 
 
+def test_multi_subject_split_and_fill():
+    from app.services.ai_brain_tests import SPLIT_PROMPT, fill_subjects, split_prompt
+
+    assert split_prompt(["riyaziyyat"]) == SPLIT_PROMPT
+    assert "fizika|kimya" in split_prompt(["fizika", "kimya"])
+    items, _ = parse_split({"questions": [
+        {"stem": "a1 sual", "subject": None},
+        {"stem": "b1 sual", "subject": "Kimya"},
+        {"stem": "b2 sual"},
+        {"stem": "c1 sual", "subject": "tarix"},
+    ]})
+    cur = fill_subjects(items, ["fizika", "kimya"])
+    assert [i["subject"] for i in items] == ["fizika", "kimya", "kimya", "kimya"] and cur == "kimya"
+    more, _ = parse_split({"questions": [{"stem": "d1 sual"}]})
+    fill_subjects(more, ["fizika", "kimya"], cur)
+    assert more[0]["subject"] == "kimya"
+
+
 def test_chunk_texts():
     pages = ["a" * 4000, "b" * 4000, "c" * 4000, "d" * (CHUNK_CHARS * 2)]
     chunks = chunk_texts(pages)

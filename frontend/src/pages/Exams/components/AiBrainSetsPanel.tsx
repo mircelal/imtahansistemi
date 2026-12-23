@@ -12,6 +12,8 @@ import {
   type BookSubject,
 } from "../../../api/aiBrainBooks";
 import {
+  BLOK_DEFAULTS,
+  EXTRA_SUBJECTS,
   createSet,
   deleteSet,
   listSetFormats,
@@ -28,16 +30,6 @@ import QuestionKindList from "./QuestionKindList";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
 const SUBJECTS: BookSubject[] = ["ana_dili", "riyaziyyat", "ingilis", "tebiet"];
-const EXTRA_SUBJECTS: Record<string, string> = {
-  fizika: "Fizika",
-  kimya: "Kimya",
-  biologiya: "Biologiya",
-  tarix: "Tarix",
-  cografiya: "Coğrafiya",
-  edebiyyat: "Ədəbiyyat",
-  informatika: "İnformatika",
-};
-const BLOK_DEFAULTS = ["riyaziyyat", "fizika", "kimya"];
 const smallBtn = `${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`;
 const numCls = "min-h-8 w-16 rounded-[8px] bg-white px-2 text-[13px] ring-1 ring-slate-200";
 

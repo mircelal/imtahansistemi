@@ -1,11 +1,13 @@
 import { api } from "./client";
-import type { BookSector, BookSubject } from "./aiBrainBooks";
+import type { BookSector } from "./aiBrainBooks";
 
 export type AiBrainTest = {
   id: number;
   title: string;
   sector: BookSector;
-  subject: BookSubject;
+  subject: string;
+  subjects: string[] | null;
+  format: string | null;
   grade_level: number | null;
   original_filename: string;
   byte_size: number;
@@ -22,6 +24,7 @@ export type TestQuestionStatus = "draft" | "flagged" | "approved" | "rejected" |
 export type AiBrainTestQuestion = {
   id: number;
   order_no: number;
+  subject: string | null;
   qtype: "mcq" | "tf" | "grid_in" | "essay";
   stem: string;
   options: { choices?: { key: string; text: string }[]; correct_key?: string } | null;
@@ -71,14 +74,16 @@ export async function uploadTest(input: {
   file: File;
   title: string;
   sector: BookSector;
-  subject: BookSubject;
+  subjects: string[];
+  format: string | null;
   grade_level: number;
 }): Promise<AiBrainTest> {
   const fd = new FormData();
   fd.append("file", input.file);
   fd.append("title", input.title);
   fd.append("sector", input.sector);
-  fd.append("subject", input.subject);
+  fd.append("subjects", input.subjects.join(","));
+  if (input.format) fd.append("format", input.format);
   fd.append("grade_level", String(input.grade_level));
   const { data } = await api.post<AiBrainTest>("/api/ai-brain/tests", fd);
   return data;
@@ -112,7 +117,7 @@ export async function commitTestQuestions(id: number, questionIds: number[]): Pr
 
 export async function listTopicOptions(params: {
   sector: BookSector;
-  subject: BookSubject;
+  subject: string;
   grade_level: number;
 }): Promise<{ id: number; label: string }[]> {
   const { data } = await api.get<{ id: number; label: string }[]>("/api/ai-brain/tests/topic-options", { params });

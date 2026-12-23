@@ -25,7 +25,7 @@ from app.models.entities import (
 )
 from app.services.ai_brain_books import LEASE_S, OcrUnavailable, claude_chat
 from app.services.ai_brain_samples import SampleRef, load_sample, sample_parts, too_similar
-from app.services.ai_brain_tests import SUBJECT_NAMES, difficulty_level, norm_answer, question_difficulty
+from app.services.ai_brain_tests import EXTRA_SUBJECTS, SUBJECT_NAMES, difficulty_level, norm_answer, question_difficulty
 from app.services.ai_question_generate import _extract_json_object
 from app.services.exam_score_rules import get_rule
 from app.services.exam_score_rules.common import multi_select_letters
@@ -41,15 +41,6 @@ FORMAT_GRADES = {"buraxilis_10_11": [10, 11]}
 # 10 və 11-ci sinif kartlarında sual tipləri eynidir; fərq yalnız bal cədvəlindədir.
 RULE_SLUGS = {"buraxilis_10_11": "buraxilis_10"}
 PICK_SUBJECT_FORMATS = ("blok",)
-EXTRA_SUBJECTS = {
-    "fizika": "fizika",
-    "kimya": "kimya",
-    "biologiya": "biologiya",
-    "tarix": "tarix",
-    "cografiya": "coğrafiya",
-    "edebiyyat": "ədəbiyyat",
-    "informatika": "informatika",
-}
 SET_SUBJECT_NAMES = {**SUBJECT_NAMES, **EXTRA_SUBJECTS}
 RUN_QTYPES = ("mcq", "choice_group", "grid_in", "essay", "tf")
 LEVELS = ("easy", "medium", "hard")
@@ -474,7 +465,7 @@ def _old_questions(ctx: _Ctx, it: AiBrainSetItem, *, in_bank: bool):
         .join(AiBrainTest, AiBrainTest.id == AiBrainTestQuestion.test_id)
         .where(
             AiBrainTest.sector == s.sector,
-            AiBrainTest.subject == it.subject,
+            func.coalesce(AiBrainTestQuestion.subject, AiBrainTest.subject) == it.subject,
             AiBrainTest.grade_level == s.grade_level,
             AiBrainTestQuestion.qtype == it.qtype,
             AiBrainTestQuestion.has_image.is_(False),
