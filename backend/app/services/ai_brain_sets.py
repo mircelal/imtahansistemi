@@ -234,12 +234,13 @@ def build_plan(
 ) -> list[dict]:
     """Hər nömrə üçün: hədəf çətinlik (sıra `order`-ə görə), mövzu, mənbə, şəkil/mətn qrupu.
 
-    subjects[code] = {"mix": [asan, orta, çətin], "topics": [(id, başlıq, çəki)]}.
+    subjects[code] = {"mix": [asan, orta, çətin], "topics": [(id, başlıq, çəki)], "images": şəkilli sual sayı və ya None}.
     """
     rng = random.Random(seed)
     items: list[dict] = []
     group_no = 0
     last_group: dict[str, int] = {}
+    images_left: dict[str, int] = {}
     for sec in sections:
         cfg = subjects.get(sec.code) or {}
         nums = sec.numbers
@@ -299,10 +300,15 @@ def build_plan(
                 rows[i]["origin"] = "bank"
             for i in idx[k_bank : k_bank + k_var]:
                 rows[i]["origin"] = "variant"
-        if sec.subject in IMAGE_SUBJECTS:
-            ai_idx = [i for i in range(n) if rows[i]["origin"] == "ai"]
-            for i in rng.sample(ai_idx, round(len(ai_idx) * shares.get("image", 0) / 100)):
-                rows[i]["want_image"] = True
+        ai_idx = [i for i in range(n) if rows[i]["origin"] == "ai" and rows[i]["group_no"] is None]
+        if cfg.get("images") is not None:
+            left = images_left.setdefault(sec.code, int(cfg["images"]))
+            k = min(len(ai_idx), left)
+            images_left[sec.code] = left - k
+        else:
+            k = round(len(ai_idx) * shares.get("image", 0) / 100) if sec.subject in IMAGE_SUBJECTS else 0
+        for i in rng.sample(ai_idx, k):
+            rows[i]["want_image"] = True
         items.extend(rows)
     return items
 

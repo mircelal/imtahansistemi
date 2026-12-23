@@ -281,3 +281,14 @@ def test_old_questions_respect_picked_tests():
     assert "ai_brain_tests.id IN" in picked and "bank_question_id IS NOT NULL" not in picked and "grade_level" not in picked
     auto = str(_old_questions(ctx, AiBrainSetItem(section="ana", subject="ana_dili", qtype="mcq"), in_bank=True).compile())
     assert "bank_question_id IS NOT NULL" in auto and "grade_level" in auto
+
+
+def test_plan_images_per_subject_count():
+    secs = format_sections("monitorinq_iv")
+    codes = {s.code for s in secs}
+    cfg = {c: {"images": 3 if s == "riyaziyyat" else 2} for c, s in {x.code: x.subject for x in secs}.items()}
+    plan = build_plan(secs, cfg, {"bank": 0, "variant": 0, "image": 50}, seed=2)
+    by = Counter(r["subject"] for r in plan if r["want_image"])
+    assert by["riyaziyyat"] == 3 and by["ana_dili"] == 2 and len(codes) >= 2
+    none = build_plan(secs, {c: {"images": 0} for c in codes}, {"image": 50}, seed=2)
+    assert not any(r["want_image"] for r in none)

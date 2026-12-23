@@ -25,6 +25,7 @@ export type SetSubjectInput = {
   book_ids: number[];
   topic_ids: number[];
   test_ids?: number[];
+  images?: number;
   mix: [number, number, number];
 };
 

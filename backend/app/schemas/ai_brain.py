@@ -106,6 +106,7 @@ class AiBrainSetSubjectIn(BaseModel):
     book_ids: list[int] = []
     topic_ids: list[int] = []
     test_ids: list[int] = Field(default_factory=list, max_length=200)
+    images: int | None = Field(default=None, ge=0, le=100)
     mix: list[float] = Field(default_factory=lambda: [30, 50, 20], min_length=3, max_length=3)
 
 

@@ -37,12 +37,13 @@ const numCls = "min-h-8 w-16 rounded-[8px] bg-white px-2 text-[13px] ring-1 ring
 
 type SubjectDraft = SetSubjectInput & { title: string; subject: string | null; topicsOpen?: boolean };
 
-const SHARE_LABELS: Record<keyof SetShares, string> = {
+const SHARE_LABELS: Partial<Record<keyof SetShares, string>> = {
   bank: "Bankdan hazır sual",
   variant: "Köhnə sualın variantı",
-  image: "Şəkilli sual (riyaziyyat, təbiət)",
   passage: "Oxu mətninə aid (dil fənləri)",
 };
+const IMAGE_SUBJECTS = ["riyaziyyat", "tebiet"];
+const defaultImages = (subject: string | null, n: number) => (subject && IMAGE_SUBJECTS.includes(subject) ? Math.round(n * 0.1) : 0);
 
 function SubjectTopics({ draft, onChange }: { draft: SubjectDraft; onChange: (ids: number[]) => void }) {
   const [topics, setTopics] = useState<{ id: number; title: string; book: number }[] | null>(null);
@@ -97,11 +98,12 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   const booksFor = (subject: string | null): AiBrainBook[] =>
     (booksQ.data ?? []).filter((b) => subject && b.subject === subject && b.sector === sector && b.grade_level === grade && b.topics_status === "ready");
 
-  const freshSubject = (code: string, title: string, subject: string | null, count?: number): SubjectDraft => ({
+  const freshSubject = (code: string, title: string, subject: string | null, count?: number, size?: number): SubjectDraft => ({
     code,
     title,
     subject,
     count,
+    images: defaultImages(subject, size ?? count ?? 0),
     book_ids: booksFor(subject).map((b) => b.id),
     topic_ids: [],
     mix: [30, 50, 20],
@@ -116,7 +118,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         ? [freeSubject()]
         : fmt.subjects.map((s, k) => {
             const subject = fmt.pick_subjects ? BLOK_DEFAULTS[k] ?? null : s.subject;
-            return freshSubject(s.code, fmt.pick_subjects ? nameOf(subject) : s.title, subject);
+            return freshSubject(s.code, fmt.pick_subjects ? nameOf(subject) : s.title, subject, undefined, s.to_q - s.from_q + 1);
           }),
     );
   }, [fmt?.slug, sector, grade, booksQ.data]);
@@ -340,6 +342,18 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
                       }}
                     />
                   ))}
+                </span>
+                <span className="flex items-center gap-1 text-[12px] text-[#6e6e73]">
+                  Şəkilli sual
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    className={numCls}
+                    value={s.images ?? 0}
+                    onChange={(e) => patch(i, { images: Math.max(0, Math.round(Number(e.target.value))) })}
+                  />
+                  ədəd
                 </span>
               </div>
               {s.subject ? (

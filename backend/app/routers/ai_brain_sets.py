@@ -113,7 +113,9 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
             raise HTTPException(status_code=400, detail="Format nümunəsi hazır deyil və ya bu formata aid deyil")
     plan_cfg = {}
     for s in subjects:
-        plan_cfg[s["code"]] = {"mix": s["mix"], "topics": await topics_for(db, s["book_ids"], s["topic_ids"])}
+        plan_cfg[s["code"]] = {
+            "mix": s["mix"], "images": s.get("images"), "topics": await topics_for(db, s["book_ids"], s["topic_ids"]),
+        }
     row = AiBrainSet(
         title=body.title.strip(),
         format=body.format,
