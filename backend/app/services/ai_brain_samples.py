@@ -205,6 +205,56 @@ async def load_sample(db: AsyncSession, sample_id: int | None) -> SampleRef | No
     return SampleRef(sample, {q.number: q for q in rows})
 
 
+_PASSAGE_RANGE = re.compile(
+    r"(\d{1,3})\s*[-–—]\s*(\d{1,3})\s*[- ]?\s*(?:c[ıiuü]|cu|cı|ci|cü)?\s*sual", re.IGNORECASE
+)
+_CHOICE = re.compile(r"(?:^|\s|\n)([A-E])\s*[\)\.]", re.MULTILINE)
+_IMAGE_WORDS = re.compile(r"şəkl|şəkil|diaqram|qrafik|cədvəl|sxem|model [ab]\b", re.IGNORECASE)
+_READ_WORDS = re.compile(r"mətn|oxuyun|cümlə", re.IGNORECASE)
+
+
+def sample_layout(texts: dict[int, str], full_text: str = "") -> dict:
+    """Nümunənin quruluşu: oxu mətni aralıqları, şəkilli nömrələr, hər nömrənin variant sayı.
+
+    texts — nömrə → nümunə sualının mətni; full_text — PDF-in bütün mətni («Mətni oxuyun. 4-16-cı sualları…» təlimatları üçün).
+    """
+    blob = full_text + "\n" + "\n".join(texts.values())
+    passages: list[list[int]] = []
+    for m in _PASSAGE_RANGE.finditer(blob):
+        a, b = int(m.group(1)), int(m.group(2))
+        ctx = blob[max(0, m.start() - 80) : m.end() + 20]
+        if a < b and b - a <= 30 and _READ_WORDS.search(ctx) and [a, b] not in passages:
+            passages.append([a, b])
+    passages.sort()
+    choices: dict[str, int] = {}
+    images: list[int] = []
+    for n, t in texts.items():
+        letters = {c.upper() for c in _CHOICE.findall(t or "")}
+        if len(letters) >= 3:
+            choices[str(n)] = max(ord(c) for c in letters) - 64
+        if _IMAGE_WORDS.search(t or ""):
+            images.append(n)
+    return {"passages": passages, "images": sorted(images), "choices": choices}
+
+
+async def load_layout(db: AsyncSession, sample: AiBrainSample, texts: dict[int, str]) -> dict:
+    """PDF-dən mətn qatı oxunur (AI çağırılmır); mətn yoxdursa yalnız sual mətnləri işlənir."""
+    full = ""
+    if sample.original_filename.lower().endswith(".pdf"):
+        try:
+            from app.services.ai_brain_books import open_document
+
+            data = await asyncio.to_thread(StorageService().get_bytes, get_settings().minio_bucket_uploads, sample.object_key)
+            doc = await asyncio.to_thread(open_document, data, sample.original_filename)
+            try:
+                full = "\n".join(doc[i].get_text() for i in range(min(doc.page_count, MAX_SAMPLE_PAGES)))
+            finally:
+                doc.close()
+        except Exception:  # noqa: BLE001
+            logger.warning("nümunə %s PDF mətni oxunmadı", sample.id)
+    return sample_layout(texts, full)
+
+
 async def sample_parts(ref: SampleRef | None, numbers: list[int]) -> tuple[str, list[bytes]]:
     """Generasiya üçün: nömrələrin nümunə mətni və ən çox BATCH_PAGES səhifə şəkli."""
     if ref is None:

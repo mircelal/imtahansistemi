@@ -232,6 +232,7 @@ def build_plan(
     seed: int = 0,
     order: str = "difficulty",
     cards: dict | None = None,
+    layout: dict | None = None,
 ) -> list[dict]:
     """Hər nömrə üçün: hədəf çətinlik (sıra `order`-ə görə), mövzu, mənbə, şəkil/mətn qrupu.
 
@@ -244,6 +245,9 @@ def build_plan(
     last_group: dict[str, int] = {}
     images_left: dict[str, int] = {}
     left: dict[tuple[str, str], int] = {}
+    group_ids: dict[tuple, int] = {}
+    lay_images = set((layout or {}).get("images") or [])
+    lay_choices = {int(k): int(v) for k, v in ((layout or {}).get("choices") or {}).items()}
 
     def take(card: str, code: str, k: int) -> int:
         """Kartın bu fənn üçün qalan sayından k-ya qədər götürür."""
@@ -281,8 +285,13 @@ def build_plan(
             }
             for i, num in enumerate(nums)
         ]
+        lay_pass = [p for p in (layout or {}).get("passages") or [] if any(p[0] <= num <= p[1] for num in nums)]
         if sec.qtype == "essay":
-            if sec.subject in PASSAGE_SUBJECTS and sec.code in last_group:
+            for r in rows:
+                hit = next((p for p in lay_pass if p[0] <= r["number"] <= p[1]), None)
+                if hit is not None and ("p", hit[0]) in group_ids:
+                    r["group_no"] = group_ids[("p", hit[0])]
+            if not lay_pass and sec.subject in PASSAGE_SUBJECTS and sec.code in last_group:
                 for r in rows:
                     r["group_no"] = last_group[sec.code]
             _reorder(rows, topics, order, rng)
@@ -291,7 +300,19 @@ def build_plan(
         idx = list(range(n))
         size = GROUP_SIZE
         groups = 0
-        if cards is not None:
+        if lay_pass:
+            # Nümunədəki oxu mətni aralıqları: mətn suallardan əvvəl, nömrələr nümunədəki kimi.
+            for a, b in lay_pass:
+                members = [r for r in rows if a <= r["number"] <= b]
+                if not members:
+                    continue
+                group_no += 1
+                group_ids[("p", a)] = group_no
+                for r in members:
+                    r["group_no"] = group_no
+                last_group[sec.code] = group_no
+            idx = [i for i in idx if rows[i]["group_no"] is None]
+        elif cards is not None:
             if sec.qtype == "mcq" and not sec.multi:
                 per = ((cards.get("passages") or {}).get("per") or {}).get(sec.code) or {}
                 size = max(1, int(per.get("questions") or GROUP_SIZE))
@@ -314,7 +335,14 @@ def build_plan(
                 for r, t in zip(grouped[g * size : (g + 1) * size], pool[g::groups]):
                     r["target"] = t
             idx = [i for i in idx if rows[i]["group_no"] is None]
-        _reorder(rows, topics, order, rng)
+        if layout is None:
+            _reorder(rows, topics, order, rng)
+        for r in rows:
+            if r["number"] in lay_choices and r["qtype"] == "mcq":
+                r["options"] = {**(r["options"] or {}), "n_choices": lay_choices[r["number"]]}
+        # Şəkilli, mətn və yazılı nömrələr nümunənin quruluşuna görə AI ilə yazılır; bank/variant yalnız sərbəst nömrələrə düşür.
+        fixed = {i for i in idx if rows[i]["number"] in lay_images}
+        idx = [i for i in idx if i not in fixed]
         if not sec.multi and sec.qtype != "choice_group":
             rng.shuffle(idx)
             if cards is not None:
@@ -327,7 +355,7 @@ def build_plan(
                 rows[i]["origin"] = "bank"
             for i in idx[k_bank : k_bank + k_var]:
                 rows[i]["origin"] = "variant"
-        ai_idx = [i for i in range(n) if rows[i]["origin"] == "ai" and rows[i]["group_no"] is None]
+        ai_idx = [i for i in range(n) if rows[i]["origin"] == "ai" and rows[i]["group_no"] is None and i not in fixed]
         if cards is not None:
             k = take("images", sec.code, len(ai_idx))
         elif cfg.get("images") is not None:
@@ -337,6 +365,8 @@ def build_plan(
         else:
             k = round(len(ai_idx) * shares.get("image", 0) / 100) if sec.subject in IMAGE_SUBJECTS else 0
         for i in rng.sample(ai_idx, k):
+            rows[i]["want_image"] = True
+        for i in fixed:
             rows[i]["want_image"] = True
         items.extend(rows)
     return items
@@ -581,6 +611,9 @@ async def _pick_card(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, card: dict
             stmt = stmt.where(AiBrainSetItem.id.not_in(ctx.used_items))
         rows += (await db.scalars(stmt.limit(200))).all()
     rows = [q for q in rows if (q.options or {}).get("correct_key") or q.qtype == "essay"]
+    n_ch = int((it.options or {}).get("n_choices") or 0)
+    if n_ch:
+        rows = [q for q in rows if len((q.options or {}).get("choices") or []) == n_ch]
     if not rows:
         return None
     rows.sort(key=lambda q: (q.topic_id != it.topic_id, difficulty_level(q.difficulty) != it.target, random.random()))
@@ -670,7 +703,8 @@ async def _pick_asset(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, kind: str
 
 def _copy_old(it: AiBrainSetItem, q: AiBrainTestQuestion | AiBrainSetItem) -> None:
     _set_source(it, q)
-    it.stem, it.options = q.stem, dict(q.options or {})
+    n_ch = (it.options or {}).get("n_choices")
+    it.stem, it.options = q.stem, {**dict(q.options or {}), **({"n_choices": n_ch} if n_ch else {})}
     it.answer_1, it.answer_2 = q.answer_1, q.answer_2
     it.explanation, it.bloom, it.steps, it.difficulty = q.explanation, q.bloom, q.steps, q.difficulty
     if q.topic_id:
@@ -716,10 +750,14 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
         spec = choice_spec(it)
         if spec:
             line += f" — {spec[0]} bənd, hər bənd üçün hərflər: {'/'.join('ABCDE'[: spec[1]])}"
+        n_ch = int((it.options or {}).get("n_choices") or 0)
+        if n_ch and it.qtype == "mcq":
+            line += f" — dəqiq {n_ch} variant ({'–'.join('ABCDE'[:n_ch][:: n_ch - 1])})"
         if it.origin == "variant":
             q = await _source_of(db, it)
             if q is not None:
-                line += " — bu sualın variantını yaz (rəqəmləri, adları, konteksti dəyiş; quruluş və çətinlik eyni qalsın):\n" + _old_block(q)
+                keep = "rəqəmləri, adları, konteksti dəyiş" + ("; quruluş nümunədəki eyni nömrə kimi olsun" if ctx.sample else "; quruluş və çətinlik eyni qalsın")
+                line += f" — bu sualın variantını yaz ({keep}):\n" + _old_block(q)
         if image is not None:
             line += " — sual verilən şəkilə əsaslansın, şəkil sualın yanında çap olunacaq («şəkildə…» deyə istinad et)."
             if asset is not None and asset.description:
@@ -757,6 +795,19 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
             opts["parts"], opts["letters"] = spec
         if it.qtype == "essay":
             opts["model_answer"] = str(g["answer"] or "")
+        n_ch = int((it.options or {}).get("n_choices") or 0)
+        if n_ch and it.qtype == "mcq" and len(opts["choices"]) > n_ch:
+            # Nümunədəki variant sayı: artıq variant atılır, düzgün cavab kənarda qalarsa sual yoxlanmalı olur.
+            src = opts["choices"]
+            correct = next((c for c in src if c["key"] == a1), None)
+            picked = ([correct] if correct else []) + [c for c in src if c is not correct]
+            picked = sorted(picked[:n_ch], key=src.index)
+            remap = {c["key"]: "ABCDE"[j] for j, c in enumerate(picked)}
+            opts["choices"] = [{"key": remap[c["key"]], "text": c["text"]} for c in picked]
+            a1 = remap.get(a1) if a1 else a1
+            opts["correct_key"] = a1
+        if n_ch:
+            opts["n_choices"] = n_ch
         it.stem, it.options, it.answer_1 = g["stem"], opts, a1 if it.qtype != "essay" else None
         it.explanation, it.bloom, it.steps, it.source_page = g["explanation"], g["bloom"], g["steps"], g["source_page"]
         it.difficulty = question_difficulty(it.bloom, it.steps)

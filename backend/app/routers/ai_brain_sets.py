@@ -17,6 +17,7 @@ from app.deps import ensure_exam_content_write, require_admin
 from app.models.entities import (
     AiBrainAsset,
     AiBrainSample,
+    AiBrainSampleQuestion,
     AiBrainSet,
     AiBrainSetItem,
     AiBrainTest,
@@ -36,6 +37,7 @@ from app.schemas.ai_brain import (
     AiBrainSetOut,
 )
 from app.services.ai_brain_books import SECTORS, SUBJECTS
+from app.services.ai_brain_samples import load_layout
 from app.services.ai_brain_set_outputs import (
     bank_qtype,
     build_docx,
@@ -158,10 +160,13 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
     shares = {k: max(0, min(100, int(body.shares.get(k, v)))) for k, v in DEFAULT_SHARES.items()}
     if shares["bank"] + shares["variant"] > 100:
         raise HTTPException(status_code=400, detail="Bank və variant payının cəmi 100%-dən çox ola bilməz")
+    layout = None
     if body.sample_id is not None:
         sample = await db.get(AiBrainSample, body.sample_id)
         if sample is None or sample.status != "ready" or sample.format != body.format:
             raise HTTPException(status_code=400, detail="Format nümunəsi hazır deyil və ya bu formata aid deyil")
+        sq = (await db.scalars(select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id))).all()
+        layout = await load_layout(db, sample, {q.number: q.text for q in sq})
     plan_cfg = {}
     for s in subjects:
         plan_cfg[s["code"]] = {
@@ -171,6 +176,8 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
     config = {"subjects": subjects, "shares": shares, "order": body.order, "runs": runs, "sample_id": body.sample_id}
     if cards is not None:
         config["cards"] = cards
+    if layout is not None:
+        config["layout"] = layout
     row = AiBrainSet(
         title=body.title.strip(),
         format=body.format,
@@ -183,7 +190,7 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
     )
     db.add(row)
     await db.flush()
-    plan = build_plan(sections, plan_cfg, shares, seed=row.id, order=body.order, cards=cards)
+    plan = build_plan(sections, plan_cfg, shares, seed=row.id, order=body.order, cards=cards, layout=layout)
     for p in plan:
         db.add(AiBrainSetItem(set_id=row.id, status="pending", **p))
     row.n_items = len(plan)

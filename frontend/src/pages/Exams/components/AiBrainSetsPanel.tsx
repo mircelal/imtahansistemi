@@ -257,7 +257,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
           </select>
           <span className="block text-[11px] text-[#6e6e73]">
             {readySamples.length
-              ? "Hər nömrə nümunədəki eyni nömrənin formasında, amma fərqli məzmunla yazılır."
+              ? "Hər nömrə nümunədəki eyni nömrənin formasında yazılır: şəkilli suallar, oxu mətni və variant sayı nümunədəki kimi olur. Nümunə seçiləndə «Oxu mətni» kartındakı mətn sayı işləmir, mətnin həcmi işləyir."
               : "Bu format üçün hazır nümunə yoxdur — «Köhnə testlər → Format nümunələri»ndən yükləyin."}
           </span>
         </label>

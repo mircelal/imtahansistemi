@@ -320,6 +320,38 @@ def test_parse_test_classes_subject_fallback():
     assert got[2] == (None, "ana_dili", "")
 
 
+def test_sample_layout_and_plan_follow_sample():
+    import fitz
+
+    from app.services.ai_brain_samples import sample_layout
+
+    # PDF mətni kimi: sual, sonra nömrə; təlimat mətndən əvvəl.
+    full = "Mətni oxuyun. 4-16-cı sualları cavablandırın.\n...\nMətni oxuyun.17-30-cu sualları cavablandırın."
+    texts = {
+        1: "Şəklə uyğun sözü seçin. A) dərzi B) dənizçi C) dülgər D) dəmirçi",
+        4: "Palıd özünü nə üçün üstün hesab edirdi? A) a B) b C) c D) d",
+        31: "Mərtəbə vahidi? A) a B) b C) c D) d",
+        38: "Diaqramda məbləğ göstərilmişdir. A) a B) b C) c D) d",
+    }
+    lay = sample_layout(texts, full)
+    assert lay["passages"] == [[4, 16], [17, 30]]
+    assert lay["images"] == [1, 38]
+    assert lay["choices"] == {"1": 4, "4": 4, "31": 4, "38": 4}
+    assert fitz is not None
+
+    secs = format_sections("monitorinq_iv")
+    cards = {"bank": {"counts": {s.code: 30 for s in secs}}, "variant": {"counts": {}}, "images": {"counts": {}}, "passages": {"per": {}}}
+    plan = build_plan(secs, {}, DEFAULT_SHARES, seed=1, cards=cards, layout=lay)
+    by_n = {r["number"]: r for r in plan}
+    assert by_n[1]["want_image"] and by_n[1]["origin"] == "ai"
+    assert by_n[4]["group_no"] is not None and by_n[4]["group_no"] == by_n[15]["group_no"]
+    assert by_n[16]["group_no"] == by_n[4]["group_no"]
+    assert by_n[17]["group_no"] != by_n[4]["group_no"] and by_n[30]["group_no"] == by_n[17]["group_no"]
+    assert by_n[3]["group_no"] is None and by_n[31]["group_no"] is None
+    assert by_n[31]["options"]["n_choices"] == 4
+    assert by_n[38]["want_image"]
+
+
 def test_plan_cards_counts_per_subject():
     secs = format_sections("monitorinq_iv")
     code_of = {s.subject: s.code for s in secs}
