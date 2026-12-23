@@ -146,7 +146,7 @@ async def update_test(
 @router.post("/{test_id}/retry", response_model=AiBrainTestOut)
 async def retry_test(test_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
     test = await _test(db, test_id)
-    if test.status == "processing":
+    if test.status in ("processing", "recheck", "rechecking"):
         raise HTTPException(status_code=409, detail="Test hazırda emal olunur")
     if await db.scalar(
         select(AiBrainTestQuestion.id).where(AiBrainTestQuestion.test_id == test_id, AiBrainTestQuestion.bank_question_id.is_not(None))
@@ -154,6 +154,20 @@ async def retry_test(test_id: int, db: AsyncSession = Depends(get_db), _user: Us
         raise HTTPException(status_code=409, detail="Bu testdən banka sual yazılıb — yenidən emal suallar siyahısını silər")
     await db.execute(delete(AiBrainTestQuestion).where(AiBrainTestQuestion.test_id == test_id))
     test.status, test.status_message, test.n_questions, test.n_flagged = "queued", "Növbədə", 0, 0
+    await db.commit()
+    await db.refresh(test)
+    return test
+
+
+@router.post("/{test_id}/recheck", response_model=AiBrainTestOut)
+async def recheck_flagged(test_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    """Yalnız «yoxlanmalı» sualları yenidən həll etdirir — səhifələr yenidən oxunmur, digər suallar qalır."""
+    test = await _test(db, test_id)
+    if test.status != "ready":
+        raise HTTPException(status_code=409, detail="Test hazır deyil")
+    if not test.n_flagged:
+        raise HTTPException(status_code=400, detail="Yoxlanmalı sual yoxdur")
+    test.status, test.status_message = "recheck", "Yoxlanmalı suallar növbədə"
     await db.commit()
     await db.refresh(test)
     return test

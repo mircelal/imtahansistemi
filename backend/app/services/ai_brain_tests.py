@@ -349,8 +349,8 @@ async def claim_next_test(db: AsyncSession) -> int | None:
         select(AiBrainTest)
         .where(
             or_(
-                AiBrainTest.status == "queued",
-                and_(AiBrainTest.status == "processing", or_(AiBrainTest.lease_until.is_(None), AiBrainTest.lease_until < now)),
+                AiBrainTest.status.in_(("queued", "recheck")),
+                and_(AiBrainTest.status.in_(("processing", "rechecking")), or_(AiBrainTest.lease_until.is_(None), AiBrainTest.lease_until < now)),
             )
         )
         .order_by(AiBrainTest.id)
@@ -362,10 +362,46 @@ async def claim_next_test(db: AsyncSession) -> int | None:
     if test is None:
         await db.rollback()
         return None
-    test.status, test.status_message = "processing", "Oxunur…"
+    again = test.status in ("recheck", "rechecking")
+    test.status, test.status_message = ("rechecking", "Yoxlanmalı suallar yenidən həll olunur…") if again else ("processing", "Oxunur…")
     test.lease_until = now + timedelta(seconds=LEASE_S)
     await db.commit()
     return test.id
+
+
+async def recheck_test(db: AsyncSession, test_id: int) -> None:
+    """Yalnız «yoxlanmalı» suallar yenidən həll olunur; səhifələr oxunmur, digər suallara toxunulmur."""
+    test = await db.get(AiBrainTest, test_id)
+    if test is None:
+        return
+    try:
+        flagged = (
+            await db.scalars(
+                select(AiBrainTestQuestion)
+                .where(
+                    AiBrainTestQuestion.test_id == test_id,
+                    AiBrainTestQuestion.status == "flagged",
+                    AiBrainTestQuestion.bank_question_id.is_(None),
+                )
+                .order_by(AiBrainTestQuestion.order_no)
+            )
+        ).all()
+        cost = 0.0
+        for subject in test_subjects(test):
+            part = [q for q in flagged if (q.subject or test.subject) == subject]
+            if part:
+                cost += await _solve(db, test, part, await _topics(db, test, subject), subject)
+        test.cost_usd = (test.cost_usd or 0) + cost
+        await recount_test(db, test)
+        test.status = "ready"
+        test.status_message = f"{test.n_questions} sual · {test.n_flagged} yoxlanmalı · xərc {test.cost_usd:.2f} $"
+    except OcrUnavailable:
+        test.status, test.status_message = "ready", "AI deaktivdir — yoxlanmalı suallar həll olunmadı"
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("test %s yoxlanmalı sualları həll olunmadı", test_id)
+        test.status, test.status_message = "ready", f"Yenidən həll alınmadı: {exc}"[:500]
+    test.lease_until = None
+    await db.commit()
 
 
 async def recount_test(db: AsyncSession, test: AiBrainTest) -> None:

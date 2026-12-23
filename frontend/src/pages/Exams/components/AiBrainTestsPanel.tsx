@@ -10,6 +10,7 @@ import {
   listTestQuestions,
   listTests,
   listTopicOptions,
+  recheckTest,
   retryTest,
   updateTest,
   updateTestQuestion,
@@ -30,9 +31,19 @@ const STATUS_CLS: Record<AiBrainTest["status"], string> = {
   queued: "bg-amber-100 text-amber-900",
   processing: "bg-sky-100 text-sky-800",
   ready: "bg-emerald-100 text-emerald-800",
+  recheck: "bg-amber-100 text-amber-900",
+  rechecking: "bg-sky-100 text-sky-800",
   error: "bg-rose-100 text-rose-800",
 };
-const STATUS_LABELS: Record<AiBrainTest["status"], string> = { queued: "Növbədə", processing: "Emal olunur", ready: "Hazır", error: "Xəta" };
+const STATUS_LABELS: Record<AiBrainTest["status"], string> = {
+  queued: "Növbədə",
+  processing: "Emal olunur",
+  ready: "Hazır",
+  error: "Xəta",
+  recheck: "Növbədə",
+  rechecking: "Həll olunur",
+};
+const busy = (s: AiBrainTest["status"]) => s === "queued" || s === "processing" || s === "recheck" || s === "rechecking";
 
 export default function AiBrainTestsPanel() {
   const [tab, setTab] = useState<"base" | "samples">("base");
@@ -90,7 +101,7 @@ function TestsBase() {
   const testsQ = useQuery({
     queryKey: ["ai-brain-tests"],
     queryFn: listTests,
-    refetchInterval: (q) => ((q.state.data ?? []).some((t) => t.status === "queued" || t.status === "processing") ? 4000 : false),
+    refetchInterval: (q) => ((q.state.data ?? []).some((t) => busy(t.status)) ? 4000 : false),
   });
   const refresh = () => qc.invalidateQueries({ queryKey: ["ai-brain-tests"] });
   const onErr = (fallback: string) => (e: unknown) => setErr(getApiErrorMessage(e) || fallback);
@@ -111,6 +122,7 @@ function TestsBase() {
   });
   const delMut = useMutation({ mutationFn: deleteTest, onSuccess: refresh, onError: onErr("Silinmədi") });
   const retryMut = useMutation({ mutationFn: retryTest, onSuccess: refresh, onError: onErr("Növbəyə qoyulmadı") });
+  const recheckMut = useMutation({ mutationFn: recheckTest, onSuccess: refresh, onError: onErr("Növbəyə qoyulmadı") });
 
   return (
     <div className="space-y-4">
@@ -211,6 +223,18 @@ function TestsBase() {
                 <button type="button" className={smallBtn} onClick={() => setEditId(editId === t.id ? null : t.id)}>
                   Növ, sinif, fənlər
                 </button>
+                {t.status === "ready" && t.n_flagged ? (
+                  <button
+                    type="button"
+                    className={smallBtn}
+                    disabled={recheckMut.isPending}
+                    onClick={() => {
+                      if (window.confirm(`${t.n_flagged} yoxlanmalı sual yenidən həll olunsun? Digər suallar və səhifələr olduğu kimi qalır.`)) recheckMut.mutate(t.id);
+                    }}
+                  >
+                    Yoxlanmalıları yenidən həll et ({t.n_flagged})
+                  </button>
+                ) : null}
                 {t.status === "ready" || t.status === "error" ? (
                   <button
                     type="button"

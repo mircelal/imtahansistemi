@@ -11,7 +11,7 @@ export type AiBrainTest = {
   grade_level: number | null;
   original_filename: string;
   byte_size: number;
-  status: "queued" | "processing" | "ready" | "error";
+  status: "queued" | "processing" | "ready" | "error" | "recheck" | "rechecking";
   status_message: string | null;
   assets_status?: string | null;
   assets_message?: string | null;
@@ -102,6 +102,11 @@ export async function updateTest(id: number, body: { format?: string | null; gra
 
 export async function retryTest(id: number): Promise<AiBrainTest> {
   const { data } = await api.post<AiBrainTest>(`/api/ai-brain/tests/${id}/retry`);
+  return data;
+}
+
+export async function recheckTest(id: number): Promise<AiBrainTest> {
+  const { data } = await api.post<AiBrainTest>(`/api/ai-brain/tests/${id}/recheck`);
   return data;
 }
 
