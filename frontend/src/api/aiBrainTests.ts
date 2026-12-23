@@ -93,6 +93,11 @@ export async function deleteTest(id: number): Promise<void> {
   await api.delete(`/api/ai-brain/tests/${id}`);
 }
 
+export async function updateTest(id: number, body: { format?: string | null; grade_level?: number }): Promise<AiBrainTest> {
+  const { data } = await api.patch<AiBrainTest>(`/api/ai-brain/tests/${id}`, body);
+  return data;
+}
+
 export async function retryTest(id: number): Promise<AiBrainTest> {
   const { data } = await api.post<AiBrainTest>(`/api/ai-brain/tests/${id}/retry`);
   return data;

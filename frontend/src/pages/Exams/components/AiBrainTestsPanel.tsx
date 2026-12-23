@@ -11,6 +11,7 @@ import {
   listTests,
   listTopicOptions,
   retryTest,
+  updateTest,
   updateTestQuestion,
   uploadTest,
   type AiBrainTest,
@@ -18,7 +19,7 @@ import {
   type TestQuestionPatch,
   type TestQuestionStatus,
 } from "../../../api/aiBrainTests";
-import { formatSubjects, listSetFormats, subjectName } from "../../../api/aiBrainSets";
+import { formatSubjects, listSetFormats, subjectName, type SetFormat } from "../../../api/aiBrainSets";
 import AiBrainSamplesPanel from "./AiBrainSamplesPanel";
 import SubjectChips from "./SubjectChips";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
@@ -69,6 +70,7 @@ function TestsBase() {
   const [format, setFormat] = useState("");
   const [grade, setGrade] = useState(5);
   const [openId, setOpenId] = useState<number | null>(null);
+  const [editId, setEditId] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const formatsQ = useQuery({ queryKey: ["ai-brain-set-formats"], queryFn: listSetFormats });
@@ -201,6 +203,9 @@ function TestsBase() {
                     {openId === t.id ? "Bağla" : `Suallar (${t.n_questions})`}
                   </button>
                 ) : null}
+                <button type="button" className={smallBtn} onClick={() => setEditId(editId === t.id ? null : t.id)}>
+                  Növ və sinif
+                </button>
                 {t.status === "ready" || t.status === "error" ? (
                   <button
                     type="button"
@@ -222,11 +227,67 @@ function TestsBase() {
                   Sil
                 </button>
               </div>
+              {editId === t.id ? (
+                <TestMetaEdit
+                  test={t}
+                  formats={formats}
+                  onDone={async () => {
+                    setEditId(null);
+                    await refresh();
+                  }}
+                />
+              ) : null}
               {openId === t.id ? <TestQuestions test={t} /> : null}
             </li>
           ))}
         </ul>
       </div>
+    </div>
+  );
+}
+
+function TestMetaEdit({ test, formats, onDone }: { test: AiBrainTest; formats: SetFormat[]; onDone: () => void }) {
+  const [format, setFormat] = useState(test.format ?? "");
+  const [grade, setGrade] = useState(test.grade_level ?? 1);
+  const [err, setErr] = useState<string | null>(null);
+  const fmt = formats.find((f) => f.slug === format);
+  const grades = fmt?.grades.length ? fmt.grades : GRADES;
+  const saveMut = useMutation({
+    mutationFn: () => updateTest(test.id, { format: format || null, grade_level: grade }),
+    onSuccess: onDone,
+    onError: (e: unknown) => setErr(getApiErrorMessage(e) || "Yadda saxlanmadı"),
+  });
+  return (
+    <div className="mt-2 flex flex-wrap items-end gap-2 rounded-[10px] bg-[#f5f5f7] p-2.5">
+      <label className={examLabel}>
+        İmtahan növü
+        <select
+          className={examInput}
+          value={format}
+          onChange={(e) => {
+            setFormat(e.target.value);
+            const f = formats.find((x) => x.slug === e.target.value);
+            if (f && !f.grades.includes(grade)) setGrade(f.grades[0]);
+          }}
+        >
+          <option value="">Digər / adi test</option>
+          {formats.map((f) => (
+            <option key={f.slug} value={f.slug}>{f.name}</option>
+          ))}
+        </select>
+      </label>
+      <label className={examLabel}>
+        Sinif
+        <select className={examInput} value={grade} onChange={(e) => setGrade(Number(e.target.value))}>
+          {grades.map((g) => (
+            <option key={g} value={g}>{g}</option>
+          ))}
+        </select>
+      </label>
+      <button type="button" className={examPrimaryBtn} disabled={saveMut.isPending} onClick={() => saveMut.mutate()}>
+        {saveMut.isPending ? "Saxlanır…" : "Yadda saxla"}
+      </button>
+      {err ? <p className="w-full text-[12px] text-rose-600">{err}</p> : null}
     </div>
   );
 }

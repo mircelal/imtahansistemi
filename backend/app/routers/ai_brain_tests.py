@@ -27,6 +27,7 @@ from app.schemas.ai_brain import (
     AiBrainTestQuestionOut,
     AiBrainTestQuestionUpdate,
     AiBrainTestSource,
+    AiBrainTestUpdate,
     AiBrainTopicOption,
 )
 from app.services.ai_brain_books import SECTORS, SUBJECTS
@@ -114,6 +115,23 @@ async def delete_test(test_id: int, db: AsyncSession = Depends(get_db), _user: U
     except Exception:  # noqa: BLE001
         pass
     return {"ok": True}
+
+
+@router.patch("/{test_id}", response_model=AiBrainTestOut)
+async def update_test(
+    test_id: int, body: AiBrainTestUpdate, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)
+):
+    test = await _test(db, test_id)
+    fields = body.model_fields_set
+    if "format" in fields:
+        if body.format and (body.format not in FORMATS or is_free(body.format)):
+            raise HTTPException(status_code=400, detail="Naməlum imtahan növü")
+        test.format = body.format or None
+    if "grade_level" in fields and body.grade_level is not None:
+        test.grade_level = body.grade_level
+    await db.commit()
+    await db.refresh(test)
+    return test
 
 
 @router.post("/{test_id}/retry", response_model=AiBrainTestOut)

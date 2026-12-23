@@ -109,6 +109,11 @@ class AiBrainSetSubjectIn(BaseModel):
     mix: list[float] = Field(default_factory=lambda: [30, 50, 20], min_length=3, max_length=3)
 
 
+class AiBrainTestUpdate(BaseModel):
+    format: str | None = None
+    grade_level: int | None = Field(default=None, ge=1, le=11)
+
+
 class AiBrainTestSource(BaseModel):
     id: int
     title: str

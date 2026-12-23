@@ -73,12 +73,18 @@ export default function AiBrainSourcePicker({
 
   let body;
   if (!cur.format) {
-    body = groups(tests, (t) => [fmtKey(t)]).map(([k, list]) => (
-      <button key={k} type="button" className={rowCls} onClick={() => setPath({ format: k })}>
-        <span className="text-[15px] font-medium text-[#1d1d1f]">{formatName(k)}</span>
-        <span className="text-[12px] text-[#6e6e73]">{list.length} test · {total(list)} sual</span>
-      </button>
-    ));
+    const byFormat = new Map(groups(tests, (t) => [fmtKey(t)]));
+    const keys = [...(formatsQ.data ?? []).filter((f) => !f.free && f.available).map((f) => f.slug), OTHER];
+    for (const k of byFormat.keys()) if (!keys.includes(k)) keys.splice(keys.length - 1, 0, k);
+    body = keys.map((k) => {
+      const list = byFormat.get(k) ?? [];
+      return (
+        <button key={k} type="button" disabled={!list.length} className={rowCls} onClick={() => setPath({ format: k })}>
+          <span className="text-[15px] font-medium text-[#1d1d1f]">{formatName(k)}</span>
+          <span className="text-[12px] text-[#6e6e73]">{list.length ? `${list.length} test · ${total(list)} sual` : "test yoxdur"}</span>
+        </button>
+      );
+    });
   } else if (cur.grade == null) {
     body = groups(inFormat, (t) => [t.grade_level ?? 0])
       .sort((a, b) => a[0] - b[0])
@@ -151,7 +157,11 @@ export default function AiBrainSourcePicker({
         </div>
         <div className="min-h-[160px] space-y-1.5 overflow-y-auto">
           {sourcesQ.isLoading ? <div className="h-16 animate-pulse rounded-xl bg-[#f2f2f7]" /> : null}
-          {!sourcesQ.isLoading && !tests.length ? <p className="text-[13px] text-[#6e6e73]">Bu bölmədə hazır köhnə test yoxdur.</p> : null}
+          {!sourcesQ.isLoading && !cur.format ? (
+            <p className="text-[12px] text-[#6e6e73]">
+              Testin imtahan növünü və sinfini «Köhnə testlər» siyahısında «Növ və sinif» düyməsi ilə dəyişmək olar.
+            </p>
+          ) : null}
           {body}
         </div>
         <p className="text-[12px] text-[#3a3a3c]">{sourceSummary(value, sector)}</p>
