@@ -325,7 +325,94 @@ export default function AiBrainSetCards({ sector, grade, formats, rows, value, o
           })}
         </Table>
       </Card>
+
+      <Summary sector={sector} grade={grade} rows={rows} value={value} />
     </div>
+  );
+}
+
+function useAvail(sector: BookSector, grade: number, card: BankCard) {
+  const g = card.grade ?? grade;
+  return useQuery({
+    queryKey: ["ai-brain-available", sector, "questions", card.format, g, card.source],
+    queryFn: () => availableCounts({ sector, format: card.format, grade: g, source: card.source }),
+  });
+}
+
+function Summary({ sector, grade, rows, value }: { sector: BookSector; grade: number; rows: CardRow[]; value: CardsDraft }) {
+  const bankQ = useAvail(sector, grade, value.bank);
+  const varQ = useAvail(sector, grade, value.variant);
+  const p = cardsPayload(value);
+  const lines = rows.map((r) => {
+    const per = p.passages.per[r.code];
+    const passage = per ? Math.min(r.size - (r.size % per.questions), per.texts * per.questions) : 0;
+    const rest = r.size - passage;
+    const bank = Math.min(p.bank.counts[r.code] ?? 0, rest);
+    const variant = Math.min(p.variant.counts[r.code] ?? 0, rest - bank);
+    const bankHave = r.subject ? bankQ.data?.[r.subject] ?? 0 : 0;
+    const varHave = r.subject ? varQ.data?.[r.subject] ?? 0 : 0;
+    const bankMiss = bankQ.data ? Math.max(0, bank - bankHave) : 0;
+    const varMiss = varQ.data ? Math.max(0, variant - varHave) : 0;
+    const ai = rest - bank - variant;
+    const wantImg = p.images.counts[r.code] ?? 0;
+    const img = Math.min(wantImg, ai + bankMiss + varMiss);
+    return { r, passage, bank, variant, ai, bankMiss, varMiss, wantImg, img, aiTotal: ai + bankMiss + varMiss };
+  });
+  const cell = "px-2 py-1.5 text-center text-[13px]";
+  return (
+    <section className="rounded-[14px] bg-white ring-1 ring-slate-200 xl:col-span-2">
+      <header className="border-b border-slate-200 px-4 py-2.5">
+        <h4 className="text-[14px] font-bold text-[#1d1d1f]">Xülasə: sual hardan gələcək</h4>
+      </header>
+      <div className="space-y-2 p-4">
+        <Table
+          head={
+            <tr>
+              <th className={th}>Fənn</th>
+              <th className={`${th} text-center`}>Cəmi</th>
+              <th className={`${th} text-center`}>Bankdan</th>
+              <th className={`${th} text-center`}>Variant</th>
+              <th className={`${th} text-center`}>Oxu mətni</th>
+              <th className={`${th} text-center`}>AI yeni yazacaq</th>
+              <th className={`${th} text-center`}>Şəkilli</th>
+            </tr>
+          }
+        >
+          {lines.map((l) => (
+            <tr key={l.r.code}>
+              <td className={td}>
+                <span className="flex items-center gap-2">
+                  <SubjectIcon subject={l.r.subject} />
+                  {l.r.title}
+                </span>
+              </td>
+              <td className={`${cell} font-semibold`}>{l.r.size}</td>
+              <td className={cell}>{l.bank - l.bankMiss}</td>
+              <td className={cell}>{l.variant - l.varMiss}</td>
+              <td className={cell}>{l.passage}</td>
+              <td className={`${cell} font-semibold text-[#2563eb]`}>{l.aiTotal}</td>
+              <td className={`${cell} ${l.img < l.wantImg ? "text-amber-700" : ""}`}>
+                {l.img}
+                {l.img < l.wantImg ? ` / ${l.wantImg}` : ""}
+              </td>
+            </tr>
+          ))}
+        </Table>
+        {lines.flatMap((l) => {
+          const out: string[] = [];
+          const name = l.r.title;
+          if (l.bankMiss) out.push(`${name}: bankda ${l.bank - l.bankMiss} uyğun sual var, qalan ${l.bankMiss} sualı AI yazacaq.`);
+          if (l.varMiss) out.push(`${name}: variant üçün ${l.variant - l.varMiss} köhnə sual var, qalan ${l.varMiss} sualı AI yazacaq.`);
+          if (l.img < l.wantImg) out.push(`${name}: ${l.wantImg} şəkilli sual seçilib, amma AI-nin yazacağı ${l.aiTotal} sual var — şəkil yalnız AI suallarına qoyulur.`);
+          return out.map((t) => (
+            <p key={t} className="text-[12px] text-amber-700">
+              ⚠ {t}
+            </p>
+          ));
+        })}
+        <p className="text-[11px] text-[#6e6e73]">AI sualının sayını artırmaq üçün bank və ya variant sayını azaldın.</p>
+      </div>
+    </section>
   );
 }
 
@@ -349,10 +436,7 @@ function BankCardView(props: {
 }) {
   const { card, sector, grade, rows } = props;
   const g = card.grade ?? grade;
-  const availQ = useQuery({
-    queryKey: ["ai-brain-available", sector, "questions", card.format, g, card.source],
-    queryFn: () => availableCounts({ sector, format: card.format, grade: g, source: card.source }),
-  });
+  const availQ = useAvail(sector, grade, card);
   const fixed = props.formats.filter((f) => !f.free);
   return (
     <Card title={props.title} icon={props.icon} tone={props.tone}>
