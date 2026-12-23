@@ -907,7 +907,7 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
         qrule="\n".join(f"[{k}] {QTYPE_RULES[k]}" for k in dict.fromkeys(_qkey(it) for it in batch)),
         extra=extra, passage_field=passage_field,
     )
-    reply, cost = await claude_chat(db, [{"role": "system", "content": prompt}, {"role": "user", "content": content}], max_tokens=6000)
+    reply, cost = await claude_chat(db, [{"role": "system", "content": prompt}, {"role": "user", "content": content}], max_tokens=12000)
     got, new_passage = parse_generated(_extract_json_object(reply))
     for it in batch:
         g = got.get(it.number)
@@ -991,7 +991,7 @@ async def _store_image(asset: AiBrainAsset) -> tuple[bytes | None, str | None]:
 
 
 def make_batches(items: list[AiBrainSetItem]) -> list[list[AiBrainSetItem]]:
-    """Eyni oxu mətni qrupu birlikdə; şəkilli sual tək; qalanları fənn+mövzu+tip üzrə 5-lik."""
+    """Oxu mətni qrupu, fənn, mövzu və tip üzrə 5-lik; şəkilli sual tək. Mətn qrupun ilk uğurlu sorğusunda yazılır, sonra paylaşılır."""
     groups: dict[tuple, list[AiBrainSetItem]] = {}
     out: list[list[AiBrainSetItem]] = []
     for it in sorted(items, key=lambda x: x.number):
@@ -1000,10 +1000,19 @@ def make_batches(items: list[AiBrainSetItem]) -> list[list[AiBrainSetItem]]:
             continue
         key = ("g", it.group_no) if it.group_no is not None else (it.section, it.topic_id, _qkey(it), it.origin == "variant")
         groups.setdefault(key, []).append(it)
-    for key, rows in groups.items():
-        size = len(rows) if key[0] == "g" else BATCH
-        out.extend(rows[i : i + size] for i in range(0, len(rows), size))
+    for rows in groups.values():
+        out.extend(rows[i : i + BATCH] for i in range(0, len(rows), BATCH))
     return sorted(out, key=lambda b: b[0].number)
+
+
+def share_passage(batch: list[AiBrainSetItem], items: list[AiBrainSetItem]) -> None:
+    text = next((it.passage for it in batch if it.passage), None)
+    group = batch[0].group_no
+    if not text or group is None:
+        return
+    for it in items:
+        if it.group_no == group:
+            it.passage = text
 
 
 async def recount_set(db: AsyncSession, s: AiBrainSet) -> None:
@@ -1083,6 +1092,12 @@ async def process_set(db: AsyncSession, set_id: int) -> None:
                         batch[0].asset_id, batch[0].image_url = asset.id, url
             if any(it.status == "pending" for it in batch):
                 s.cost_usd = (s.cost_usd or 0) + await _generate(db, ctx, batch, image, asset)
+                share_passage(batch, todo)
+            missing = [it for it in batch if it.status == "error" and it.flag_reason == "AI bu nömrəyə sual qaytarmadı"]
+            for it in missing:
+                it.status, it.flag_reason = "pending", None
+                s.cost_usd = (s.cost_usd or 0) + await _generate(db, ctx, [it], image, asset)
+                share_passage([it], todo)
             s.cost_usd = (s.cost_usd or 0) + await _check(db, ctx, batch, image)
         except OcrUnavailable:
             ai_off = True

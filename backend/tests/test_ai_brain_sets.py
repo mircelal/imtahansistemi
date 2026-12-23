@@ -264,10 +264,13 @@ def test_make_batches_groups_and_images():
         return AiBrainSetItem(**base)
 
     items = [it(n) for n in range(1, 8)] + [it(8, want_image=True), it(9, group_no=1), it(10, group_no=1, qtype="essay")]
+    items += [it(n, group_no=2) for n in range(11, 18)]
     batches = make_batches(items)
     sizes = sorted(len(b) for b in batches)
-    assert sizes == [1, 2, 2, 5]
+    assert sizes == [1, 2, 2, 2, 5, 5]
     assert [b[0].number for b in batches] == sorted(b[0].number for b in batches)
+    passage_batches = [b for b in batches if b[0].group_no == 2]
+    assert [len(b) for b in passage_batches] == [5, 2]
 
 
 def test_old_questions_respect_picked_tests():
