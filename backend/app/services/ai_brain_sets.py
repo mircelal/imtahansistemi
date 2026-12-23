@@ -876,6 +876,14 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
     tasks = []
     for it in batch:
         line = f"#{it.number} [{_qkey(it)}] çətinlik: {it.target}"
+        aq = ctx.sample.questions.get(it.number) if ctx.sample else None
+        prof = (aq.analysis or {}) if aq is not None else {}
+        if prof.get("chars"):
+            line += f" — nümunədə təxminən {prof['chars']} simvol"
+        if prof.get("distractor"):
+            line += f", çaşdırıcılıq {prof['distractor']}/5"
+        if prof.get("reason"):
+            line += f". Nümunənin çətinlik səbəbi: {prof['reason']}"
         spec = choice_spec(it)
         if spec:
             line += f" — {spec[0]} bənd, hər bənd üçün hərflər: {'/'.join('ABCDE'[: spec[1]])}"

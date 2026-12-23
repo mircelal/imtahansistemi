@@ -192,10 +192,16 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
     if shares["bank"] + shares["variant"] > 100:
         raise HTTPException(status_code=400, detail="Bank və variant payının cəmi 100%-dən çox ola bilməz")
     plan_cfg = {}
+    from app.services.ai_brain_sample_analysis import mix_for
+
     for s in subjects:
+        nums = [n for sec in sections if sec.code == s["code"] for n in sec.numbers]
+        mix = mix_for(sample_rows, nums) if sample_rows else None
         plan_cfg[s["code"]] = {
-            "mix": s["mix"], "images": s.get("images"), "topics": await topics_for(db, s["book_ids"], s["topic_ids"]),
+            "mix": mix or s["mix"], "images": s.get("images"), "topics": await topics_for(db, s["book_ids"], s["topic_ids"]),
         }
+        if mix:
+            s["mix"] = mix
     cards = body.cards.model_dump() if body.cards is not None else None
     config = {"subjects": subjects, "shares": shares, "order": body.order, "runs": runs, "sample_id": body.sample_id}
     if cards is not None:

@@ -233,6 +233,27 @@ def test_outputs_docx_xlsx_roundtrip():
     assert "passage" in item_stem_html(out[1])
 
 
+def test_sample_analysis_measures_and_summarizes():
+    from app.services.ai_brain_sample_analysis import measure, mix_for, summarize
+
+    m = measure("2 + 2 neçədir?\nA) 3\nB) 4\nC) 5")
+    assert m["chars"] > 10 and m["words"] >= 4 and m["symbols"] >= 3 and m["choices"] == 3
+    rows = [
+        {"number": 1, "kind": "mcq", "analysis": {"chars": 40, "words": 8, "symbols": 4, "difficulty": "easy", "reason": "bir addım", "distractor": 2, "features": ["formula"]}},
+        {"number": 2, "kind": "mcq", "analysis": {"chars": 120, "words": 20, "symbols": 9, "difficulty": "hard", "reason": "dörd addım", "distractor": 4, "features": ["scheme"]}},
+    ]
+    s = summarize(rows)
+    assert s["chars"] == 160 and s["difficulty"]["easy"] == 50 and s["difficulty"]["hard"] == 50
+    assert s["features"]["scheme"] == 50 and s["hardest"]["number"] == 2 and s["avg_distractor"] == 3.0
+
+    class Q:
+        def __init__(self, number, difficulty):
+            self.number = number
+            self.analysis = {"difficulty": difficulty}
+
+    assert mix_for([Q(1, "easy"), Q(2, "hard")], [1, 2]) == [50, 0, 50]
+
+
 def test_sample_pdf_design_follows_uploaded_layout():
     from pathlib import Path
 

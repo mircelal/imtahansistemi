@@ -1878,6 +1878,7 @@ class AiBrainSample(Base):
     status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     n_questions: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    analysis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     lease_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     uploaded_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
@@ -1895,6 +1896,7 @@ class AiBrainSampleQuestion(Base):
     kind: Mapped[str | None] = mapped_column(String(32), nullable=True)
     text: Mapped[str] = mapped_column(Text, default="")
     pages: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    analysis: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
 class AiBrainTelegramAuth(Base):

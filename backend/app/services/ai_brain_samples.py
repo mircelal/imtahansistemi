@@ -163,6 +163,12 @@ async def process_sample(db: AsyncSession, sample_id: int) -> None:
         for n, q in sorted(merged.items()):
             db.add(AiBrainSampleQuestion(sample_id=sample.id, number=n, kind=q["kind"], text=q["text"][:20000], pages=q["pages"]))
         sample.n_questions = len(merged)
+        await db.commit()
+        sample.status_message = "Analiz olunur…"
+        await db.commit()
+        from app.services.ai_brain_sample_analysis import analyze_sample
+
+        cost += await analyze_sample(db, sample)
         sample.cost_usd = (sample.cost_usd or 0) + cost
         nums = sorted(merged)
         gaps = [n for n in range(1, (nums[-1] if nums else 0) + 1) if n not in merged]

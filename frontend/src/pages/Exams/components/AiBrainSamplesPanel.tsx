@@ -151,6 +151,7 @@ export default function AiBrainSamplesPanel() {
                       .join(" · ")}
                   </p>
                   {s.status_message ? <p className="mt-0.5 text-[12px] text-[#3a3a3c]">{s.status_message}</p> : null}
+                  {s.analysis ? <SampleProfile a={s.analysis} /> : null}
                 </div>
                 <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS[s.status].cls}`}>{STATUS[s.status].label}</span>
               </div>
@@ -190,6 +191,26 @@ export default function AiBrainSamplesPanel() {
   );
 }
 
+function SampleProfile({ a }: { a: NonNullable<AiBrainSample["analysis"]> }) {
+  const kinds = Object.entries(a.kinds ?? {})
+    .map(([k, v]) => `${SAMPLE_KIND_LABELS[k] ?? k} ${v}%`)
+    .join(", ");
+  const feats = Object.entries(a.features ?? {})
+    .filter(([, v]) => v > 0)
+    .map(([k, v]) => `${{ figure: "şəkil", scheme: "sxem", table: "cədvəl", formula: "düstur", passage: "mətn" }[k] ?? k} ${v}%`)
+    .join(", ");
+  return (
+    <p className="mt-1 text-[12px] text-[#3a3a3c]">
+      {a.chars} simvol · orta {a.avg_chars} · asan {a.difficulty.easy}% · orta {a.difficulty.medium}% · çətin {a.difficulty.hard}%
+      {a.avg_distractor != null ? ` · çaşdırıcılıq ${a.avg_distractor}/5` : ""}
+      {kinds ? ` · ${kinds}` : ""}
+      {feats ? ` · ${feats}` : ""}
+      {a.hardest ? ` · ən uzun №${a.hardest.number} (${a.hardest.chars} simvol)` : ""}
+      {a.easy_example?.reason ? ` · asan nümunə №${a.easy_example.number}: ${a.easy_example.reason}` : ""}
+    </p>
+  );
+}
+
 function SampleQuestions({ sample }: { sample: AiBrainSample }) {
   const q = useQuery({ queryKey: ["ai-brain-sample-questions", sample.id], queryFn: () => listSampleQuestions(sample.id) });
   const [page, setPage] = useState<number | null>(null);
@@ -224,6 +245,20 @@ function SampleQuestions({ sample }: { sample: AiBrainSample }) {
                 </button>
               ))}
             </div>
+            {x.analysis ? (
+              <p className="mb-1 text-[12px] text-[#3a3a3c]">
+                {[
+                  x.analysis.chars != null ? `${x.analysis.chars} simvol` : "",
+                  x.analysis.difficulty ? { easy: "asan", medium: "orta", hard: "çətin" }[x.analysis.difficulty] ?? x.analysis.difficulty : "",
+                  x.analysis.reason ?? "",
+                  x.analysis.distractor != null ? `çaşdırıcılıq ${x.analysis.distractor}/5` : "",
+                  x.analysis.distractor_reason ?? "",
+                  (x.analysis.features ?? []).join(", "),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            ) : null}
             <p className="whitespace-pre-wrap text-[13px] text-[#1d1d1f]">{x.text}</p>
           </li>
         ))}

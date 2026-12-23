@@ -185,6 +185,7 @@ class AiBrainSampleOut(BaseModel):
     status_message: str | None = None
     n_questions: int
     cost_usd: float
+    analysis: dict | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -196,6 +197,7 @@ class AiBrainSampleQuestionOut(BaseModel):
     kind: str | None = None
     text: str
     pages: list[int] | None = None
+    analysis: dict | None = None
 
     model_config = {"from_attributes": True}
 

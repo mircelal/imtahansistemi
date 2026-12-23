@@ -15,7 +15,22 @@ export type AiBrainSample = {
   status_message: string | null;
   n_questions: number;
   cost_usd: number;
+  analysis: SampleAnalysis | null;
   created_at: string;
+};
+
+export type SampleAnalysis = {
+  questions: number;
+  chars: number;
+  words: number;
+  symbols: number;
+  avg_chars: number;
+  difficulty: { easy: number; medium: number; hard: number };
+  kinds: Record<string, number>;
+  features: Record<string, number>;
+  avg_distractor: number | null;
+  hardest: { number: number; chars: number; difficulty: string | null; reason: string | null } | null;
+  easy_example: { number: number; chars: number; reason: string | null } | null;
 };
 
 export type AiBrainSampleQuestion = {
@@ -24,6 +39,16 @@ export type AiBrainSampleQuestion = {
   kind: string | null;
   text: string;
   pages: number[] | null;
+  analysis: {
+    chars?: number;
+    words?: number;
+    symbols?: number;
+    difficulty?: string | null;
+    reason?: string | null;
+    distractor?: number | null;
+    distractor_reason?: string | null;
+    features?: string[];
+  } | null;
 };
 
 export const SAMPLE_KIND_LABELS: Record<string, string> = {
