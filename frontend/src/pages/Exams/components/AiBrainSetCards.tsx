@@ -16,7 +16,7 @@ export type CardRow = { code: string; title: string; subject: string | null; siz
 
 const IMAGE_DEFAULT = ["riyaziyyat", "tebiet", "fizika", "kimya", "biologiya", "cografiya"];
 const PASSAGE_DEFAULT = ["ana_dili", "ingilis", "rus_dili", "edebiyyat"];
-const SENTENCES = Array.from({ length: 17 }, (_, i) => i + 4);
+const SENTENCES = Array.from({ length: 47 }, (_, i) => i + 4);
 const PER_TEXT = [2, 3, 4, 5, 6];
 
 export function defaultCards(rows: CardRow[], prev?: CardsDraft): CardsDraft {

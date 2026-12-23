@@ -141,7 +141,7 @@ class AiBrainImageCard(BaseModel):
 
 class AiBrainPassagePer(BaseModel):
     texts: int = Field(default=0, ge=0, le=20)
-    sentences: int = Field(default=8, ge=3, le=40)
+    sentences: int = Field(default=8, ge=3, le=50)
     questions: int = Field(default=4, ge=1, le=10)
 
 
