@@ -133,6 +133,11 @@ async def update_test(
         test.format = body.format or None
     if "grade_level" in fields and body.grade_level is not None:
         test.grade_level = body.grade_level
+    if body.subjects:
+        subjects = list(dict.fromkeys(s for s in body.subjects if s in SUBJECTS or s in EXTRA_SUBJECTS))
+        if not subjects:
+            raise HTTPException(status_code=400, detail="Naməlum fənn")
+        test.subjects, test.subject = subjects, subjects[0]
     await db.commit()
     await db.refresh(test)
     return test

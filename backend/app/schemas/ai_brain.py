@@ -113,6 +113,7 @@ class AiBrainSetSubjectIn(BaseModel):
 class AiBrainTestUpdate(BaseModel):
     format: str | None = None
     grade_level: int | None = Field(default=None, ge=1, le=11)
+    subjects: list[str] | None = Field(default=None, min_length=1, max_length=10)
 
 
 class AiBrainTestSource(BaseModel):

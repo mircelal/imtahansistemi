@@ -209,7 +209,7 @@ function TestsBase() {
                   </button>
                 ) : null}
                 <button type="button" className={smallBtn} onClick={() => setEditId(editId === t.id ? null : t.id)}>
-                  Növ və sinif
+                  Növ, sinif, fənlər
                 </button>
                 {t.status === "ready" || t.status === "error" ? (
                   <button
@@ -254,16 +254,27 @@ function TestsBase() {
 function TestMetaEdit({ test, formats, onDone }: { test: AiBrainTest; formats: SetFormat[]; onDone: () => void }) {
   const [format, setFormat] = useState(test.format ?? "");
   const [grade, setGrade] = useState(test.grade_level ?? 1);
+  const initial = test.subjects?.length ? test.subjects : [test.subject];
+  const [subjects, setSubjects] = useState<string[]>(initial);
   const [err, setErr] = useState<string | null>(null);
   const fmt = formats.find((f) => f.slug === format);
   const grades = fmt?.grades.length ? fmt.grades : GRADES;
+  const changed = subjects.join(",") !== initial.join(",");
   const saveMut = useMutation({
-    mutationFn: () => updateTest(test.id, { format: format || null, grade_level: grade }),
+    mutationFn: async () => {
+      await updateTest(test.id, { format: format || null, grade_level: grade, subjects });
+      if (changed && test.n_questions && window.confirm("Fənlər dəyişdi. Sualların fənni yenidən təyin olunsun deyə test yenidən emal olunsun? Mövcud suallar və düzəlişlər silinəcək.")) {
+        await retryTest(test.id);
+      }
+    },
     onSuccess: onDone,
     onError: (e: unknown) => setErr(getApiErrorMessage(e) || "Yadda saxlanmadı"),
   });
   return (
     <div className="mt-2 flex flex-wrap items-end gap-2 rounded-[10px] bg-[#f5f5f7] p-2.5">
+      <div className="w-full">
+        <SubjectChips value={subjects} sector={test.sector} onChange={setSubjects} />
+      </div>
       <label className={examLabel}>
         İmtahan növü
         <select
