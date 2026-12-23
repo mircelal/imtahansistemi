@@ -333,10 +333,13 @@ def test_sample_layout_and_plan_follow_sample():
         31: "Mərtəbə vahidi? A) a B) b C) c D) d",
         38: "Diaqramda məbləğ göstərilmişdir. A) a B) b C) c D) d",
     }
-    lay = sample_layout(texts, full)
+    kinds = {1: "mcq", 4: "mcq", 16: "essay", 25: "multi", 58: "grid_in"}
+    lay = sample_layout(texts, full, kinds)
     assert lay["passages"] == [[4, 16], [17, 30]]
     assert lay["images"] == [1, 38]
     assert lay["choices"] == {"1": 4, "4": 4, "31": 4, "38": 4}
+    assert lay["types"]["16"] == {"qtype": "essay"} and lay["types"]["25"] == {"qtype": "mcq", "multi": True}
+    assert lay["types"]["58"] == {"qtype": "grid_in"} and "31" not in lay["types"]
     assert fitz is not None
 
     secs = format_sections("monitorinq_iv")

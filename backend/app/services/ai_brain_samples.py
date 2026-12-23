@@ -213,7 +213,7 @@ _IMAGE_WORDS = re.compile(r"şəkl|şəkil|diaqram|qrafik|cədvəl|sxem|model [a
 _READ_WORDS = re.compile(r"mətn|oxuyun|cümlə", re.IGNORECASE)
 
 
-def sample_layout(texts: dict[int, str], full_text: str = "") -> dict:
+def sample_layout(texts: dict[int, str], full_text: str = "", kinds: dict[int, str | None] | None = None) -> dict:
     """Nümunənin quruluşu: oxu mətni aralıqları, şəkilli nömrələr, hər nömrənin variant sayı.
 
     texts — nömrə → nümunə sualının mətni; full_text — PDF-in bütün mətni («Mətni oxuyun. 4-16-cı sualları…» təlimatları üçün).
@@ -234,10 +234,23 @@ def sample_layout(texts: dict[int, str], full_text: str = "") -> dict:
             choices[str(n)] = max(ord(c) for c in letters) - 64
         if _IMAGE_WORDS.search(t or ""):
             images.append(n)
-    return {"passages": passages, "images": sorted(images), "choices": choices}
+    types: dict[str, dict] = {}
+    for n in sorted(set(texts) | set(kinds or {})):
+        t = texts.get(n, "")
+        k = (kinds or {}).get(n) or ""
+        if k == "multi":
+            types[str(n)] = {"qtype": "mcq", "multi": True}
+        elif k in ("mcq", "choice_group", "grid_in", "essay", "tf"):
+            spec: dict = {"qtype": k}
+            if k == "choice_group":
+                parts = len(set(re.findall(r"(?:^|\n)\s*(\d{1,2})\s*[\.\)]", t or "")))
+                spec["parts"] = min(12, max(2, parts or 4))
+                spec["choices"] = min(5, max(2, choices.get(str(n), 2)))
+            types[str(n)] = spec
+    return {"passages": passages, "images": sorted(images), "choices": choices, "types": types}
 
 
-async def load_layout(db: AsyncSession, sample: AiBrainSample, texts: dict[int, str]) -> dict:
+async def load_layout(db: AsyncSession, sample: AiBrainSample, texts: dict[int, str], kinds: dict[int, str | None] | None = None) -> dict:
     """PDF-dən mətn qatı oxunur (AI çağırılmır); mətn yoxdursa yalnız sual mətnləri işlənir."""
     full = ""
     if sample.original_filename.lower().endswith(".pdf"):
@@ -252,7 +265,7 @@ async def load_layout(db: AsyncSession, sample: AiBrainSample, texts: dict[int, 
                 doc.close()
         except Exception:  # noqa: BLE001
             logger.warning("nümunə %s PDF mətni oxunmadı", sample.id)
-    return sample_layout(texts, full)
+    return sample_layout(texts, full, kinds)
 
 
 async def sample_parts(ref: SampleRef | None, numbers: list[int]) -> tuple[str, list[bytes]]:

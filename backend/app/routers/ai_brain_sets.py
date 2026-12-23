@@ -78,6 +78,18 @@ from app.services.storage import StorageService
 router = APIRouter(prefix="/api/ai-brain/sets", tags=["ai-brain"])
 
 
+def _runs_from(by_num: dict[int, dict]) -> list[dict]:
+    """Nömrə → tip xəritəsini ardıcıl aralıqlara yığır."""
+    out: list[dict] = []
+    for n in sorted(by_num):
+        spec = {k: v for k, v in by_num[n].items() if k not in ("from_q", "to_q")}
+        if out and out[-1]["to_q"] == n - 1 and {k: v for k, v in out[-1].items() if k not in ("from_q", "to_q")} == spec:
+            out[-1]["to_q"] = n
+        else:
+            out.append({"from_q": n, "to_q": n, **spec})
+    return out
+
+
 async def _set(db: AsyncSession, set_id: int) -> AiBrainSet:
     s = await db.get(AiBrainSet, set_id)
     if s is None:
@@ -151,6 +163,20 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
             subject = RULE_SUBJECTS.get(s.code)
         subjects.append({**s.model_dump(), "subject": subject})
     runs = [r.model_dump(exclude_none=True) for r in body.runs]
+    layout = None
+    sample_rows: list[AiBrainSampleQuestion] = []
+    if body.sample_id is not None:
+        sample = await db.get(AiBrainSample, body.sample_id)
+        if sample is None or sample.status != "ready" or sample.format != body.format:
+            raise HTTPException(status_code=400, detail="Format nümunəsi hazır deyil və ya bu formata aid deyil")
+        sample_rows = list((await db.scalars(select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id))).all())
+        layout = await load_layout(db, sample, {q.number: q.text for q in sample_rows}, {q.number: q.kind for q in sample_rows})
+        # Sual tipi nümunədəki eyni nömrədən götürülür; nümunədə olmayan nömrə formadakı tipi saxlayır.
+        by_num = {n: r for r in runs for n in range(int(r["from_q"]), int(r["to_q"]) + 1)}
+        for n, spec in (layout.get("types") or {}).items():
+            by_num[int(n)] = {**spec}
+        if by_num:
+            runs = _runs_from(by_num)
     try:
         sections = format_sections(body.format, subjects, runs)
     except ValueError as exc:
@@ -160,13 +186,6 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
     shares = {k: max(0, min(100, int(body.shares.get(k, v)))) for k, v in DEFAULT_SHARES.items()}
     if shares["bank"] + shares["variant"] > 100:
         raise HTTPException(status_code=400, detail="Bank və variant payının cəmi 100%-dən çox ola bilməz")
-    layout = None
-    if body.sample_id is not None:
-        sample = await db.get(AiBrainSample, body.sample_id)
-        if sample is None or sample.status != "ready" or sample.format != body.format:
-            raise HTTPException(status_code=400, detail="Format nümunəsi hazır deyil və ya bu formata aid deyil")
-        sq = (await db.scalars(select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id))).all()
-        layout = await load_layout(db, sample, {q.number: q.text for q in sq})
     plan_cfg = {}
     for s in subjects:
         plan_cfg[s["code"]] = {

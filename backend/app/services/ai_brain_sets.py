@@ -118,7 +118,7 @@ def format_sections(fmt: str, custom: list[dict] | None = None, runs: list[dict]
             q = str(r.get("qtype") or "mcq")
             parts = max(1, min(12, int(r.get("parts") or 4))) if q == "choice_group" else None
             letters = max(2, min(5, int(r.get("choices") or 2))) if q == "choice_group" else None
-            multi = sec.multi and q == "mcq"
+            multi = bool(r["multi"]) if "multi" in r else (sec.multi and q == "mcq")
             prev = out[-1] if out else None
             if prev and prev.to_q == num - 1 and (prev.code, prev.qtype, prev.multi, prev.parts, prev.letters) == (sec.code, q, multi, parts, letters):
                 prev.to_q = num

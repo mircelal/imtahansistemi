@@ -23,7 +23,7 @@ import {
   type SetOrder,
   type SetSubjectInput,
 } from "../../../api/aiBrainSets";
-import { listSamples } from "../../../api/aiBrainSamples";
+import { listSampleQuestions, listSamples } from "../../../api/aiBrainSamples";
 import { kindRunCoverageError, type KindRun } from "../kindRuns";
 import AiBrainSetCards, { cardsPayload, defaultCards, type CardRow, type CardsDraft } from "./AiBrainSetCards";
 import AiBrainSetView from "./AiBrainSetView";
@@ -154,6 +154,35 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
     setSampleId(best?.id ?? null);
   }, [samplesQ.data, sector, grade, setSubjectKey]);
 
+  // Nümunə seçiləndə «Sual tipi» siyahısı nümunədəki nömrələrin tipinə keçir.
+  useEffect(() => {
+    if (!fmt || fmt.free || !sampleId) return;
+    let alive = true;
+    listSampleQuestions(sampleId)
+      .then((qs) => {
+        if (!alive) return;
+        const byNum = new Map<number, KindRun>();
+        for (const r of fmt.runs) for (let n = r.from_q; n <= r.to_q; n++) byNum.set(n, { from_q: n, to_q: n, qtype: r.qtype, parts: r.parts, choices: r.choices });
+        for (const q of qs) {
+          const k = q.kind ?? "";
+          if (k === "multi" || k === "mcq") byNum.set(q.number, { from_q: q.number, to_q: q.number, qtype: "mcq" });
+          else if (k === "choice_group" || k === "grid_in" || k === "essay" || k === "tf") byNum.set(q.number, { from_q: q.number, to_q: q.number, qtype: k });
+        }
+        const out: KindRun[] = [];
+        for (const n of [...byNum.keys()].sort((a, b) => a - b)) {
+          const r = byNum.get(n)!;
+          const prev = out[out.length - 1];
+          if (prev && prev.to_q === n - 1 && prev.qtype === r.qtype && prev.parts === r.parts && prev.choices === r.choices) prev.to_q = n;
+          else out.push({ ...r });
+        }
+        if (out.length) setRuns(out);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [sampleId, fmt?.slug]);
+
   const patch = (i: number, p: Partial<SubjectDraft>) => setSubjects((ss) => ss.map((s, j) => (j === i ? { ...s, ...p } : s)));
   const move = (i: number, d: -1 | 1) =>
     setSubjects((ss) => {
@@ -257,7 +286,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
           </select>
           <span className="block text-[11px] text-[#6e6e73]">
             {readySamples.length
-              ? "Hər nömrə nümunədəki eyni nömrənin formasında yazılır: şəkilli suallar, oxu mətni və variant sayı nümunədəki kimi olur. Nümunə seçiləndə «Oxu mətni» kartındakı mətn sayı işləmir, mətnin həcmi işləyir."
+              ? "Hər nömrə nümunədəki eyni nömrənin formasında yazılır: sual tipi, şəkilli suallar, oxu mətni və variant sayı nümunədəki kimi olur. Nümunə seçiləndə «Oxu mətni» kartındakı mətn sayı işləmir, mətnin həcmi işləyir."
               : "Bu format üçün hazır nümunə yoxdur — «Köhnə testlər → Format nümunələri»ndən yükləyin."}
           </span>
         </label>
