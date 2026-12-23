@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getApiErrorMessage } from "../../../api/answerSheets";
-import { BLOOM_LABELS, SECTOR_LABELS, difficultyTone, gradeLabel, subjectLabel, type BookSector, type BookSubject } from "../../../api/aiBrainBooks";
+import { BLOOM_LABELS, SECTOR_LABELS, difficultyTone, gradeLabel, type BookSector } from "../../../api/aiBrainBooks";
 import {
   QTYPE_LABELS,
   TEST_QUESTION_STATUS,
@@ -18,14 +18,11 @@ import {
   type TestQuestionPatch,
   type TestQuestionStatus,
 } from "../../../api/aiBrainTests";
-import { BLOK_DEFAULTS, EXTRA_SUBJECTS, listSetFormats } from "../../../api/aiBrainSets";
+import { formatSubjects, listSetFormats, subjectName } from "../../../api/aiBrainSets";
 import AiBrainSamplesPanel from "./AiBrainSamplesPanel";
+import SubjectChips from "./SubjectChips";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
-const SUBJECTS: BookSubject[] = ["ana_dili", "riyaziyyat", "ingilis", "tebiet"];
-const ALL_SUBJECTS = [...SUBJECTS, ...Object.keys(EXTRA_SUBJECTS)];
-const subjectName = (s: string, sector: BookSector) =>
-  (SUBJECTS as string[]).includes(s) ? subjectLabel(s as BookSubject, sector) : EXTRA_SUBJECTS[s] ?? s;
 const GRADES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 const smallBtn = `${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`;
 const STATUS_CLS: Record<AiBrainTest["status"], string> = {
@@ -83,11 +80,9 @@ function TestsBase() {
     const f = formats.find((x) => x.slug === slug);
     if (!f) return;
     if (!f.grades.includes(grade)) setGrade(f.grades[0]);
-    const codes = f.pick_subjects ? BLOK_DEFAULTS : f.subjects.map((s) => s.subject).filter((s): s is BookSubject => !!s);
-    if (codes.length) setSubjects([...new Set(codes)]);
+    const codes = formatSubjects(f);
+    if (codes.length) setSubjects(codes);
   };
-  const toggleSubject = (s: string) =>
-    setSubjects((cur) => (cur.includes(s) ? (cur.length > 1 ? cur.filter((x) => x !== s) : cur) : [...cur, s]));
   const formatName = (slug: string | null) => (slug ? formatsQ.data?.find((f) => f.slug === slug)?.name ?? slug : null);
 
   const testsQ = useQuery({
@@ -158,26 +153,12 @@ function TestsBase() {
             </label>
           </div>
         </div>
-        <div className="space-y-1.5">
-          <p className={examLabel}>Fənlər {subjects.length > 1 ? `· ${subjects.length} fənn — hər sualın fənnini AI təyin edir` : ""}</p>
-          <div className="flex flex-wrap gap-1.5">
-            {ALL_SUBJECTS.map((s) => {
-              const on = subjects.includes(s);
-              return (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => toggleSubject(s)}
-                  className={`rounded-full px-3 py-1 text-[13px] ring-1 ${
-                    on ? "bg-[#007aff] font-semibold text-white ring-[#007aff]" : "bg-white text-[#3a3a3c] ring-slate-200 hover:bg-slate-50"
-                  }`}
-                >
-                  {subjectName(s, sector)}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <SubjectChips
+          value={subjects}
+          sector={sector}
+          hint={subjects.length > 1 ? `${subjects.length} fənn — hər sualın fənnini AI təyin edir` : undefined}
+          onChange={setSubjects}
+        />
         <div className="flex flex-wrap items-center gap-2">
           <input
             ref={fileRef}

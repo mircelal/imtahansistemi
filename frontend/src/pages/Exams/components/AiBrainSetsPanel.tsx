@@ -16,6 +16,7 @@ import {
   EXTRA_SUBJECTS,
   createSet,
   deleteSet,
+  subjectName,
   listSetFormats,
   listSets,
   type SetFormat,
@@ -142,9 +143,14 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   });
   const readySamples = (samplesQ.data ?? []).filter((s) => s.status === "ready" && s.sector === sector);
   const [sampleId, setSampleId] = useState<number | null>(null);
+  const setSubjectKey = subjects.map((s) => s.subject ?? "").join(",");
   useEffect(() => {
-    setSampleId((readySamples.find((s) => s.grade_level === grade) ?? readySamples[0])?.id ?? null);
-  }, [samplesQ.data, sector, grade]);
+    const wanted = new Set(subjects.map((s) => s.subject).filter(Boolean));
+    const score = (s: (typeof readySamples)[number]) =>
+      (s.grade_level === grade ? 10 : 0) + (s.subjects ?? []).filter((x) => wanted.has(x)).length;
+    const best = [...readySamples].sort((a, b) => score(b) - score(a))[0];
+    setSampleId(best?.id ?? null);
+  }, [samplesQ.data, sector, grade, setSubjectKey]);
 
   const patch = (i: number, p: Partial<SubjectDraft>) => setSubjects((ss) => ss.map((s, j) => (j === i ? { ...s, ...p } : s)));
   const move = (i: number, d: -1 | 1) =>
@@ -243,6 +249,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
             {readySamples.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.title} · {s.n_questions} sual{s.grade_level ? ` · ${gradeLabel(s.grade_level)}` : ""}
+                {s.subjects?.length ? ` · ${s.subjects.map((x) => subjectName(x, sector)).join(", ")}` : ""}
               </option>
             ))}
           </select>

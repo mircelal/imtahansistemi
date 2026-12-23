@@ -1854,6 +1854,7 @@ class AiBrainSample(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     title: Mapped[str] = mapped_column(String(255))
     format: Mapped[str] = mapped_column(String(32), index=True)
+    subjects: Mapped[list | None] = mapped_column(JSON, nullable=True)
     sector: Mapped[str] = mapped_column(String(8), default="az")
     grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True)
     original_filename: Mapped[str] = mapped_column(String(512))

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getApiErrorMessage } from "../../../api/answerSheets";
 import { SECTOR_LABELS, gradeLabel, type BookSector } from "../../../api/aiBrainBooks";
-import { listSetFormats } from "../../../api/aiBrainSets";
+import { formatSubjects, listSetFormats, subjectName } from "../../../api/aiBrainSets";
 import {
   SAMPLE_KIND_LABELS,
   deleteSample,
@@ -14,6 +14,7 @@ import {
   type AiBrainSample,
 } from "../../../api/aiBrainSamples";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
+import SubjectChips from "./SubjectChips";
 
 const smallBtn = `${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`;
 const STATUS: Record<AiBrainSample["status"], { label: string; cls: string }> = {
@@ -31,6 +32,7 @@ export default function AiBrainSamplesPanel() {
   const [format, setFormat] = useState("");
   const [sector, setSector] = useState<BookSector>("az");
   const [grade, setGrade] = useState<number | null>(null);
+  const [subjects, setSubjects] = useState<string[]>(["riyaziyyat"]);
   const [openId, setOpenId] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -41,7 +43,10 @@ export default function AiBrainSamplesPanel() {
     if (!format && formats.length) setFormat(formats[0].slug);
   }, [formats.length]);
   useEffect(() => {
-    if (fmt) setGrade(fmt.grades[0] ?? null);
+    if (!fmt) return;
+    setGrade(fmt.grades[0] ?? null);
+    const codes = formatSubjects(fmt);
+    if (codes.length) setSubjects(codes);
   }, [fmt?.slug]);
 
   const samplesQ = useQuery({
@@ -56,7 +61,7 @@ export default function AiBrainSamplesPanel() {
   const uploadMut = useMutation({
     mutationFn: () => {
       if (!file) throw new Error("Fayl seçin");
-      return uploadSample({ file, title: title.trim() || file.name.replace(/\.[^.]+$/, ""), format, sector, grade_level: grade });
+      return uploadSample({ file, title: title.trim() || file.name.replace(/\.[^.]+$/, ""), format, sector, grade_level: grade, subjects });
     },
     onSuccess: async () => {
       setErr(null);
@@ -112,6 +117,7 @@ export default function AiBrainSamplesPanel() {
             </label>
           </div>
         </div>
+        <SubjectChips value={subjects} sector={sector} onChange={setSubjects} />
         <div className="flex flex-wrap items-center gap-2">
           <input
             ref={fileRef}
@@ -140,7 +146,9 @@ export default function AiBrainSamplesPanel() {
                 <div className="min-w-0">
                   <p className="text-[15px] font-medium text-[#1d1d1f]">{s.title}</p>
                   <p className="text-[12px] text-[#6e6e73]">
-                    {formatName(s.format)} · {SECTOR_LABELS[s.sector]} · {gradeLabel(s.grade_level)} · {s.original_filename}
+                    {[formatName(s.format), SECTOR_LABELS[s.sector], (s.subjects ?? []).map((x) => subjectName(x, s.sector)).join(", "), gradeLabel(s.grade_level), s.original_filename]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </p>
                   {s.status_message ? <p className="mt-0.5 text-[12px] text-[#3a3a3c]">{s.status_message}</p> : null}
                 </div>

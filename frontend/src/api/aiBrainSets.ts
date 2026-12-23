@@ -1,6 +1,6 @@
 import { api } from "./client";
 import { downloadBlob } from "./aiBrain";
-import type { BookSector, BookSubject } from "./aiBrainBooks";
+import { subjectLabel, type BookSector, type BookSubject } from "./aiBrainBooks";
 import type { KindRun } from "../pages/Exams/kindRuns";
 
 export type SetFormat = {
@@ -91,6 +91,16 @@ export const EXTRA_SUBJECTS: Record<string, string> = {
   informatika: "İnformatika",
 };
 export const BLOK_DEFAULTS = ["riyaziyyat", "fizika", "kimya"];
+const BOOK_SUBJECTS: BookSubject[] = ["ana_dili", "riyaziyyat", "ingilis", "tebiet"];
+export const ALL_SUBJECTS = [...BOOK_SUBJECTS, ...Object.keys(EXTRA_SUBJECTS)];
+export const subjectName = (s: string, sector: BookSector) =>
+  (BOOK_SUBJECTS as string[]).includes(s) ? subjectLabel(s as BookSubject, sector) : EXTRA_SUBJECTS[s] ?? s;
+
+/** Formatın standart fənləri (BLOK-da seçilən fənlər üçün standart dəst). */
+export function formatSubjects(f: SetFormat): string[] {
+  const codes = f.pick_subjects ? BLOK_DEFAULTS : f.subjects.map((s) => s.subject).filter((s): s is BookSubject => !!s);
+  return [...new Set(codes)];
+}
 
 export async function listSetFormats(): Promise<SetFormat[]> {
   const { data } = await api.get<SetFormat[]>("/api/ai-brain/sets/formats");

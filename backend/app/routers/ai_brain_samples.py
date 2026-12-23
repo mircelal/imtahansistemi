@@ -15,7 +15,8 @@ from app.database import get_db
 from app.deps import require_admin
 from app.models.entities import AiBrainSample, AiBrainSampleQuestion, User
 from app.schemas.ai_brain import AiBrainSampleOut, AiBrainSampleQuestionOut
-from app.services.ai_brain_books import SECTORS
+from app.services.ai_brain_books import SECTORS, SUBJECTS
+from app.services.ai_brain_tests import EXTRA_SUBJECTS
 from app.services.ai_brain_samples import MAX_SAMPLE_BYTES, page_image, page_key
 from app.services.ai_brain_sets import FORMATS, is_free
 from app.services.storage import StorageService
@@ -47,11 +48,15 @@ async def upload_sample(
     format: str = Form(...),
     sector: str = Form(...),
     grade_level: int | None = Form(None),
+    subjects: str = Form(""),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin),
 ):
     if format not in FORMATS or is_free(format):
         raise HTTPException(status_code=400, detail="Format seçilməyib")
+    picked = list(dict.fromkeys(s.strip() for s in subjects.split(",") if s.strip()))
+    if any(s not in SUBJECTS and s not in EXTRA_SUBJECTS for s in picked):
+        raise HTTPException(status_code=400, detail="Naməlum fənn")
     if sector not in SECTORS or (grade_level is not None and not 1 <= grade_level <= 11):
         raise HTTPException(status_code=400, detail="Bölmə və ya sinif yanlışdır")
     fname = (file.filename or "numune.pdf").replace("\\", "_").replace("/", "_")[:180]
@@ -65,7 +70,7 @@ async def upload_sample(
     key = f"ai-brain/samples/src/{uuid.uuid4().hex}_{fname}"
     await asyncio.to_thread(StorageService().upload_bytes, get_settings().minio_bucket_uploads, key, raw, "application/pdf")
     sample = AiBrainSample(
-        title=title.strip()[:255] or fname, format=format, sector=sector, grade_level=grade_level,
+        title=title.strip()[:255] or fname, format=format, subjects=picked or None, sector=sector, grade_level=grade_level,
         original_filename=fname, object_key=key, byte_size=len(raw), status="queued", status_message="Növbədə",
         uploaded_by_id=user.id,
     )

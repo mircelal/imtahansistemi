@@ -5,6 +5,7 @@ export type AiBrainSample = {
   id: number;
   title: string;
   format: string;
+  subjects: string[] | null;
   sector: BookSector;
   grade_level: number | null;
   original_filename: string;
@@ -46,6 +47,7 @@ export async function uploadSample(input: {
   format: string;
   sector: BookSector;
   grade_level: number | null;
+  subjects: string[];
 }): Promise<AiBrainSample> {
   const fd = new FormData();
   fd.append("file", input.file);
@@ -53,6 +55,7 @@ export async function uploadSample(input: {
   fd.append("format", input.format);
   fd.append("sector", input.sector);
   if (input.grade_level) fd.append("grade_level", String(input.grade_level));
+  fd.append("subjects", input.subjects.join(","));
   const { data } = await api.post<AiBrainSample>("/api/ai-brain/samples", fd);
   return data;
 }

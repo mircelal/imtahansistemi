@@ -124,6 +124,7 @@ class AiBrainSampleOut(BaseModel):
     id: int
     title: str
     format: str
+    subjects: list[str] | None = None
     sector: str
     grade_level: int | None = None
     original_filename: str
