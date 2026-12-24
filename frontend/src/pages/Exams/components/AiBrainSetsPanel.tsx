@@ -141,7 +141,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   const samplesQ = useQuery({
     queryKey: ["ai-brain-samples", slug],
     queryFn: () => listSamples(slug ?? undefined),
-    enabled: !!fmt && !fmt.free,
+    enabled: !!fmt,
   });
   const readySamples = (samplesQ.data ?? []).filter((s) => s.status === "ready" && s.sector === sector);
   const [sampleId, setSampleId] = useState<number | null>(null);
@@ -156,15 +156,20 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
 
   // Nümunə seçiləndə «Sual tipi» siyahısı nümunədəki nömrələrin tipinə keçir.
   useEffect(() => {
-    if (!fmt || fmt.free || !sampleId) return;
+    if (!fmt || !sampleId) return;
     let alive = true;
     listSampleQuestions(sampleId)
       .then((qs) => {
         if (!alive) return;
         const byNum = new Map<number, KindRun>();
-        for (const r of fmt.runs) for (let n = r.from_q; n <= r.to_q; n++) byNum.set(n, { from_q: n, to_q: n, qtype: r.qtype, parts: r.parts, choices: r.choices });
+        if (fmt.free) {
+          for (let n = 1; n <= total; n++) byNum.set(n, { from_q: n, to_q: n, qtype: "mcq" });
+        } else {
+          for (const r of fmt.runs) for (let n = r.from_q; n <= r.to_q; n++) byNum.set(n, { from_q: n, to_q: n, qtype: r.qtype, parts: r.parts, choices: r.choices });
+        }
         for (const q of qs) {
           const k = q.kind ?? "";
+          if (fmt.free && (q.number < 1 || q.number > total)) continue;
           if (k === "multi" || k === "mcq") byNum.set(q.number, { from_q: q.number, to_q: q.number, qtype: "mcq" });
           else if (k === "choice_group" || k === "grid_in" || k === "essay" || k === "tf") byNum.set(q.number, { from_q: q.number, to_q: q.number, qtype: k });
         }
@@ -181,12 +186,12 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
     return () => {
       alive = false;
     };
-  }, [sampleId, fmt?.slug]);
+  }, [sampleId, fmt?.slug, total]);
 
   // Nümunə seçiləndə şəkilli və oxu mətni kartları nümunənin sayına keçir. Bank və variant dəyişmir.
   const cardsReady = cards != null;
   useEffect(() => {
-    if (!fmt || fmt.free || !cardRows.length || !cardsReady) return;
+    if (!fmt || !cardRows.length || !cardsReady) return;
     if (!sampleId) {
       setCards((prev) => {
         if (!prev) return prev;
@@ -199,7 +204,10 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
     getSampleCards(sampleId)
       .then((plan) => {
         if (!alive) return;
-        setCards((prev) => (prev ? applySampleCards(prev, cardRows, fmt.subjects, plan) : prev));
+        const spans = fmt.free
+          ? subjects.map((s, i) => ({ code: s.code, from_q: ranges[i]?.from ?? 1, to_q: Math.max(ranges[i]?.from ?? 1, ranges[i]?.to ?? 0) })).filter((s) => s.to_q >= s.from_q && (subjects.find((x) => x.code === s.code)?.count ?? 0) > 0)
+          : fmt.subjects;
+        setCards((prev) => (prev ? applySampleCards(prev, cardRows, spans, plan) : prev));
       })
       .catch(() => undefined);
     return () => {
@@ -225,7 +233,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         runs,
         cards: cards ? cardsPayload(cards) : undefined,
         order,
-        sample_id: fmt?.free ? null : sampleId,
+        sample_id: sampleId,
       }),
     onSuccess: (s) => {
       setErr(null);
@@ -296,7 +304,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
           <input className={examInput} value={title} placeholder={`${fmt?.name ?? ""} · ${gradeLabel(grade)}`} onChange={(e) => setTitle(e.target.value)} />
         </label>
       </div>
-      {!fmt.free ? (
+      {fmt ? (
         <label className="block space-y-1">
           <span className={examLabel}>Format nümunəsi</span>
           <select className={examInput} value={sampleId ?? ""} onChange={(e) => setSampleId(e.target.value ? Number(e.target.value) : null)}>

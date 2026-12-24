@@ -18,7 +18,7 @@ from app.schemas.ai_brain import AiBrainSampleOut, AiBrainSampleQuestionOut
 from app.services.ai_brain_books import SECTORS, SUBJECTS
 from app.services.ai_brain_tests import EXTRA_SUBJECTS
 from app.services.ai_brain_samples import MAX_SAMPLE_BYTES, load_layout, page_image, page_key
-from app.services.ai_brain_sets import FORMATS, is_free
+from app.services.ai_brain_sets import FORMATS
 from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/ai-brain/samples", tags=["ai-brain"])
@@ -52,7 +52,7 @@ async def upload_sample(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin),
 ):
-    if format not in FORMATS or is_free(format):
+    if format not in FORMATS:
         raise HTTPException(status_code=400, detail="Format seçilməyib")
     picked = list(dict.fromkeys(s.strip() for s in subjects.split(",") if s.strip()))
     if any(s not in SUBJECTS and s not in EXTRA_SUBJECTS for s in picked):

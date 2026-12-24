@@ -37,7 +37,7 @@ export default function AiBrainSamplesPanel() {
   const [err, setErr] = useState<string | null>(null);
 
   const formatsQ = useQuery({ queryKey: ["ai-brain-set-formats"], queryFn: listSetFormats });
-  const formats = (formatsQ.data ?? []).filter((f) => !f.free && f.available);
+  const formats = (formatsQ.data ?? []).filter((f) => f.available);
   const fmt = formats.find((f) => f.slug === format);
   useEffect(() => {
     if (!format && formats.length) setFormat(formats[0].slug);
