@@ -19,6 +19,7 @@ from app.services.ai_brain_sources import (
         ('"Riyaziyyat" fənni üzrə 5-ci sinif üçün dərslik. (1-ci hissə)', ("az", "riyaziyyat", 5, 1)),
         ('"Azərbaycan dili" - tədris dili fənni üzrə 7-ci sinif üçün (2-ci hissə) dərslik', ("az", "ana_dili", 7, 2)),
         ('"İngilis dili" (Happy Campers) - əsas xarici dil fənni üzrə 2-ci sinif üçün dərslik', ("az", "ingilis", 2, None)),
+        ('"Ingilis dili" (Happy Campers) - əsas xarici dil fənni üzrə 4-cü sinif üçün dərslik', ("az", "ingilis", 4, None)),
         ('"English" (İngilis dili - əsas xarici dil) fənni üzrə 8-ci sinif üçün dərslik', ("az", "ingilis", 8, None)),
         ('"Математика" - Riyaziyyat fənni üzrə 6-cı sinif üçün dərslik', ("ru", "riyaziyyat", 6, None)),
         ('"Русский язык" fənni üzrə 3-cü sinif üçün dərslik', ("ru", "ana_dili", 3, None)),

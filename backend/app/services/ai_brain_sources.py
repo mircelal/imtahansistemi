@@ -77,9 +77,14 @@ def _sector(title: str) -> str | None:
     return "ru" if cyr > lat else "az"
 
 
+def _fold(title: str) -> str:
+    """Fənn axtarışı üçün I/İ/ı eyni sayılır: kataloqda «Ingilis dili» də yazılır."""
+    return title.replace("İ", "i").replace("I", "i").replace("ı", "i").lower()
+
+
 def guess_meta(title: str) -> dict:
     sector = _sector(title)
-    low = title.replace("İ", "i").replace("I", "ı" if sector == "az" else "i").lower()
+    low = _fold(title)
     grade = next((int(m.group(1)) for p in _GRADE if (m := p.search(low))), None)
     part = next((int(m.group(1)) for p in _PART if (m := p.search(low))), None)
     subject = None

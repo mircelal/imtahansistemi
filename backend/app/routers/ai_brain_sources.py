@@ -59,13 +59,20 @@ async def _fetch(url: str, db: AsyncSession) -> tuple[str, str, list[FoundBook]]
 
 
 async def _store(db: AsyncSession, src: AiBrainSource, kind: str, found: list[FoundBook]) -> None:
-    known = set((await db.scalars(select(AiBrainSourceItem.ref).where(AiBrainSourceItem.source_id == src.id))).all())
+    known = {i.ref: i for i in (await db.scalars(select(AiBrainSourceItem).where(AiBrainSourceItem.source_id == src.id))).all()}
     added = 0
     for b in found:
         ref = item_ref(b.url)
         if ref in known:
+            old = known[ref]
+            if not old.subject or not old.grade_level or not old.sector:
+                meta = guess_meta(b.title)
+                old.sector = old.sector or meta["sector"]
+                old.subject = old.subject or meta["subject"]
+                old.grade_level = old.grade_level or meta["grade_level"]
+                old.part = old.part or meta["part"]
             continue
-        known.add(ref)
+        known[ref] = None
         fname = file_name_of(b.title) if kind == "telegram" else None
         db.add(AiBrainSourceItem(source_id=src.id, ref=ref, url=b.url[:1024], title=b.title[:512], file_name=fname, **guess_meta(b.title)))
         added += 1
@@ -130,13 +137,17 @@ async def list_items(source_id: int, db: AsyncSession = Depends(get_db), _user: 
             )
         ).all()
     }
-    return [
-        AiBrainSourceItemOut(
-            id=i.id, url=i.url, title=i.title, sector=i.sector, subject=i.subject, grade_level=i.grade_level,
-            part=i.part, file_name=i.file_name, book_id=books.get(i.ref, (None, None))[0], book_status=books.get(i.ref, (None, None))[1],
+    out = []
+    for i in items:
+        meta = guess_meta(i.title)
+        out.append(
+            AiBrainSourceItemOut(
+                id=i.id, url=i.url, title=i.title,
+                sector=i.sector or meta["sector"], subject=i.subject or meta["subject"], grade_level=i.grade_level or meta["grade_level"],
+                part=i.part or meta["part"], file_name=i.file_name, book_id=books.get(i.ref, (None, None))[0], book_status=books.get(i.ref, (None, None))[1],
+            )
         )
-        for i in items
-    ]
+    return out
 
 
 @router.post("/{source_id}/import", response_model=AiBrainImportResult)
