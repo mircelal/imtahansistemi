@@ -6,6 +6,7 @@ from app.models.entities import AiBrainSetItem
 from app.services.ai_brain_sets import (
     DEFAULT_SHARES,
     build_plan,
+    card_sources,
     format_catalog,
     format_sections,
     judge,
@@ -479,3 +480,9 @@ def test_plan_cards_keep_each_passage_size():
     assert sizes == [2, 10]
     sentences = sorted(v[0]["options"]["passage_sentences"] for v in groups.values())
     assert sentences == [5, 19]
+
+
+def test_card_sources_keep_several_picks():
+    assert card_sources({"source": "book"}) == {"book"}
+    assert card_sources({"source": "all"}) == {"book", "exam", "ai"}
+    assert card_sources({"source": "book", "sources": ["book", "ai"]}) == {"book", "ai"}

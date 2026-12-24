@@ -905,22 +905,40 @@ def test_assets(sector: str, grade: int | None, subject: str | None, kind: str):
     return stmt
 
 
+def card_sources(card: dict | None) -> set[str]:
+    raw = (card or {}).get("sources")
+    if isinstance(raw, list) and raw:
+        return {str(s) for s in raw if s in ("book", "exam", "ai")} or {"book"}
+    src = (card or {}).get("source") or "book"
+    if src == "all":
+        return {"book", "exam", "ai"}
+    return {src} if src in ("book", "exam", "ai") else {"book"}
+
+
 async def _pick_asset(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, kind: str) -> AiBrainAsset | None:
     card = (ctx.cards or {}).get("images" if kind == "image" else "passages") or {}
-    if card.get("source") == "exam":
+    sources = card_sources(card)
+    rows: list[AiBrainAsset] = []
+    if "exam" in sources:
         stmt = test_assets(ctx.set.sector, ctx.set.grade_level, it.subject, kind)
-    else:
+        if kind == "image":
+            stmt = stmt.where(AiBrainAsset.category.in_(IMAGE_CATEGORIES))
+        else:
+            stmt = stmt.where(AiBrainAsset.word_count.between(30, 700))
+        if ctx.used_assets:
+            stmt = stmt.where(AiBrainAsset.id.not_in(ctx.used_assets))
+        rows += list((await db.scalars(stmt.limit(300))).all())
+    if "book" in sources:
         books = ctx.books.get(it.section) or []
-        if not books:
-            return None
-        stmt = select(AiBrainAsset).where(AiBrainAsset.book_id.in_(books), AiBrainAsset.kind == kind, AiBrainAsset.hidden.is_(False))
-    if kind == "image":
-        stmt = stmt.where(AiBrainAsset.category.in_(IMAGE_CATEGORIES))
-    else:
-        stmt = stmt.where(AiBrainAsset.word_count.between(30, 700))
-    if ctx.used_assets:
-        stmt = stmt.where(AiBrainAsset.id.not_in(ctx.used_assets))
-    rows = (await db.scalars(stmt.limit(300))).all()
+        if books:
+            stmt = select(AiBrainAsset).where(AiBrainAsset.book_id.in_(books), AiBrainAsset.kind == kind, AiBrainAsset.hidden.is_(False))
+            if kind == "image":
+                stmt = stmt.where(AiBrainAsset.category.in_(IMAGE_CATEGORIES))
+            else:
+                stmt = stmt.where(AiBrainAsset.word_count.between(30, 700))
+            if ctx.used_assets:
+                stmt = stmt.where(AiBrainAsset.id.not_in(ctx.used_assets))
+            rows += list((await db.scalars(stmt.limit(300))).all())
     if not rows:
         return None
     own = (it.options or {}).get("passage_sentences") or passage_cfg(ctx, it.section).get("sentences")
@@ -957,7 +975,8 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
     passage = first.passage
     extra = ""
     passage_field = ""
-    if first.group_no is not None and not passage:
+    passage_ai = "ai" in card_sources((ctx.cards or {}).get("passages")) or not (ctx.cards or {}).get("passages")
+    if first.group_no is not None and not passage and passage_ai:
         sentences = (first.options or {}).get("passage_sentences") or passage_cfg(ctx, first.section).get("sentences")
         layout = (ctx.set.config or {}).get("layout") or {}
         if not (first.options or {}).get("passage_sentences"):
@@ -1020,6 +1039,8 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
             line += " — sual verilən şəkilə əsaslansın, şəkil sualın yanında çap olunacaq («şəkildə…» deyə istinad et)."
             if asset is not None and asset.description:
                 line += f" Şəklin təsviri: {asset.description}"
+        elif it.want_image and "ai" in card_sources((ctx.cards or {}).get("images")):
+            line += " — sual şəkil və ya sxem əsasında olsun; şəkli və ya sxemi sualın mətnində aydın təsvir et."
         tasks.append(line)
     sample_text, sample_images = await sample_parts(ctx.sample, [it.number for it in batch])
     if sample_text:
@@ -1200,7 +1221,7 @@ async def process_set(db: AsyncSession, set_id: int) -> None:
             else:
                 _set_source(it, q)
         if it.group_no is not None and it.group_no not in passages:
-            asset = await _pick_asset(db, ctx, it, "passage")
+            asset = await _pick_asset(db, ctx, it, "passage") if card_sources((ctx.cards or {}).get("passages")) & {"book", "exam"} else None
             passages[it.group_no] = asset.text if asset else None
             if asset:
                 it.asset_id = asset.id
@@ -1213,7 +1234,7 @@ async def process_set(db: AsyncSession, set_id: int) -> None:
     for k, batch in enumerate(make_batches(todo), 1):
         image = asset = None
         try:
-            if batch[0].want_image:
+            if batch[0].want_image and card_sources((ctx.cards or {}).get("images")) & {"book", "exam"}:
                 asset = await _pick_asset(db, ctx, batch[0], "image")
                 if asset is not None:
                     image, url = await _store_image(asset)

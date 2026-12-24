@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { gradeLabel, type BookSector } from "../../../api/aiBrainBooks";
 import {
   availableCounts,
+  type AssetSource,
   type BankCard,
   type CardSource,
   type PassagePer,
@@ -19,15 +20,29 @@ const IMAGE_DEFAULT = ["riyaziyyat", "tebiet", "fizika", "kimya", "biologiya", "
 const PASSAGE_DEFAULT = ["ana_dili", "ingilis", "rus_dili", "edebiyyat"];
 const SENTENCES = Array.from({ length: 47 }, (_, i) => i + 4);
 const PER_TEXT = Array.from({ length: 19 }, (_, i) => i + 2);
+const ASSET_SOURCES: AssetSource[] = ["book", "exam", "ai"];
+
+function pickedSources(card?: { source?: string; sources?: AssetSource[] }): AssetSource[] {
+  if (card?.sources?.length) return ASSET_SOURCES.filter((s) => card.sources?.includes(s));
+  if (card?.source === "all") return [...ASSET_SOURCES];
+  if (card?.source === "exam" || card?.source === "ai" || card?.source === "book") return [card.source];
+  return ["book"];
+}
+
+function sourceField(sources: AssetSource[]): AssetSource | "all" {
+  return sources.length === ASSET_SOURCES.length ? "all" : sources[0] ?? "book";
+}
 
 export function defaultCards(rows: CardRow[], prev?: CardsDraft): CardsDraft {
   const by = <T,>(f: (r: CardRow) => T) => Object.fromEntries(rows.map((r) => [r.code, f(r)]));
   const isPassage = (r: CardRow) => !!r.subject && PASSAGE_DEFAULT.includes(r.subject);
+  const imageSources = pickedSources(prev?.images);
+  const passageSources = pickedSources(prev?.passages);
   return {
     bank: { format: prev?.bank.format ?? null, grade: prev?.bank.grade ?? null, source: prev?.bank.source ?? "all", counts: by((r) => Math.round(r.size * 0.2)) },
     variant: { format: prev?.variant.format ?? null, grade: prev?.variant.grade ?? null, source: prev?.variant.source ?? "all", counts: by((r) => Math.round(r.size * 0.3)) },
-    images: { source: prev?.images.source ?? "book", counts: by((r) => (r.subject && IMAGE_DEFAULT.includes(r.subject) ? Math.round(r.size * 0.1) : 0)) },
-    passages: { source: prev?.passages.source ?? "book", per: by((r) => ({ texts: isPassage(r) ? 1 : 0, sentences: 8, questions: 4, items: isPassage(r) ? [{ sentences: 8, questions: 4 }] : [] })) },
+    images: { source: sourceField(imageSources), sources: imageSources, counts: by((r) => (r.subject && IMAGE_DEFAULT.includes(r.subject) ? Math.round(r.size * 0.1) : 0)) },
+    passages: { source: sourceField(passageSources), sources: passageSources, per: by((r) => ({ texts: isPassage(r) ? 1 : 0, sentences: 8, questions: 4, items: isPassage(r) ? [{ sentences: 8, questions: 4 }] : [] })) },
     off: {
       bank: [],
       variant: [],
@@ -83,9 +98,11 @@ export function cardsPayload(d: CardsDraft): SetCards {
   return {
     bank: { ...d.bank, counts: zero("bank", d.bank.counts) },
     variant: { ...d.variant, counts: zero("variant", d.variant.counts) },
-    images: { ...d.images, counts: zero("images", d.images.counts) },
+    images: { ...d.images, source: sourceField(pickedSources(d.images)), sources: pickedSources(d.images), counts: zero("images", d.images.counts) },
     passages: {
       ...d.passages,
+      source: sourceField(pickedSources(d.passages)),
+      sources: pickedSources(d.passages),
       per: Object.fromEntries(Object.entries(d.passages.per).map(([c, p]) => [c, d.off.passages.includes(c) ? { ...p, texts: 0 } : p])),
     },
   };
@@ -170,14 +187,32 @@ function Card({ title, icon, tone, children }: { title: string; icon: string; to
   );
 }
 
-function Radio<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
+function SourceChecks({ value, onChange }: { value: AssetSource[]; onChange: (v: AssetSource[]) => void }) {
+  const allOn = ASSET_SOURCES.every((s) => value.includes(s));
+  const set = (next: AssetSource[]) => {
+    if (next.length) onChange(ASSET_SOURCES.filter((s) => next.includes(s)));
+  };
   return (
     <div>
       <p className="mb-1 text-[12px] font-semibold text-[#3a3a3c]">Mənbə</p>
       <div className="flex flex-wrap gap-x-5 gap-y-1">
-        {options.map(([v, label]) => (
+        <label className="flex items-center gap-1.5 text-[13px]">
+          <input type="checkbox" checked={allOn} onChange={() => set(allOn ? ["book"] : [...ASSET_SOURCES])} />
+          Hamısı
+        </label>
+        {(
+          [
+            ["book", "Kitabdan"],
+            ["exam", "İmtahandan"],
+            ["ai", "AI"],
+          ] as [AssetSource, string][]
+        ).map(([v, label]) => (
           <label key={v} className="flex items-center gap-1.5 text-[13px]">
-            <input type="radio" checked={value === v} onChange={() => onChange(v)} />
+            <input
+              type="checkbox"
+              checked={value.includes(v)}
+              onChange={() => set(value.includes(v) ? value.filter((s) => s !== v) : [...value, v])}
+            />
             {label}
           </label>
         ))}
@@ -229,12 +264,12 @@ export default function AiBrainSetCards({ sector, grade, formats, rows, value, o
   const imgAvail = useQuery({
     queryKey: ["ai-brain-available", sector, "image", grade],
     queryFn: () => availableCounts({ sector, kind: "image", grade, source: "exam" }),
-    enabled: value.images.source === "exam",
+    enabled: pickedSources(value.images).includes("exam"),
   });
   const passAvail = useQuery({
     queryKey: ["ai-brain-available", sector, "passage", grade],
     queryFn: () => availableCounts({ sector, kind: "passage", grade, source: "exam" }),
-    enabled: value.passages.source === "exam",
+    enabled: pickedSources(value.passages).includes("exam"),
   });
   const examHint = (counts: Record<string, number> | undefined, subject: string | null, unit: string) =>
     counts && subject ? <span className="ml-1 text-[11px] text-[#6e6e73]">(imtahanda {counts[subject] ?? 0} {unit})</span> : null;
@@ -267,10 +302,9 @@ export default function AiBrainSetCards({ sector, grade, formats, rows, value, o
       {bankCard("variant", "Köhnə sualların variantı", "variant", "bg-amber-50/60 text-amber-600", "AI sualın rəqəmlərini, adlarını dəyişib yeni variant yazır")}
 
       <Card title="Şəkilli və sxemli suallar" icon="image" tone="bg-violet-50/60 text-violet-600">
-        <Radio
-          value={value.images.source}
-          options={[["book", "Kitabdan"], ["exam", "İmtahandan"]]}
-          onChange={(source) => onChange({ ...value, images: { ...value.images, source } })}
+        <SourceChecks
+          value={pickedSources(value.images)}
+          onChange={(sources) => onChange({ ...value, images: { ...value.images, source: sourceField(sources), sources } })}
         />
         <Table
           head={
@@ -290,7 +324,7 @@ export default function AiBrainSetCards({ sector, grade, formats, rows, value, o
                 <span className="flex items-center gap-2">
                   <SubjectIcon subject={r.subject} />
                   {r.title}
-                  {value.images.source === "exam" ? examHint(imgAvail.data, r.subject, "şəkil") : null}
+                  {pickedSources(value.images).includes("exam") ? examHint(imgAvail.data, r.subject, "şəkil") : null}
                 </span>
               </td>
               <td className={`${td} text-center`}>
@@ -307,10 +341,9 @@ export default function AiBrainSetCards({ sector, grade, formats, rows, value, o
       </Card>
 
       <Card title="Oxu mətninə aid suallar" icon="passage" tone="bg-emerald-50/60 text-emerald-600">
-        <Radio
-          value={value.passages.source}
-          options={[["book", "Kitabdan"], ["exam", "İmtahandan"]]}
-          onChange={(source) => onChange({ ...value, passages: { ...value.passages, source } })}
+        <SourceChecks
+          value={pickedSources(value.passages)}
+          onChange={(sources) => onChange({ ...value, passages: { ...value.passages, source: sourceField(sources), sources } })}
         />
         <Table
           head={
@@ -348,7 +381,7 @@ export default function AiBrainSetCards({ sector, grade, formats, rows, value, o
                   <span className="flex items-center gap-2">
                     <SubjectIcon subject={r.subject} />
                     {r.title}
-                    {value.passages.source === "exam" ? examHint(passAvail.data, r.subject, "mətn") : null}
+                    {pickedSources(value.passages).includes("exam") ? examHint(passAvail.data, r.subject, "mətn") : null}
                   </span>
                 </td>
                 <td className={td}>

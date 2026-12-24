@@ -136,7 +136,8 @@ class AiBrainBankCard(BaseModel):
 
 
 class AiBrainImageCard(BaseModel):
-    source: str = Field(default="book", pattern="^(book|exam)$")
+    source: str = Field(default="book", pattern="^(all|book|exam|ai)$")
+    sources: list[str] = []
     counts: dict[str, int] = {}
 
 
@@ -153,7 +154,8 @@ class AiBrainPassagePer(BaseModel):
 
 
 class AiBrainPassageCard(BaseModel):
-    source: str = Field(default="book", pattern="^(book|exam)$")
+    source: str = Field(default="book", pattern="^(all|book|exam|ai)$")
+    sources: list[str] = []
     per: dict[str, AiBrainPassagePer] = {}
 
 
