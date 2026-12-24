@@ -369,18 +369,59 @@ def build_plan(
                     r["group_no"] = group_no
                 last_group[sec.code] = group_no
             idx = [i for i in idx if rows[i]["group_no"] is None]
+            if cards is not None:
+                raw_items = (((cards.get("passages") or {}).get("per") or {}).get(sec.code) or {}).get("items") or []
+                gids = []
+                for r in rows:
+                    if r["group_no"] is not None and r["group_no"] not in gids:
+                        gids.append(r["group_no"])
+                for i, gid in enumerate(gids):
+                    if i >= len(raw_items):
+                        break
+                    sent = int(raw_items[i].get("sentences") or 0)
+                    if sent:
+                        for r in rows:
+                            if r["group_no"] == gid:
+                                r["options"] = {**(r["options"] or {}), "passage_sentences": sent}
+        sizes: list[int] = []
+        sentence_for: list[int] = []
+        if lay_pass:
+            pass
         elif cards is not None:
             if sec.qtype == "mcq" and not sec.multi:
                 per = ((cards.get("passages") or {}).get("per") or {}).get(sec.code) or {}
-                size = max(1, int(per.get("questions") or GROUP_SIZE))
-                groups = take("passages", sec.code, n // size)
+                raw_items = per.get("items") or []
+                if raw_items:
+                    already = ("passage-items", sec.code) in left
+                    budget = take("passages", sec.code, len(raw_items)) if not already else 0
+                    left[("passage-items", sec.code)] = 1
+                    picked = raw_items[:budget]
+                    wanted = [max(1, int(it.get("questions") or 4)) for it in picked]
+                    sentences = [int(it.get("sentences") or per.get("sentences") or 8) for it in picked]
+                else:
+                    size = max(1, int(per.get("questions") or GROUP_SIZE))
+                    wanted = [size] * take("passages", sec.code, n // size)
+                    sentences = [int(per.get("sentences") or 8)] * len(wanted)
+                room = n
+                for qn, sn in zip(wanted, sentences):
+                    if qn <= room:
+                        sizes.append(qn)
+                        sentence_for.append(sn)
+                        room -= qn
+                groups = len(sizes)
         elif sec.subject in PASSAGE_SUBJECTS and sec.qtype == "mcq" and not sec.multi:
             groups = min(n // GROUP_SIZE, round(n * shares.get("passage", 0) / 100 / GROUP_SIZE))
-        if groups:
-            for g in range(groups):
+            sizes = [GROUP_SIZE] * groups
+        if groups and not lay_pass:
+            cursor = n
+            for g, size in enumerate(sizes or [GROUP_SIZE] * groups):
                 group_no += 1
-                for r in rows[n - (groups - g) * size : n - (groups - g - 1) * size]:
+                start = cursor - size
+                for r in rows[start:cursor]:
                     r["group_no"] = group_no
+                    if g < len(sentence_for):
+                        r["options"] = {**(r["options"] or {}), "passage_sentences": sentence_for[g]}
+                cursor = start
                 last_group[sec.code] = group_no
             grouped = [r for r in rows if r["group_no"] is not None]
             free = [r for r in rows if r["group_no"] is None]
@@ -388,8 +429,11 @@ def build_plan(
             for r, t in zip(free, _levels(len(free), mix)):
                 r["target"] = t
             pool = _levels(len(grouped), mix)
-            for g in range(groups):
-                for r, t in zip(grouped[g * size : (g + 1) * size], pool[g::groups]):
+            by_group: dict[int, list] = {}
+            for r in grouped:
+                by_group.setdefault(r["group_no"], []).append(r)
+            for gi, members in enumerate(by_group.values()):
+                for r, t in zip(members, pool[gi:: max(1, len(by_group))]):
                     r["target"] = t
             idx = [i for i in idx if rows[i]["group_no"] is None]
         if layout is None:
@@ -879,7 +923,8 @@ async def _pick_asset(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, kind: str
     rows = (await db.scalars(stmt.limit(300))).all()
     if not rows:
         return None
-    want = int(passage_cfg(ctx, it.section).get("sentences") or 0) * WORDS_PER_SENTENCE
+    own = (it.options or {}).get("passage_sentences") or passage_cfg(ctx, it.section).get("sentences")
+    want = int(own or 0) * WORDS_PER_SENTENCE
     rows = sorted(rows, key=lambda a: (a.topic_id != it.topic_id, abs((a.word_count or 0) - want) // 40 if want else 0, random.random()))
     ctx.used_assets.add(rows[0].id)
     return rows[0]
@@ -913,14 +958,15 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
     extra = ""
     passage_field = ""
     if first.group_no is not None and not passage:
-        sentences = passage_cfg(ctx, first.section).get("sentences")
+        sentences = (first.options or {}).get("passage_sentences") or passage_cfg(ctx, first.section).get("sentences")
         layout = (ctx.set.config or {}).get("layout") or {}
-        for a, b in layout.get("passages") or []:
-            if a <= first.number <= b:
-                own = (layout.get("passage_sentences") or {}).get(str(a))
-                if own:
-                    sentences = own
-                break
+        if not (first.options or {}).get("passage_sentences"):
+            for a, b in layout.get("passages") or []:
+                if a <= first.number <= b:
+                    own = (layout.get("passage_sentences") or {}).get(str(a))
+                    if own:
+                        sentences = own
+                    break
         size = f"təxminən {int(sentences)} cümləlik" if sentences else "120–200 sözlük"
         extra += f"Əvvəlcə {s.grade_level}-ci sinif üçün {size} orijinal oxu mətni yaz (passage), suallar həmin mətnə aid olsun.\n"
         passage_field = '"passage":"oxu mətni",'

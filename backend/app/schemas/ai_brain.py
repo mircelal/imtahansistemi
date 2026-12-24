@@ -140,10 +140,16 @@ class AiBrainImageCard(BaseModel):
     counts: dict[str, int] = {}
 
 
+class AiBrainPassageItem(BaseModel):
+    sentences: int = Field(default=8, ge=3, le=50)
+    questions: int = Field(default=4, ge=1, le=20)
+
+
 class AiBrainPassagePer(BaseModel):
     texts: int = Field(default=0, ge=0, le=20)
     sentences: int = Field(default=8, ge=3, le=50)
     questions: int = Field(default=4, ge=1, le=20)
+    items: list[AiBrainPassageItem] = []
 
 
 class AiBrainPassageCard(BaseModel):

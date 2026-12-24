@@ -27,7 +27,7 @@ export function defaultCards(rows: CardRow[], prev?: CardsDraft): CardsDraft {
     bank: { format: prev?.bank.format ?? null, grade: prev?.bank.grade ?? null, source: prev?.bank.source ?? "all", counts: by((r) => Math.round(r.size * 0.2)) },
     variant: { format: prev?.variant.format ?? null, grade: prev?.variant.grade ?? null, source: prev?.variant.source ?? "all", counts: by((r) => Math.round(r.size * 0.3)) },
     images: { source: prev?.images.source ?? "book", counts: by((r) => (r.subject && IMAGE_DEFAULT.includes(r.subject) ? Math.round(r.size * 0.1) : 0)) },
-    passages: { source: prev?.passages.source ?? "book", per: by((r) => ({ texts: isPassage(r) ? 1 : 0, sentences: 8, questions: 4 })) },
+    passages: { source: prev?.passages.source ?? "book", per: by((r) => ({ texts: isPassage(r) ? 1 : 0, sentences: 8, questions: 4, items: isPassage(r) ? [{ sentences: 8, questions: 4 }] : [] })) },
     off: {
       bank: [],
       variant: [],
@@ -59,12 +59,14 @@ export function applySampleCards(
       ? section.passages
       : plan.passages.filter((p) => p.to_q >= from && p.from_q <= to).map((p) => ({ sentences: p.sentences, questions: p.questions }));
     if (!passes.length) {
-      per[row.code] = { texts: 0, sentences: 8, questions: 4 };
+      per[row.code] = { texts: 0, sentences: 8, questions: 4, items: [] };
       offPassages.push(row.code);
     } else {
-      const sentences = Math.min(50, Math.max(4, passes[0].sentences || 8));
-      const questions = Math.min(20, Math.max(2, passes[0].questions || 2));
-      per[row.code] = { texts: passes.length, sentences, questions, items: passes };
+      const items = passes.map((p) => ({
+        sentences: Math.min(50, Math.max(4, p.sentences || 8)),
+        questions: Math.min(20, Math.max(2, p.questions || 2)),
+      }));
+      per[row.code] = { texts: items.length, sentences: items[0].sentences, questions: items[0].questions, items };
     }
   }
   return {
@@ -322,10 +324,21 @@ export default function AiBrainSetCards({ sector, grade, formats, rows, value, o
           }
         >
           {rows.map((r) => {
-            const p: PassagePer = value.passages.per[r.code] ?? { texts: 0, sentences: 8, questions: 4 };
+            const p: PassagePer = value.passages.per[r.code] ?? { texts: 0, sentences: 8, questions: 4, items: [] };
+            const items = p.items?.length ? p.items : p.texts ? Array.from({ length: p.texts }, () => ({ sentences: p.sentences, questions: p.questions })) : [];
             const on = isOn("passages", r.code);
-            const set = (q: Partial<PassagePer>) =>
-              onChange({ ...value, passages: { ...value.passages, per: { ...value.passages.per, [r.code]: { ...p, ...q } } } });
+            const write = (next: PassagePer) =>
+              onChange({ ...value, passages: { ...value.passages, per: { ...value.passages.per, [r.code]: next } } });
+            const setItem = (i: number, q: { sentences?: number; questions?: number }) => {
+              const next = items.map((item, j) => (j === i ? { ...item, ...q } : item));
+              write({ texts: next.length, sentences: next[0]?.sentences ?? p.sentences, questions: next[0]?.questions ?? p.questions, items: next });
+            };
+            const setTexts = (texts: number) => {
+              const next = items.slice(0, texts);
+              while (next.length < texts) next.push({ sentences: next[next.length - 1]?.sentences ?? 8, questions: next[next.length - 1]?.questions ?? 4 });
+              write({ texts, sentences: next[0]?.sentences ?? 8, questions: next[0]?.questions ?? 4, items: next });
+            };
+            const used = items.reduce((n, item) => n + item.questions, 0);
             return (
               <tr key={r.code}>
                 <td className="px-2">
@@ -337,32 +350,38 @@ export default function AiBrainSetCards({ sector, grade, formats, rows, value, o
                     {r.title}
                     {value.passages.source === "exam" ? examHint(passAvail.data, r.subject, "mətn") : null}
                   </span>
-                  {p.items && p.items.length > 1 ? (
-                    <span className="mt-0.5 block text-[11px] text-[#6e6e73]">
-                      {p.items.map((item) => `${item.sentences} cümlə / ${item.questions} sual`).join(" · ")}
-                    </span>
-                  ) : null}
                 </td>
                 <td className={td}>
-                  <select className={sel} disabled={!on} value={p.sentences} onChange={(e) => set({ sentences: Number(e.target.value) })}>
-                    {SENTENCES.map((n) => (
-                      <option key={n} value={n}>
-                        {n} cümlə
-                      </option>
+                  <div className="space-y-1">
+                    {(items.length ? items : [{ sentences: p.sentences, questions: p.questions }]).map((item, i) => (
+                      <label key={i} className="flex items-center gap-1">
+                        {items.length > 1 ? <span className="w-12 shrink-0 text-[11px] text-[#6e6e73]">{i + 1}-ci</span> : null}
+                        <select className={sel} disabled={!on || !items.length} value={item.sentences} onChange={(e) => setItem(i, { sentences: Number(e.target.value) })}>
+                          {SENTENCES.map((n) => (
+                            <option key={n} value={n}>
+                              {n} cümlə
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                     ))}
-                  </select>
+                  </div>
                 </td>
                 <td className={td}>
-                  <select className={sel} disabled={!on} value={p.questions} onChange={(e) => set({ questions: Number(e.target.value) })}>
-                    {PER_TEXT.map((n) => (
-                      <option key={n} value={n}>
-                        {n} sual
-                      </option>
+                  <div className="space-y-1">
+                    {(items.length ? items : [{ sentences: p.sentences, questions: p.questions }]).map((item, i) => (
+                      <select key={i} className={sel} disabled={!on || !items.length} value={item.questions} onChange={(e) => setItem(i, { questions: Number(e.target.value) })}>
+                        {PER_TEXT.map((n) => (
+                          <option key={n} value={n}>
+                            {n} sual
+                          </option>
+                        ))}
+                      </select>
                     ))}
-                  </select>
+                  </div>
                 </td>
                 <td className={`${td} text-center`}>
-                  <Stepper value={p.texts} max={Math.max(0, Math.floor(r.size / p.questions))} disabled={!on} onChange={(texts) => set({ texts })} />
+                  <Stepper value={p.texts} max={Math.max(p.texts, p.texts + Math.floor(Math.max(0, r.size - used) / 2))} disabled={!on} onChange={setTexts} />
                 </td>
               </tr>
             );

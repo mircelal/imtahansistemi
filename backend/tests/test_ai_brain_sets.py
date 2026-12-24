@@ -459,3 +459,23 @@ def test_plan_cards_counts_per_subject():
     groups = Counter(r["group_no"] for r in plan if r["group_no"] is not None and r["qtype"] == "mcq")
     assert len(groups) == 2 and set(groups.values()) == {3}
     assert all(r["subject"] == "ana_dili" for r in plan if r["group_no"] is not None)
+
+
+def test_plan_cards_keep_each_passage_size():
+    secs = format_sections("monitorinq_iv")
+    ana = next(s.code for s in secs if s.subject == "ana_dili")
+    cards = {
+        "bank": {"counts": {}},
+        "variant": {"counts": {}},
+        "images": {"counts": {}},
+        "passages": {"per": {ana: {"texts": 2, "sentences": 5, "questions": 2, "items": [{"sentences": 5, "questions": 2}, {"sentences": 19, "questions": 10}]}}},
+    }
+    plan = build_plan(secs, {}, DEFAULT_SHARES, seed=4, cards=cards)
+    groups = {}
+    for r in plan:
+        if r["group_no"] is not None and r["qtype"] == "mcq":
+            groups.setdefault(r["group_no"], []).append(r)
+    sizes = sorted(len(v) for v in groups.values())
+    assert sizes == [2, 10]
+    sentences = sorted(v[0]["options"]["passage_sentences"] for v in groups.values())
+    assert sentences == [5, 19]
