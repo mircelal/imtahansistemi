@@ -159,11 +159,118 @@ def pdf_sections(page_texts: list[str]) -> list[dict]:
     return out
 
 
-def stitch_questions(found: list[tuple[int, list[dict]]], page_texts: list[str]) -> list[dict]:
+_CYR = re.compile(r"[А-Яа-яЁёІі]")
+_AZ_LETTER = re.compile(r"[əğıöüşçƏĞİÖÜŞÇ]")
+_MATH_HINT = re.compile(
+    r"ədəd|hesabla|tənlik|bərabər|cəm|fərq|hasil|nisbət|faiz|bucaq|üçbucaq|perimetr|sahə|kvadrat|yuvarlaq|mərtəbə|\d\s*[+\-−×x*:/=<>]",
+    re.IGNORECASE,
+)
+_SUBJECT_HINTS = (
+    ("riyaziyyat", _MATH_HINT),
+    ("fizika", re.compile(r"qüvvə|sürət|cisim|enerji|volt|amper|işıq şüa", re.IGNORECASE)),
+    ("kimya", re.compile(r"maddə|reaksiya|molekul|atom|turşu|məhlul|oksid", re.IGNORECASE)),
+    ("biologiya", re.compile(r"hüceyrə|orqanizm|fotosintez|irsiyyət", re.IGNORECASE)),
+    ("tebiet", re.compile(r"bitki|heyvan|təbiət|hava|su dövran", re.IGNORECASE)),
+    ("cografiya", re.compile(r"xəritə|materik|iqlim|ölkənin paytaxt", re.IGNORECASE)),
+    ("ingilis", re.compile(r"\b(the|which|choose|correct|answer|what|who|how|complete)\b", re.IGNORECASE)),
+)
+
+
+def infer_subject(text: str, sector: str = "az") -> str | None:
+    """Oxunmuş sual mətnindən fənn. Başlıq olmayanda işlədilir."""
+    raw = text or ""
+    digits = len(re.findall(r"\d", raw))
+    if digits >= 3 and _MATH_HINT.search(raw):
+        return "riyaziyyat"
+    for code, hint in _SUBJECT_HINTS:
+        if code != "riyaziyyat" and code != "ingilis" and hint.search(raw):
+            return code
+    cyr = len(_CYR.findall(raw))
+    latin = len(re.findall(r"[A-Za-z]", raw))
+    if cyr >= 3 and cyr >= latin:
+        return "ana_dili" if sector == "ru" else "rus_dili"
+    if _SUBJECT_HINTS[-1][1].search(raw) and not _AZ_LETTER.search(raw):
+        return "ingilis"
+    if _AZ_LETTER.search(raw) or re.search(r"\b(hansı|cümlə|sözü|mətnə)\b", raw, re.IGNORECASE):
+        return "dovlet_dili" if sector == "ru" else "ana_dili"
+    if latin >= 12 and latin > cyr and not _AZ_LETTER.search(raw):
+        return "ingilis"
+    return None
+
+
+def _smooth_subjects(labels: list[str | None]) -> list[str | None]:
+    out = list(labels)
+    for i, label in enumerate(out):
+        if label is None:
+            out[i] = next((x for x in out[i + 1 :] if x), None) or next((x for x in reversed(out[:i]) if x), None)
+    for i in range(1, len(out) - 1):
+        if out[i - 1] and out[i - 1] == out[i + 1] and out[i] != out[i - 1]:
+            out[i] = out[i - 1]
+    return out
+
+
+def sections_from_reading(items: list[dict], sector: str = "az") -> list[dict]:
+    """Başlıqsız nümunədə fənn bölmələri sual mətnindən qurulur. items: page, n, text."""
+    labels = _smooth_subjects([infer_subject(str(it.get("text") or ""), sector) for it in items])
+    sections: list[dict] = []
+    for it, subj in zip(items, labels):
+        if not subj:
+            continue
+        page_no = int(it["page"])
+        number = int(it["n"])
+        if not sections or sections[-1]["subject"] != subj:
+            sections.append({"subject": subj, "numbers": [], "pages": [], "count": 0})
+        sec = sections[-1]
+        if number not in sec["numbers"]:
+            sec["numbers"].append(number)
+        if page_no not in sec["pages"]:
+            sec["pages"].append(page_no)
+    for sec in sections:
+        sec["count"] = len(sec["numbers"])
+    return [sec for sec in sections if sec["count"]]
+
+
+def _stitch_reading(found: list[tuple[int, list[dict]]], sector: str) -> list[dict]:
+    items = [{"page": page_no, "n": q["n"], "text": q["text"], "kind": q["kind"]} for page_no, qs in found for q in qs]
+    sections = sections_from_reading(items, sector)
+    if not sections:
+        return []
+    merged: dict[tuple[int, int], dict] = {}
+    cursor = 0
+    for page_no, qs in found:
+        for q in qs:
+            while cursor < len(sections) - 1 and q["n"] not in sections[cursor]["numbers"]:
+                cursor += 1
+            si = cursor if q["n"] in sections[cursor]["numbers"] else None
+            if si is None:
+                si = next((i for i, sec in enumerate(sections) if page_no in sec["pages"] and q["n"] in sec["numbers"]), None)
+            if si is None:
+                continue
+            key = (si, q["n"])
+            cur = merged.get(key)
+            if cur is None:
+                merged[key] = {"kind": q["kind"], "text": q["text"], "pages": [page_no], "src": q["n"], "section": si}
+            elif page_no not in cur["pages"]:
+                cur["pages"].append(page_no)
+                cur["text"] = f"{cur['text']}\n{q['text']}"
+    seen: dict[int, int] = {}
+    restart = any(seen.update({src: seen.get(src, 0) + 1}) or seen[src] > 1 for _si, src in merged)
+    out, seq = [], 1
+    for si, sec in enumerate(sections):
+        for src in sec["numbers"]:
+            item = merged.get((si, src))
+            if not item:
+                continue
+            out.append({**item, "number": seq if restart else src})
+            seq += 1
+    return out
+
+
+def stitch_questions(found: list[tuple[int, list[dict]]], page_texts: list[str], sector: str = "az") -> list[dict]:
     """Fənn nömrəsi yenidən başlayanda sualları ayrı saxlayır və ardıcıl nömrələyir."""
     sections = pdf_sections(page_texts)
     if not sections:
-        return []
+        return _stitch_reading(found, sector)
     heads = _head_codes()
     owner: dict[tuple[int, int], int] = {}
     current: str | None = None
@@ -314,7 +421,7 @@ async def process_sample(db: AsyncSession, sample_id: int) -> None:
                 await db.commit()
         finally:
             doc.close()
-        stitched = stitch_questions(found, page_texts)
+        stitched = stitch_questions(found, page_texts, sample.sector or "az")
         if not stitched:
             stitched = [
                 {"number": n, "src": n, "section": 0, "kind": q["kind"], "text": q["text"], "pages": q["pages"]}
@@ -671,6 +778,13 @@ async def load_layout(
         if doc is not None:
             page_texts = [doc[i].get_text() or "" for i in range(min(doc.page_count, MAX_SAMPLE_PAGES))]
             sections = pdf_sections(page_texts)
+            if not sections:
+                qrows = list((await db.scalars(select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id))).all())
+                reading = []
+                for q in sorted(qrows, key=lambda row: row.number):
+                    src = (q.analysis or {}).get("src") or q.number
+                    reading.append({"page": min(q.pages or [1]), "n": int(src), "text": q.text})
+                sections = sections_from_reading(reading, sample.sector or "az")
             passages = [
                 {"from_q": a, "to_q": b, "questions": b - a + 1, "sentences": int((layout.get("passage_sentences") or {}).get(str(a)) or 0)}
                 for a, b in layout.get("passages") or []

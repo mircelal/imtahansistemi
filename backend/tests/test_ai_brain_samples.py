@@ -1,7 +1,7 @@
 import asyncio
 
 from app.models.entities import AiBrainSample, AiBrainSampleQuestion
-from app.services.ai_brain_samples import SampleRef, merge_pages, parse_page, pdf_sections, reading_passages, sample_layout, sample_parts, stitch_questions, too_similar
+from app.services.ai_brain_samples import SampleRef, infer_subject, merge_pages, parse_page, pdf_sections, reading_passages, sample_layout, sample_parts, sections_from_reading, stitch_questions, too_similar
 
 
 def test_parse_and_merge_keep_numbers_and_pages():
@@ -91,6 +91,26 @@ def test_restarted_subject_numbers_stay_separate():
     stitched = stitch_questions(found, pages)
     assert [q["number"] for q in stitched] == [1, 2, 3, 4, 5, 6, 7]
     assert stitched[-1]["src"] == 5 and stitched[-1]["text"] == "rus beş"
+
+
+def test_subject_comes_from_question_text_without_heading():
+    assert infer_subject("Hansı cümlədə səhv yazılmış söz var?") == "ana_dili"
+    assert infer_subject("946275 ədədinin yüzlüklər mərtəbəsindəki rəqəm neçədir?") == "riyaziyyat"
+    assert infer_subject("Choose the correct answer. My grandmother is fifty-eight.") == "ingilis"
+    assert infer_subject("Что это? A) стакан B) чайник") == "rus_dili"
+    found = [
+        (1, [{"n": 1, "kind": "mcq", "text": "Hansı söz düzgün yazılıb?"}]),
+        (2, [{"n": 2, "kind": "mcq", "text": "12 + 30 cəmi neçədir?"}]),
+        (3, [{"n": 1, "kind": "mcq", "text": "Что это? A) стол B) стул"}]),
+    ]
+    stitched = stitch_questions(found, ["", "", ""], "az")
+    assert [q["number"] for q in stitched] == [1, 2, 3]
+    assert stitched[-1]["src"] == 1 and stitched[-1]["section"] == 2
+    sections = sections_from_reading(
+        [{"page": 1, "n": 1, "text": "Hansı söz düzgün yazılıb?"}, {"page": 2, "n": 2, "text": "12 + 30 cəmi neçədir?"}],
+        "az",
+    )
+    assert [s["subject"] for s in sections] == ["ana_dili", "riyaziyyat"]
 
 
 def test_suffix_word_is_not_a_picture_question():
