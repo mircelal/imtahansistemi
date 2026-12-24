@@ -815,21 +815,21 @@ def book_questions(sector: str, fmt: str | None, grade: int | None, exclude_set:
 async def _pick_card(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, card: dict) -> AiBrainTestQuestion | AiBrainSetItem | None:
     s = ctx.set
     fmt, grade = card.get("format") or None, card.get("grade") or s.grade_level
-    source = card.get("source") or "all"
+    sources = bank_sources(card)
     rows: list = []
-    if source in ("all", "exam"):
+    if "exam" in sources:
         stmt = exam_questions(s.sector, fmt, grade).where(
             func.coalesce(AiBrainTestQuestion.subject, AiBrainTest.subject) == it.subject, AiBrainTestQuestion.qtype == it.qtype
         )
         rows += (await db.scalars(_not_used(ctx, stmt).limit(200))).all()
-    if source in ("all", "book"):
+    if "book" in sources:
         stmt = book_questions(s.sector, fmt, grade, s.id).where(
             AiBrainSetItem.subject == it.subject, AiBrainSetItem.qtype == it.qtype, AiBrainSetItem.multi == it.multi
         )
         if ctx.used_items:
             stmt = stmt.where(AiBrainSetItem.id.not_in(ctx.used_items))
         rows += (await db.scalars(stmt.limit(200))).all()
-    if source in ("all", "ai") and it.qtype == "mcq" and not it.multi:
+    if "ai" in sources and it.qtype == "mcq" and not it.multi:
         rows += [q for q in await ai_bank_questions(db, s.sector, grade, it.subject, fmt) if q.id not in ctx.used_bank][:200]
     rows = [q for q in rows if (q.options or {}).get("correct_key") or q.qtype == "essay"]
     n_ch = int((it.options or {}).get("n_choices") or 0)
@@ -913,6 +913,16 @@ def card_sources(card: dict | None) -> set[str]:
     if src == "all":
         return {"book", "exam", "ai"}
     return {src} if src in ("book", "exam", "ai") else {"book"}
+
+
+def bank_sources(card: dict | None) -> set[str]:
+    raw = (card or {}).get("sources")
+    if isinstance(raw, list) and raw:
+        return {str(s) for s in raw if s in ("book", "exam", "ai")} or {"book", "exam", "ai"}
+    src = (card or {}).get("source") or "all"
+    if src == "all":
+        return {"book", "exam", "ai"}
+    return {src} if src in ("book", "exam", "ai") else {"book", "exam", "ai"}
 
 
 async def _pick_asset(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, kind: str) -> AiBrainAsset | None:

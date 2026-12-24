@@ -118,13 +118,17 @@ async def available(
     format: str | None = None,
     grade: int | None = Query(None, ge=1, le=11),
     source: str = Query("all", pattern="^(all|book|exam|ai)$"),
+    sources: str | None = None,
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(require_admin),
 ) -> dict[str, int]:
     """Kartlardakı «Mövcud» sütunu: fənn kodu → hazır sual (və ya imtahan şəkli/mətni) sayı."""
+    picked = {s for s in (sources or "").split(",") if s in ("book", "exam", "ai")}
+    if not picked:
+        picked = {"book", "exam", "ai"} if source == "all" else {source}
     counts: dict[str, int] = {}
     if kind != "questions":
-        if source == "exam":
+        if "exam" in picked:
             stmt = test_assets(sector, grade, None, kind)
             if kind == "image":
                 stmt = stmt.where(AiBrainAsset.category.in_(IMAGE_CATEGORIES))
@@ -132,18 +136,18 @@ async def available(
             counts = {str(s): int(n) for s, n in rows.all() if s}
         return counts
     fmt = format or None
-    if source in ("all", "exam"):
+    if "exam" in picked:
         subj = func.coalesce(AiBrainTestQuestion.subject, AiBrainTest.subject)
         rows = await db.execute(exam_questions(sector, fmt, grade).with_only_columns(subj, func.count()).group_by(subj))
         for s, n in rows.all():
             if s:
                 counts[str(s)] = counts.get(str(s), 0) + int(n)
-    if source in ("all", "book"):
+    if "book" in picked:
         stmt = book_questions(sector, fmt, grade).with_only_columns(AiBrainSetItem.subject, func.count()).group_by(AiBrainSetItem.subject)
         for s, n in (await db.execute(stmt)).all():
             if s:
                 counts[str(s)] = counts.get(str(s), 0) + int(n)
-    if source in ("all", "ai"):
+    if "ai" in picked:
         for q in await ai_bank_questions(db, sector, grade, fmt=fmt):
             counts[q.subject] = counts.get(q.subject, 0) + 1
     return counts

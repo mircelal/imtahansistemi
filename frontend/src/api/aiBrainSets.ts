@@ -30,7 +30,7 @@ export type SetSubjectInput = {
 export type SetShares = { bank: number; variant: number; image: number; passage: number };
 
 export type CardSource = "all" | "book" | "exam" | "ai";
-export type BankCard = { format: string | null; grade: number | null; source: CardSource; counts: Record<string, number> };
+export type BankCard = { format: string | null; grade: number | null; source: CardSource; sources?: AssetSource[]; counts: Record<string, number> };
 export type AssetSource = "book" | "exam" | "ai";
 export type ImageCard = { source: AssetSource | "all"; sources?: AssetSource[]; counts: Record<string, number> };
 export type PassagePer = { texts: number; sentences: number; questions: number; items?: { sentences: number; questions: number }[] };
@@ -43,9 +43,10 @@ export async function availableCounts(params: {
   format?: string | null;
   grade?: number | null;
   source: CardSource;
+  sources?: string;
 }): Promise<Record<string, number>> {
   const { data } = await api.get<Record<string, number>>("/api/ai-brain/sets/available", {
-    params: { ...params, format: params.format || undefined, grade: params.grade || undefined },
+    params: { ...params, format: params.format || undefined, grade: params.grade || undefined, sources: params.sources || undefined },
   });
   return data;
 }

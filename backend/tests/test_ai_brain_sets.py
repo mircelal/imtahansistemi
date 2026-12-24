@@ -6,6 +6,7 @@ from app.models.entities import AiBrainSetItem
 from app.services.ai_brain_sets import (
     DEFAULT_SHARES,
     build_plan,
+    bank_sources,
     card_sources,
     format_catalog,
     format_sections,
@@ -486,3 +487,5 @@ def test_card_sources_keep_several_picks():
     assert card_sources({"source": "book"}) == {"book"}
     assert card_sources({"source": "all"}) == {"book", "exam", "ai"}
     assert card_sources({"source": "book", "sources": ["book", "ai"]}) == {"book", "ai"}
+    assert bank_sources({"source": "all"}) == {"book", "exam", "ai"}
+    assert bank_sources({"source": "book", "sources": ["book", "exam"]}) == {"book", "exam"}

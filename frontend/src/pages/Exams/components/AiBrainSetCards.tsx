@@ -5,7 +5,6 @@ import {
   availableCounts,
   type AssetSource,
   type BankCard,
-  type CardSource,
   type PassagePer,
   type SetCards,
   type SetFormat,
@@ -33,14 +32,23 @@ function sourceField(sources: AssetSource[]): AssetSource | "all" {
   return sources.length === ASSET_SOURCES.length ? "all" : sources[0] ?? "book";
 }
 
+function pickedBankSources(card?: { source?: string; sources?: AssetSource[] }): AssetSource[] {
+  if (card?.sources?.length) return ASSET_SOURCES.filter((s) => card.sources?.includes(s));
+  if (!card?.source || card.source === "all") return [...ASSET_SOURCES];
+  if (card.source === "exam" || card.source === "ai" || card.source === "book") return [card.source];
+  return [...ASSET_SOURCES];
+}
+
 export function defaultCards(rows: CardRow[], prev?: CardsDraft): CardsDraft {
   const by = <T,>(f: (r: CardRow) => T) => Object.fromEntries(rows.map((r) => [r.code, f(r)]));
   const isPassage = (r: CardRow) => !!r.subject && PASSAGE_DEFAULT.includes(r.subject);
   const imageSources = pickedSources(prev?.images);
   const passageSources = pickedSources(prev?.passages);
+  const bankSources = pickedBankSources(prev?.bank);
+  const variantSources = pickedBankSources(prev?.variant);
   return {
-    bank: { format: prev?.bank.format ?? null, grade: prev?.bank.grade ?? null, source: prev?.bank.source ?? "all", counts: by((r) => Math.round(r.size * 0.2)) },
-    variant: { format: prev?.variant.format ?? null, grade: prev?.variant.grade ?? null, source: prev?.variant.source ?? "all", counts: by((r) => Math.round(r.size * 0.3)) },
+    bank: { format: prev?.bank.format ?? null, grade: prev?.bank.grade ?? null, source: sourceField(bankSources), sources: bankSources, counts: by((r) => Math.round(r.size * 0.2)) },
+    variant: { format: prev?.variant.format ?? null, grade: prev?.variant.grade ?? null, source: sourceField(variantSources), sources: variantSources, counts: by((r) => Math.round(r.size * 0.3)) },
     images: { source: sourceField(imageSources), sources: imageSources, counts: by((r) => (r.subject && IMAGE_DEFAULT.includes(r.subject) ? Math.round(r.size * 0.1) : 0)) },
     passages: { source: sourceField(passageSources), sources: passageSources, per: by((r) => ({ texts: isPassage(r) ? 1 : 0, sentences: 8, questions: 4, items: isPassage(r) ? [{ sentences: 8, questions: 4 }] : [] })) },
     off: {
@@ -96,8 +104,8 @@ export function cardsPayload(d: CardsDraft): SetCards {
   const zero = (key: CardKey, counts: Record<string, number>) =>
     Object.fromEntries(Object.entries(counts).map(([c, n]) => [c, d.off[key].includes(c) ? 0 : n]));
   return {
-    bank: { ...d.bank, counts: zero("bank", d.bank.counts) },
-    variant: { ...d.variant, counts: zero("variant", d.variant.counts) },
+    bank: { ...d.bank, source: sourceField(pickedBankSources(d.bank)), sources: pickedBankSources(d.bank), counts: zero("bank", d.bank.counts) },
+    variant: { ...d.variant, source: sourceField(pickedBankSources(d.variant)), sources: pickedBankSources(d.variant), counts: zero("variant", d.variant.counts) },
     images: { ...d.images, source: sourceField(pickedSources(d.images)), sources: pickedSources(d.images), counts: zero("images", d.images.counts) },
     passages: {
       ...d.passages,
@@ -187,7 +195,7 @@ function Card({ title, icon, tone, children }: { title: string; icon: string; to
   );
 }
 
-function SourceChecks({ value, onChange }: { value: AssetSource[]; onChange: (v: AssetSource[]) => void }) {
+function SourceChecks({ value, onChange, book = "Kitabdan", exam = "İmtahandan" }: { value: AssetSource[]; onChange: (v: AssetSource[]) => void; book?: string; exam?: string }) {
   const allOn = ASSET_SOURCES.every((s) => value.includes(s));
   const set = (next: AssetSource[]) => {
     if (next.length) onChange(ASSET_SOURCES.filter((s) => next.includes(s)));
@@ -202,8 +210,8 @@ function SourceChecks({ value, onChange }: { value: AssetSource[]; onChange: (v:
         </label>
         {(
           [
-            ["book", "Kitabdan"],
-            ["exam", "İmtahandan"],
+            ["book", book],
+            ["exam", exam],
             ["ai", "AI"],
           ] as [AssetSource, string][]
         ).map(([v, label]) => (
@@ -429,9 +437,10 @@ export default function AiBrainSetCards({ sector, grade, formats, rows, value, o
 
 function useAvail(sector: BookSector, grade: number, card: BankCard) {
   const g = card.grade ?? grade;
+  const sources = pickedBankSources(card);
   return useQuery({
-    queryKey: ["ai-brain-available", sector, "questions", card.format, g, card.source],
-    queryFn: () => availableCounts({ sector, format: card.format, grade: g, source: card.source }),
+    queryKey: ["ai-brain-available", sector, "questions", card.format, g, sources.join(",")],
+    queryFn: () => availableCounts({ sector, format: card.format, grade: g, source: sourceField(sources), sources: sources.join(",") }),
   });
 }
 
@@ -540,7 +549,7 @@ function BankCardView(props: {
   const fixed = props.formats.filter((f) => !f.free);
   return (
     <Card title={props.title} icon={props.icon} tone={props.tone}>
-      <div className="grid gap-2 sm:grid-cols-3">
+      <div className="grid gap-2 sm:grid-cols-2">
         <label className="space-y-1">
           <span className="text-[12px] font-semibold text-[#3a3a3c]">
             İmtahan növü <span className="text-rose-600">*</span>
@@ -566,16 +575,13 @@ function BankCardView(props: {
             ))}
           </select>
         </label>
-        <label className="space-y-1">
-          <span className="text-[12px] font-semibold text-[#3a3a3c]">Mənbə</span>
-          <select className={sel} value={card.source} onChange={(e) => props.onCard({ ...card, source: e.target.value as CardSource })}>
-            <option value="all">Hamısı (Kitab + İmtahan + AI)</option>
-            <option value="book">Kitab</option>
-            <option value="exam">İmtahan</option>
-            <option value="ai">AI</option>
-          </select>
-        </label>
       </div>
+      <SourceChecks
+        book="Kitab"
+        exam="İmtahan"
+        value={pickedBankSources(card)}
+        onChange={(sources) => props.onCard({ ...card, source: sourceField(sources), sources })}
+      />
       <Table
         head={
           <tr>
