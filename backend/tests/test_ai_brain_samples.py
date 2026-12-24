@@ -1,7 +1,7 @@
 import asyncio
 
 from app.models.entities import AiBrainSample, AiBrainSampleQuestion
-from app.services.ai_brain_samples import SampleRef, merge_pages, parse_page, sample_parts, too_similar
+from app.services.ai_brain_samples import SampleRef, merge_pages, parse_page, reading_passages, sample_layout, sample_parts, too_similar
 
 
 def test_parse_and_merge_keep_numbers_and_pages():
@@ -39,3 +39,37 @@ def test_sample_parts_text_and_page_limit():
     assert images == [b"p1", b"p2"]
     assert asyncio.run(sample_parts(None, [4])) == ("", [])
     assert asyncio.run(sample_parts(ref, [7])) == ("", [])
+
+
+def test_reading_passages_counts_sentences_without_ai():
+    short = (
+        "7-8-ci sualları mətnə əsasən cavablandırın.\n"
+        "Bir səhər Günəş meşəyə gülümsəyərək yeni günü salamladı. "
+        "Yüngül külək ağacların qulağına şirin sözlər pıçıldadı. "
+        "Çiçəklər başlarını qaldırıb Günəşə təşəkkür etdilər. "
+        "Qoca palıd ağacı balaca fidanlara maraqlı hekayələr danışdı. "
+        "Axşam düşəndə Ay meşəyə baxıb hamıya şirin yuxular arzuladı.\n"
+        "11. Növbəti sual.\n"
+    )
+    long = (
+        "Oxuyub-anlama\n"
+        "Dənizin altında gizlənən meşələr\n"
+        "Yer üzündə yalnız quruda deyil, dənizlərin altında da böyük meşələr vardır. "
+        "Bu meşələr ağaclardan deyil, uzun və sıx yosunlardan ibarətdir. "
+        "Onlara yosun meşələri deyilir. "
+        "Belə meşələrə daha çox sərin və qidalı suların olduğu sahillərdə rast gəlinir. "
+        "Bəzi yosunların uzunluğu otuz metrdən artıq ola bilir.\n"
+        "21. Birinci sual.\n"
+        "Azərbaycan dili\n"
+        "22. İkinci sual.\n"
+        "Riyaziyyat\n"
+        "23. Başqa fənn.\n"
+    )
+    found = reading_passages(short + "\n" + long)
+    assert found[0] == {"from_q": 7, "to_q": 8, "questions": 2, "sentences": 5}
+    assert found[1]["from_q"] == 21 and found[1]["to_q"] == 22 and found[1]["sentences"] == 5
+
+
+def test_suffix_word_is_not_a_picture_question():
+    layout = sample_layout({6: "Hansı bənddəki şəkilçini sözə əlavə etdikdə dəyişiklik olur?", 51: "Şəkildəki əşya nədir?"})
+    assert layout["images"] == [51]

@@ -17,7 +17,7 @@ from app.models.entities import AiBrainSample, AiBrainSampleQuestion, User
 from app.schemas.ai_brain import AiBrainSampleOut, AiBrainSampleQuestionOut
 from app.services.ai_brain_books import SECTORS, SUBJECTS
 from app.services.ai_brain_tests import EXTRA_SUBJECTS
-from app.services.ai_brain_samples import MAX_SAMPLE_BYTES, page_image, page_key
+from app.services.ai_brain_samples import MAX_SAMPLE_BYTES, load_layout, page_image, page_key
 from app.services.ai_brain_sets import FORMATS, is_free
 from app.services.storage import StorageService
 
@@ -104,6 +104,33 @@ async def retry_sample(sample_id: int, db: AsyncSession = Depends(get_db), _user
     await db.commit()
     await db.refresh(sample)
     return sample
+
+
+@router.get("/{sample_id}/cards")
+async def sample_cards(sample_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    """Kartlar üçün nümunə sayı. PDF mətni oxunur, AI çağırılmır."""
+    sample = await _sample(db, sample_id)
+    if sample.status != "ready":
+        raise HTTPException(status_code=409, detail="Nümunə hələ hazır deyil")
+    rows = list((await db.scalars(select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id))).all())
+    layout = await load_layout(
+        db,
+        sample,
+        {q.number: q.text for q in rows},
+        {q.number: q.kind for q in rows},
+        {q.number: q.analysis for q in rows},
+    )
+    sentences = layout.get("passage_sentences") or {}
+    passages = [
+        {
+            "from_q": a,
+            "to_q": b,
+            "questions": b - a + 1,
+            "sentences": int(sentences.get(str(a)) or 0),
+        }
+        for a, b in layout.get("passages") or []
+    ]
+    return {"images": layout.get("images") or [], "passages": passages}
 
 
 @router.get("/{sample_id}/questions", response_model=list[AiBrainSampleQuestionOut])

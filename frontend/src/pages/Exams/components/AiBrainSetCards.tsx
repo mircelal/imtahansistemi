@@ -9,6 +9,7 @@ import {
   type SetCards,
   type SetFormat,
 } from "../../../api/aiBrainSets";
+import type { SampleCardPlan } from "../../../api/aiBrainSamples";
 
 export type CardKey = keyof SetCards;
 export type CardsDraft = SetCards & { off: Record<CardKey, string[]> };
@@ -33,6 +34,41 @@ export function defaultCards(rows: CardRow[], prev?: CardsDraft): CardsDraft {
       images: rows.filter((r) => !r.subject || !IMAGE_DEFAULT.includes(r.subject)).map((r) => r.code),
       passages: rows.filter((r) => !isPassage(r)).map((r) => r.code),
     },
+  };
+}
+
+export function applySampleCards(
+  cards: CardsDraft,
+  rows: CardRow[],
+  ranges: { code: string; from_q: number; to_q: number }[],
+  plan: SampleCardPlan,
+): CardsDraft {
+  const images = { ...cards.images.counts };
+  const per = { ...cards.passages.per };
+  const offImages: string[] = [];
+  const offPassages: string[] = [];
+  for (const row of rows) {
+    const span = ranges.find((r) => r.code === row.code);
+    const from = span?.from_q ?? 1;
+    const to = span?.to_q ?? row.size;
+    const img = plan.images.filter((n) => n >= from && n <= to).length;
+    images[row.code] = img;
+    if (!img) offImages.push(row.code);
+    const passes = plan.passages.filter((p) => p.to_q >= from && p.from_q <= to);
+    if (!passes.length) {
+      per[row.code] = { texts: 0, sentences: 8, questions: 4 };
+      offPassages.push(row.code);
+    } else {
+      const sentences = Math.min(50, Math.max(4, passes[0].sentences || 8));
+      const questions = Math.min(20, Math.max(2, passes[0].questions || 2));
+      per[row.code] = { texts: passes.length, sentences, questions };
+    }
+  }
+  return {
+    ...cards,
+    images: { ...cards.images, counts: images },
+    passages: { ...cards.passages, per },
+    off: { ...cards.off, images: offImages, passages: offPassages },
   };
 }
 

@@ -94,6 +94,16 @@ export async function retrySample(id: number): Promise<AiBrainSample> {
   return data;
 }
 
+export type SampleCardPlan = {
+  images: number[];
+  passages: { from_q: number; to_q: number; questions: number; sentences: number }[];
+};
+
+export async function getSampleCards(id: number): Promise<SampleCardPlan> {
+  const { data } = await api.get<SampleCardPlan>(`/api/ai-brain/samples/${id}/cards`);
+  return data;
+}
+
 export async function listSampleQuestions(id: number): Promise<AiBrainSampleQuestion[]> {
   const { data } = await api.get<AiBrainSampleQuestion[]>(`/api/ai-brain/samples/${id}/questions`);
   return data;

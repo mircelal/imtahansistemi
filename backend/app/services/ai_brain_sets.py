@@ -914,6 +914,13 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
     passage_field = ""
     if first.group_no is not None and not passage:
         sentences = passage_cfg(ctx, first.section).get("sentences")
+        layout = (ctx.set.config or {}).get("layout") or {}
+        for a, b in layout.get("passages") or []:
+            if a <= first.number <= b:
+                own = (layout.get("passage_sentences") or {}).get(str(a))
+                if own:
+                    sentences = own
+                break
         size = f"təxminən {int(sentences)} cümləlik" if sentences else "120–200 sözlük"
         extra += f"Əvvəlcə {s.grade_level}-ci sinif üçün {size} orijinal oxu mətni yaz (passage), suallar həmin mətnə aid olsun.\n"
         passage_field = '"passage":"oxu mətni",'

@@ -24,9 +24,9 @@ import {
   type SetOrder,
   type SetSubjectInput,
 } from "../../../api/aiBrainSets";
-import { listSampleQuestions, listSamples } from "../../../api/aiBrainSamples";
+import { getSampleCards, listSampleQuestions, listSamples } from "../../../api/aiBrainSamples";
 import { kindRunCoverageError, type KindRun } from "../kindRuns";
-import AiBrainSetCards, { cardsPayload, defaultCards, type CardRow, type CardsDraft } from "./AiBrainSetCards";
+import AiBrainSetCards, { applySampleCards, cardsPayload, defaultCards, type CardRow, type CardsDraft } from "./AiBrainSetCards";
 import AiBrainSetView from "./AiBrainSetView";
 import QuestionKindList from "./QuestionKindList";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
@@ -183,6 +183,30 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
     };
   }, [sampleId, fmt?.slug]);
 
+  // Nümunə seçiləndə şəkilli və oxu mətni kartları nümunənin sayına keçir. Bank və variant dəyişmir.
+  const cardsReady = cards != null;
+  useEffect(() => {
+    if (!fmt || fmt.free || !cardRows.length || !cardsReady) return;
+    if (!sampleId) {
+      setCards((prev) => {
+        if (!prev) return prev;
+        const fresh = defaultCards(cardRows, prev);
+        return { ...prev, images: fresh.images, passages: fresh.passages, off: { ...prev.off, images: fresh.off.images, passages: fresh.off.passages } };
+      });
+      return;
+    }
+    let alive = true;
+    getSampleCards(sampleId)
+      .then((plan) => {
+        if (!alive) return;
+        setCards((prev) => (prev ? applySampleCards(prev, cardRows, fmt.subjects, plan) : prev));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [sampleId, fmt?.slug, rowsKey, cardsReady]);
+
   const patch = (i: number, p: Partial<SubjectDraft>) => setSubjects((ss) => ss.map((s, j) => (j === i ? { ...s, ...p } : s)));
   const move = (i: number, d: -1 | 1) =>
     setSubjects((ss) => {
@@ -286,7 +310,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
           </select>
           <span className="block text-[11px] text-[#6e6e73]">
             {readySamples.length
-              ? "Hər nömrə nümunədəki eyni nömrənin formasında yazılır: sual tipi, şəkilli suallar, oxu mətni və variant sayı nümunədəki kimi olur. Nümunə seçiləndə «Oxu mətni» kartındakı mətn sayı işləmir, mətnin həcmi işləyir."
+              ? "Hər nömrə nümunədəki eyni nömrənin formasında yazılır. Nümunə seçiləndə şəkilli-sxemli say və oxu mətni kartları nümunəyə görə dolur. Bank və variant sayını siz seçirsiniz."
               : "Bu format üçün hazır nümunə yoxdur — «Köhnə testlər → Format nümunələri»ndən yükləyin."}
           </span>
         </label>

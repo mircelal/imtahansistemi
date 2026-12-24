@@ -175,7 +175,13 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
         if sample is None or sample.status != "ready" or sample.format != body.format:
             raise HTTPException(status_code=400, detail="Format nümunəsi hazır deyil və ya bu formata aid deyil")
         sample_rows = list((await db.scalars(select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id))).all())
-        layout = await load_layout(db, sample, {q.number: q.text for q in sample_rows}, {q.number: q.kind for q in sample_rows})
+        layout = await load_layout(
+            db,
+            sample,
+            {q.number: q.text for q in sample_rows},
+            {q.number: q.kind for q in sample_rows},
+            {q.number: q.analysis for q in sample_rows},
+        )
         # Sual tipi nümunədəki eyni nömrədən götürülür; nümunədə olmayan nömrə formadakı tipi saxlayır.
         by_num = {n: r for r in runs for n in range(int(r["from_q"]), int(r["to_q"]) + 1)}
         for n, spec in (layout.get("types") or {}).items():

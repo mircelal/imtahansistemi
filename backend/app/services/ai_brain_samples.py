@@ -215,8 +215,121 @@ _PASSAGE_RANGE = re.compile(
     r"(\d{1,3})\s*[-–—]\s*(\d{1,3})\s*[- ]?\s*(?:c[ıiuü]|cu|cı|ci|cü)?\s*sual", re.IGNORECASE
 )
 _CHOICE = re.compile(r"(?:^|\s|\n)([A-E])\s*[\)\.]", re.MULTILINE)
-_IMAGE_WORDS = re.compile(r"şəkl|şəkil|diaqram|qrafik|cədvəl|sxem|model [ab]\b", re.IGNORECASE)
+_IMAGE_WORDS = re.compile(r"şəkil(?!çi)|şəkl(?!çi)|diaqram|qrafik|cədvəl|sxem|model [ab]\b", re.IGNORECASE)
 _READ_WORDS = re.compile(r"mətn|oxuyun|cümlə", re.IGNORECASE)
+_Q_LINE = re.compile(r"^\s*(\d{1,3})\s*[\.\)]")
+_CHOICE_LINE = re.compile(r"^\s*[A-E]\s*[\)\.]", re.IGNORECASE)
+_FEATURE_IMAGE = {"figure", "scheme", "table"}
+
+
+_FURNITURE = re.compile(
+    r"^(?:\d{1,2}|\d+\s*-\s*c[ıiuü]\s*sinif|sınaq\b.*|oxu,\s*öyrən.*|dünyanı dəyiş.*)$",
+    re.IGNORECASE,
+)
+
+
+def count_sentences(text: str) -> int:
+    lines = [ln for ln in (text or "").splitlines() if ln.strip() and not _FURNITURE.match(ln.strip())]
+    joined = re.sub(r"-\s*\n\s*", "", "\n".join(lines))
+    joined = re.sub(r"\s+", " ", joined).strip()
+    parts = [p for p in re.split(r"(?<=[.!?])\s+", joined) if len(re.findall(r"\w+", p)) >= 3]
+    return len(parts)
+
+
+def _subject_heads() -> set[str]:
+    from app.services.ai_brain_books import SUBJECT_LABELS
+
+    heads = {v.casefold() for v in SUBJECT_LABELS.values()}
+    heads.add("oxuyub-anlama")
+    return heads
+
+
+def _prose_blocks(full_text: str) -> list[tuple[int, str]]:
+    """Sual və variant sətri olmayan, ən azı 4 cümləlik mətn blokları. (başlanğıc sətri, mətn)."""
+    lines = (full_text or "").splitlines()
+    heads = _subject_heads()
+    blocks: list[tuple[int, str]] = []
+    buf: list[str] = []
+    start = 0
+
+    def flush() -> None:
+        nonlocal buf
+        body = "\n".join(buf).strip()
+        words = re.findall(r"\w+", body, flags=re.UNICODE)
+        if len(words) >= 40 and count_sentences(body) >= 4:
+            blocks.append((start, body))
+        buf = []
+
+    for i, line in enumerate(lines):
+        raw = line.strip()
+        if not raw:
+            if buf:
+                buf.append(line)
+            continue
+        stop = _Q_LINE.match(line) or _CHOICE_LINE.match(line) or raw.casefold() in heads
+        if stop:
+            flush()
+            start = i + 1
+            continue
+        if not buf:
+            start = i
+        buf.append(line)
+    flush()
+    return blocks
+
+
+def reading_passages(full_text: str) -> list[dict]:
+    """PDF mətnindən oxu mətnləri: sual aralığı və cümlə sayı. AI çağırılmır."""
+    text = full_text or ""
+    lines = text.splitlines()
+    heads = _subject_heads()
+    found: list[dict] = []
+
+    def add(a: int, b: int, sentences: int) -> None:
+        if a < b and b - a <= 30 and not any(p["from_q"] == a and p["to_q"] == b for p in found):
+            found.append({"from_q": a, "to_q": b, "questions": b - a + 1, "sentences": sentences})
+
+    for m in _PASSAGE_RANGE.finditer(text):
+        a, b = int(m.group(1)), int(m.group(2))
+        ctx = text[max(0, m.start() - 80) : m.end() + 20]
+        if not (a < b and b - a <= 30 and _READ_WORDS.search(ctx)):
+            continue
+        tail = text[m.end() :]
+        nl = tail.find("\n")
+        tail = tail[nl + 1 :] if nl >= 0 else ""
+        body_lines = []
+        for line in tail.splitlines():
+            if _Q_LINE.match(line):
+                break
+            body_lines.append(line)
+        add(a, b, count_sentences("\n".join(body_lines)))
+
+    covered = {n for p in found for n in range(p["from_q"], p["to_q"] + 1)}
+    for start, body in _prose_blocks(text):
+        prev = lines[start - 1].strip() if start else ""
+        if _PASSAGE_RANGE.search(prev):
+            continue
+        owner = ""
+        for line in reversed(lines[:start]):
+            if line.strip().casefold() in heads:
+                owner = line.strip().casefold()
+                break
+        allowed = {owner, "azərbaycan dili"} if owner in {"", "oxuyub-anlama", "azərbaycan dili"} else {owner}
+        nums: list[int] = []
+        for line in lines[start:]:
+            raw = line.strip()
+            if raw.casefold() in heads and raw.casefold() not in allowed:
+                break
+            hit = _Q_LINE.match(line)
+            if hit:
+                nums.append(int(hit.group(1)))
+        uniq = sorted(set(nums))
+        if len(uniq) < 2 or uniq[-1] - uniq[0] + 1 != len(uniq) or any(n in covered for n in uniq):
+            continue
+        add(uniq[0], uniq[-1], count_sentences(body))
+        covered.update(uniq)
+    found.sort(key=lambda p: p["from_q"])
+    return found
 
 
 def sample_layout(texts: dict[int, str], full_text: str = "", kinds: dict[int, str | None] | None = None) -> dict:
@@ -224,14 +337,16 @@ def sample_layout(texts: dict[int, str], full_text: str = "", kinds: dict[int, s
 
     texts — nömrə → nümunə sualının mətni; full_text — PDF-in bütün mətni («Mətni oxuyun. 4-16-cı sualları…» təlimatları üçün).
     """
-    blob = full_text + "\n" + "\n".join(texts.values())
-    passages: list[list[int]] = []
-    for m in _PASSAGE_RANGE.finditer(blob):
-        a, b = int(m.group(1)), int(m.group(2))
-        ctx = blob[max(0, m.start() - 80) : m.end() + 20]
-        if a < b and b - a <= 30 and _READ_WORDS.search(ctx) and [a, b] not in passages:
-            passages.append([a, b])
-    passages.sort()
+    found = reading_passages(full_text)
+    if not found:
+        blob = "\n".join(texts.values())
+        for m in _PASSAGE_RANGE.finditer(blob):
+            a, b = int(m.group(1)), int(m.group(2))
+            ctx = blob[max(0, m.start() - 80) : m.end() + 20]
+            if a < b and b - a <= 30 and _READ_WORDS.search(ctx):
+                found.append({"from_q": a, "to_q": b, "questions": b - a + 1, "sentences": 0})
+    passages = [[p["from_q"], p["to_q"]] for p in found]
+    passage_sentences = {str(p["from_q"]): p["sentences"] for p in found if p["sentences"]}
     choices: dict[str, int] = {}
     images: list[int] = []
     for n, t in texts.items():
@@ -253,10 +368,22 @@ def sample_layout(texts: dict[int, str], full_text: str = "", kinds: dict[int, s
                 spec["parts"] = min(12, max(2, parts or 4))
                 spec["choices"] = min(5, max(2, choices.get(str(n), 2)))
             types[str(n)] = spec
-    return {"passages": passages, "images": sorted(images), "choices": choices, "types": types}
+    return {
+        "passages": passages,
+        "passage_sentences": passage_sentences,
+        "images": sorted(images),
+        "choices": choices,
+        "types": types,
+    }
 
 
-async def load_layout(db: AsyncSession, sample: AiBrainSample, texts: dict[int, str], kinds: dict[int, str | None] | None = None) -> dict:
+async def load_layout(
+    db: AsyncSession,
+    sample: AiBrainSample,
+    texts: dict[int, str],
+    kinds: dict[int, str | None] | None = None,
+    analyses: dict[int, dict | None] | None = None,
+) -> dict:
     """PDF-dən mətn qatı oxunur (AI çağırılmır); mətn yoxdursa yalnız sual mətnləri işlənir."""
     full = ""
     if sample.original_filename.lower().endswith(".pdf"):
@@ -271,7 +398,14 @@ async def load_layout(db: AsyncSession, sample: AiBrainSample, texts: dict[int, 
                 doc.close()
         except Exception:  # noqa: BLE001
             logger.warning("nümunə %s PDF mətni oxunmadı", sample.id)
-    return sample_layout(texts, full, kinds)
+    layout = sample_layout(texts, full, kinds)
+    images = set(layout.get("images") or [])
+    for n, analysis in (analyses or {}).items():
+        feats = set((analysis or {}).get("features") or [])
+        if feats & _FEATURE_IMAGE:
+            images.add(int(n))
+    layout["images"] = sorted(images)
+    return layout
 
 
 async def sample_parts(ref: SampleRef | None, numbers: list[int]) -> tuple[str, list[bytes]]:
