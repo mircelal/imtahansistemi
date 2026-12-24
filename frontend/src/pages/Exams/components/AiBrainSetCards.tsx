@@ -48,20 +48,23 @@ export function applySampleCards(
   const offImages: string[] = [];
   const offPassages: string[] = [];
   for (const row of rows) {
+    const section = plan.sections?.find((s) => s.subject === row.subject);
     const span = ranges.find((r) => r.code === row.code);
     const from = span?.from_q ?? 1;
     const to = span?.to_q ?? row.size;
-    const img = plan.images.filter((n) => n >= from && n <= to).length;
+    const img = section ? section.images : plan.images.filter((n) => n >= from && n <= to).length;
     images[row.code] = img;
     if (!img) offImages.push(row.code);
-    const passes = plan.passages.filter((p) => p.to_q >= from && p.from_q <= to);
+    const passes = section
+      ? section.passages
+      : plan.passages.filter((p) => p.to_q >= from && p.from_q <= to).map((p) => ({ sentences: p.sentences, questions: p.questions }));
     if (!passes.length) {
       per[row.code] = { texts: 0, sentences: 8, questions: 4 };
       offPassages.push(row.code);
     } else {
       const sentences = Math.min(50, Math.max(4, passes[0].sentences || 8));
       const questions = Math.min(20, Math.max(2, passes[0].questions || 2));
-      per[row.code] = { texts: passes.length, sentences, questions };
+      per[row.code] = { texts: passes.length, sentences, questions, items: passes };
     }
   }
   return {
@@ -334,6 +337,11 @@ export default function AiBrainSetCards({ sector, grade, formats, rows, value, o
                     {r.title}
                     {value.passages.source === "exam" ? examHint(passAvail.data, r.subject, "mətn") : null}
                   </span>
+                  {p.items && p.items.length > 1 ? (
+                    <span className="mt-0.5 block text-[11px] text-[#6e6e73]">
+                      {p.items.map((item) => `${item.sentences} cümlə / ${item.questions} sual`).join(" · ")}
+                    </span>
+                  ) : null}
                 </td>
                 <td className={td}>
                   <select className={sel} disabled={!on} value={p.sentences} onChange={(e) => set({ sentences: Number(e.target.value) })}>
@@ -381,7 +389,11 @@ function Summary({ sector, grade, rows, value }: { sector: BookSector; grade: nu
   const p = cardsPayload(value);
   const lines = rows.map((r) => {
     const per = p.passages.per[r.code];
-    const passage = per ? Math.min(r.size - (r.size % per.questions), per.texts * per.questions) : 0;
+    const passage = per?.items?.length
+      ? Math.min(r.size, per.items.reduce((n, item) => n + item.questions, 0))
+      : per
+        ? Math.min(r.size - (r.size % per.questions), per.texts * per.questions)
+        : 0;
     const rest = r.size - passage;
     const bank = Math.min(p.bank.counts[r.code] ?? 0, rest);
     const variant = Math.min(p.variant.counts[r.code] ?? 0, rest - bank);

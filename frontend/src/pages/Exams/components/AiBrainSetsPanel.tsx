@@ -204,6 +204,14 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
     getSampleCards(sampleId)
       .then((plan) => {
         if (!alive) return;
+        const want = (plan.sections ?? []).map((s) => `${s.subject}:${s.count}`).join("|");
+        const have = subjects.map((s) => `${s.subject}:${s.count ?? 0}`).join("|");
+        if (fmt.free && plan.sections?.length && want !== have) {
+          setSubjects(
+            plan.sections.map((s, i) => freshSubject(`f${s.subject}-${i}`, nameOf(s.subject), s.subject, s.count)),
+          );
+          return;
+        }
         const spans = fmt.free
           ? subjects.map((s, i) => ({ code: s.code, from_q: ranges[i]?.from ?? 1, to_q: Math.max(ranges[i]?.from ?? 1, ranges[i]?.to ?? 0) })).filter((s) => s.to_q >= s.from_q && (subjects.find((x) => x.code === s.code)?.count ?? 0) > 0)
           : fmt.subjects;

@@ -84,6 +84,159 @@ def merge_pages(found: list[tuple[int, list[dict]]]) -> dict[int, dict]:
     return out
 
 
+def fold_az(text: str) -> str:
+    return (text or "").replace("İ", "i").replace("I", "ı").replace("\u0307", "").casefold().strip()
+
+
+def _head_codes() -> dict[str, str]:
+    from app.services.ai_brain_books import SUBJECT_LABELS
+
+    codes = {fold_az(label): code for code, label in SUBJECT_LABELS.items()}
+    codes[fold_az("Oxuyub-anlama")] = "ana_dili"
+    return codes
+
+
+_Q_ANY = re.compile(r"(?m)^\s*(\d{1,3})\s*[\.\)]")
+
+
+def _pick_run(nums: set[int], prev_end: int) -> list[int]:
+    ordered = sorted(nums)
+    runs: list[list[int]] = []
+    for n in ordered:
+        if runs and n == runs[-1][-1] + 1:
+            runs[-1].append(n)
+        else:
+            runs.append([n])
+    if not runs:
+        return []
+    want = prev_end + 1
+    for run in runs:
+        if run[0] == want:
+            return run
+    for run in runs:
+        if run[0] == 1:
+            return run
+    return max(runs, key=len)
+
+
+def pdf_sections(page_texts: list[str]) -> list[dict]:
+    """PDF mətnindən fənn bölmələri. Sualın içindəki 1. 2. bəndləri bölmə sayına düşmür."""
+    heads = _head_codes()
+    raw: list[dict] = []
+    current: str | None = None
+    for page_no, text in enumerate(page_texts, 1):
+        chunks: list[tuple[str | None, str]] = []
+        buf: list[str] = []
+        subj = current
+        for line in (text or "").splitlines():
+            hit = heads.get(fold_az(line))
+            if hit:
+                if buf:
+                    chunks.append((subj, "\n".join(buf)))
+                    buf = []
+                subj = hit
+                current = hit
+            else:
+                buf.append(line)
+        if buf:
+            chunks.append((subj, "\n".join(buf)))
+        for subj, body in chunks:
+            if not subj:
+                continue
+            nums = {int(n) for n in _Q_ANY.findall(body) if 1 <= int(n) <= 300}
+            if not raw or raw[-1]["subject"] != subj:
+                raw.append({"subject": subj, "nums": set(), "pages": set()})
+            raw[-1]["nums"].update(nums)
+            raw[-1]["pages"].add(page_no)
+    out: list[dict] = []
+    prev = 0
+    for sec in raw:
+        picked = _pick_run(sec["nums"], prev)
+        if not picked:
+            continue
+        out.append({"subject": sec["subject"], "numbers": picked, "pages": sorted(sec["pages"]), "count": len(picked)})
+        prev = picked[-1]
+    return out
+
+
+def stitch_questions(found: list[tuple[int, list[dict]]], page_texts: list[str]) -> list[dict]:
+    """Fənn nömrəsi yenidən başlayanda sualları ayrı saxlayır və ardıcıl nömrələyir."""
+    sections = pdf_sections(page_texts)
+    if not sections:
+        return []
+    heads = _head_codes()
+    owner: dict[tuple[int, int], int] = {}
+    current: str | None = None
+    by_subject_page: dict[tuple[int, str], int] = {}
+    for si, sec in enumerate(sections):
+        for page_no in sec["pages"]:
+            by_subject_page[(page_no, sec["subject"])] = si
+    for page_no, text in enumerate(page_texts, 1):
+        subj = current
+        allowed = set()
+        bucket: dict[str, set[int]] = {}
+        for line in (text or "").splitlines():
+            hit = heads.get(fold_az(line))
+            if hit:
+                subj = hit
+                current = hit
+                continue
+            if not subj:
+                continue
+            for n in _Q_ANY.findall(line):
+                bucket.setdefault(subj, set()).add(int(n))
+        for subj, nums in bucket.items():
+            si = by_subject_page.get((page_no, subj))
+            if si is None:
+                continue
+            allowed = set(sections[si]["numbers"])
+            for n in nums:
+                if n in allowed:
+                    owner[(page_no, n)] = si
+    merged: dict[tuple[int, int], dict] = {}
+    taken: dict[tuple[int, int], int] = {}
+    for page_no, items in found:
+        for q in items:
+            choices = [
+                si
+                for si, sec in enumerate(sections)
+                if page_no in sec["pages"] and q["n"] in sec["numbers"]
+            ]
+            si = owner.get((page_no, q["n"]))
+            if len(choices) > 1:
+                si = next((s for s in choices if taken.get((s, q["n"])) != page_no), choices[-1])
+            if si is None:
+                continue
+            taken[(si, q["n"])] = page_no
+            key = (si, q["n"])
+            cur = merged.get(key)
+            if cur is None:
+                merged[key] = {"kind": q["kind"], "text": q["text"], "pages": [page_no], "src": q["n"], "section": si}
+                continue
+            if page_no not in cur["pages"]:
+                cur["pages"].append(page_no)
+                cur["text"] = f"{cur['text']}\n{q['text']}"
+            if cur["kind"] == "other":
+                cur["kind"] = q["kind"]
+    seen: dict[int, int] = {}
+    restart = False
+    for (_si, src) in merged:
+        seen[src] = seen.get(src, 0) + 1
+        if seen[src] > 1:
+            restart = True
+    out = []
+    seq = 1
+    for si, sec in enumerate(sections):
+        for src in sec["numbers"]:
+            item = merged.get((si, src))
+            if not item:
+                continue
+            number = seq if restart else src
+            out.append({**item, "number": number})
+            seq += 1
+    return out
+
+
 def page_key(sample: AiBrainSample, page_no: int) -> str:
     return f"ai-brain/samples/{sample.id}/p{page_no}.jpg"
 
@@ -130,11 +283,13 @@ async def process_sample(db: AsyncSession, sample_id: int) -> None:
         data = await asyncio.to_thread(storage.get_bytes, bucket, sample.object_key)
         doc = await asyncio.to_thread(open_document, data, sample.original_filename)
         found: list[tuple[int, list[dict]]] = []
+        page_texts: list[str] = []
         cost = 0.0
         try:
             sample.page_count = min(doc.page_count, MAX_SAMPLE_PAGES)
             for i in range(sample.page_count):
                 page = doc[i]
+                page_texts.append(page.get_text() or "")
                 jpeg = await asyncio.to_thread(lambda p=page: p.get_pixmap(dpi=PAGE_DPI).tobytes("jpeg", jpg_quality=80))
                 await asyncio.to_thread(storage.upload_bytes, bucket, page_key(sample, i + 1), jpeg, "image/jpeg")
                 b64 = base64.b64encode(jpeg).decode("ascii")
@@ -159,23 +314,34 @@ async def process_sample(db: AsyncSession, sample_id: int) -> None:
                 await db.commit()
         finally:
             doc.close()
-        merged = merge_pages(found)
-        for n, q in sorted(merged.items()):
-            db.add(AiBrainSampleQuestion(sample_id=sample.id, number=n, kind=q["kind"], text=q["text"][:20000], pages=q["pages"]))
-        sample.n_questions = len(merged)
+        stitched = stitch_questions(found, page_texts)
+        if not stitched:
+            stitched = [
+                {"number": n, "src": n, "section": 0, "kind": q["kind"], "text": q["text"], "pages": q["pages"]}
+                for n, q in sorted(merge_pages(found).items())
+            ]
+        marks = {q["number"]: {"src": q["src"], "section": q["section"]} for q in stitched}
+        for q in stitched:
+            db.add(AiBrainSampleQuestion(sample_id=sample.id, number=q["number"], kind=q["kind"], text=q["text"][:20000], pages=q["pages"]))
+        sample.n_questions = len(stitched)
         await db.commit()
         sample.status_message = "Analiz olunur…"
         await db.commit()
         from app.services.ai_brain_sample_analysis import analyze_sample
 
         cost += await analyze_sample(db, sample)
+        rows = list((await db.scalars(select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id))).all())
+        for row in rows:
+            mark = marks.get(row.number)
+            if mark:
+                row.analysis = {**(row.analysis or {}), **mark}
         sample.cost_usd = (sample.cost_usd or 0) + cost
-        nums = sorted(merged)
-        gaps = [n for n in range(1, (nums[-1] if nums else 0) + 1) if n not in merged]
-        sample.status = "ready" if merged else "error"
+        nums = sorted(marks)
+        gaps = [n for n in range(1, (nums[-1] if nums else 0) + 1) if n not in marks]
+        sample.status = "ready" if stitched else "error"
         sample.status_message = (
-            f"{len(merged)} sual · xərc {sample.cost_usd:.2f} $" + (f" · tapılmayan nömrələr: {', '.join(map(str, gaps[:10]))}" if gaps else "")
-            if merged
+            f"{len(stitched)} sual · xərc {sample.cost_usd:.2f} $" + (f" · tapılmayan nömrələr: {', '.join(map(str, gaps[:10]))}" if gaps else "")
+            if stitched
             else "Nömrəli sual tapılmadı"
         )
     except OcrUnavailable:
@@ -377,6 +543,103 @@ def sample_layout(texts: dict[int, str], full_text: str = "", kinds: dict[int, s
     }
 
 
+def picture_hits(doc, sections: list[dict]) -> list[tuple[int, int]]:
+    """Sualın yanındakı şəkil. Oxu mətninin illüstrasiyası sual sayılmır."""
+    hits: list[tuple[int, int]] = []
+    q_re = re.compile(r"^(\d{1,3})\s*[\.\)]")
+    page_section: dict[int, list[int]] = {}
+    for si, sec in enumerate(sections):
+        for page_no in sec["pages"]:
+            page_section.setdefault(page_no, []).append(si)
+    for i in range(min(doc.page_count, MAX_SAMPLE_PAGES)):
+        page = doc[i]
+        page_no = i + 1
+        questions: list[tuple[int, float, float]] = []
+        data = page.get_text("dict")
+        for block in data.get("blocks") or []:
+            if block.get("type") != 0:
+                continue
+            for line in block.get("lines") or []:
+                text = "".join(span.get("text") or "" for span in line.get("spans") or []).strip()
+                box = line.get("bbox") or (0, 0, 0, 0)
+                if box[2] < 0 or box[0] > page.rect.width or box[3] < 0 or box[1] > page.rect.height:
+                    continue
+                match = q_re.match(text)
+                if match:
+                    questions.append((int(match.group(1)), float(box[1]), float(box[0])))
+        if not questions:
+            continue
+        mid = page.rect.width / 2
+        for info in page.get_image_info():
+            x0, y0, x1, y1 = info.get("bbox") or (0, 0, 0, 0)
+            if x1 < 0 or x0 > page.rect.width or y1 < 0 or y0 > page.rect.height:
+                continue
+            if (x1 - x0) < 45 or (y1 - y0) < 45 or y0 < 100:
+                continue
+            col = x0 >= mid
+            above = [q for q in questions if (q[2] >= mid) == col and q[1] <= y0 + 8]
+            if not above:
+                continue
+            number = max(above, key=lambda q: q[1])[0]
+            owners = [s for s in page_section.get(page_no) or [] if number in sections[s]["numbers"]]
+            if len(owners) == 1:
+                hits.append((owners[0], number))
+            elif len(owners) > 1:
+                hits.append((owners[-1] if col else owners[0], number))
+    return hits
+
+
+def card_sections(
+    sections: list[dict],
+    passages: list[dict],
+    stored_images: set[int],
+    analyses: dict[int, dict | None] | None,
+    pictures: list[tuple[int, int]],
+) -> list[dict]:
+    owners: dict[int, list[int]] = {}
+    for si, sec in enumerate(sections):
+        for n in sec["numbers"]:
+            owners.setdefault(n, []).append(si)
+    marked = [set() for _ in sections]
+    for si, number in pictures:
+        if 0 <= si < len(marked):
+            marked[si].add(number)
+    renumbered = any(isinstance((a or {}).get("src"), int) and (a or {}).get("src") != n for n, a in (analyses or {}).items())
+    for n, analysis in (analyses or {}).items():
+        if n not in stored_images:
+            continue
+        sec = (analysis or {}).get("section")
+        src = (analysis or {}).get("src")
+        if renumbered and isinstance(sec, int) and 0 <= sec < len(sections):
+            marked[sec].add(int(src or n))
+    if not renumbered:
+        for n in stored_images:
+            seats = owners.get(n) or []
+            if len(seats) == 1:
+                marked[seats[0]].add(n)
+    out = []
+    cursor = 1
+    for si, sec in enumerate(sections):
+        own = []
+        nums = set(sec["numbers"])
+        for p in passages:
+            if p["from_q"] in nums or p["to_q"] in nums:
+                own.append({"sentences": p["sentences"], "questions": p["questions"]})
+        count = sec["count"]
+        out.append(
+            {
+                "subject": sec["subject"],
+                "count": count,
+                "from_q": cursor,
+                "to_q": cursor + count - 1,
+                "images": len(marked[si]),
+                "passages": own,
+            }
+        )
+        cursor += count
+    return out
+
+
 async def load_layout(
     db: AsyncSession,
     sample: AiBrainSample,
@@ -386,26 +649,52 @@ async def load_layout(
 ) -> dict:
     """PDF-dən mətn qatı oxunur (AI çağırılmır); mətn yoxdursa yalnız sual mətnləri işlənir."""
     full = ""
+    doc = None
     if sample.original_filename.lower().endswith(".pdf"):
         try:
             from app.services.ai_brain_books import open_document
 
             data = await asyncio.to_thread(StorageService().get_bytes, get_settings().minio_bucket_uploads, sample.object_key)
             doc = await asyncio.to_thread(open_document, data, sample.original_filename)
-            try:
-                full = "\n".join(doc[i].get_text() for i in range(min(doc.page_count, MAX_SAMPLE_PAGES)))
-            finally:
-                doc.close()
+            full = "\n".join(doc[i].get_text() for i in range(min(doc.page_count, MAX_SAMPLE_PAGES)))
         except Exception:  # noqa: BLE001
             logger.warning("nümunə %s PDF mətni oxunmadı", sample.id)
-    layout = sample_layout(texts, full, kinds)
-    images = set(layout.get("images") or [])
-    for n, analysis in (analyses or {}).items():
-        feats = set((analysis or {}).get("features") or [])
-        if feats & _FEATURE_IMAGE:
-            images.add(int(n))
-    layout["images"] = sorted(images)
-    return layout
+            doc = None
+    try:
+        layout = sample_layout(texts, full, kinds)
+        images = set(layout.get("images") or [])
+        for n, analysis in (analyses or {}).items():
+            feats = set((analysis or {}).get("features") or [])
+            if feats & _FEATURE_IMAGE:
+                images.add(int(n))
+        layout["images"] = sorted(images)
+        if doc is not None:
+            page_texts = [doc[i].get_text() or "" for i in range(min(doc.page_count, MAX_SAMPLE_PAGES))]
+            sections = pdf_sections(page_texts)
+            passages = [
+                {"from_q": a, "to_q": b, "questions": b - a + 1, "sentences": int((layout.get("passage_sentences") or {}).get(str(a)) or 0)}
+                for a, b in layout.get("passages") or []
+            ]
+            layout["sections"] = card_sections(sections, passages, images, analyses, picture_hits(doc, sections) if sections else [])
+            # Nömrə yenidən başlayıbsa generasiya ardıcıl nömrə gözləyir.
+            if any((a or {}).get("src") not in (None, n) for n, a in (analyses or {}).items()):
+                mapped = []
+                sentences = {}
+                for sec, raw in zip(layout["sections"], sections):
+                    shift = sec["from_q"] - raw["numbers"][0]
+                    for p in passages:
+                        if p["from_q"] in raw["numbers"]:
+                            a, b = p["from_q"] + shift, p["to_q"] + shift
+                            mapped.append([a, b])
+                            if p["sentences"]:
+                                sentences[str(a)] = p["sentences"]
+                if mapped:
+                    layout["passages"] = mapped
+                    layout["passage_sentences"] = sentences
+        return layout
+    finally:
+        if doc is not None:
+            doc.close()
 
 
 async def sample_parts(ref: SampleRef | None, numbers: list[int]) -> tuple[str, list[bytes]]:

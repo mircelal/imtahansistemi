@@ -32,7 +32,7 @@ export type SetShares = { bank: number; variant: number; image: number; passage:
 export type CardSource = "all" | "book" | "exam" | "ai";
 export type BankCard = { format: string | null; grade: number | null; source: CardSource; counts: Record<string, number> };
 export type ImageCard = { source: "book" | "exam"; counts: Record<string, number> };
-export type PassagePer = { texts: number; sentences: number; questions: number };
+export type PassagePer = { texts: number; sentences: number; questions: number; items?: { sentences: number; questions: number }[] };
 export type PassageCard = { source: "book" | "exam"; per: Record<string, PassagePer> };
 export type SetCards = { bank: BankCard; variant: BankCard; images: ImageCard; passages: PassageCard };
 

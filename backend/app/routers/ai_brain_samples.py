@@ -130,7 +130,7 @@ async def sample_cards(sample_id: int, db: AsyncSession = Depends(get_db), _user
         }
         for a, b in layout.get("passages") or []
     ]
-    return {"images": layout.get("images") or [], "passages": passages}
+    return {"images": layout.get("images") or [], "passages": passages, "sections": layout.get("sections") or []}
 
 
 @router.get("/{sample_id}/questions", response_model=list[AiBrainSampleQuestionOut])
