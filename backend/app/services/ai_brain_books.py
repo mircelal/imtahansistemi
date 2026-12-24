@@ -27,7 +27,44 @@ from app.services.storage import StorageService
 logger = logging.getLogger(__name__)
 
 SECTORS = ("az", "ru")
-SUBJECTS = ("ana_dili", "riyaziyyat", "ingilis", "tebiet")
+# Dərslik fənni. Sıra kataloq süzgəcində də eynidir.
+SUBJECT_LABELS = {
+    "ana_dili": "Azərbaycan dili",
+    "dovlet_dili": "Dövlət dili",
+    "riyaziyyat": "Riyaziyyat",
+    "ingilis": "İngilis dili",
+    "rus_dili": "Rus dili",
+    "alman": "Alman dili",
+    "fransiz": "Fransız dili",
+    "ereb": "Ərəb dili",
+    "fars": "Fars dili",
+    "tebiet": "Təbiət",
+    "hayat_bilgisi": "Həyat bilgisi",
+    "informatika": "İnformatika",
+    "edebiyyat": "Ədəbiyyat",
+    "az_tarixi": "Azərbaycan tarixi",
+    "umumi_tarix": "Ümumi tarix",
+    "turk_tarixi": "Ortaq türk tarixi",
+    "zefer_tarixi": "Zəfər tarixi",
+    "cografiya": "Coğrafiya",
+    "fizika": "Fizika",
+    "kimya": "Kimya",
+    "biologiya": "Biologiya",
+    "musiqi": "Musiqi",
+    "tesviri": "Təsviri incəsənət",
+    "texnologiya": "Texnologiya",
+    "fiziki_terbiye": "Fiziki tərbiyə",
+    "cagiris": "Çağırışaqədərki hazırlıq",
+    "talis": "Talış dili",
+    "saxur": "Saxur dili",
+    "xinaliq": "Xınalıq dili",
+    "haput": "Haput dili",
+    "tat": "Tat dili",
+    "buduq": "Buduq dili",
+    "udi": "Udi dili",
+    "qriz": "Qrız dili",
+}
+SUBJECTS = tuple(SUBJECT_LABELS)
 TESS_LANGS = {"az": "aze+eng", "ru": "rus+eng"}
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 BOOK_EXT = (".pdf", ".png", ".jpg", ".jpeg")

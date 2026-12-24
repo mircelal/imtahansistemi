@@ -1,7 +1,115 @@
 import { api } from "./client";
 
 export type BookSector = "az" | "ru";
-export type BookSubject = "ana_dili" | "riyaziyyat" | "ingilis" | "tebiet";
+export type BookSubject =
+  | "ana_dili"
+  | "dovlet_dili"
+  | "riyaziyyat"
+  | "ingilis"
+  | "rus_dili"
+  | "alman"
+  | "fransiz"
+  | "ereb"
+  | "fars"
+  | "tebiet"
+  | "hayat_bilgisi"
+  | "informatika"
+  | "edebiyyat"
+  | "az_tarixi"
+  | "umumi_tarix"
+  | "turk_tarixi"
+  | "zefer_tarixi"
+  | "cografiya"
+  | "fizika"
+  | "kimya"
+  | "biologiya"
+  | "musiqi"
+  | "tesviri"
+  | "texnologiya"
+  | "fiziki_terbiye"
+  | "cagiris"
+  | "talis"
+  | "saxur"
+  | "xinaliq"
+  | "haput"
+  | "tat"
+  | "buduq"
+  | "udi"
+  | "qriz";
+
+export const BOOK_SUBJECTS: BookSubject[] = [
+  "ana_dili",
+  "dovlet_dili",
+  "riyaziyyat",
+  "ingilis",
+  "rus_dili",
+  "alman",
+  "fransiz",
+  "ereb",
+  "fars",
+  "tebiet",
+  "hayat_bilgisi",
+  "informatika",
+  "edebiyyat",
+  "az_tarixi",
+  "umumi_tarix",
+  "turk_tarixi",
+  "zefer_tarixi",
+  "cografiya",
+  "fizika",
+  "kimya",
+  "biologiya",
+  "musiqi",
+  "tesviri",
+  "texnologiya",
+  "fiziki_terbiye",
+  "cagiris",
+  "talis",
+  "saxur",
+  "xinaliq",
+  "haput",
+  "tat",
+  "buduq",
+  "udi",
+  "qriz",
+];
+
+const SUBJECT_LABELS: Record<BookSubject, string> = {
+  ana_dili: "Azərbaycan dili",
+  dovlet_dili: "Dövlət dili",
+  riyaziyyat: "Riyaziyyat",
+  ingilis: "İngilis dili",
+  rus_dili: "Rus dili",
+  alman: "Alman dili",
+  fransiz: "Fransız dili",
+  ereb: "Ərəb dili",
+  fars: "Fars dili",
+  tebiet: "Təbiət",
+  hayat_bilgisi: "Həyat bilgisi",
+  informatika: "İnformatika",
+  edebiyyat: "Ədəbiyyat",
+  az_tarixi: "Azərbaycan tarixi",
+  umumi_tarix: "Ümumi tarix",
+  turk_tarixi: "Ortaq türk tarixi",
+  zefer_tarixi: "Zəfər tarixi",
+  cografiya: "Coğrafiya",
+  fizika: "Fizika",
+  kimya: "Kimya",
+  biologiya: "Biologiya",
+  musiqi: "Musiqi",
+  tesviri: "Təsviri incəsənət",
+  texnologiya: "Texnologiya",
+  fiziki_terbiye: "Fiziki tərbiyə",
+  cagiris: "Çağırışaqədərki hazırlıq",
+  talis: "Talış dili",
+  saxur: "Saxur dili",
+  xinaliq: "Xınalıq dili",
+  haput: "Haput dili",
+  tat: "Tat dili",
+  buduq: "Buduq dili",
+  udi: "Udi dili",
+  qriz: "Qrız dili",
+};
 
 export type AiBrainBook = {
   id: number;
@@ -170,17 +278,12 @@ export type AiBrainBookPage = {
 export const SECTOR_LABELS: Record<BookSector, string> = { az: "Azərbaycan bölməsi", ru: "Rus bölməsi" };
 
 export function subjectLabel(subject: BookSubject, sector: BookSector): string {
-  const ru = sector === "ru";
-  switch (subject) {
-    case "ana_dili":
-      return ru ? "Русский язык" : "Azərbaycan dili";
-    case "riyaziyyat":
-      return ru ? "Математика" : "Riyaziyyat";
-    case "tebiet":
-      return ru ? "Природа" : "Təbiət";
-    default:
-      return "İngilis dili";
+  if (sector === "ru") {
+    if (subject === "ana_dili") return "Русский язык";
+    if (subject === "riyaziyyat") return "Математика";
+    if (subject === "tebiet") return "Природа";
   }
+  return SUBJECT_LABELS[subject] ?? subject;
 }
 
 const ORDINAL: Record<number, string> = { 1: "ci", 2: "ci", 3: "cü", 4: "cü", 5: "ci", 6: "cı", 7: "ci", 8: "ci", 9: "cu", 10: "cu", 11: "ci" };

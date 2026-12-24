@@ -11,7 +11,7 @@ from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import AiBrainBook, AiBrainBookPage, AiBrainBookTopic
-from app.services.ai_brain_books import LEASE_S, OcrUnavailable, claude_chat
+from app.services.ai_brain_books import LEASE_S, SUBJECT_LABELS, OcrUnavailable, claude_chat
 from app.services.ai_question_generate import _extract_json_object
 
 logger = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ TOPIC_TEXT_CHARS = 12000
 MIN_WORDS_FOR_AI = 40
 LONG_WORD = 10
 BLOOM_LABELS = ("Xatırlama", "Anlama", "Tətbiq", "Təhlil", "Qiymətləndirmə", "Yaratma")
-SUBJECT_NAMES = {"ana_dili": "ana dili", "riyaziyyat": "riyaziyyat", "ingilis": "ingilis dili", "tebiet": "təbiət"}
+SUBJECT_NAMES = {code: label.lower() for code, label in SUBJECT_LABELS.items()}
 WEIGHTS = {"text": 0.2, "concepts": 0.2, "bloom": 0.35, "steps": 0.25}
 
 PROMPT = (

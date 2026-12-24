@@ -1,6 +1,6 @@
 import { api } from "./client";
 import { downloadBlob } from "./aiBrain";
-import { subjectLabel, type BookSector, type BookSubject } from "./aiBrainBooks";
+import { BOOK_SUBJECTS, subjectLabel, type BookSector, type BookSubject } from "./aiBrainBooks";
 import type { KindRun } from "../pages/Exams/kindRuns";
 
 export type SetFormat = {
@@ -111,8 +111,7 @@ export const EXTRA_SUBJECTS: Record<string, string> = {
   informatika: "İnformatika",
 };
 export const BLOK_DEFAULTS = ["riyaziyyat", "fizika", "kimya"];
-const BOOK_SUBJECTS: BookSubject[] = ["ana_dili", "riyaziyyat", "ingilis", "tebiet"];
-export const ALL_SUBJECTS = [...BOOK_SUBJECTS, ...Object.keys(EXTRA_SUBJECTS)];
+export const ALL_SUBJECTS = [...BOOK_SUBJECTS, ...Object.keys(EXTRA_SUBJECTS).filter((s) => !(BOOK_SUBJECTS as string[]).includes(s))];
 export const subjectName = (s: string, sector: BookSector) =>
   (BOOK_SUBJECTS as string[]).includes(s) ? subjectLabel(s as BookSubject, sector) : EXTRA_SUBJECTS[s] ?? s;
 

@@ -4,6 +4,7 @@ import { getApiErrorMessage } from "../../../api/answerSheets";
 import {
   BOOK_STATUS_LABELS,
   METHOD_LABELS,
+  BOOK_SUBJECTS,
   SECTOR_LABELS,
   deleteBook,
   difficultyTone,
@@ -27,7 +28,6 @@ import AiBrainDifficultySummary from "./AiBrainDifficultySummary";
 import AiBrainImportPanel from "./AiBrainImportPanel";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
-const SUBJECTS: BookSubject[] = ["ana_dili", "riyaziyyat", "ingilis", "tebiet"];
 const GRADES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 const STATUS_CLS: Record<AiBrainBook["status"], string> = {
@@ -148,7 +148,7 @@ export default function AiBrainBooksPanel() {
             <label className={examLabel}>
               Fənn
               <select className={examInput} value={subject} onChange={(e) => setSubject(e.target.value as BookSubject)}>
-                {SUBJECTS.map((s) => (
+                {BOOK_SUBJECTS.map((s) => (
                   <option key={s} value={s}>{subjectLabel(s, sector)}</option>
                 ))}
               </select>
@@ -195,7 +195,7 @@ export default function AiBrainBooksPanel() {
             </select>
             <select className="min-h-9 rounded-[10px] bg-[#e8e8ed] px-2 text-[13px]" value={filterSubject} onChange={(e) => setFilterSubject(e.target.value as BookSubject | "")}>
               <option value="">Bütün fənlər</option>
-              {SUBJECTS.map((s) => (
+              {BOOK_SUBJECTS.map((s) => (
                 <option key={s} value={s}>{subjectLabel(s, "az")}</option>
               ))}
             </select>
@@ -279,7 +279,7 @@ export default function AiBrainBooksPanel() {
                     onChange={(e) => editMut.mutate({ id: b.id, body: { subject: e.target.value as BookSubject } })}
                     aria-label="Fənn"
                   >
-                    {SUBJECTS.map((s) => (
+                    {BOOK_SUBJECTS.map((s) => (
                       <option key={s} value={s}>{subjectLabel(s, b.sector)}</option>
                     ))}
                   </select>

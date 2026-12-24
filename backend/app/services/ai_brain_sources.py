@@ -60,14 +60,50 @@ _PART = (
     re.compile(r"(?:hissə|часть|part)\s*(\d)\b", re.I),
     re.compile(r"(\d)\s*-?\s*я\s+часть", re.I),
 )
+# Uzun ad əvvəl yoxlanır: «azərbaycan tarixi» «azərbaycan dili»ndən ayrılsın.
 _SUBJECT_KEYS = (
+    ("dovlet_dili", ("dövlət dili", "dovlet dili")),
+    ("az_tarixi", ("azərbaycan tarixi", "история азербайджана")),
+    ("umumi_tarix", ("ümumi tarix", "всеобщая история")),
+    ("turk_tarixi", ("ortaq türk tarixi",)),
+    ("zefer_tarixi", ("zəfər tarixi",)),
+    ("hayat_bilgisi", ("həyat bilgisi", "познание мира")),
+    ("cagiris", ("çağirişaqədərki", "çağırışaqədərki", "cagirisaqederki")),
+    ("fiziki_terbiye", ("fiziki tərbiyə", "физическое воспитание")),
+    ("tesviri", ("təsviri", "изобразительное")),
+    ("informatika", ("informatika", "информатик")),
+    ("texnologiya", ("texnologiya", "технолог")),
+    ("edebiyyat", ("ədəbiyyat", "литератур")),
+    ("cografiya", ("coğrafiya", "географи")),
+    ("biologiya", ("biologiya", "биологи")),
     ("riyaziyyat", ("riyaziyyat", "математик", "mathematic")),
     ("ingilis", ("ingilis dili", "english", "английск")),
+    ("alman", ("alman dili", "deutsch")),
+    ("fransiz", ("fransiz dili", "français", "francais")),
+    ("ereb", ("ərəb dili", "ereb dili")),
+    ("fars", ("fars dili",)),
+    ("talis", ("taliş dili", "talis dili", "talış dili")),
+    ("saxur", ("saxur dili",)),
+    ("xinaliq", ("xinaliq dili", "xınalıq dili")),
+    ("haput", ("haput dili",)),
+    ("tat", ("tat dili",)),
+    ("buduq", ("buduq dili",)),
+    ("udi", ("udi dili",)),
+    ("qriz", ("qriz dili", "qrız dili")),
+    ("fizika", ("fizika", "физик")),
+    ("kimya", ("kimya", "хими")),
+    ("musiqi", ("musiqi", "музык")),
     ("tebiet", ("təbiət", "природ", "естествозн")),
 )
 
 
 def _sector(title: str) -> str | None:
+    low = _fold(title)
+    # Rus bölməsində dövlət dili; Azərbaycan bölməsində rus dili xarici dil kimi keçir.
+    if "dövlət dili" in low or "dovlet dili" in low:
+        return "ru"
+    if "xarici dil" in low or "иностран" in low:
+        return "az"
     quoted = re.search(r"[\"«“„]([^\"»”]+)[\"»”]", title)
     probe = quoted.group(1) if quoted else title
     if re.search(r"[\u10a0-\u10ff]", probe):
@@ -87,13 +123,13 @@ def guess_meta(title: str) -> dict:
     low = _fold(title)
     grade = next((int(m.group(1)) for p in _GRADE if (m := p.search(low))), None)
     part = next((int(m.group(1)) for p in _PART if (m := p.search(low))), None)
-    subject = None
-    if "məhdudiyyət" in low:
-        pass
-    elif "русский язык" in low or (sector == "az" and "azərbaycan dili" in low and "dövlət dili" not in low):
+    subject = next((s for s, keys in _SUBJECT_KEYS if any(k in low for k in keys)), None)
+    foreign = "xarici dil" in low or "иностран" in low
+    russian = "rus dili" in low or "русский язык" in low
+    if subject is None and russian:
+        subject = "rus_dili" if foreign else "ana_dili"
+    elif subject is None and "azərbaycan dili" in low:
         subject = "ana_dili"
-    else:
-        subject = next((s for s, keys in _SUBJECT_KEYS if any(k in low for k in keys)), None)
     if grade is not None and not 1 <= grade <= 11:
         grade = None
     return {"sector": sector, "subject": subject, "grade_level": grade, "part": part}

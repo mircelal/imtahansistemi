@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getApiErrorMessage } from "../../../api/answerSheets";
 import {
+  BOOK_SUBJECTS,
   gradeLabel,
   listBooks,
   listBookTopics,
@@ -30,7 +31,6 @@ import AiBrainSetView from "./AiBrainSetView";
 import QuestionKindList from "./QuestionKindList";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
-const SUBJECTS: BookSubject[] = ["ana_dili", "riyaziyyat", "ingilis", "tebiet"];
 const smallBtn = `${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`;
 const numCls = "min-h-8 w-16 rounded-[8px] bg-white px-2 text-[13px] ring-1 ring-slate-200";
 
@@ -83,7 +83,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   const fmt: SetFormat | undefined = formatsQ.data?.find((f) => f.slug === slug);
 
   const nameOf = (subject: string | null) =>
-    !subject ? "Ümumi" : EXTRA_SUBJECTS[subject] ?? subjectLabel(subject as BookSubject, sector);
+    !subject ? "Ümumi" : (BOOK_SUBJECTS as string[]).includes(subject) ? subjectLabel(subject as BookSubject, sector) : EXTRA_SUBJECTS[subject] ?? subject;
   const booksFor = (subject: string | null): AiBrainBook[] =>
     (booksQ.data ?? []).filter((b) => subject && b.subject === subject && b.sector === sector && b.grade_level === grade && b.topics_status === "ready");
 
@@ -307,10 +307,10 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
                 patch(i, { subject, title: nameOf(subject), book_ids: booksFor(subject).map((b) => b.id), topic_ids: [] });
               }}
             >
-              {SUBJECTS.map((x) => (
+              {BOOK_SUBJECTS.map((x) => (
                 <option key={x} value={x}>{subjectLabel(x, sector)}</option>
               ))}
-              {Object.entries(EXTRA_SUBJECTS).map(([x, label]) => (
+              {Object.entries(EXTRA_SUBJECTS).filter(([x]) => !(BOOK_SUBJECTS as string[]).includes(x)).map(([x, label]) => (
                 <option key={x} value={x}>{label}</option>
               ))}
               {fmt.free ? <option value="">Kitabsız (ümumi)</option> : null}

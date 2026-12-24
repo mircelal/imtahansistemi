@@ -65,12 +65,11 @@ async def _store(db: AsyncSession, src: AiBrainSource, kind: str, found: list[Fo
         ref = item_ref(b.url)
         if ref in known:
             old = known[ref]
-            if not old.subject or not old.grade_level or not old.sector:
-                meta = guess_meta(b.title)
-                old.sector = old.sector or meta["sector"]
-                old.subject = old.subject or meta["subject"]
-                old.grade_level = old.grade_level or meta["grade_level"]
-                old.part = old.part or meta["part"]
+            meta = guess_meta(b.title)
+            old.sector = meta["sector"] or old.sector
+            old.subject = meta["subject"] or old.subject
+            old.grade_level = meta["grade_level"] or old.grade_level
+            old.part = meta["part"] or old.part
             continue
         known[ref] = None
         fname = file_name_of(b.title) if kind == "telegram" else None
@@ -143,8 +142,8 @@ async def list_items(source_id: int, db: AsyncSession = Depends(get_db), _user: 
         out.append(
             AiBrainSourceItemOut(
                 id=i.id, url=i.url, title=i.title,
-                sector=i.sector or meta["sector"], subject=i.subject or meta["subject"], grade_level=i.grade_level or meta["grade_level"],
-                part=i.part or meta["part"], file_name=i.file_name, book_id=books.get(i.ref, (None, None))[0], book_status=books.get(i.ref, (None, None))[1],
+                sector=meta["sector"] or i.sector, subject=meta["subject"] or i.subject, grade_level=meta["grade_level"] or i.grade_level,
+                part=meta["part"] or i.part, file_name=i.file_name, book_id=books.get(i.ref, (None, None))[0], book_status=books.get(i.ref, (None, None))[1],
             )
         )
     return out

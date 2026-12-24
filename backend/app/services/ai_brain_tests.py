@@ -37,6 +37,22 @@ EXTRA_SUBJECTS = {
     "cografiya": "coğrafiya",
     "edebiyyat": "ədəbiyyat",
     "informatika": "informatika",
+    "hayat_bilgisi": "həyat bilgisi",
+    "rus_dili": "rus dili",
+    "alman": "alman dili",
+    "fransiz": "fransız dili",
+    "ereb": "ərəb dili",
+    "fars": "fars dili",
+    "az_tarixi": "Azərbaycan tarixi",
+    "umumi_tarix": "ümumi tarix",
+    "turk_tarixi": "ortaq türk tarixi",
+    "zefer_tarixi": "Zəfər tarixi",
+    "musiqi": "musiqi",
+    "tesviri": "təsviri incəsənət",
+    "texnologiya": "texnologiya",
+    "fiziki_terbiye": "fiziki tərbiyə",
+    "cagiris": "çağırışaqədərki hazırlıq",
+    "dovlet_dili": "dövlət dili",
 }
 ALL_SUBJECT_NAMES = {**SUBJECT_NAMES, **EXTRA_SUBJECTS}
 MULTI_SUBJECT_RULE = (

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.entities import AiBrainAsset, AiBrainBook, AiBrainBookPage, AiBrainBookTopic
-from app.services.ai_brain_books import LEASE_S, OcrUnavailable, claude_chat, open_document
+from app.services.ai_brain_books import LEASE_S, SUBJECT_LABELS, OcrUnavailable, claude_chat, open_document
 from app.services.ai_question_generate import _extract_json_object
 from app.services.storage import StorageService
 
@@ -115,7 +115,7 @@ PASSAGE_SUBJECTS = {"ana_dili", "ingilis"}
 PASSAGE_MIN_WORDS = 60
 PASSAGE_TEXT_CHARS = 20000
 GENRES = ("hekayə", "nağıl", "şeir", "təmsil", "məqalə", "məktub", "dialoq", "digər")
-SUBJECT_NAMES = {"ana_dili": "ana dili", "riyaziyyat": "riyaziyyat", "ingilis": "ingilis dili", "tebiet": "təbiət"}
+SUBJECT_NAMES = {code: label.lower() for code, label in SUBJECT_LABELS.items()}
 
 CLASSIFY_PROMPT = """Sən {grade}-ci sinif {subject} dərsliyindən kəsilmiş şəkilləri təsnif edirsən. Şəkillər nömrə ilə verilir.
 Hər şəkil üçün:

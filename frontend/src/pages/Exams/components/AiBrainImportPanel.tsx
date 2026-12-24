@@ -11,6 +11,7 @@ import {
   listSourceItems,
   listSources,
   rescanSource,
+  BOOK_SUBJECTS,
   subjectLabel,
   telegramLogout,
   telegramPassword,
@@ -25,7 +26,6 @@ import {
 } from "../../../api/aiBrainBooks";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
-const SUBJECTS: BookSubject[] = ["ana_dili", "riyaziyyat", "ingilis", "tebiet"];
 const GRADES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 const PILOT = 3;
 const smallBtn = `${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`;
@@ -278,7 +278,7 @@ function SourceItems({ source }: { source: AiBrainSource }) {
         </select>
         <select className={smallSelect} value={subject} onChange={(e) => setSubject(e.target.value as BookSubject | "" | "other")}>
           <option value="">Bütün fənlər</option>
-          {SUBJECTS.map((s) => (
+          {BOOK_SUBJECTS.map((s) => (
             <option key={s} value={s}>{subjectLabel(s, sector || "az")}</option>
           ))}
           <option value="other">Təyin olunmayıb</option>
@@ -365,7 +365,7 @@ function SourceItems({ source }: { source: AiBrainSource }) {
                 </select>
                 <select className={smallSelect} value={i.subject ?? ""} onChange={(e) => edit(i.id, { subject: e.target.value as BookSubject })} aria-label="Fənn">
                   <option value="" disabled>Fənn?</option>
-                  {SUBJECTS.map((s) => (
+                  {BOOK_SUBJECTS.map((s) => (
                     <option key={s} value={s}>{subjectLabel(s, i.sector ?? "az")}</option>
                   ))}
                 </select>
