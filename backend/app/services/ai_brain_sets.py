@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import logging
 import random
 import re
@@ -213,6 +214,55 @@ def _levels(n: int, mix: list[float]) -> list[str]:
     return [lvl for lvl, c in zip(LEVELS, split_counts(n, mix)) for _ in range(c)]
 
 
+BLOOM_NAMES = ("xatırlama", "anlama", "tətbiq", "təhlil", "qiymətləndirmə", "yaratma")
+
+
+def _topic_profile(topic: tuple) -> dict:
+    return topic[3] if len(topic) > 3 and isinstance(topic[3], dict) else {}
+
+
+def _stamp_book_profile(rows: list[dict], topics: list) -> None:
+    """Sualın Bloom səviyyəsi mövzu tapşırıqlarının payından, addım və dil isə mövzu analizindən gəlir."""
+    profiles = {t[0]: _topic_profile(t) for t in topics}
+    weights = [0] * 6
+    for prof in profiles.values():
+        bloom = prof.get("bloom") or []
+        for i in range(min(6, len(bloom))):
+            weights[i] += int(bloom[i] or 0)
+    pool: list[int] = []
+    if sum(weights) > 0:
+        pool = [i + 1 for i, c in enumerate(split_counts(len(rows), weights)) for _ in range(c)]
+    left = {lv: pool.count(lv) for lv in range(1, 7)}
+    for row in rows:
+        prof = profiles.get(row.get("topic_id")) or {}
+        bloom = None
+        if pool:
+            topic_bloom = prof.get("bloom") or []
+            choices = [lv for lv in range(1, 7) if left[lv] > 0]
+            if topic_bloom and any(topic_bloom):
+                choices.sort(key=lambda lv: -(topic_bloom[lv - 1] if lv - 1 < len(topic_bloom) else 0))
+            bloom = choices[0]
+            left[bloom] -= 1
+        avg = prof.get("steps_avg")
+        steps = None
+        if avg:
+            base = max(1, round(float(avg)))
+            steps = base - 1 if row["target"] == "easy" else base + 1 if row["target"] == "hard" else base
+            steps = min(10, max(1, steps))
+        if bloom is None and steps is None and prof.get("sentence_len") is None and prof.get("concept_density") is None:
+            continue
+        opts = dict(row.get("options") or {})
+        if bloom is not None:
+            opts["bloom_target"] = bloom
+        if steps is not None:
+            opts["steps_target"] = steps
+        if prof.get("sentence_len") is not None:
+            opts["sentence_len"] = prof["sentence_len"]
+        if prof.get("concept_density") is not None:
+            opts["concept_density"] = prof["concept_density"]
+        row["options"] = opts
+
+
 ORDERS = ("difficulty", "topic", "mixed")
 
 
@@ -272,7 +322,7 @@ def build_plan(
         n = len(nums)
         targets = _levels(n, cfg.get("mix") or [30, 50, 20])
         topics = cfg.get("topics") or []
-        topic_seq = [t for t, c in zip(topics, split_counts(n, [w for _, _, w in topics])) for _ in range(c)]
+        topic_seq = [t for t, c in zip(topics, split_counts(n, [t[2] for t in topics])) for _ in range(c)]
         rng.shuffle(topic_seq)
         rows = [
             {
@@ -301,6 +351,7 @@ def build_plan(
                 for r in rows:
                     r["group_no"] = last_group[sec.code]
             _reorder(rows, topics, order, rng)
+            _stamp_book_profile(rows, topics)
             items.extend(rows)
             continue
         idx = list(range(n))
@@ -374,6 +425,7 @@ def build_plan(
             rows[i]["want_image"] = True
         for i in fixed:
             rows[i]["want_image"] = True
+        _stamp_book_profile(rows, topics)
         items.extend(rows)
     return items
 
@@ -401,6 +453,7 @@ Sual tipləri (hər sualın yanında [tip] yazılıb):
 {qrule}
 Suallar verilən mövzu və sinif səviyyəsi çərçivəsində, dərslikdəki termin və üsullarla olsun; dərslik mətnini köçürmə.
 Çətinlik: easy — 1 addım, xatırlama və ya anlama; medium — 2–3 addım, tətbiq; hard — 4 və daha çox addım, təhlil.
+Sualın yanında Bloom səviyyəsi, həll addımı, cümlə uzunluğu və ya anlayış sıxlığı yazılıbsa, onlara əməl et.
 Distraktorlar inandırıcı olsun: tipik şagird səhvlərindən çıxsın. Şərt birmənalı, yalnız bir düzgün cavab (çoxseçimlidə — göstərilən sayda).
 Hər sual üçün şagirdə aydın olan addım-addım izah yaz (2–6 qısa addım, hesablamalarla).
 {extra}Yalnız JSON qaytar: {{{passage_field}"items":[{{"n":nömrə,"stem":"sualın mətni","choices":[{{"key":"A","text":"..."}}],"answer":"...","explanation":"...","bloom":1-6,"steps":1-10,"source_page":səhifə və ya null}}]}}
@@ -740,7 +793,8 @@ async def _pick_card(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, card: dict
         rows = [q for q in rows if len((q.options or {}).get("choices") or []) == n_ch]
     if not rows:
         return None
-    rows.sort(key=lambda q: (q.topic_id != it.topic_id, difficulty_level(q.difficulty) != it.target, random.random()))
+    want_bloom = (it.options or {}).get("bloom_target")
+    rows.sort(key=lambda q: (q.topic_id != it.topic_id, difficulty_level(q.difficulty) != it.target, bool(want_bloom) and q.bloom != want_bloom, random.random()))
     q = rows[0]
     (ctx.used_bank if isinstance(q, BankPick) else ctx.used_items if isinstance(q, AiBrainSetItem) else ctx.used_q).add(q.id)
     return q
@@ -753,7 +807,8 @@ async def _pick_old(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, *, in_bank:
     rows = [q for q in rows if (q.options or {}).get("correct_key") or q.qtype == "essay"]
     if not rows:
         return None
-    rows.sort(key=lambda q: (q.topic_id != it.topic_id, difficulty_level(q.difficulty) != it.target, random.random()))
+    want_bloom = (it.options or {}).get("bloom_target")
+    rows.sort(key=lambda q: (q.topic_id != it.topic_id, difficulty_level(q.difficulty) != it.target, bool(want_bloom) and q.bloom != want_bloom, random.random()))
     ctx.used_q.add(rows[0].id)
     return rows[0]
 
@@ -876,6 +931,19 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
     tasks = []
     for it in batch:
         line = f"#{it.number} [{_qkey(it)}] çətinlik: {it.target}"
+        book = it.options or {}
+        bloom = book.get("bloom_target")
+        if isinstance(bloom, int) and 1 <= bloom <= 6:
+            line += f", Bloom {bloom} ({BLOOM_NAMES[bloom - 1]})"
+        if book.get("steps_target"):
+            line += f", həll addımı {book['steps_target']}"
+        if book.get("sentence_len"):
+            line += f", cümlə təxminən {book['sentence_len']} söz"
+        dens = book.get("concept_density")
+        if dens is not None:
+            line += f", anlayış sıxlığı {dens}/1000 söz"
+            if float(dens) >= 8:
+                line += "; sual mövzunun terminləri və anlayışlar arasındakı əlaqə üzərində qurulsun"
         aq = ctx.sample.questions.get(it.number) if ctx.sample else None
         prof = (aq.analysis or {}) if aq is not None else {}
         if prof.get("chars"):
@@ -1129,8 +1197,20 @@ async def process_set(db: AsyncSession, set_id: int) -> None:
     await db.commit()
 
 
-async def topics_for(db: AsyncSession, book_ids: list[int], topic_ids: list[int]) -> list[tuple[int, str, float]]:
+def _metrics(raw: str | None) -> dict:
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: data[k] for k in ("bloom", "steps_avg", "sentence_len", "concept_density") if k in data}
+
+
+async def topics_for(db: AsyncSession, book_ids: list[int], topic_ids: list[int]) -> list[tuple]:
     stmt = select(AiBrainBookTopic).where(AiBrainBookTopic.start_page.is_not(None))
     stmt = stmt.where(AiBrainBookTopic.id.in_(topic_ids)) if topic_ids else stmt.where(AiBrainBookTopic.book_id.in_(book_ids or [-1]))
     rows = (await db.scalars(stmt.order_by(AiBrainBookTopic.book_id, AiBrainBookTopic.order_no))).all()
-    return [(t.id, t.title, float((t.end_page or t.start_page) - t.start_page + 1)) for t in rows]
+    return [(t.id, t.title, float((t.end_page or t.start_page) - t.start_page + 1), _metrics(t.metrics_json)) for t in rows]

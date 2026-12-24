@@ -99,6 +99,22 @@ def test_split_counts():
     assert split_counts(5, [0, 0]) == [0, 0]
 
 
+def test_plan_follows_topic_bloom_and_steps():
+    topics = [
+        (7, "Kəsrlər", 1, {"bloom": [0, 0, 12, 0, 0, 0], "steps_avg": 3, "sentence_len": 8.5, "concept_density": 12}),
+        (8, "Bucaqlar", 1, {"bloom": [12, 0, 0, 0, 0, 0], "steps_avg": 1, "sentence_len": 6, "concept_density": 3}),
+    ]
+    secs = format_sections("serbest", [{"code": "r", "subject": "riyaziyyat", "count": 24}])
+    plan = build_plan(secs, {"r": {"mix": [50, 0, 50], "topics": topics}}, {"bank": 0, "variant": 0}, seed=2)
+    blooms = Counter((r.get("options") or {}).get("bloom_target") for r in plan)
+    assert blooms[1] == 12 and blooms[3] == 12
+    assert all((r.get("options") or {}).get("bloom_target") == (3 if r["topic_id"] == 7 else 1) for r in plan)
+    easy = next(r for r in plan if r["topic_id"] == 7 and r["target"] == "easy")
+    hard = next(r for r in plan if r["topic_id"] == 7 and r["target"] == "hard")
+    assert easy["options"]["steps_target"] == 2 and hard["options"]["steps_target"] == 4
+    assert easy["options"]["sentence_len"] == 8.5 and easy["options"]["concept_density"] == 12
+
+
 def test_build_plan_targets_topics_origins():
     plan = build_plan(format_sections("monitorinq_iv"), {"riyaz": {"mix": [50, 50, 0], "topics": [(7, "Kəsrlər", 3), (8, "Bucaqlar", 1)]}}, DEFAULT_SHARES, seed=3)
     assert [r["number"] for r in plan] == list(range(1, 61))
