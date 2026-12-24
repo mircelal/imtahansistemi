@@ -4,7 +4,6 @@ import { getApiErrorMessage } from "../../../api/answerSheets";
 import {
   BOOK_STATUS_LABELS,
   METHOD_LABELS,
-  BOOK_SUBJECTS,
   SECTOR_LABELS,
   deleteBook,
   difficultyTone,
@@ -26,6 +25,7 @@ import AiBrainBookAssets from "./AiBrainBookAssets";
 import AiBrainBookTopics from "./AiBrainBookTopics";
 import AiBrainDifficultySummary from "./AiBrainDifficultySummary";
 import AiBrainImportPanel from "./AiBrainImportPanel";
+import SubjectPick from "./SubjectPick";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
 const GRADES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
@@ -147,11 +147,7 @@ export default function AiBrainBooksPanel() {
           <div className="grid grid-cols-2 gap-3">
             <label className={examLabel}>
               Fənn
-              <select className={examInput} value={subject} onChange={(e) => setSubject(e.target.value as BookSubject)}>
-                {BOOK_SUBJECTS.map((s) => (
-                  <option key={s} value={s}>{subjectLabel(s, sector)}</option>
-                ))}
-              </select>
+              <SubjectPick className={examInput} value={subject} sector={sector} allowEmpty={false} onChange={(next) => next && next !== "other" && setSubject(next)} />
             </label>
             <label className={examLabel}>
               Sinif
@@ -193,12 +189,12 @@ export default function AiBrainBooksPanel() {
                 <option key={s} value={s}>{SECTOR_LABELS[s]}</option>
               ))}
             </select>
-            <select className="min-h-9 rounded-[10px] bg-[#e8e8ed] px-2 text-[13px]" value={filterSubject} onChange={(e) => setFilterSubject(e.target.value as BookSubject | "")}>
-              <option value="">Bütün fənlər</option>
-              {BOOK_SUBJECTS.map((s) => (
-                <option key={s} value={s}>{subjectLabel(s, "az")}</option>
-              ))}
-            </select>
+            <SubjectPick
+              className="min-h-9 w-[180px] rounded-[10px] bg-[#e8e8ed] px-2 text-[13px]"
+              value={filterSubject}
+              sector={filterSector}
+              onChange={(next) => setFilterSubject(next === "other" ? "" : next)}
+            />
           </div>
         </div>
 
@@ -273,16 +269,15 @@ export default function AiBrainBooksPanel() {
                       <option key={g} value={g}>{gradeLabel(g)}</option>
                     ))}
                   </select>
-                  <select
-                    className="min-h-8 rounded-[10px] bg-[#e8e8ed] px-2 text-[13px]"
+                  <SubjectPick
+                    className="min-h-8 w-[150px] rounded-[10px] bg-[#e8e8ed] px-2 text-[13px]"
                     value={b.subject}
-                    onChange={(e) => editMut.mutate({ id: b.id, body: { subject: e.target.value as BookSubject } })}
-                    aria-label="Fənn"
-                  >
-                    {BOOK_SUBJECTS.map((s) => (
-                      <option key={s} value={s}>{subjectLabel(s, b.sector)}</option>
-                    ))}
-                  </select>
+                    sector={b.sector}
+                    allowEmpty={false}
+                    onChange={(next) => {
+                      if (next && next !== "other") editMut.mutate({ id: b.id, body: { subject: next } });
+                    }}
+                  />
                   <button
                     type="button"
                     className="min-h-8 rounded-[10px] px-3 text-[13px] text-rose-600 hover:bg-rose-50"

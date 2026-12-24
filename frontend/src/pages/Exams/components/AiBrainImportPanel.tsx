@@ -11,8 +11,6 @@ import {
   listSourceItems,
   listSources,
   rescanSource,
-  BOOK_SUBJECTS,
-  subjectLabel,
   telegramLogout,
   telegramPassword,
   telegramSendCode,
@@ -24,6 +22,7 @@ import {
   type BookSubject,
   type ImportPick,
 } from "../../../api/aiBrainBooks";
+import SubjectPick from "./SubjectPick";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
 
 const GRADES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
@@ -276,13 +275,13 @@ function SourceItems({ source }: { source: AiBrainSource }) {
             <option key={s} value={s}>{SECTOR_LABELS[s]}</option>
           ))}
         </select>
-        <select className={smallSelect} value={subject} onChange={(e) => setSubject(e.target.value as BookSubject | "" | "other")}>
-          <option value="">Bütün fənlər</option>
-          {BOOK_SUBJECTS.map((s) => (
-            <option key={s} value={s}>{subjectLabel(s, sector || "az")}</option>
-          ))}
-          <option value="other">Təyin olunmayıb</option>
-        </select>
+        <SubjectPick
+          className={`${smallSelect} w-[180px]`}
+          value={subject}
+          sector={sector}
+          allowOther
+          onChange={setSubject}
+        />
         <select className={smallSelect} value={grade} onChange={(e) => setGrade(e.target.value ? Number(e.target.value) : "")}>
           <option value="">Bütün siniflər</option>
           {GRADES.map((g) => (
@@ -363,12 +362,15 @@ function SourceItems({ source }: { source: AiBrainSource }) {
                   <option value="az">Az</option>
                   <option value="ru">Ru</option>
                 </select>
-                <select className={smallSelect} value={i.subject ?? ""} onChange={(e) => edit(i.id, { subject: e.target.value as BookSubject })} aria-label="Fənn">
-                  <option value="" disabled>Fənn?</option>
-                  {BOOK_SUBJECTS.map((s) => (
-                    <option key={s} value={s}>{subjectLabel(s, i.sector ?? "az")}</option>
-                  ))}
-                </select>
+                <SubjectPick
+                  className={`${smallSelect} w-[150px]`}
+                  value={i.subject ?? ""}
+                  sector={i.sector ?? "az"}
+                  emptyLabel="Fənn?"
+                  onChange={(subject) => {
+                    if (subject && subject !== "other") edit(i.id, { subject });
+                  }}
+                />
                 <select className={smallSelect} value={i.grade_level ?? ""} onChange={(e) => edit(i.id, { grade_level: Number(e.target.value) })} aria-label="Sinif">
                   <option value="" disabled>Sinif?</option>
                   {GRADES.map((g) => (
