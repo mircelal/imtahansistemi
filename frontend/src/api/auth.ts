@@ -17,6 +17,11 @@ export async function login(payload: LoginPayload) {
   return data;
 }
 
+export async function changePassword(payload: { current_password: string; new_password: string }) {
+  const { data } = await api.post<{ message: string }>("/api/auth/change-password", payload);
+  return data;
+}
+
 export async function me() {
   const { data } = await api.get<{
     id: number;

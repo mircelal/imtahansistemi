@@ -14,6 +14,7 @@ from app.limiter import limiter
 from app.models.entities import Student, User, UserRole
 from app.schemas.auth import (
     BootstrapAdminRequest,
+    ChangePasswordRequest,
     LoginRequest,
     RefreshRequest,
     StudentRegisterRequest,
@@ -277,6 +278,27 @@ async def logout(
         await revoke_refresh_token(db, str(body["refresh_token"]))
     await db.commit()
     return MessageResponse(message="Logged out")
+
+
+@router.post("/change-password", response_model=MessageResponse)
+@limiter.limit("5/minute")
+async def change_password(
+    request: Request,
+    payload: ChangePasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_user.deleted_at is not None:
+        raise HTTPException(status_code=401, detail="Account deleted")
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(status_code=400, detail="İndiki şifrə yanlışdır")
+    if payload.current_password == payload.new_password:
+        raise HTTPException(status_code=400, detail="Yeni şifrə köhnədən fərqli olmalıdır")
+    current_user.password_hash = hash_password(payload.new_password)
+    await revoke_all_user_refresh_tokens(db, current_user.id)
+    await write_audit(db, action="password_changed", actor_user_id=current_user.id, ip_address=_client_ip(request))
+    await db.commit()
+    return MessageResponse(message="Şifrə dəyişdi")
 
 
 @router.get("/me", response_model=UserOut)

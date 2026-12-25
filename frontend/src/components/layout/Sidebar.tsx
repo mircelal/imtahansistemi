@@ -8,6 +8,7 @@ import {
 import { useCourseMenuPermissions } from "./courseMenu";
 import { getNavGroupsForRole } from "./navConfig";
 import SidebarUserCard from "./SidebarUserCard";
+import ChangePasswordForm from "./ChangePasswordForm";
 import PoweredByMirTech from "../PoweredByMirTech";
 
 type SidebarProps = {
@@ -160,6 +161,7 @@ export default function Sidebar({
         {/* Footer logout */}
         {user ? (
           <div className="shrink-0 border-t border-white/[0.08] px-2 py-2">
+            <ChangePasswordForm collapsed={collapsed} onExpand={onToggleCollapsed} />
             <button
               type="button"
               aria-label="Çıxış"
