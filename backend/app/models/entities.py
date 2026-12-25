@@ -1756,6 +1756,27 @@ class AiBrainSetItem(Base):
     bank_question_id: Mapped[int | None] = mapped_column(ForeignKey("bank_questions.id", ondelete="SET NULL"), nullable=True)
 
 
+class AiBrainMemory(Base):
+    """Yazılmış və yoxlanmış sual: növbəti generasiya buradan yeni sual düzəldir."""
+
+    __tablename__ = "ai_brain_memory"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    item_id: Mapped[int | None] = mapped_column(ForeignKey("ai_brain_set_items.id", ondelete="SET NULL"), unique=True, nullable=True)
+    sector: Mapped[str] = mapped_column(String(8), index=True)
+    grade_level: Mapped[int] = mapped_column(Integer, index=True)
+    subject: Mapped[str | None] = mapped_column(String(32), index=True, nullable=True)
+    topic_title: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    qtype: Mapped[str] = mapped_column(String(16))
+    multi: Mapped[bool] = mapped_column(Boolean, default=False)
+    target: Mapped[str] = mapped_column(String(8), default="medium")
+    stem: Mapped[str] = mapped_column(Text)
+    answer: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
+    choices: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class AiBrainTest(Base):
     """Köhnə test sənədi (Word/PDF): suallara bölünür, AI iki dəfə həll edir, mövzu və çətinlik təyin olunur."""
 

@@ -20,6 +20,7 @@ from app.models.entities import (
     AiBrainAsset,
     AiBrainBookPage,
     AiBrainBookTopic,
+    AiBrainMemory,
     AiBrainSet,
     AiBrainSetItem,
     AiBrainTest,
@@ -1025,6 +1026,90 @@ def _copy_old(it: AiBrainSetItem, q: AiBrainTestQuestion | AiBrainSetItem | Bank
     it.status, it.flag_reason = "draft", None
 
 
+async def remember_item(db: AsyncSession, s: AiBrainSet, it: AiBrainSetItem) -> None:
+    """Yoxlanmış sualı beyinə yazır. Növbəti sual bu qeyddən yeni mətnlə düzəlir."""
+    if it.status not in ("draft", "approved") or not (it.stem or "").strip() or it.id is None:
+        return
+    row = await db.scalar(select(AiBrainMemory).where(AiBrainMemory.item_id == it.id))
+    if row is None:
+        row = AiBrainMemory(item_id=it.id, stem=it.stem.strip(), sector=s.sector, grade_level=s.grade_level, qtype=it.qtype)
+        db.add(row)
+    row.sector, row.grade_level, row.subject = s.sector, s.grade_level, it.subject
+    row.topic_title, row.qtype, row.multi, row.target = it.topic_title, it.qtype, bool(it.multi), it.target or "medium"
+    row.stem = it.stem.strip()
+    row.answer = str((it.options or {}).get("correct_key") or it.answer_1 or "") or None
+    row.explanation = it.explanation
+    row.choices = (it.options or {}).get("choices") or None
+
+
+async def forget_item(db: AsyncSession, item_id: int) -> None:
+    row = await db.scalar(select(AiBrainMemory).where(AiBrainMemory.item_id == item_id))
+    if row is not None:
+        await db.delete(row)
+
+
+async def brain_rows(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem) -> list[AiBrainMemory]:
+    s = ctx.set
+    stmt = (
+        select(AiBrainMemory)
+        .where(
+            AiBrainMemory.sector == s.sector,
+            AiBrainMemory.grade_level == s.grade_level,
+            AiBrainMemory.subject == it.subject,
+            AiBrainMemory.qtype == it.qtype,
+            AiBrainMemory.multi == bool(it.multi),
+        )
+        .order_by(AiBrainMemory.id.desc())
+        .limit(12)
+    )
+    rows = list((await db.scalars(stmt)).all())
+    if it.topic_title:
+        rows.sort(key=lambda r: r.topic_title != it.topic_title)
+    if len(rows) < 3:
+        old = (
+            await db.scalars(
+                select(AiBrainSetItem)
+                .join(AiBrainSet, AiBrainSet.id == AiBrainSetItem.set_id)
+                .where(
+                    AiBrainSet.sector == s.sector,
+                    AiBrainSet.grade_level == s.grade_level,
+                    AiBrainSetItem.subject == it.subject,
+                    AiBrainSetItem.qtype == it.qtype,
+                    AiBrainSetItem.status == "approved",
+                    AiBrainSetItem.stem.is_not(None),
+                    AiBrainSetItem.id != (it.id or 0),
+                )
+                .order_by(AiBrainSetItem.id.desc())
+                .limit(6)
+            )
+        ).all()
+        known = {r.item_id for r in rows}
+        for prev in old:
+            if prev.id in known:
+                continue
+            host = await db.get(AiBrainSet, prev.set_id)
+            if host is None:
+                continue
+            await remember_item(db, host, prev)
+            known.add(prev.id)
+        rows = list((await db.scalars(stmt)).all())
+        if it.topic_title:
+            rows.sort(key=lambda r: r.topic_title != it.topic_title)
+    return rows[:3]
+
+
+def brain_block(rows: list[AiBrainMemory]) -> str:
+    lines = ["Beyindəki yoxlanmış suallar. Mövzunu, tipi və cavab qaydasını götür. Mətni köçürmə, yeni sual yaz:"]
+    for r in rows:
+        bit = f"- [{r.topic_title or 'mövzu'} · {r.target}] {r.stem}"
+        if r.answer:
+            bit += f" Cavab: {r.answer}."
+        if r.explanation:
+            bit += f" İzah: {r.explanation[:240]}"
+        lines.append(bit)
+    return "\n".join(lines)
+
+
 def _old_block(q: AiBrainTestQuestion) -> str:
     lines = [q.stem]
     for c in (q.options or {}).get("choices") or []:
@@ -1064,6 +1149,9 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
     examples = await _examples(db, ctx, first)
     if examples:
         parts.append("Köhnə testlərimizdən nümunələr (üslub üçün, köçürmə):\n\n" + "\n\n".join(_old_block(q) for q in examples))
+    brains = await brain_rows(db, ctx, first) if db is not None else []
+    if brains:
+        parts.append(brain_block(brains))
     if passage:
         parts.append(f"Oxu mətni (suallar bu mətnə aid olsun):\n{passage}")
     tasks = []
@@ -1096,6 +1184,8 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
         n_ch = int((it.options or {}).get("n_choices") or 0)
         if n_ch and it.qtype == "mcq":
             line += f" — dəqiq {n_ch} variant ({'–'.join('ABCDE'[:n_ch][:: n_ch - 1])})"
+        if (it.options or {}).get("rewrite"):
+            line += " — əvvəlki mətn köhnə suala oxşadı. Eyni mövzuda tamamilə yeni sual yaz, köhnə mətni təkrarlama."
         if it.origin == "variant":
             q = await _source_of(db, it)
             if q is not None:
@@ -1159,9 +1249,17 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
         it.explanation, it.bloom, it.steps, it.source_page = g["explanation"], g["bloom"], g["steps"], g["source_page"]
         it.difficulty = question_difficulty(it.bloom, it.steps)
         it.status = "checking"
+        old = [row.stem for row in brains]
         sq = sample_match(ctx.sample, it.number, it.subject, (ctx.set.config or {}).get("layout"))
-        if sq is not None and too_similar(it.stem, sq.text):
-            it.status, it.flag_reason = "flagged", "Nümunə sualına çox oxşayır"
+        if sq is not None:
+            old.append(sq.text)
+        old.extend(q.stem for q in examples if q.stem)
+        if it.origin == "variant":
+            src = await _source_of(db, it) if db is not None else None
+            if src is not None and getattr(src, "stem", None):
+                old.append(src.stem)
+        if any(too_similar(it.stem, text) for text in old):
+            it.status, it.flag_reason = "flagged", "Köhnə mətnə çox oxşayır"
     return cost
 
 
@@ -1310,6 +1408,8 @@ async def process_set(db: AsyncSession, set_id: int) -> None:
                     it.asset_id = asset.id
             if slot is not None:
                 it.passage = passages.get(slot)
+        for it in all_items:
+            await remember_item(db, s, it)
         await db.commit()
 
         todo = [it for it in pending if it.status in ("pending", "checking")]
@@ -1331,7 +1431,21 @@ async def process_set(db: AsyncSession, set_id: int) -> None:
                     it.status, it.flag_reason = "pending", None
                     s.cost_usd = (s.cost_usd or 0) + await _generate(db, ctx, [it], image, asset)
                     share_passage([it], todo)
+                for _ in range(2):
+                    copies = [it for it in batch if it.flag_reason == "Köhnə mətnə çox oxşayır"]
+                    if not copies:
+                        break
+                    for it in copies:
+                        it.options = {**(it.options or {}), "rewrite": True}
+                        it.status, it.flag_reason = "pending", None
+                        s.cost_usd = (s.cost_usd or 0) + await _generate(db, ctx, [it], image, asset)
+                        share_passage([it], todo)
+                for it in batch:
+                    if it.flag_reason == "Köhnə mətnə çox oxşayır":
+                        it.status, it.flag_reason = "error", "Köhnə mətnə oxşayan sual yazılmadı"
                 s.cost_usd = (s.cost_usd or 0) + await _check(db, ctx, batch, image)
+                for it in batch:
+                    await remember_item(db, s, it)
             except OcrUnavailable:
                 ai_off = True
                 break

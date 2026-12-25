@@ -301,6 +301,12 @@ async def update_item(item_id: int, body: AiBrainSetItemUpdate, db: AsyncSession
         it.status = body.status
     it.options = opts
     s = await _set(db, it.set_id)
+    from app.services.ai_brain_sets import forget_item, remember_item
+
+    if it.status == "rejected":
+        await forget_item(db, it.id)
+    else:
+        await remember_item(db, s, it)
     await recount_set(db, s)
     await db.commit()
     await db.refresh(it)

@@ -335,6 +335,14 @@ def test_plan_order_topic_and_mixed():
     assert Counter(mixed) == Counter(r["target"] for r in by_topic) and mixed != sorted(mixed, key=["easy", "medium", "hard"].index)
 
 
+def test_brain_block_asks_for_a_new_question():
+    from app.models.entities import AiBrainMemory
+    from app.services.ai_brain_sets import brain_block
+
+    text = brain_block([AiBrainMemory(stem="2+2 neçədir?", answer="B", explanation="2+2=4", topic_title="Toplama", target="easy", sector="az", grade_level=4, qtype="mcq")])
+    assert "köçürmə" in text and "2+2 neçədir?" in text and "Cavab: B" in text
+
+
 def test_make_batches_groups_and_images():
     def it(n, **kw):
         base = dict(number=n, section="s", topic_id=1, qtype="mcq", multi=False, origin="ai", group_no=None, want_image=False)
