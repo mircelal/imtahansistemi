@@ -1,5 +1,6 @@
 import type { Exam, ExamReadiness } from "../../api/exams";
 import type { ExamSession } from "../../api/examSessions";
+import { SESSION_EXAM_KIND_LABEL, kindForExam } from "./sessionExamKinds";
 
 /** Azərbaycan hərflərini sadələşdir: "Payız" ← "payiz", "İmtahan" ← "imtahan". */
 export function normalizeText(s: string): string {
@@ -133,11 +134,12 @@ export function langLabel(section: string | null | undefined): string {
   return "";
 }
 
-/** "Payız imtahanı — 5-ci sinif (Azərbaycan)" → "5-ci sinif · Az" (sessiya daxilində başlıq təkrarlanmasın). */
+/** "Payız imtahanı — 5-ci sinif (Azərbaycan)" → "BLOK · 5-ci sinif · Az" (sessiya daxilində başlıq təkrarlanmasın). */
 export function childShortLabel(e: Exam, sessionTitle: string): string {
   if (e.grade_level != null) {
     const lang = langLabel(e.language_section);
-    return `${e.grade_level}-ci sinif${lang ? ` · ${lang}` : ""}`;
+    const kind = SESSION_EXAM_KIND_LABEL[kindForExam(e)];
+    return `${kind} · ${e.grade_level}-ci sinif${lang ? ` · ${lang}` : ""}`;
   }
   const t = e.title;
   const prefix = sessionTitle.trim();
@@ -157,6 +159,7 @@ export function examSearchText(e: Exam, courseName: string, sessionTitle?: strin
     courseName,
     e.grade_level != null ? `${e.grade_level} ${e.grade_level}-ci sinif` : "",
     e.language_section === "rus" ? "rus" : e.language_section === "az" ? "az azerbaycan" : "",
+    SESSION_EXAM_KIND_LABEL[kindForExam(e)],
     sessionTitle ?? "",
   ].join(" ");
 }
