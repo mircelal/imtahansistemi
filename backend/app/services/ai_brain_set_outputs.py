@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 from io import BytesIO
 
 from app.models.entities import AiBrainSet, AiBrainSetItem, QuestionType
@@ -294,6 +295,159 @@ def build_set_html(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str,
             body.append('<h2 class="break">Cavab açarı</h2>' + _key_table(items))
     css = SAMPLE_PDF_CSS if design and kind != "key" else SET_PDF_CSS
     return f'<!DOCTYPE html><html lang="az"><head><meta charset="utf-8"/><title>{html.escape(s.title)}</title><style>{css}</style></head><body>{"".join(body)}</body></html>'
+
+
+SAMPLE_BOOK_CSS = """
+body { font-family: "Segoe UI", "Noto Sans", Arial, sans-serif; font-size: 10.6pt; line-height: 1.32; color: #1c1c1c; margin: 0; }
+.blk { break-inside: avoid; margin: 0 0 8px; }
+.blk .q, .blk .passage { margin-bottom: 0; }
+.subjwrap { text-align: center; margin: 0 0 7px; }
+.subj { display: inline-block; background: #e31c23; color: #fff; border-radius: 12px; padding: 2px 16px 3px; font-weight: 700; font-size: 11pt; }
+.passage { border: 1.4px solid #7eb6d9; border-radius: 8px; padding: 6px 8px; margin: 0 0 8px; background: #f4faff; }
+.passage p { margin: 0; text-align: justify; }
+.passage .lead { color: #d0121a; font-weight: 700; text-align: center; margin: 0 0 4px; }
+.q { margin: 0 0 8px; }
+.q p { margin: 0.12em 0; }
+.num, .choices b { color: #e31c23; font-weight: 700; }
+.q img { max-width: 100%; max-height: 32mm; object-fit: contain; display: block; margin: 4px 0; }
+.choices { display: flex; flex-direction: column; gap: 3px; margin-top: 3px; }
+.choices.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 6px; }
+.choices p { margin: 0; display: flex; align-items: flex-start; gap: 4px; }
+.choices span { flex: 1; border-radius: 9px; padding: 1px 7px 2px; border: 1px solid #f0c2c6; background: #fdecee; }
+.choices p:nth-child(2) span { background: #eaf7ee; border-color: #b7dfc0; }
+.choices p:nth-child(3) span { background: #fff6d8; border-color: #ead48a; }
+.choices p:nth-child(4) span { background: #eaf2fb; border-color: #b7cceb; }
+.choices p:nth-child(5) span { background: #f4eefb; border-color: #d2c2ea; }
+.meta { color: #444; font-size: 8.5pt; margin-top: 2px; }
+.expl { font-size: 9pt; }
+.note { text-align: center; color: #b42318; font-weight: 700; margin: 0 0 6px; }
+"""
+
+
+def _clean_stem(stem: str, passage: str | None) -> str:
+    text = (stem or "").strip()
+    body = (passage or "").strip()
+    if len(body) >= 40 and body[:48] in text:
+        text = text.replace(body, " ")
+        text = re.sub(r"[«»\"]", " ", text)
+        text = re.sub(r"\bMətn\s*:\s*", " ", text)
+        text = re.sub(r"\s+", " ", text).strip(" .;:")
+    return text or (stem or "").strip()
+
+
+def _choice_html(choices: list[dict]) -> str:
+    texts = [str(c.get("text") or "") for c in choices]
+    pair = bool(texts) and all(len(t) <= 22 for t in texts)
+    rows = "".join(
+        f"<p><b>{html.escape(str(c.get('key') or ''))})</b> <span>{html.escape(str(c.get('text') or ''))}</span></p>"
+        for c in choices
+    )
+    return f'<div class="choices{" pair" if pair else ""}">{rows}</div>'
+
+
+def _passage_chunks(passage: str) -> list[str]:
+    text = re.sub(r"\s+", " ", passage or "").strip()
+    if len(text) <= 520:
+        return [text] if text else []
+    parts, buf = [], ""
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        if buf and len(buf) + len(sentence) > 480:
+            parts.append(buf)
+            buf = sentence
+        else:
+            buf = f"{buf} {sentence}".strip()
+    if buf:
+        parts.append(buf)
+    return parts
+
+
+def sample_blocks(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str, str], *, teacher: bool) -> list[dict]:
+    """Nümunə kitabçası üçün ölçüləcək bloklar. Hər blok bir sütuna bütöv düşür."""
+    titles = section_titles(s)
+    order = {code: i for i, code in enumerate(titles)}
+    rows = sorted(items, key=lambda it: (order.get(it.section, 99), it.number, it.id or 0))
+    blocks: list[dict] = []
+    if teacher:
+        blocks.append({"subject": titles.get(rows[0].section, rows[0].section) if rows else s.title, "html": f'<p class="note">{html.escape(s.title)} · MÜƏLLİM NÜSXƏSİ</p>'})
+    last_section = last_group = None
+    group_nums: dict[object, list[int]] = {}
+    for it in rows:
+        key = it.group_no if it.group_no is not None else (it.passage or None)
+        if it.passage and key is not None:
+            group_nums.setdefault(key, []).append(it.number)
+    for it in rows:
+        subject = titles.get(it.section, it.section)
+        if it.section != last_section:
+            blocks.append({"subject": subject, "html": f'<div class="subjwrap"><div class="subj">{html.escape(subject)}</div></div>'})
+            last_section = it.section
+            last_group = None
+        key = it.group_no if it.group_no is not None else (it.passage or None)
+        if it.passage and key != last_group:
+            nums = group_nums.get(key) or [it.number]
+            lead = f"{nums[0]}-{nums[-1]}-ci sualları mətnə əsasən cavablandırın." if len(nums) > 1 else "Mətni oxuyun."
+            for n, chunk in enumerate(_passage_chunks(it.passage)):
+                head = f'<p class="lead">{html.escape(lead)}</p>' if n == 0 else ""
+                blocks.append({"subject": subject, "html": f'<div class="passage">{head}<p>{html.escape(chunk)}</p></div>'})
+            last_group = key
+        stem = _clean_stem(it.stem or "", it.passage)
+        q = [f'<div class="q"><p><span class="num">{it.number}.</span> {html.escape(stem).replace(chr(10), "<br/>")}</p>']
+        if it.image_url and images.get(it.image_url):
+            q.append(f'<img src="{images[it.image_url]}" alt=""/>')
+        if it.qtype in ("mcq", "choice_group"):
+            q.append(_choice_html((it.options or {}).get("choices") or []))
+        elif it.qtype == "tf":
+            q.append(_choice_html([{"key": "D", "text": "Doğru"}, {"key": "Y", "text": "Yanlış"}]))
+        elif it.qtype == "grid_in":
+            q.append('<p>Cavab: ______</p>')
+        if teacher:
+            q.append(_teacher_meta(it))
+        q.append("</div>")
+        blocks.append({"subject": subject, "html": "".join(q)})
+    return blocks
+
+
+def sample_key_html(items: list[AiBrainSetItem]) -> str:
+    return '<div class="q"><p class="num">Cavab açarı</p>' + _key_table(items) + "</div>"
+
+
+def sample_measure_html(blocks: list[dict], col_mm: float) -> str:
+    body = "".join(f'<div class="blk">{b["html"]}</div>' for b in blocks)
+    return (
+        f'<!DOCTYPE html><html lang="az"><head><meta charset="utf-8"/><style>{SAMPLE_BOOK_CSS}'
+        f".wrap{{width:{col_mm:.2f}mm}}</style></head><body><div class=\"wrap\">{body}</div></body></html>"
+    )
+
+
+def sample_pages_html(pages: list[dict], design: dict) -> str:
+    src_w, src_h = design["page"]
+    box = design["content"]
+    mm = lambda pt, axis: pt * (210 / src_w if axis == "x" else 297 / src_h)
+    top, height = mm(box["top"], "y"), mm(box["bottom"] - box["top"], "y")
+    left, right = mm(box["left"], "x"), mm(src_w - box["right"], "x")
+    gap = mm(box["gap"], "x")
+    width = 210 - left - right
+    cols = 2 if design.get("columns") == 2 else 1
+    col_w = (width - gap) / 2 if cols == 2 else width
+    sheets = []
+    for page in pages:
+        columns = []
+        for idx, blocks in enumerate(page["cols"]):
+            x = left + idx * (col_w + gap)
+            inner = "".join(f'<div class="blk">{page["html"][i]}</div>' for i in blocks)
+            columns.append(f'<div class="col" style="left:{x:.2f}mm;top:{top:.2f}mm;width:{col_w:.2f}mm;height:{height:.2f}mm">{inner}</div>')
+        rule = ""
+        if cols == 2:
+            rx = left + col_w + gap / 2
+            rule = f'<div class="rule" style="left:{rx:.2f}mm;top:{top:.2f}mm;height:{height:.2f}mm"></div>'
+        sheets.append(f'<section class="page">{rule}{"".join(columns)}</section>')
+    css = (
+        SAMPLE_BOOK_CSS
+        + "@page{size:A4;margin:0} html,body{margin:0;padding:0}"
+        + ".page{width:210mm;height:297mm;position:relative;overflow:hidden;page-break-after:always}"
+        + ".col{position:absolute;overflow:hidden}"
+        + ".rule{position:absolute;border-left:1.5px dashed #e31c23}"
+    )
+    return f'<!DOCTYPE html><html lang="az"><head><meta charset="utf-8"/><style>{css}</style></head><body>{"".join(sheets)}</body></html>'
 
 
 def build_xlsx(s: AiBrainSet, items: list[AiBrainSetItem]) -> bytes:

@@ -40,12 +40,16 @@ from app.schemas.ai_brain import (
     AiBrainSetOut,
 )
 from app.services.ai_brain_books import SECTORS, SUBJECTS
-from app.services.ai_brain_sample_design import header_for, merge_sample_pdfs, sample_pdf_design
+from app.services.ai_brain_sample_design import pack_columns, sample_pdf_design, stamp_sample_pdf
 from app.services.ai_brain_samples import load_layout
 from app.services.ai_brain_set_outputs import (
     bank_qtype,
     build_docx,
     build_set_html,
+    sample_blocks,
+    sample_measure_html,
+    sample_key_html,
+    sample_pages_html,
     build_xlsx,
     item_bank_options,
     item_stem_html,
@@ -77,7 +81,7 @@ from app.services.ai_brain_tests import difficulty_level
 from app.services.answer_key_from_question import ensure_answer_key_from_question
 from app.services.course_menu import owner_clause
 from app.services.html_sanitize import sanitize_question_html
-from app.services.question_booklet_render import BookletRenderError, html_pages_to_pdf_bytes, html_to_pdf_bytes
+from app.services.question_booklet_render import BookletRenderError, html_pages_to_pdf_bytes, html_to_pdf_bytes, measure_block_heights
 from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/ai-brain/sets", tags=["ai-brain"])
@@ -451,29 +455,36 @@ async def _sample_design(db: AsyncSession, s: AiBrainSet) -> dict | None:
 
 
 async def _sample_pdf(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str, str], kind: str, design: dict) -> bytes:
-    titles = {str(x["code"]): str(x.get("title") or x["code"]) for x in (s.config or {}).get("subjects") or []}
-    groups: list[tuple[str, list[AiBrainSetItem]]] = []
-    for it in items:
-        title = titles.get(it.section, it.section)
-        if not groups or groups[-1][0] != title:
-            groups.append((title, []))
-        groups[-1][1].append(it)
-    margin = {
-        "top": f"{design['header_mm'] + 4}mm",
-        "bottom": f"{design['footer_mm'] + 4}mm",
-        "left": "12mm",
-        "right": "12mm",
-    }
-    footer = (
-        f'<div style="width:100%;padding:0 8mm;"><img src="{design["footer"]}" style="width:100%;height:{design["footer_mm"]}mm;object-fit:fill;"/></div>'
-    )
+    blocks = sample_blocks(s, items, images, teacher=kind == "teacher")
+    src_w, src_h = design["page"]
+    box = design["content"]
+    columns = 2 if design.get("columns") == 2 else 1
+    width_pt = box["right"] - box["left"]
+    col_pt = (width_pt - box["gap"]) / 2 if columns == 2 else width_pt
+    heights = await measure_block_heights(sample_measure_html(blocks, col_pt * 210 / src_w))
+    if len(heights) != len(blocks):
+        raise BookletRenderError("Kitabça blokları ölçülmədi")
+    col_h = (box["bottom"] - box["top"]) * (297 / src_h) * (96 / 25.4)
     pages = []
-    for title, group in groups:
-        header = header_for(design, title)
-        head = f'<div style="width:100%;padding:4mm 8mm 0;"><img src="{header}" style="width:100%;height:{design["header_mm"]}mm;object-fit:fill;"/></div>'
-        pages.append({"html": build_set_html(s, group, images, kind=kind, design=design), "margin": margin, "header_template": head, "footer_template": footer})
-    parts = await html_pages_to_pdf_bytes(pages)
-    return await asyncio.to_thread(merge_sample_pdfs, parts, design)
+    start = 0
+    while start < len(blocks):
+        subject = blocks[start]["subject"]
+        end = start + 1
+        while end < len(blocks) and blocks[end]["subject"] == subject:
+            end += 1
+        chunk = blocks[start:end]
+        for packed in pack_columns(heights[start:end], col_h, 0, columns):
+            pages.append({"subject": subject, "cols": packed, "html": [b["html"] for b in chunk]})
+        start = end
+    if kind == "teacher":
+        pages.append({"subject": pages[-1]["subject"] if pages else s.title, "cols": [[0], []], "html": [sample_key_html(items)]})
+    html = sample_pages_html(pages, design)
+    pdf = (
+        await html_pages_to_pdf_bytes(
+            [{"html": html, "margin": {"top": "0", "bottom": "0", "left": "0", "right": "0"}, "header_footer": False}]
+        )
+    )[0]
+    return await asyncio.to_thread(stamp_sample_pdf, pdf, design, [p["subject"] for p in pages])
 
 
 async def _booklet_items(db: AsyncSession, set_id: int, only_approved: bool) -> list[AiBrainSetItem]:

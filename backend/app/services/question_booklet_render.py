@@ -40,12 +40,13 @@ def _sync_html_pages_to_pdf(pages: list[dict]) -> list[bytes]:
                         except Exception:
                             logger.warning("KaTeX ready flag timeout — continuing PDF render")
                         page.wait_for_timeout(200)
+                        chrome = spec.get("header_footer", True)
                         out.append(
                             page.pdf(
                                 format="A4",
                                 print_background=True,
                                 margin=spec.get("margin") or {"top": "12mm", "bottom": "14mm", "left": "10mm", "right": "10mm"},
-                                display_header_footer=True,
+                                display_header_footer=chrome,
                                 header_template=spec.get("header_template") or "<div></div>",
                                 footer_template=spec.get("footer_template")
                                 or (
@@ -82,6 +83,45 @@ def _sync_html_to_pdf(
 
 async def html_pages_to_pdf_bytes(pages: list[dict]) -> list[bytes]:
     return await asyncio.to_thread(_sync_html_pages_to_pdf, pages)
+
+
+def _sync_measure_blocks(html: str) -> list[float]:
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as exc:
+        raise BookletRenderError(
+            "Playwright quraşdırılmayıb. `pip install playwright && playwright install chromium`"
+        ) from exc
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-dev-shm-usage"],
+            )
+            try:
+                page = browser.new_page(viewport={"width": 900, "height": 1400})
+                page.set_content(html, wait_until="load", timeout=60_000)
+                page.evaluate(
+                    """async () => {
+                      await Promise.all([...document.images].map(img => img.complete ? 0 : new Promise(done => {
+                        img.onload = img.onerror = done;
+                      })));
+                    }"""
+                )
+                return page.eval_on_selector_all(
+                    ".blk",
+                    "els => els.map(el => el.getBoundingClientRect().height + parseFloat(getComputedStyle(el).marginBottom || '0'))",
+                )
+            finally:
+                browser.close()
+    except BookletRenderError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise BookletRenderError(str(exc)[:300]) from exc
+
+
+async def measure_block_heights(html: str) -> list[float]:
+    return await asyncio.to_thread(_sync_measure_blocks, html)
 
 
 async def html_to_pdf_bytes(
