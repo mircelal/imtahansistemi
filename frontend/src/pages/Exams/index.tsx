@@ -87,7 +87,6 @@ import { listExamScoringProfiles } from "../../api/examScoringProfiles";
 import ExamListPage from "./components/ExamListPage";
 import ExamSessionCreateForm from "./components/ExamSessionCreateForm";
 import ScoringProfileApplyBar from "./components/ScoringProfileApplyBar";
-import ExamIntegrationsStrip from "./components/ExamIntegrationsStrip";
 import ExamSettingsEditor from "./components/ExamSettingsEditor";
 import ExamWizardStepper from "./components/ExamWizardStepper";
 import ExamQuestionBankPicker from "./components/ExamQuestionBankPicker";
@@ -1778,8 +1777,6 @@ function ExamsWizardPage() {
     }
   });
 
-  const courseIdForLinks = examQuery.data?.course_id ?? integrationsQuery.data?.course_id ?? null;
-
   const step3PreviewPayload = useMemo(() => {
     if (examId == null || !examQuery.data) return null;
     const exam = examQuery.data;
@@ -2117,15 +2114,6 @@ function ExamsWizardPage() {
             ) : null}
           </div>
         </section>
-      )}
-
-      {examId != null && !(answerKeyOnlyMode && step === 3) && (
-        <ExamIntegrationsStrip
-          examId={examId}
-          data={integrationsQuery.data}
-          isLoading={integrationsQuery.isLoading}
-          courseId={courseIdForLinks}
-        />
       )}
 
       {examId != null && step === 1 && !cavablarMode && (
