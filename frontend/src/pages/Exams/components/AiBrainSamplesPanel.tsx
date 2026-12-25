@@ -10,6 +10,7 @@ import {
   listSampleQuestions,
   listSamples,
   retrySample,
+  updateSample,
   uploadSample,
   type AiBrainSample,
 } from "../../../api/aiBrainSamples";
@@ -34,6 +35,7 @@ export default function AiBrainSamplesPanel() {
   const [grade, setGrade] = useState<number | null>(null);
   const [subjects, setSubjects] = useState<string[]>(["riyaziyyat"]);
   const [openId, setOpenId] = useState<number | null>(null);
+  const [editId, setEditId] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
   const formatsQ = useQuery({ queryKey: ["ai-brain-set-formats"], queryFn: listSetFormats });
@@ -172,6 +174,9 @@ export default function AiBrainSamplesPanel() {
                     Yenidən emal et
                   </button>
                 ) : null}
+                <button type="button" className={smallBtn} disabled={s.status === "processing"} onClick={() => setEditId(editId === s.id ? null : s.id)}>
+                  {editId === s.id ? "Bağla" : "Redaktə"}
+                </button>
                 <button
                   type="button"
                   className="min-h-8 rounded-[10px] px-3 text-[13px] text-rose-600 hover:bg-rose-50"
@@ -182,11 +187,76 @@ export default function AiBrainSamplesPanel() {
                   Sil
                 </button>
               </div>
+              {editId === s.id ? <SampleEdit sample={s} formats={formats} onDone={() => { setEditId(null); void refresh(); }} /> : null}
               {openId === s.id ? <SampleQuestions sample={s} /> : null}
             </li>
           ))}
         </ul>
       </div>
+    </div>
+  );
+}
+
+function SampleEdit({ sample, formats, onDone }: { sample: AiBrainSample; formats: { slug: string; name: string; grades: number[] }[]; onDone: () => void }) {
+  const [title, setTitle] = useState(sample.title);
+  const [format, setFormat] = useState(sample.format);
+  const [sector, setSector] = useState<BookSector>(sample.sector);
+  const [grade, setGrade] = useState<number | null>(sample.grade_level);
+  const [subjects, setSubjects] = useState<string[]>(sample.subjects ?? []);
+  const [err, setErr] = useState<string | null>(null);
+  const fmt = formats.find((f) => f.slug === format);
+  const saveMut = useMutation({
+    mutationFn: () => updateSample(sample.id, { title: title.trim(), format, sector, grade_level: grade, subjects }),
+    onSuccess: onDone,
+    onError: (e: unknown) => setErr(getApiErrorMessage(e) || "Yadda saxlanmadı"),
+  });
+  return (
+    <div className="mt-2 space-y-2 rounded-[10px] bg-[#f5f5f7] p-2.5">
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+        <label className={`${examLabel} sm:col-span-2`}>
+          Ad
+          <input className={examInput} value={title} onChange={(e) => setTitle(e.target.value)} />
+        </label>
+        <label className={examLabel}>
+          Format
+          <select
+            className={examInput}
+            value={format}
+            onChange={(e) => {
+              setFormat(e.target.value);
+              const next = formats.find((f) => f.slug === e.target.value);
+              if (next && grade != null && !next.grades.includes(grade)) setGrade(next.grades[0] ?? null);
+            }}
+          >
+            {formats.map((f) => (
+              <option key={f.slug} value={f.slug}>{f.name}</option>
+            ))}
+          </select>
+        </label>
+        <div className="grid grid-cols-2 gap-2">
+          <label className={examLabel}>
+            Bölmə
+            <select className={examInput} value={sector} onChange={(e) => setSector(e.target.value as BookSector)}>
+              {(Object.keys(SECTOR_LABELS) as BookSector[]).map((s) => (
+                <option key={s} value={s}>{SECTOR_LABELS[s]}</option>
+              ))}
+            </select>
+          </label>
+          <label className={examLabel}>
+            Sinif
+            <select className={examInput} value={grade ?? ""} onChange={(e) => setGrade(e.target.value ? Number(e.target.value) : null)}>
+              {(fmt?.grades ?? []).map((g) => (
+                <option key={g} value={g}>{g}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+      </div>
+      <SubjectChips value={subjects} sector={sector} onChange={setSubjects} />
+      <button type="button" className={examPrimaryBtn} disabled={!title.trim() || !format || saveMut.isPending} onClick={() => saveMut.mutate()}>
+        {saveMut.isPending ? "Saxlanır…" : "Yadda saxla"}
+      </button>
+      {err ? <p className="text-[13px] text-rose-600">{err}</p> : null}
     </div>
   );
 }

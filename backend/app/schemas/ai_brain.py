@@ -181,6 +181,14 @@ class AiBrainSetCreate(BaseModel):
     sample_id: int | None = None
 
 
+class AiBrainSampleUpdate(BaseModel):
+    title: str | None = None
+    format: str | None = None
+    sector: str | None = None
+    grade_level: int | None = Field(default=None, ge=1, le=11)
+    subjects: list[str] | None = None
+
+
 class AiBrainSampleOut(BaseModel):
     id: int
     title: str

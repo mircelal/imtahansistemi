@@ -14,7 +14,7 @@ from app.config import get_settings
 from app.database import get_db
 from app.deps import require_admin
 from app.models.entities import AiBrainSample, AiBrainSampleQuestion, User
-from app.schemas.ai_brain import AiBrainSampleOut, AiBrainSampleQuestionOut
+from app.schemas.ai_brain import AiBrainSampleOut, AiBrainSampleQuestionOut, AiBrainSampleUpdate
 from app.services.ai_brain_books import SECTORS, SUBJECTS
 from app.services.ai_brain_tests import EXTRA_SUBJECTS
 from app.services.ai_brain_samples import MAX_SAMPLE_BYTES, load_layout, page_image, page_key
@@ -75,6 +75,36 @@ async def upload_sample(
         uploaded_by_id=user.id,
     )
     db.add(sample)
+    await db.commit()
+    await db.refresh(sample)
+    return sample
+
+
+@router.patch("/{sample_id}", response_model=AiBrainSampleOut)
+async def update_sample(sample_id: int, body: AiBrainSampleUpdate, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
+    sample = await _sample(db, sample_id)
+    if sample.status == "processing":
+        raise HTTPException(status_code=409, detail="Nümunə hazırda emal olunur")
+    if body.title is not None:
+        title = body.title.strip()
+        if not title:
+            raise HTTPException(status_code=400, detail="Ad boş ola bilməz")
+        sample.title = title[:255]
+    if body.format is not None:
+        if body.format not in FORMATS:
+            raise HTTPException(status_code=400, detail="Format seçilməyib")
+        sample.format = body.format
+    if body.sector is not None:
+        if body.sector not in SECTORS:
+            raise HTTPException(status_code=400, detail="Bölmə yanlışdır")
+        sample.sector = body.sector
+    if "grade_level" in body.model_fields_set:
+        sample.grade_level = body.grade_level
+    if body.subjects is not None:
+        picked = list(dict.fromkeys(s.strip() for s in body.subjects if s.strip()))
+        if any(s not in SUBJECTS and s not in EXTRA_SUBJECTS for s in picked):
+            raise HTTPException(status_code=400, detail="Naməlum fənn")
+        sample.subjects = picked or None
     await db.commit()
     await db.refresh(sample)
     return sample

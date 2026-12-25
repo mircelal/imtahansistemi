@@ -85,6 +85,14 @@ export async function uploadSample(input: {
   return data;
 }
 
+export async function updateSample(
+  id: number,
+  body: { title: string; format: string; sector: BookSector; grade_level: number | null; subjects: string[] },
+): Promise<AiBrainSample> {
+  const { data } = await api.patch<AiBrainSample>(`/api/ai-brain/samples/${id}`, body);
+  return data;
+}
+
 export async function deleteSample(id: number): Promise<void> {
   await api.delete(`/api/ai-brain/samples/${id}`);
 }
