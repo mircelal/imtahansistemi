@@ -12,6 +12,7 @@ import {
   listTopicOptions,
   recheckTest,
   retryTest,
+  sendTestToSample,
   updateTest,
   updateTestQuestion,
   uploadTest,
@@ -87,6 +88,7 @@ function TestsBase() {
   const [openId, setOpenId] = useState<number | null>(null);
   const [editId, setEditId] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   const formatsQ = useQuery({ queryKey: ["ai-brain-set-formats"], queryFn: listSetFormats });
   const formats = (formatsQ.data ?? []).filter((f) => !f.free && f.available);
@@ -127,6 +129,18 @@ function TestsBase() {
   const delMut = useMutation({ mutationFn: deleteTest, onSuccess: refresh, onError: onErr("Silinmədi") });
   const retryMut = useMutation({ mutationFn: retryTest, onSuccess: refresh, onError: onErr("Növbəyə qoyulmadı") });
   const recheckMut = useMutation({ mutationFn: recheckTest, onSuccess: refresh, onError: onErr("Növbəyə qoyulmadı") });
+  const sampleMut = useMutation({
+    mutationFn: sendTestToSample,
+    onSuccess: async () => {
+      setErr(null);
+      setNote("Format nümunəsinə göndərildi. Səhifələr yenidən oxunmadı.");
+      await qc.invalidateQueries({ queryKey: ["ai-brain-samples"] });
+    },
+    onError: (e: unknown) => {
+      setNote(null);
+      onErr("Formata göndərilmədi")(e);
+    },
+  });
 
   return (
     <div className="space-y-4">
@@ -195,6 +209,7 @@ function TestsBase() {
         <p className="text-[15px] font-semibold text-[#1d1d1f]">
           Köhnə testlər <span className="text-[13px] font-normal text-[#6e6e73]">· {testsQ.data?.length ?? 0} test</span>
         </p>
+        {note ? <p className="text-[13px] text-emerald-700">{note}</p> : null}
         {testsQ.isLoading ? <div className="h-16 animate-pulse rounded-xl bg-[#f2f2f7]" /> : null}
         {!testsQ.isLoading && !(testsQ.data ?? []).length ? <p className="text-[13px] text-[#6e6e73]">Hələ test yoxdur.</p> : null}
         <ul className="divide-y divide-slate-100">
@@ -226,6 +241,18 @@ function TestsBase() {
                 <button type="button" className={smallBtn} onClick={() => setEditId(editId === t.id ? null : t.id)}>
                   Növ, sinif, fənlər
                 </button>
+                {t.status === "ready" && t.n_questions ? (
+                  <button
+                    type="button"
+                    className={smallBtn}
+                    disabled={sampleMut.isPending}
+                    onClick={() => {
+                      if (window.confirm(`«${t.title}» format nümunəsinə göndərilsin? Test öz yerində qalır.`)) sampleMut.mutate(t.id);
+                    }}
+                  >
+                    Formata göndər
+                  </button>
+                ) : null}
                 {t.status === "ready" && t.n_flagged ? (
                   <button
                     type="button"

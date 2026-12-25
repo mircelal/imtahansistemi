@@ -16,6 +16,8 @@ from app.models.entities import (
     AiBrainAsset,
     AiBrainBook,
     AiBrainBookTopic,
+    AiBrainSample,
+    AiBrainSampleQuestion,
     AiBrainTest,
     AiBrainTestQuestion,
     BankQuestion,
@@ -23,6 +25,7 @@ from app.models.entities import (
     User,
 )
 from app.schemas.ai_brain import (
+    AiBrainSampleOut,
     AiBrainTestCommit,
     AiBrainTestOut,
     AiBrainTestQuestionOut,
@@ -33,13 +36,17 @@ from app.schemas.ai_brain import (
 )
 from app.services.ai_brain_books import SECTORS, SUBJECTS
 from app.services.ai_brain_sets import FORMATS, is_free
+from app.services.ai_brain_sample_analysis import measure
+from app.services.ai_brain_samples import MAX_SAMPLE_BYTES, store_sample_pages
 from app.services.ai_brain_tests import (
     EXTRA_SUBJECTS,
     MAX_TEST_BYTES,
     USABLE_STATUSES,
     TEST_EXT,
+    as_sample_question,
     bank_options,
     difficulty_level,
+    locate_question_pages,
     norm_answer,
     ensure_answered,
     fill_test_from_sample,
@@ -106,6 +113,94 @@ async def upload_test(
     await db.commit()
     await db.refresh(test)
     return test
+
+
+@router.post("/{test_id}/sample", response_model=AiBrainSampleOut)
+async def test_to_sample(test_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(require_admin)):
+    """Hazır köhnə testi format nümunəsinə qoyur. Səhifələr yenidən oxunmur, test öz yerində qalır."""
+    test = await _test(db, test_id)
+    if test.status != "ready" or not test.n_questions:
+        raise HTTPException(status_code=409, detail="Test hələ hazır deyil")
+    if not test.format or test.format not in FORMATS:
+        raise HTTPException(status_code=400, detail="Əvvəl «Növ, sinif, fənlər» ilə imtahan növünü seçin")
+    if not (test.original_filename or "").lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Format nümunəsi üçün PDF lazımdır")
+    exists = await db.scalar(
+        select(AiBrainSample).where(
+            AiBrainSample.title == test.title,
+            AiBrainSample.original_filename == test.original_filename,
+            AiBrainSample.sector == test.sector,
+            AiBrainSample.grade_level == test.grade_level,
+            AiBrainSample.format == test.format,
+        )
+    )
+    if exists:
+        raise HTTPException(status_code=409, detail="Bu test artıq format nümunəsindədir")
+    rows = list(
+        (
+            await db.scalars(
+                select(AiBrainTestQuestion)
+                .where(AiBrainTestQuestion.test_id == test.id, AiBrainTestQuestion.status != "rejected")
+                .order_by(AiBrainTestQuestion.order_no)
+            )
+        ).all()
+    )
+    if not rows:
+        raise HTTPException(status_code=409, detail="Testdə hazır sual yoxdur")
+    try:
+        raw = await asyncio.to_thread(StorageService().get_bytes, get_settings().minio_bucket_uploads, test.object_key)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=404, detail="Test faylı tapılmadı")
+    if not raw:
+        raise HTTPException(status_code=404, detail="Test faylı tapılmadı")
+    if len(raw) > MAX_SAMPLE_BYTES:
+        raise HTTPException(status_code=400, detail="Fayl 50 MB-dan böyük ola bilməz")
+    fname = test.original_filename.replace("\\", "_").replace("/", "_")[:180]
+    key = f"ai-brain/samples/src/{uuid.uuid4().hex}_{fname}"
+    await asyncio.to_thread(StorageService().upload_bytes, get_settings().minio_bucket_uploads, key, raw, "application/pdf")
+    subjects = [s for s in (test.subjects or [test.subject]) if s]
+    sample = AiBrainSample(
+        title=test.title[:255],
+        format=test.format,
+        subjects=subjects or None,
+        sector=test.sector,
+        grade_level=test.grade_level,
+        original_filename=fname,
+        object_key=key,
+        byte_size=len(raw),
+        status="ready",
+        status_message="Hazır suallar köçürüldü",
+        uploaded_by_id=user.id,
+    )
+    db.add(sample)
+    await db.flush()
+    page_texts = list(test.page_texts or [])
+    try:
+        sample.page_count, rendered = await asyncio.to_thread(store_sample_pages, sample, raw)
+        if any(p.strip() for p in rendered):
+            page_texts = rendered
+    except Exception:  # noqa: BLE001
+        sample.page_count = len(page_texts)
+    for row in rows:
+        text, kind = as_sample_question(row.order_no, row.stem, row.options, row.qtype)
+        analysis = measure(text)
+        if row.has_image and "figure" not in analysis["features"]:
+            analysis["features"] = [*analysis["features"], "figure"]
+        db.add(
+            AiBrainSampleQuestion(
+                sample_id=sample.id,
+                number=row.order_no,
+                kind=kind,
+                text=text,
+                pages=locate_question_pages(row.stem, page_texts) or None,
+                analysis=analysis,
+            )
+        )
+    sample.n_questions = len(rows)
+    sample.status_message = f"{len(rows)} sual · səhifə yenidən oxunmadı"
+    await db.commit()
+    await db.refresh(sample)
+    return sample
 
 
 @router.delete("/{test_id}")

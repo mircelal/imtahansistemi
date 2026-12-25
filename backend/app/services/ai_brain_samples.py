@@ -348,6 +348,23 @@ def page_key(sample: AiBrainSample, page_no: int) -> str:
     return f"ai-brain/samples/{sample.id}/p{page_no}.jpg"
 
 
+def store_sample_pages(sample: AiBrainSample, raw: bytes) -> tuple[int, list[str]]:
+    """Səhifə şəkillərini saxlayır. AI çağırılmır."""
+    doc = open_document(raw, sample.original_filename)
+    storage, bucket = StorageService(), get_settings().minio_bucket_uploads
+    texts: list[str] = []
+    try:
+        count = min(doc.page_count, MAX_SAMPLE_PAGES)
+        for i in range(count):
+            page = doc[i]
+            texts.append(page.get_text() or "")
+            jpeg = page.get_pixmap(dpi=PAGE_DPI).tobytes("jpeg", jpg_quality=80)
+            storage.upload_bytes(bucket, page_key(sample, i + 1), jpeg, "image/jpeg")
+        return count, texts
+    finally:
+        doc.close()
+
+
 async def page_image(sample: AiBrainSample, page_no: int) -> bytes | None:
     try:
         return await asyncio.to_thread(StorageService().get_bytes, get_settings().minio_bucket_uploads, page_key(sample, page_no))

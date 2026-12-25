@@ -7,10 +7,12 @@ from app.models.entities import AiBrainTestQuestion, QuestionType
 from app.services.ai_brain_tests import (
     CHUNK_CHARS,
     apply_solutions,
+    as_sample_question,
     bank_options,
     chunk_texts,
     difficulty_level,
     docx_text,
+    locate_question_pages,
     norm_answer,
     parse_split,
     question_difficulty,
@@ -140,6 +142,12 @@ def test_sample_question_keeps_ready_text():
     low = sample_question("5 + 3 neçədir?\na) 7\nb) 8", "mcq")
     assert low["qtype"] == "mcq" and [c["key"] for c in low["choices"]] == ["A", "B"]
     assert sample_question("Şəkildəki fiqurun sahəsini yazın.", "grid_in")["has_image"]
+
+
+def test_old_question_becomes_sample_text_and_page():
+    text, kind = as_sample_question(3, "5 + 3 neçədir?", {"choices": [{"key": "A", "text": "7"}, {"key": "B", "text": "8"}]}, "mcq")
+    assert kind == "mcq" and text.startswith("3. 5 + 3") and "B) 8" in text
+    assert locate_question_pages("5 + 3 neçədir?", ["başlıq", "3. 5 + 3 neçədir?\nA) 7"]) == [2]
 
 
 def test_docx_text():

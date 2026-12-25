@@ -100,6 +100,11 @@ export async function updateTest(id: number, body: { format?: string | null; gra
   return data;
 }
 
+export async function sendTestToSample(id: number): Promise<{ id: number }> {
+  const { data } = await api.post<{ id: number }>(`/api/ai-brain/tests/${id}/sample`);
+  return data;
+}
+
 export async function retryTest(id: number): Promise<AiBrainTest> {
   const { data } = await api.post<AiBrainTest>(`/api/ai-brain/tests/${id}/retry`);
   return data;

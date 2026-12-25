@@ -183,6 +183,24 @@ _SAMPLE_IMAGE = re.compile(r"şəkil(?!çi)|şəkl(?!çi)|diaqram|qrafik|cədvə
 _SAMPLE_KIND = {"tf": "tf", "grid_in": "grid_in", "essay": "essay", "choice_group": "essay"}
 
 
+def as_sample_question(order_no: int, stem: str, options: dict | None, qtype: str | None) -> tuple[str, str]:
+    """Köhnə test sualını format nümunəsi mətninə çevirir."""
+    lines = [f"{order_no}. {(stem or '').strip()}"]
+    for choice in (options or {}).get("choices") or []:
+        key, text = str(choice.get("key") or "").strip(), str(choice.get("text") or "").strip()
+        if key and text:
+            lines.append(f"{key}) {text}")
+    kind = qtype if qtype in ("mcq", "tf", "grid_in", "essay") else "other"
+    return "\n".join(lines)[:20000], kind
+
+
+def locate_question_pages(stem: str, pages: list[str]) -> list[int]:
+    needle = re.sub(r"\s+", " ", (stem or "").strip())[:48]
+    if len(needle) < 12:
+        return []
+    return [i for i, page in enumerate(pages, 1) if needle in re.sub(r"\s+", " ", page or "")]
+
+
 def sample_question(text: str, kind: str | None) -> dict:
     """Nümunədə artıq ayrılmış sual mətni. Səhifə yenidən oxunmur."""
     raw = (text or "").strip()
