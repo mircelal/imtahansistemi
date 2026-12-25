@@ -3506,15 +3506,11 @@ function ExamsWizardPage() {
                   }}
                 />
               ) : null}
-              {examId != null && !isOnlineExam ? (
+              {examId != null && !isOnlineExam && !cavablarMode ? (
                 <ExamBookletUploadCard
                   examId={examId}
                   uploaded={Boolean(examQuery.data?.external_booklet_object_key)}
-                  hint={
-                    cavablarMode
-                      ? `${examQuery.data?.title ?? "Bu imtahan"} üçün PDF yükləyin. Növ və sinfi yuxarıdan dəyişin.`
-                      : "PDF-i buraya atın. Cavab açarı aşağıdadır."
-                  }
+                  hint="PDF-i buraya atın. Cavab açarı aşağıdadır."
                   onChanged={() => {
                     void queryClient.invalidateQueries({ queryKey: ["exam", examId] });
                     if (sessionIdForBanner != null) {
