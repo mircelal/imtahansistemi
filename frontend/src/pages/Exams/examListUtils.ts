@@ -1,5 +1,6 @@
 import type { Exam, ExamReadiness } from "../../api/exams";
 import type { ExamSession } from "../../api/examSessions";
+import { BLOK_ANSWER_SCOPES } from "./blokAnswerScopes";
 import { SESSION_EXAM_KIND_LABEL, kindForExam } from "./sessionExamKinds";
 
 /** Azərbaycan hərflərini sadələşdir: "Payız" ← "payiz", "İmtahan" ← "imtahan". */
@@ -134,12 +135,37 @@ export function langLabel(section: string | null | undefined): string {
   return "";
 }
 
-/** "Payız imtahanı — 5-ci sinif (Azərbaycan)" → "BLOK · 5-ci sinif · Az" (sessiya daxilində başlıq təkrarlanmasın). */
+function blokGroupLabel(e: Exam): string {
+  const gc = e.grading_config && typeof e.grading_config === "object" ? e.grading_config : {};
+  const fc =
+    gc.formula_config && typeof gc.formula_config === "object"
+      ? (gc.formula_config as Record<string, unknown>)
+      : gc;
+  const group = String(fc.ixtisas_qrup ?? gc.ixtisas_qrup ?? "")
+    .trim()
+    .toUpperCase();
+  if (!group) return "";
+  const alt = String(fc.altqrup ?? gc.altqrup ?? "").trim();
+  return alt && alt !== "-" ? `${group} · ${alt}` : group;
+}
+
+/** BLOK imtahanında qrup seçilməyibsə bütün alt bloklar. */
+export function childBlokScopeLine(e: Exam): string {
+  if (kindForExam(e) !== "blok" || blokGroupLabel(e)) return "";
+  return BLOK_ANSWER_SCOPES.map((s) => s.label).join(" · ");
+}
+
+/** "Payız imtahanı — 5-ci sinif (Azərbaycan)" → "5-ci sinif · BLOK · Az" (sessiya daxilində başlıq təkrarlanmasın). */
 export function childShortLabel(e: Exam, sessionTitle: string): string {
   if (e.grade_level != null) {
     const lang = langLabel(e.language_section);
-    const kind = SESSION_EXAM_KIND_LABEL[kindForExam(e)];
-    return `${kind} · ${e.grade_level}-ci sinif${lang ? ` · ${lang}` : ""}`;
+    const kind = kindForExam(e);
+    if (kind === "blok") {
+      const group = blokGroupLabel(e);
+      return `${e.grade_level}-ci sinif · BLOK${group ? ` ${group}` : ""}${lang ? ` · ${lang}` : ""}`;
+    }
+    const kindLabel = SESSION_EXAM_KIND_LABEL[kind];
+    return `${kindLabel} · ${e.grade_level}-ci sinif${lang ? ` · ${lang}` : ""}`;
   }
   const t = e.title;
   const prefix = sessionTitle.trim();
@@ -160,6 +186,8 @@ export function examSearchText(e: Exam, courseName: string, sessionTitle?: strin
     e.grade_level != null ? `${e.grade_level} ${e.grade_level}-ci sinif` : "",
     e.language_section === "rus" ? "rus" : e.language_section === "az" ? "az azerbaycan" : "",
     SESSION_EXAM_KIND_LABEL[kindForExam(e)],
+    blokGroupLabel(e),
+    childBlokScopeLine(e),
     sessionTitle ?? "",
   ].join(" ");
 }

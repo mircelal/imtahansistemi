@@ -18,6 +18,7 @@ import {
   LIFE_LABEL,
   LIFE_PILL,
   SORT_LABELS,
+  childBlokScopeLine,
   childShortLabel,
   compareExams,
   compareSessions,
@@ -363,7 +364,11 @@ function SessionCard({
                 exam={e}
                 nested
                 title={childShortLabel(e, s.title)}
-                meta={[e.scheduled_at ? formatDateTime(e.scheduled_at) : null, `${e.question_count} sual`]
+                meta={[
+                  childBlokScopeLine(e) || null,
+                  e.scheduled_at ? formatDateTime(e.scheduled_at) : null,
+                  `${e.question_count} sual`,
+                ]
                   .filter(Boolean)
                   .join(" · ")}
                 tokens={tokens}
