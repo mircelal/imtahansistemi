@@ -1216,7 +1216,7 @@ def make_batches(items: list[AiBrainSetItem]) -> list[list[AiBrainSetItem]]:
         if it.want_image:
             out.append([it])
             continue
-        key = ("g", it.group_no) if it.group_no is not None else (it.section, it.topic_id, _qkey(it), it.origin == "variant")
+        key = ("g", it.section, it.group_no) if it.group_no is not None else (it.section, it.topic_id, _qkey(it), it.origin == "variant")
         groups.setdefault(key, []).append(it)
     for rows in groups.values():
         out.extend(rows[i : i + BATCH] for i in range(0, len(rows), BATCH))
@@ -1228,8 +1228,9 @@ def share_passage(batch: list[AiBrainSetItem], items: list[AiBrainSetItem]) -> N
     group = batch[0].group_no
     if not text or group is None:
         return
+    section = batch[0].section
     for it in items:
-        if it.group_no == group:
+        if it.group_no == group and it.section == section:
             it.passage = text
 
 
@@ -1249,6 +1250,7 @@ async def claim_next_set(db: AsyncSession) -> int | None:
             or_(
                 AiBrainSet.status == "queued",
                 and_(AiBrainSet.status == "processing", or_(AiBrainSet.lease_until.is_(None), AiBrainSet.lease_until < now)),
+                and_(AiBrainSet.status == "ready", AiBrainSet.n_items > 0, AiBrainSet.n_done < AiBrainSet.n_items),
             )
         )
         .order_by(AiBrainSet.id)
@@ -1276,64 +1278,78 @@ async def process_set(db: AsyncSession, set_id: int) -> None:
     ctx.used_items = {it.source_item_id for it in all_items if it.source_item_id}
     ctx.used_bank = {it.source_bank_id for it in all_items if it.source_bank_id}
     ctx.used_assets = {it.asset_id for it in all_items if it.asset_id}
-    pending = [it for it in all_items if it.status in ("pending", "checking")]
-    passages: dict[int, str | None] = {it.group_no: it.passage for it in all_items if it.group_no is not None and it.passage}
-
-    for it in pending:
-        if it.origin in ("bank", "variant") and not (it.source_question_id or it.source_item_id or it.source_bank_id):
-            q = await _pick_old(db, ctx, it, in_bank=it.origin == "bank")
-            if q is None:
-                it.origin = "ai"
-            elif it.origin == "bank":
-                if isinstance(q, AiBrainTestQuestion):
-                    s.cost_usd = (s.cost_usd or 0) + await ensure_answered(db, q)
-                if isinstance(q, AiBrainTestQuestion) and not answered(q):
-                    it.origin = "ai"
-                else:
-                    _copy_old(it, q)
-            else:
-                _set_source(it, q)
-        if it.group_no is not None and it.group_no not in passages:
-            asset = await _pick_asset(db, ctx, it, "passage") if card_sources((ctx.cards or {}).get("passages")) & {"book", "exam"} else None
-            passages[it.group_no] = asset.text if asset else None
-            if asset:
-                it.asset_id = asset.id
-        if it.group_no is not None:
-            it.passage = passages.get(it.group_no)
-    await db.commit()
-
-    todo = [it for it in pending if it.status in ("pending", "checking")]
+    passages: dict[tuple[str, int], str | None] = {}
     ai_off = False
-    for k, batch in enumerate(make_batches(todo), 1):
-        image = asset = None
-        try:
-            if batch[0].want_image and card_sources((ctx.cards or {}).get("images")) & {"book", "exam"}:
-                asset = await _pick_asset(db, ctx, batch[0], "image")
-                if asset is not None:
-                    image, url = await _store_image(asset)
-                    if image is not None:
-                        batch[0].asset_id, batch[0].image_url = asset.id, url
-            if any(it.status == "pending" for it in batch):
-                s.cost_usd = (s.cost_usd or 0) + await _generate(db, ctx, batch, image, asset)
-                share_passage(batch, todo)
-            missing = [it for it in batch if it.status == "error" and it.flag_reason == "AI bu nömrəyə sual qaytarmadı"]
-            for it in missing:
-                it.status, it.flag_reason = "pending", None
-                s.cost_usd = (s.cost_usd or 0) + await _generate(db, ctx, [it], image, asset)
-                share_passage([it], todo)
-            s.cost_usd = (s.cost_usd or 0) + await _check(db, ctx, batch, image)
-        except OcrUnavailable:
-            ai_off = True
+    for _attempt in range(3):
+        all_items = (await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.set_id == set_id))).all()
+        pending = [it for it in all_items if it.status in ("pending", "checking")]
+        if not pending:
             break
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("dəst %s nömrə %s yaradılmadı: %s", set_id, batch[0].number, exc)
-            for it in batch:
-                it.status, it.flag_reason = "error", f"Yaradılmadı: {exc}"[:300]
-        await recount_set(db, s)
-        s.status_message = f"Yaradılır: {s.n_done}/{s.n_items}"
-        s.lease_until = datetime.utcnow() + timedelta(seconds=LEASE_S)
+        for it in all_items:
+            if it.group_no is not None and it.passage:
+                passages[(it.section, it.group_no)] = it.passage
+        for it in pending:
+            if it.origin in ("bank", "variant") and not (it.source_question_id or it.source_item_id or it.source_bank_id):
+                q = await _pick_old(db, ctx, it, in_bank=it.origin == "bank")
+                if q is None:
+                    it.origin = "ai"
+                elif it.origin == "bank":
+                    if isinstance(q, AiBrainTestQuestion):
+                        s.cost_usd = (s.cost_usd or 0) + await ensure_answered(db, q)
+                    if isinstance(q, AiBrainTestQuestion) and not answered(q):
+                        it.origin = "ai"
+                    else:
+                        _copy_old(it, q)
+                else:
+                    _set_source(it, q)
+            slot = (it.section, it.group_no) if it.group_no is not None else None
+            if slot is not None and slot not in passages:
+                asset = await _pick_asset(db, ctx, it, "passage") if card_sources((ctx.cards or {}).get("passages")) & {"book", "exam"} else None
+                passages[slot] = asset.text if asset else None
+                if asset:
+                    it.asset_id = asset.id
+            if slot is not None:
+                it.passage = passages.get(slot)
         await db.commit()
 
+        todo = [it for it in pending if it.status in ("pending", "checking")]
+        for batch in make_batches(todo):
+            image = asset = None
+            s.lease_until = datetime.utcnow() + timedelta(seconds=max(LEASE_S, 600))
+            try:
+                if batch[0].want_image and card_sources((ctx.cards or {}).get("images")) & {"book", "exam"}:
+                    asset = await _pick_asset(db, ctx, batch[0], "image")
+                    if asset is not None:
+                        image, url = await _store_image(asset)
+                        if image is not None:
+                            batch[0].asset_id, batch[0].image_url = asset.id, url
+                if any(it.status == "pending" for it in batch):
+                    s.cost_usd = (s.cost_usd or 0) + await _generate(db, ctx, batch, image, asset)
+                    share_passage(batch, todo)
+                missing = [it for it in batch if it.status == "error" and it.flag_reason == "AI bu nömrəyə sual qaytarmadı"]
+                for it in missing:
+                    it.status, it.flag_reason = "pending", None
+                    s.cost_usd = (s.cost_usd or 0) + await _generate(db, ctx, [it], image, asset)
+                    share_passage([it], todo)
+                s.cost_usd = (s.cost_usd or 0) + await _check(db, ctx, batch, image)
+            except OcrUnavailable:
+                ai_off = True
+                break
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("dəst %s nömrə %s yaradılmadı: %s", set_id, batch[0].number, exc)
+                for it in batch:
+                    it.status, it.flag_reason = "error", f"Yaradılmadı: {exc}"[:300]
+            await recount_set(db, s)
+            s.status_message = f"Yaradılır: {s.n_done}/{s.n_items}"
+            s.lease_until = datetime.utcnow() + timedelta(seconds=max(LEASE_S, 600))
+            await db.commit()
+        if ai_off:
+            break
+
+    if not ai_off:
+        left = (await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.set_id == set_id, AiBrainSetItem.status.in_(("pending", "checking"))))).all()
+        for it in left:
+            it.status, it.flag_reason = "error", "Sual yarımçıq qaldı"
     await recount_set(db, s)
     if ai_off:
         s.status, s.status_message = "error", "AI deaktivdir — suallar yaradılmadı"

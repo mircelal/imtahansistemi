@@ -523,7 +523,7 @@ export default function AiBrainSetsPanel() {
   const setsQ = useQuery({
     queryKey: ["ai-brain-sets"],
     queryFn: listSets,
-    refetchInterval: (q) => ((q.state.data ?? []).some((s) => s.status === "queued" || s.status === "processing") ? 4000 : false),
+    refetchInterval: (q) => ((q.state.data ?? []).some((s) => s.status === "queued" || s.status === "processing" || s.n_done < s.n_items) ? 4000 : false),
   });
   const delMut = useMutation({
     mutationFn: deleteSet,

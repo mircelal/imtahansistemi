@@ -211,6 +211,7 @@ export default function AiBrainSetView({ set, onBack }: { set: AiBrainSet; onBac
   const detailQ = useQuery({
     queryKey: ["ai-brain-set", set.id, set.status, set.n_done],
     queryFn: () => getSet(set.id),
+    refetchInterval: set.status === "queued" || set.status === "processing" || set.n_done < set.n_items ? 4000 : false,
   });
   const refresh = () =>
     Promise.all([qc.invalidateQueries({ queryKey: ["ai-brain-set", set.id] }), qc.invalidateQueries({ queryKey: ["ai-brain-sets"] })]);
@@ -222,7 +223,7 @@ export default function AiBrainSetView({ set, onBack }: { set: AiBrainSet; onBac
     filter === "flagged" ? it.status === "flagged" || it.status === "error" : filter === "open" ? !["approved", "rejected"].includes(it.status) : true,
   );
   const approved = items.filter((it) => it.status === "approved").length;
-  const errors = items.filter((it) => it.status === "error").length;
+  const errors = items.filter((it) => it.status === "error" || it.status === "pending" || it.status === "checking").length;
 
   let lastSection = "";
   let lastGroup: number | null = null;
@@ -244,7 +245,7 @@ export default function AiBrainSetView({ set, onBack }: { set: AiBrainSet; onBac
           ))}
           {errors ? (
             <button type="button" className={smallBtn} disabled={retryMut.isPending} onClick={() => retryMut.mutate()}>
-              Xətalıları yenidən yarat ({errors})
+              Yarımçıq sualları yenidən yarat ({errors})
             </button>
           ) : null}
         </div>

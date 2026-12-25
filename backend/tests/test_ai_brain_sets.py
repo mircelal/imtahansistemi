@@ -349,6 +349,8 @@ def test_make_batches_groups_and_images():
     assert [b[0].number for b in batches] == sorted(b[0].number for b in batches)
     passage_batches = [b for b in batches if b[0].group_no == 2]
     assert [len(b) for b in passage_batches] == [5, 2]
+    split = make_batches([it(1, group_no=1), it(1, section="b", group_no=1)])
+    assert len(split) == 2 and {b[0].section for b in split} == {"s", "b"}
 
 
 def test_old_questions_respect_picked_tests():

@@ -86,6 +86,7 @@ export function getApiErrorMessage(err: unknown): string {
         return o.message + extra;
       }
     }
+    if (err.response?.status === 524 || err.response?.status === 504) return "Server cavabı gecikdi. Bir az sonra yenidən basın.";
     if (err.message) return err.message;
   }
   return err instanceof Error ? err.message : "Xəta baş verdi";

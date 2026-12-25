@@ -15,14 +15,7 @@ class BookletRenderError(RuntimeError):
     pass
 
 
-def _sync_html_to_pdf(
-    html: str,
-    *,
-    base_url: str | None = None,
-    margin: dict | None = None,
-    header_template: str | None = None,
-    footer_template: str | None = None,
-) -> bytes:
+def _sync_html_pages_to_pdf(pages: list[dict]) -> list[bytes]:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as exc:
@@ -36,32 +29,54 @@ def _sync_html_to_pdf(
             args=["--no-sandbox", "--disable-dev-shm-usage"],
         )
         try:
-            page = browser.new_page()
-            page.set_content(html, wait_until="load", timeout=60_000)
-            # Wait for KaTeX render flag
-            try:
-                page.wait_for_function("() => window.__bookletMathReady === true", timeout=10_000)
-            except Exception:
-                logger.warning("KaTeX ready flag timeout — continuing PDF render")
-            # Give fonts a moment
-            page.wait_for_timeout(200)
-            pdf = page.pdf(
-                format="A4",
-                print_background=True,
-                margin=margin or {"top": "12mm", "bottom": "14mm", "left": "10mm", "right": "10mm"},
-                display_header_footer=True,
-                header_template=header_template or "<div></div>",
-                footer_template=footer_template
-                or (
-                    '<div style="font-size:9px;width:100%;text-align:center;'
-                    'color:#555;font-family:DejaVu Sans,Arial,sans-serif;">'
-                    'Səhifə <span class="pageNumber"></span> / <span class="totalPages"></span>'
-                    "</div>"
-                ),
-            )
-            return pdf
+            out: list[bytes] = []
+            for spec in pages:
+                page = browser.new_page()
+                try:
+                    page.set_content(spec["html"], wait_until="load", timeout=60_000)
+                    try:
+                        page.wait_for_function("() => window.__bookletMathReady === true", timeout=10_000)
+                    except Exception:
+                        logger.warning("KaTeX ready flag timeout — continuing PDF render")
+                    page.wait_for_timeout(200)
+                    out.append(
+                        page.pdf(
+                            format="A4",
+                            print_background=True,
+                            margin=spec.get("margin") or {"top": "12mm", "bottom": "14mm", "left": "10mm", "right": "10mm"},
+                            display_header_footer=True,
+                            header_template=spec.get("header_template") or "<div></div>",
+                            footer_template=spec.get("footer_template")
+                            or (
+                                '<div style="font-size:9px;width:100%;text-align:center;'
+                                'color:#555;font-family:DejaVu Sans,Arial,sans-serif;">'
+                                'Səhifə <span class="pageNumber"></span> / <span class="totalPages"></span>'
+                                "</div>"
+                            ),
+                        )
+                    )
+                finally:
+                    page.close()
+            return out
         finally:
             browser.close()
+
+
+def _sync_html_to_pdf(
+    html: str,
+    *,
+    base_url: str | None = None,
+    margin: dict | None = None,
+    header_template: str | None = None,
+    footer_template: str | None = None,
+) -> bytes:
+    return _sync_html_pages_to_pdf(
+        [{"html": html, "margin": margin, "header_template": header_template, "footer_template": footer_template}]
+    )[0]
+
+
+async def html_pages_to_pdf_bytes(pages: list[dict]) -> list[bytes]:
+    return await asyncio.to_thread(_sync_html_pages_to_pdf, pages)
 
 
 async def html_to_pdf_bytes(

@@ -74,7 +74,7 @@ from app.services.ai_brain_tests import difficulty_level
 from app.services.answer_key_from_question import ensure_answer_key_from_question
 from app.services.course_menu import owner_clause
 from app.services.html_sanitize import sanitize_question_html
-from app.services.question_booklet_render import BookletRenderError, html_to_pdf_bytes
+from app.services.question_booklet_render import BookletRenderError, html_pages_to_pdf_bytes, html_to_pdf_bytes
 from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/ai-brain/sets", tags=["ai-brain"])
@@ -261,7 +261,7 @@ def _requeue(s: AiBrainSet) -> None:
 @router.post("/{set_id}/retry", response_model=AiBrainSetOut)
 async def retry_set(set_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
     s = await _set(db, set_id)
-    items = (await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.set_id == set_id, AiBrainSetItem.status == "error"))).all()
+    items = (await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.set_id == set_id, AiBrainSetItem.status.in_(("error", "pending", "checking"))))).all()
     for it in items:
         it.status, it.flag_reason = "pending", None
     _requeue(s)
@@ -357,16 +357,25 @@ async def export_pdf(
     return _download(data, f"{s.title} - {suffix}.pdf", "application/pdf")
 
 
+_DESIGN_CACHE: dict[tuple[int, str], dict] = {}
+
+
 async def _sample_design(db: AsyncSession, s: AiBrainSet) -> dict | None:
     sid = (s.config or {}).get("sample_id")
     sample = await db.get(AiBrainSample, sid) if sid else None
     if sample is None or not sample.object_key:
         return None
+    key = (sample.id, sample.object_key)
+    if key in _DESIGN_CACHE:
+        return _DESIGN_CACHE[key]
     try:
         raw = await asyncio.to_thread(StorageService().get_bytes, get_settings().minio_bucket_uploads, sample.object_key)
-        return await asyncio.to_thread(sample_pdf_design, raw) if raw else None
+        design = await asyncio.to_thread(sample_pdf_design, raw) if raw else None
     except Exception:  # noqa: BLE001
         return None
+    if design:
+        _DESIGN_CACHE[key] = design
+    return design
 
 
 async def _sample_pdf(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str, str], kind: str, design: dict) -> bytes:
@@ -386,12 +395,12 @@ async def _sample_pdf(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[s
     footer = (
         f'<div style="width:100%;padding:0 8mm;"><img src="{design["footer"]}" style="width:100%;height:{design["footer_mm"]}mm;object-fit:fill;"/></div>'
     )
-    parts = []
+    pages = []
     for title, group in groups:
         header = header_for(design, title)
         head = f'<div style="width:100%;padding:4mm 8mm 0;"><img src="{header}" style="width:100%;height:{design["header_mm"]}mm;object-fit:fill;"/></div>'
-        html = build_set_html(s, group, images, kind=kind, design=design)
-        parts.append(await html_to_pdf_bytes(html, margin=margin, header_template=head, footer_template=footer))
+        pages.append({"html": build_set_html(s, group, images, kind=kind, design=design), "margin": margin, "header_template": head, "footer_template": footer})
+    parts = await html_pages_to_pdf_bytes(pages)
     return await asyncio.to_thread(merge_sample_pdfs, parts, design)
 
 
