@@ -324,15 +324,82 @@ body { font-family: "Segoe UI", "Noto Sans", Arial, sans-serif; font-size: 10.6p
 """
 
 
+_AZ = "A-Za-zƏəĞğİıIÖöŞşÜüÇç"
+
+
+def _split_glued(word: str) -> str:
+    """bir-birindənfərqlənir kimi bitişik yazılmış sözləri ayırır."""
+    core = word.strip(".,;:!?")
+    tail_punct = word[len(core):] if word.startswith(core) else ""
+    m = re.fullmatch(rf"([{_AZ}]+)-([{_AZ}]{{4,}})([{_AZ}]{{5,}})", core)
+    if not m:
+        return word
+    word = core
+    head, mid, tail = m.group(1), m.group(2), m.group(3)
+    for cut in range(4, len(mid) + 1):
+        left, right = mid[:cut], mid[cut:] + tail
+        if left.endswith(("dən", "dan", "dən", "lər", "lar", "lik", "lıq")) and len(right) >= 5:
+            return f"{head}-{left} {right}{tail_punct}"
+    return word + tail_punct
+
+
+def clean_passage(passage: str | None) -> str:
+    """Sətir tirelərini birləşdirir, mətnə düşmüş işarə qalıqlarını silir."""
+    text = passage or ""
+    text = re.sub(rf"([{_AZ}])-\s+([{_AZ}])", r"\1\2", text)
+    text = " ".join(_split_glued(word) for word in text.split(" "))
+    text = re.sub(r"\*\*\s*ж", " ", text)
+    text = re.sub(r"\bRAK\b", " ", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _fold(text: str) -> str:
+    return re.sub(r"\s+", "", text or "").lower()
+
+
 def _clean_stem(stem: str, passage: str | None) -> str:
     text = (stem or "").strip()
-    body = (passage or "").strip()
-    if len(body) >= 40 and body[:48] in text:
-        text = text.replace(body, " ")
-        text = re.sub(r"[«»\"]", " ", text)
+    text = re.sub(r"\(\s*Şəkil\s*:.*\)", " ", text, flags=re.I)
+    text = re.sub(r"\([^)]*mətnə əsasən[^)]*\)", " ", text, flags=re.I)
+    body = clean_passage(passage)
+    if len(body) >= 40 and _fold(body)[:40] in _fold(text):
+        text = re.sub(r"«[^»]*»", " ", text)
         text = re.sub(r"\bMətn\s*:\s*", " ", text)
-        text = re.sub(r"\s+", " ", text).strip(" .;:")
-    return text or (stem or "").strip()
+        # Mətn stemə köçürülübsə, sual cümləsi mötərizədən sonra qalır.
+        folded = _fold(text)
+        needle = _fold(body)[:48]
+        at = folded.find(needle)
+        if at >= 0:
+            # Boşluqsuz müqayisədən sonra sualın özünü saxla: son sual cümləsi.
+            parts = re.split(r"(?<=[.?])\s+", text)
+            kept = [p for p in parts if _fold(body)[:24] not in _fold(p) and "mətnə əsasən" not in p.lower()]
+            text = " ".join(kept) if kept else text
+    return re.sub(r"\s+", " ", text).strip(" .;:") or (stem or "").strip()
+
+
+def choice_limit(s: AiBrainSet, it: AiBrainSetItem) -> int:
+    layout = (s.config or {}).get("layout") or {}
+    raw = layout.get("choices") or {}
+    n = int((it.options or {}).get("n_choices") or raw.get(str(it.number)) or raw.get(it.number) or 0)
+    if not n and raw:
+        vals = [int(v) for v in raw.values()]
+        n = max(set(vals), key=vals.count)
+    return n
+
+
+def visible_choices(s: AiBrainSet, it: AiBrainSetItem, fallback: int = 0) -> list[dict]:
+    choices = list((it.options or {}).get("choices") or [])
+    limit = choice_limit(s, it) or fallback
+    key = str((it.options or {}).get("correct_key") or "")
+    if it.qtype == "mcq" and limit and len(choices) > limit and key[:1] in "ABCDE"[:limit]:
+        choices = choices[:limit]
+    out = []
+    for c in choices:
+        text = str(c.get("text") or "")
+        if re.fullmatch(r"\d[\d\s]*\s*[–-]\s*\d[\d\s]*", text):
+            text = re.sub(r"\s*[–-]\s*", "; ", text.strip())
+        out.append({**c, "text": text})
+    return out
 
 
 def _choice_html(choices: list[dict]) -> str:
@@ -369,6 +436,8 @@ def sample_blocks(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str, 
     blocks: list[dict] = []
     if teacher:
         blocks.append({"subject": titles.get(rows[0].section, rows[0].section) if rows else s.title, "html": f'<p class="note">{html.escape(s.title)} · MÜƏLLİM NÜSXƏSİ</p>'})
+    counts = [len((it.options or {}).get("choices") or []) for it in rows if it.qtype == "mcq" and (it.options or {}).get("choices")]
+    typical = max(set(counts), key=counts.count) if counts else 0
     last_section = last_group = None
     group_nums: dict[object, list[int]] = {}
     for it in rows:
@@ -385,16 +454,14 @@ def sample_blocks(s: AiBrainSet, items: list[AiBrainSetItem], images: dict[str, 
         if it.passage and key != last_group:
             nums = group_nums.get(key) or [it.number]
             lead = f"{nums[0]}-{nums[-1]}-ci sualları mətnə əsasən cavablandırın." if len(nums) > 1 else "Mətni oxuyun."
-            for n, chunk in enumerate(_passage_chunks(it.passage)):
-                head = f'<p class="lead">{html.escape(lead)}</p>' if n == 0 else ""
-                blocks.append({"subject": subject, "html": f'<div class="passage">{head}<p>{html.escape(chunk)}</p></div>'})
+            blocks.append({"subject": subject, "html": f'<div class="passage"><p class="lead">{html.escape(lead)}</p><p>{html.escape(clean_passage(it.passage))}</p></div>'})
             last_group = key
         stem = _clean_stem(it.stem or "", it.passage)
         q = [f'<div class="q"><p><span class="num">{it.number}.</span> {html.escape(stem).replace(chr(10), "<br/>")}</p>']
         if it.image_url and images.get(it.image_url):
             q.append(f'<img src="{images[it.image_url]}" alt=""/>')
         if it.qtype in ("mcq", "choice_group"):
-            q.append(_choice_html((it.options or {}).get("choices") or []))
+            q.append(_choice_html(visible_choices(s, it, typical) if it.qtype == "mcq" else ((it.options or {}).get("choices") or [])))
         elif it.qtype == "tf":
             q.append(_choice_html([{"key": "D", "text": "Doğru"}, {"key": "Y", "text": "Yanlış"}]))
         elif it.qtype == "grid_in":

@@ -464,9 +464,15 @@ def build_plan(
             idx = [i for i in idx if rows[i]["group_no"] is None]
         if layout is None:
             _reorder(rows, topics, order, rng)
+        modal = 0
+        if lay_choices:
+            vals = list(lay_choices.values())
+            modal = max(set(vals), key=vals.count)
         for r in rows:
-            if r["number"] in lay_choices and r["qtype"] == "mcq":
-                r["options"] = {**(r["options"] or {}), "n_choices": lay_choices[r["number"]]}
+            if r["qtype"] == "mcq":
+                n_ch = lay_choices.get(r["number"]) or modal
+                if n_ch:
+                    r["options"] = {**(r["options"] or {}), "n_choices": n_ch}
         # Şəkilli, mətn və yazılı nömrələr nümunənin quruluşuna görə AI ilə yazılır; bank/variant yalnız sərbəst nömrələrə düşür.
         fixed = {i for i in idx if rows[i]["number"] in lay_images}
         idx = [i for i in idx if i not in fixed]
@@ -523,7 +529,7 @@ SCHEME_CATEGORIES = ("diagram", "chart", "map", "table")
 IMAGE_CATEGORIES = PICTURE_CATEGORIES + SCHEME_CATEGORIES
 
 QTYPE_RULES = {
-    "mcq": "qapalı sual: dəqiq 5 variant (A–E), yalnız biri doğru; answer — doğru hərf.",
+    "mcq": "qapalı sual: variant sayı sualın yanında yazılıbsa ona əməl et; yalnız biri doğru; answer — doğru hərf. İki ədəd soruşulursa variantlarda onları nöqtəli vergüllə ayır, çıxma işarəsi qoyma.",
     "multi": "bir neçə doğru fikir seçilən sual: dəqiq 5 variant (A–E), 2 və ya 3-ü doğru; stem doğru fikirləri seçməyi istəsin; "
     "answer — bütün doğru hərflər, məsələn AC.",
     "tf": "doğru/yanlış sualı; answer — T və ya F.",
@@ -542,6 +548,7 @@ Suallar verilən mövzu və sinif səviyyəsi çərçivəsində, dərslikdəki t
 Sualın yanında Bloom səviyyəsi, həll addımı, cümlə uzunluğu və ya anlayış sıxlığı yazılıbsa, onlara əməl et.
 Distraktorlar inandırıcı olsun: tipik şagird səhvlərindən çıxsın. Şərt birmənalı, yalnız bir düzgün cavab (çoxseçimlidə — göstərilən sayda).
 Hər sual üçün şagirdə aydın olan addım-addım izah yaz (2–6 qısa addım, hesablamalarla).
+Stem yalnız sualın özü olsun: oxu mətnini, təlimatı və şəkil təsvirini stemə köçürmə.
 {extra}Yalnız JSON qaytar: {{{passage_field}"items":[{{"n":nömrə,"stem":"sualın mətni","choices":[{{"key":"A","text":"..."}}],"answer":"...","explanation":"...","bloom":1-6,"steps":1-10,"source_page":səhifə və ya null}}]}}
 bloom: 1 xatırlama, 2 anlama, 3 tətbiq, 4 təhlil, 5 qiymətləndirmə, 6 yaratma. source_page — sualın əsaslandığı [səh N] nişanı."""
 
@@ -980,6 +987,11 @@ def bank_sources(card: dict | None) -> set[str]:
     return {src} if src in ("book", "exam", "ai") else {"book", "exam", "ai"}
 
 
+def _rule_asset(asset: AiBrainAsset) -> bool:
+    blob = " ".join(str(x or "") for x in (asset.title, asset.caption, asset.description, asset.text)).lower()
+    return any(word in blob for word in ("qayda", "yadda saxla", "qaydanı"))
+
+
 async def _pick_asset(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, kind: str) -> AiBrainAsset | None:
     card = (ctx.cards or {}).get("images" if kind == "image" else "passages") or {}
     sources = card_sources(card)
@@ -1006,6 +1018,10 @@ async def _pick_asset(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, kind: str
             if ctx.used_assets:
                 stmt = stmt.where(AiBrainAsset.id.not_in(ctx.used_assets))
             rows += list((await db.scalars(stmt.limit(300))).all())
+    if kind == "image":
+        figures = [a for a in rows if not _rule_asset(a)]
+        if figures:
+            rows = figures
     if not rows:
         return None
     own = (it.options or {}).get("passage_sentences") or passage_cfg(ctx, it.section).get("sentences")
@@ -1138,7 +1154,10 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
                         sentences = own
                     break
         size = f"təxminən {int(sentences)} cümləlik" if sentences else "120–200 sözlük"
-        extra += f"Əvvəlcə {s.grade_level}-ci sinif üçün {size} orijinal oxu mətni yaz (passage), suallar həmin mətnə aid olsun.\n"
+        extra += (
+            f"Əvvəlcə {s.grade_level}-ci sinif üçün {size} orijinal oxu mətni yaz (passage), suallar həmin mətnə aid olsun. "
+            "Mətni bir bütöv yaz: sətir sonunda sözü tire ilə kəsmə, sözlərin arasına boşluq qoy, mətnə izah və ya işarə əlavə etmə.\n"
+        )
         passage_field = '"passage":"oxu mətni",'
     parts: list[str] = []
     topic = await _topic_text(db, ctx, first.topic_id)
@@ -1192,7 +1211,7 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
                 keep = "rəqəmləri, adları, konteksti dəyiş" + ("; quruluş nümunədəki eyni nömrə kimi olsun" if ctx.sample else "; quruluş və çətinlik eyni qalsın")
                 line += f" — bu sualın variantını yaz ({keep}):\n" + _old_block(q)
         if image is not None:
-            line += " — sual verilən şəkilə əsaslansın, şəkil sualın yanında çap olunacaq («şəkildə…» deyə istinad et)."
+            line += " — sual verilən şəkilə əsaslansın, şəkil sualın yanında çap olunacaq («şəkildə…» deyə istinad et). Stemə şəklin təsvirini və mötərizəli izah yazma."
             if asset is not None and asset.description:
                 line += f" Şəklin təsviri: {asset.description}"
         elif it.want_image and "ai" in card_sources((ctx.cards or {}).get("images")):
@@ -1223,7 +1242,9 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
             it.status, it.flag_reason = "error", "AI bu nömrəyə sual qaytarmadı"
             continue
         if new_passage and it.group_no is not None:
-            it.passage = new_passage
+            from app.services.ai_brain_set_outputs import clean_passage
+
+            it.passage = clean_passage(new_passage)
         a1 = norm_item_answer(it.qtype, it.multi, g["answer"])
         opts: dict = {"choices": g["choices"] if it.qtype in ("mcq", "choice_group") else [], "correct_key": a1}
         spec = choice_spec(it)
