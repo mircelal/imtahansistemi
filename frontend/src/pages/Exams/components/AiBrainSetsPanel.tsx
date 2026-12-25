@@ -225,6 +225,18 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   }, [sampleId, fmt?.slug, rowsKey, cardsReady]);
 
   const patch = (i: number, p: Partial<SubjectDraft>) => setSubjects((ss) => ss.map((s, j) => (j === i ? { ...s, ...p } : s)));
+  const setRange = (i: number, from: number, to: number) =>
+    setSubjects((ss) => {
+      const counts = ss.map((s) => s.count ?? 0);
+      const before = counts.slice(0, Math.max(0, i - 1)).reduce((n, c) => n + c, 0);
+      let start = i === 0 ? 1 : Math.max(before + 1, Math.min(100, Math.floor(from) || before + 1));
+      let end = Math.max(start, Math.min(100, Math.floor(to) || start));
+      if (i > 0) counts[i - 1] = start - 1 - before;
+      counts[i] = end - start + 1;
+      const sum = counts.reduce((n, c) => n + c, 0);
+      if (sum > 100) counts[i] = Math.max(0, counts[i] - (sum - 100));
+      return ss.map((s, j) => ({ ...s, count: counts[j] }));
+    });
   const move = (i: number, d: -1 | 1) =>
     setSubjects((ss) => {
       const out = [...ss];
@@ -377,8 +389,28 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
                       value={s.count ?? 0}
                       onChange={(e) => patch(i, { count: Math.max(0, Math.min(100, Number(e.target.value))) })}
                     />
-                    <span className="text-[12px] text-[#6e6e73]">
-                      sual{s.count ? ` · № ${ranges[i].from}–${ranges[i].to}` : ""}
+                    <span className="flex items-center gap-1 text-[12px] text-[#6e6e73]">
+                      sual · №
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        className={numCls}
+                        value={ranges[i].from}
+                        disabled={i === 0}
+                        aria-label="Başlanğıc nömrə"
+                        onChange={(e) => setRange(i, Number(e.target.value), ranges[i].to)}
+                      />
+                      –
+                      <input
+                        type="number"
+                        min={1}
+                        max={100}
+                        className={numCls}
+                        value={s.count ? ranges[i].to : ranges[i].from}
+                        aria-label="Son nömrə"
+                        onChange={(e) => setRange(i, ranges[i].from, Number(e.target.value))}
+                      />
                     </span>
                     <span className="ml-auto flex items-center gap-2">
                       <button type="button" className="text-[13px] text-[#007aff] disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Yuxarı">↑</button>
