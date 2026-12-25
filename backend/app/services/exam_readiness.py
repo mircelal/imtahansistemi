@@ -299,10 +299,10 @@ async def compute_exam_readiness(db: AsyncSession, exam: Exam) -> dict[str, Any]
             }
         )
 
+    # Cavab kartı imtahana əvvəlcədən bağlanmır — skanda seçilən açarla yoxlanır.
     scan_prerequisites = [
         questions_step_ok,
         answer_key_complete,
-        sheet_confirmed,
         has_students,
         grading_valid,
         qc > 0,
@@ -325,8 +325,6 @@ async def compute_exam_readiness(db: AsyncSession, exam: Exam) -> dict[str, Any]
         missing.append("Bütün suallar qeydiyyatda deyil")
     if not answer_key_complete:
         missing.append("Cavab açarı tam deyil")
-    if not pure_online and not sheet_confirmed:
-        missing.append("Təsdiqlənmiş cavab kartı PDF-i və ya stok kart bağlantısı yoxdur")
     if not pure_online and needs_students and not has_students:
         missing.append("Kursda şagird yoxdur (kart şagird kodu tələb edir)")
     if not grading_valid:

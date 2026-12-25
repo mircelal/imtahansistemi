@@ -35,14 +35,12 @@ def test_scan_prerequisites_include_has_questions_logic():
     # Mirrors compute_exam_readiness scan_prerequisites assembly
     has_questions = False
     answer_key_complete = True
-    sheet_confirmed = True
     has_students = True
     grading_valid = True
     qc = 30
     scan_prerequisites = [
         has_questions,
         answer_key_complete,
-        sheet_confirmed,
         has_students,
         grading_valid,
         qc > 0,

@@ -92,8 +92,7 @@ export function isSyntheticTitle(title: string): boolean {
 export function examOperationalReady(e: Exam, readiness?: ExamReadiness): boolean {
   if (readiness) return readiness.ready_for_scan;
   const ak = e.answer_key_rows ?? 0;
-  const sheets = e.confirmed_sheet_templates ?? 0;
-  return e.question_count > 0 && ak >= e.question_count && sheets > 0;
+  return e.question_count > 0 && ak >= e.question_count;
 }
 
 export type Lifecycle = "draft" | "scheduled" | "live" | "ended";

@@ -117,7 +117,6 @@ import {
   type KindRun,
 } from "./kindRuns";
 import ExamWizardActionBar from "./components/ExamWizardActionBar";
-import SheetStatusBadge, { sheetStatusFromReadiness } from "./components/SheetStatusBadge";
 import { examWizardSteps, type ExamStep1SubSection } from "./examWizardSteps";
 import { RichHtmlEditor } from "../../components/RichHtmlEditor";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn, examSection, examSectionBody } from "./components/examUiTokens";
@@ -2066,24 +2065,13 @@ function ExamsWizardPage() {
       />
       )}
 
-      {examId != null && (
-        <SheetStatusBadge
-          status={sheetStatusFromReadiness(
-            readinessQuery.data,
-            examQuery.data?.answer_sheet_preset_id,
-            (sheetsQuery.data ?? []).filter((s) => s.is_draft).length,
-            (sheetsQuery.data ?? []).filter((s) => !s.is_draft && s.pdf_path).length,
-          )}
-        />
-      )}
-
       {examId != null && readinessQuery.data && step > 0 && !(answerKeyOnlyMode && step === 3) && (
         <section className={examSection} aria-label="Hazırlıq">
           <div className={examSectionBody}>
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Hazırlıq</p>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {readinessQuery.data.steps
-                .filter((s) => !(answerKeyOnlyMode && s.id === "questions"))
+                .filter((s) => !(answerKeyOnlyMode && s.id === "questions") && s.id !== "sheet_template")
                 .map((s) => (
                 <span
                   key={s.id}

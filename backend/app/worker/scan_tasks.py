@@ -1215,20 +1215,7 @@ def _persist_result(
                     f"Naməlum stok kart (stock_uuid={stock_uuid})",
                 )
                 return
-            linked = getattr(exam, "stock_sheet_id", None)
-            if linked is None and _try_autolink_stock(db, exam, stock_row, cfg=variant_cfg):
-                # Universal kart: imtahan hələ heç bir karta bağlı deyildi — skan imtahanı seçilib,
-                # kart uyğundursa sistem bağlantını özü yaradır.
-                linked = stock_row.id
-            if linked is None or int(linked) != int(stock_row.id):
-                _persist_notice_result(
-                    session_id,
-                    exam_id,
-                    logical_path,
-                    "Bu stok kart seçilmiş imtahana bağlı deyil — skan sessiyasının imtahanını yoxlayın",
-                    status=ResultStatus.MANUAL_REVIEW,
-                )
-                return
+            # Stok kart imtahana əvvəlcədən bağlanmır — QR şablonu, yoxlama isə seçilmiş imtahan açarıdır.
             su_pre = str(stock_uuid) if variant_cfg else stock_row.stock_uuid
         elif qr_exam_id is not None:
             try:
