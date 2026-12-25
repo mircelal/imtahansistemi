@@ -23,43 +23,48 @@ def _sync_html_pages_to_pdf(pages: list[dict]) -> list[bytes]:
             "Playwright quraşdırılmayıb. `pip install playwright && playwright install chromium`"
         ) from exc
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--no-sandbox", "--disable-dev-shm-usage"],
-        )
-        try:
-            out: list[bytes] = []
-            for spec in pages:
-                page = browser.new_page()
-                try:
-                    page.set_content(spec["html"], wait_until="load", timeout=60_000)
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(
+                headless=True,
+                args=["--no-sandbox", "--disable-dev-shm-usage"],
+            )
+            try:
+                out: list[bytes] = []
+                for spec in pages:
+                    page = browser.new_page()
                     try:
-                        page.wait_for_function("() => window.__bookletMathReady === true", timeout=10_000)
-                    except Exception:
-                        logger.warning("KaTeX ready flag timeout — continuing PDF render")
-                    page.wait_for_timeout(200)
-                    out.append(
-                        page.pdf(
-                            format="A4",
-                            print_background=True,
-                            margin=spec.get("margin") or {"top": "12mm", "bottom": "14mm", "left": "10mm", "right": "10mm"},
-                            display_header_footer=True,
-                            header_template=spec.get("header_template") or "<div></div>",
-                            footer_template=spec.get("footer_template")
-                            or (
-                                '<div style="font-size:9px;width:100%;text-align:center;'
-                                'color:#555;font-family:DejaVu Sans,Arial,sans-serif;">'
-                                'Səhifə <span class="pageNumber"></span> / <span class="totalPages"></span>'
-                                "</div>"
-                            ),
+                        page.set_content(spec["html"], wait_until="load", timeout=60_000)
+                        try:
+                            page.wait_for_function("() => window.__bookletMathReady === true", timeout=10_000)
+                        except Exception:
+                            logger.warning("KaTeX ready flag timeout — continuing PDF render")
+                        page.wait_for_timeout(200)
+                        out.append(
+                            page.pdf(
+                                format="A4",
+                                print_background=True,
+                                margin=spec.get("margin") or {"top": "12mm", "bottom": "14mm", "left": "10mm", "right": "10mm"},
+                                display_header_footer=True,
+                                header_template=spec.get("header_template") or "<div></div>",
+                                footer_template=spec.get("footer_template")
+                                or (
+                                    '<div style="font-size:9px;width:100%;text-align:center;'
+                                    'color:#555;font-family:DejaVu Sans,Arial,sans-serif;">'
+                                    'Səhifə <span class="pageNumber"></span> / <span class="totalPages"></span>'
+                                    "</div>"
+                                ),
+                            )
                         )
-                    )
-                finally:
-                    page.close()
-            return out
-        finally:
-            browser.close()
+                    finally:
+                        page.close()
+                return out
+            finally:
+                browser.close()
+    except BookletRenderError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise BookletRenderError(str(exc)[:300]) from exc
 
 
 def _sync_html_to_pdf(

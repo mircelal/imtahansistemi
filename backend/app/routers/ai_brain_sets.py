@@ -5,14 +5,17 @@ from __future__ import annotations
 import asyncio
 import base64
 import re
+import time
+import uuid
 from urllib.parse import quote
+
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.database import get_db
+from app.database import AsyncSessionLocal, get_db
 from app.deps import ensure_exam_content_write, require_admin
 from app.models.entities import (
     AiBrainAsset,
@@ -340,6 +343,77 @@ async def export_docx(
     return _download(data, f"{s.title} - {suffix}.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
 
+async def _build_set_pdf(db: AsyncSession, set_id: int, kind: str, only_approved: bool) -> tuple[bytes, str]:
+    s = await _set(db, set_id)
+    items = await _booklet_items(db, set_id, only_approved)
+    images = {} if kind == "key" else {u: "data:image/jpeg;base64," + base64.b64encode(b).decode() for u, b in (await _load_images(items)).items()}
+    design = await _sample_design(db, s) if kind != "key" else None
+    if design:
+        data = await _sample_pdf(s, items, images, kind, design)
+    else:
+        data = await html_to_pdf_bytes(build_set_html(s, items, images, kind=kind))
+    suffix = {"student": "kitabca", "teacher": "muellim", "key": "cavab acari"}[kind]
+    return data, f"{s.title} - {suffix}.pdf"
+
+
+_PDF_JOBS: dict[str, dict] = {}
+_PDF_TASKS: set[asyncio.Task] = set()
+_PDF_LOCK = asyncio.Lock()
+
+
+def _pdf_job(set_id: int, job_id: str) -> dict:
+    job = _PDF_JOBS.get(job_id)
+    if job is None or job["set_id"] != set_id:
+        raise HTTPException(status_code=404, detail="PDF işi tapılmadı")
+    return job
+
+
+async def _run_pdf_job(job_id: str, set_id: int, kind: str, only_approved: bool) -> None:
+    job = _PDF_JOBS[job_id]
+    try:
+        async with _PDF_LOCK:
+            async with AsyncSessionLocal() as db:
+                data, name = await _build_set_pdf(db, set_id, kind, only_approved)
+        job.update(status="ready", data=data, name=name, error=None)
+    except Exception as exc:  # noqa: BLE001
+        job.update(status="error", error=f"PDF yaradılmadı: {exc}"[:300])
+
+
+@router.post("/{set_id}/export/pdf")
+async def start_pdf(
+    set_id: int,
+    kind: str = Query("student", pattern="^(student|teacher|key)$"),
+    only_approved: bool = False,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_admin),
+):
+    await _set(db, set_id)
+    now = time.time()
+    for old_id, old in list(_PDF_JOBS.items()):
+        if now - old["at"] > 1200:
+            _PDF_JOBS.pop(old_id, None)
+    job_id = uuid.uuid4().hex
+    _PDF_JOBS[job_id] = {"set_id": set_id, "status": "queued", "at": now, "data": None, "name": "", "error": None}
+    task = asyncio.create_task(_run_pdf_job(job_id, set_id, kind, only_approved))
+    _PDF_TASKS.add(task)
+    task.add_done_callback(_PDF_TASKS.discard)
+    return {"id": job_id, "status": "queued"}
+
+
+@router.get("/{set_id}/export/pdf/{job_id}")
+async def pdf_job_status(set_id: int, job_id: str, _user: User = Depends(require_admin)):
+    job = _pdf_job(set_id, job_id)
+    return {"id": job_id, "status": job["status"], "error": job["error"]}
+
+
+@router.get("/{set_id}/export/pdf/{job_id}/file")
+async def pdf_job_file(set_id: int, job_id: str, _user: User = Depends(require_admin)):
+    job = _pdf_job(set_id, job_id)
+    if job["status"] != "ready" or not job["data"]:
+        raise HTTPException(status_code=409, detail=job["error"] or "PDF hələ hazır deyil")
+    return _download(job["data"], job["name"], "application/pdf")
+
+
 @router.get("/{set_id}/export/pdf")
 async def export_pdf(
     set_id: int,
@@ -348,19 +422,11 @@ async def export_pdf(
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(require_admin),
 ):
-    s = await _set(db, set_id)
-    items = await _booklet_items(db, set_id, only_approved)
-    images = {} if kind == "key" else {u: "data:image/jpeg;base64," + base64.b64encode(b).decode() for u, b in (await _load_images(items)).items()}
-    design = await _sample_design(db, s) if kind != "key" else None
     try:
-        if design:
-            data = await _sample_pdf(s, items, images, kind, design)
-        else:
-            data = await html_to_pdf_bytes(build_set_html(s, items, images, kind=kind))
+        data, name = await _build_set_pdf(db, set_id, kind, only_approved)
     except BookletRenderError as exc:
         raise HTTPException(status_code=503, detail=f"PDF yaradılmadı: {exc}") from exc
-    suffix = {"student": "kitabca", "teacher": "muellim", "key": "cavab acari"}[kind]
-    return _download(data, f"{s.title} - {suffix}.pdf", "application/pdf")
+    return _download(data, name, "application/pdf")
 
 
 _DESIGN_CACHE: dict[tuple[int, str], dict] = {}

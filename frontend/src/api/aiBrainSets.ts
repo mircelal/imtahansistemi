@@ -208,12 +208,22 @@ export type SetPdfKind = "student" | "teacher" | "key";
 const PDF_NAMES: Record<SetPdfKind, string> = { student: "kitabça", teacher: "müəllim nüsxəsi", key: "cavab açarı" };
 
 export async function downloadSetPdf(set: AiBrainSet, kind: SetPdfKind, onlyApproved: boolean): Promise<void> {
-  const { data } = await api.get<Blob>(`/api/ai-brain/sets/${set.id}/export/pdf`, {
+  const started = await api.post<{ id: string }>(`/api/ai-brain/sets/${set.id}/export/pdf`, null, {
     params: { kind, only_approved: onlyApproved },
-    responseType: "blob",
-    timeout: 180_000,
+    timeout: 30_000,
   });
-  downloadBlob(data, `${safeName(set.title)} - ${PDF_NAMES[kind]}.pdf`);
+  const until = Date.now() + 300_000;
+  while (Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 1500));
+    const st = await api.get<{ status: string; error?: string | null }>(`/api/ai-brain/sets/${set.id}/export/pdf/${started.data.id}`, { timeout: 30_000 });
+    if (st.data.status === "error") throw new Error(st.data.error || "PDF yaradılmadı");
+    if (st.data.status === "ready") {
+      const { data } = await api.get<Blob>(`/api/ai-brain/sets/${set.id}/export/pdf/${started.data.id}/file`, { responseType: "blob", timeout: 60_000 });
+      downloadBlob(data, `${safeName(set.title)} - ${PDF_NAMES[kind]}.pdf`);
+      return;
+    }
+  }
+  throw new Error("PDF hazırlanması uzandı. Bir az sonra yenidən basın.");
 }
 
 export type SetCommitResult = { bank_created: number; bank_linked: number; exam_imported: number; errors: string[] };
