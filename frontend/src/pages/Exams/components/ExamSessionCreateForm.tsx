@@ -97,7 +97,7 @@ const EXAM_KINDS: KindDef[] = [
     id: "monitorinq_4",
     label: "4-monitorinq",
     badge: "Monitorinq",
-    summary: "60 sual · hər düzgün 1 bal, mənfi yox · format və cədvəl avtomatik",
+    summary: "ARTİ IV · 60 sual · hər düzgün 1 bal, mənfi yox",
     allGrades: [4],
     defaultQuestionCount: 60,
     defaultOptions: 4,
@@ -107,9 +107,9 @@ const EXAM_KINDS: KindDef[] = [
     id: "monitorinq_6",
     label: "6-monitorinq",
     badge: "Monitorinq",
-    summary: "60/75 sual · hər düzgün 1 bal, mənfi yox · format və cədvəl avtomatik",
+    summary: "ARTİ VI · 75 sual · hər düzgün 1 bal, mənfi yox",
     allGrades: [6],
-    defaultQuestionCount: 60,
+    defaultQuestionCount: 75,
     defaultOptions: 4,
     examCategory: "sinif",
   },
@@ -126,7 +126,6 @@ type KindConfig = {
   gradeQuestionCounts?: Record<number, number>;
   options: number;
   useDim: boolean;
-  monitorVariant?: "default" | "arti";
 };
 
 const SERBEST_DEFAULT: KindConfig = {
@@ -149,7 +148,6 @@ function defaultConfigs(): Record<ExamKind, KindConfig> {
       questionCount: 60,
       options: 4,
       useDim: false,
-      monitorVariant: "arti",
     },
     monitorinq_6: {
       grades: [6],
@@ -157,7 +155,6 @@ function defaultConfigs(): Record<ExamKind, KindConfig> {
       questionCount: 75,
       options: 4,
       useDim: false,
-      monitorVariant: "arti",
     },
     serbest_1: { ...SERBEST_DEFAULT },
     serbest_2: { ...SERBEST_DEFAULT },
@@ -185,20 +182,10 @@ function ruleForGrade(kind: ExamKind, grade: number, cfg: KindConfig): {
     return { scoring_mode: "manual", score_rule_slug: "blok", question_count: 90 };
   }
   if (kind === "monitorinq_4") {
-    const arti = cfg.monitorVariant === "arti";
-    return {
-      scoring_mode: arti ? "monitorinq_iv" : "monitorinq_4",
-      score_rule_slug: arti ? "monitorinq_iv" : "monitorinq_4",
-      question_count: 60,
-    };
+    return { scoring_mode: "monitorinq_iv", score_rule_slug: "monitorinq_iv", question_count: 60 };
   }
   if (kind === "monitorinq_6") {
-    const arti = cfg.monitorVariant === "arti";
-    return {
-      scoring_mode: arti ? "monitorinq_vi" : "monitorinq_6",
-      score_rule_slug: arti ? "monitorinq_vi" : "monitorinq_6",
-      question_count: arti ? 75 : 60,
-    };
+    return { scoring_mode: "monitorinq_vi", score_rule_slug: "monitorinq_vi", question_count: 75 };
   }
   const perGrade = cfg.gradeQuestionCounts?.[grade];
   return {
@@ -553,36 +540,6 @@ export default function ExamSessionCreateForm({ onCancel, onCreated, online = fa
                       </div>
                     </div>
 
-                    {def.id === "monitorinq_4" || def.id === "monitorinq_6" ? (
-                      <div>
-                        <p className="mb-1 text-[12px] font-medium text-[#6e6e73]">Format</p>
-                        <div className="flex rounded-[10px] bg-[#e8e8ed] p-1">
-                          <button
-                            type="button"
-                            onClick={() => updateKind(def.id, { monitorVariant: "default" })}
-                            className={`flex-1 rounded-[8px] py-1.5 text-[12px] font-semibold ${
-                              cfg.monitorVariant !== "arti"
-                                ? "bg-white text-[#1d1d1f] shadow-sm"
-                                : "text-[#6e6e73]"
-                            }`}
-                          >
-                            {def.id === "monitorinq_4" ? "4 fənn × 15 (60 sual)" : "6 fənn × 10 (60 sual)"}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => updateKind(def.id, { monitorVariant: "arti" })}
-                            className={`flex-1 rounded-[8px] py-1.5 text-[12px] font-semibold ${
-                              cfg.monitorVariant === "arti"
-                                ? "bg-white text-[#1d1d1f] shadow-sm"
-                                : "text-[#6e6e73]"
-                            }`}
-                          >
-                            {def.id === "monitorinq_4" ? "ARTİ IV (60 sual)" : "ARTİ VI (75 sual)"}
-                          </button>
-                        </div>
-                      </div>
-                    ) : null}
-
                     {def.editableStructure ? (
                       <div className="grid gap-3 sm:grid-cols-2">
                         <label className="text-[12px] font-medium text-[#6e6e73]">
@@ -617,14 +574,6 @@ export default function ExamSessionCreateForm({ onCancel, onCreated, online = fa
                             <option value={4}>4 variant (A–D)</option>
                             <option value={5}>5 variant (A–E)</option>
                           </select>
-                        </label>
-                        <label className="flex min-h-9 items-center gap-2 text-[13px] text-[#1d1d1f] sm:col-span-2">
-                          <input
-                            type="checkbox"
-                            checked={cfg.useDim}
-                            onChange={(e) => updateKind(def.id, { useDim: e.target.checked })}
-                          />
-                          Sadə xal şablonu (1–20 = 1, 21–30 = 2) — istəyə bağlı
                         </label>
                       </div>
                     ) : null}
