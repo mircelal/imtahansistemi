@@ -489,6 +489,7 @@ _PASSAGE_RANGE = re.compile(
 )
 _CHOICE = re.compile(r"(?:^|\s|\n)([A-E])\s*[\)\.]", re.MULTILINE)
 _IMAGE_WORDS = re.compile(r"şəkil(?!çi)|şəkl(?!çi)|diaqram|qrafik|cədvəl|sxem|model [ab]\b", re.IGNORECASE)
+_SCHEME_WORDS = re.compile(r"diaqram|qrafik|cədvəl|sxem|model [ab]\b", re.IGNORECASE)
 _READ_WORDS = re.compile(r"mətn|oxuyun|cümlə", re.IGNORECASE)
 _Q_LINE = re.compile(r"^\s*(\d{1,3})\s*[\.\)]")
 _CHOICE_LINE = re.compile(r"^\s*[A-E]\s*[\)\.]", re.IGNORECASE)
@@ -702,6 +703,7 @@ def card_sections(
     stored_images: set[int],
     analyses: dict[int, dict | None] | None,
     pictures: list[tuple[int, int]],
+    schemes: set[int] | None = None,
 ) -> list[dict]:
     owners: dict[int, list[int]] = {}
     for si, sec in enumerate(sections):
@@ -740,6 +742,8 @@ def card_sections(
                 "from_q": cursor,
                 "to_q": cursor + count - 1,
                 "images": len(marked[si]),
+                "pictures": len(marked[si] - (schemes or set())),
+                "schemes": len(marked[si] & (schemes or set())),
                 "passages": own,
             }
         )
@@ -775,6 +779,14 @@ async def load_layout(
             if feats & _FEATURE_IMAGE:
                 images.add(int(n))
         layout["images"] = sorted(images)
+        schemes = set()
+        for n in images:
+            feats = set(((analyses or {}).get(n) or {}).get("features") or [])
+            src = ((analyses or {}).get(n) or {}).get("src")
+            num = int(src) if isinstance(src, int) else int(n)
+            if _SCHEME_WORDS.search(texts.get(n) or "") or feats & {"scheme", "table"}:
+                schemes.add(num)
+        layout["schemes"] = sorted(schemes)
         if doc is not None:
             page_texts = [doc[i].get_text() or "" for i in range(min(doc.page_count, MAX_SAMPLE_PAGES))]
             sections = pdf_sections(page_texts)
@@ -789,7 +801,7 @@ async def load_layout(
                 {"from_q": a, "to_q": b, "questions": b - a + 1, "sentences": int((layout.get("passage_sentences") or {}).get(str(a)) or 0)}
                 for a, b in layout.get("passages") or []
             ]
-            layout["sections"] = card_sections(sections, passages, images, analyses, picture_hits(doc, sections) if sections else [])
+            layout["sections"] = card_sections(sections, passages, images, analyses, picture_hits(doc, sections) if sections else [], schemes)
             # Nömrə yenidən başlayıbsa generasiya ardıcıl nömrə gözləyir.
             if any((a or {}).get("src") not in (None, n) for n, a in (analyses or {}).items()):
                 mapped = []

@@ -49,7 +49,7 @@ export function defaultCards(rows: CardRow[], prev?: CardsDraft): CardsDraft {
   return {
     bank: { format: prev?.bank.format ?? null, grade: prev?.bank.grade ?? null, source: sourceField(bankSources), sources: bankSources, counts: by((r) => Math.round(r.size * 0.2)) },
     variant: { format: prev?.variant.format ?? null, grade: prev?.variant.grade ?? null, source: sourceField(variantSources), sources: variantSources, counts: by((r) => Math.round(r.size * 0.3)) },
-    images: { source: sourceField(imageSources), sources: imageSources, counts: by((r) => (r.subject && IMAGE_DEFAULT.includes(r.subject) ? Math.round(r.size * 0.1) : 0)) },
+    images: { source: sourceField(imageSources), sources: imageSources, counts: by((r) => (r.subject && IMAGE_DEFAULT.includes(r.subject) ? Math.round(r.size * 0.1) : 0)), schemes: by((r) => prev?.images.schemes?.[r.code] ?? 0) },
     passages: { source: sourceField(passageSources), sources: passageSources, per: by((r) => ({ texts: isPassage(r) ? 1 : 0, sentences: 8, questions: 4, items: isPassage(r) ? [{ sentences: 8, questions: 4 }] : [] })) },
     off: {
       bank: [],
@@ -67,6 +67,7 @@ export function applySampleCards(
   plan: SampleCardPlan,
 ): CardsDraft {
   const images = { ...cards.images.counts };
+  const schemes = { ...(cards.images.schemes ?? {}) };
   const per = { ...cards.passages.per };
   const offImages: string[] = [];
   const offPassages: string[] = [];
@@ -75,9 +76,12 @@ export function applySampleCards(
     const span = ranges.find((r) => r.code === row.code);
     const from = span?.from_q ?? 1;
     const to = span?.to_q ?? row.size;
-    const img = section ? section.images : plan.images.filter((n) => n >= from && n <= to).length;
+    const schemeNums = plan.schemes ?? [];
+    const sch = section?.schemes ?? schemeNums.filter((n) => n >= from && n <= to).length;
+    const img = section ? (section.pictures ?? Math.max(0, section.images - sch)) : plan.images.filter((n) => n >= from && n <= to && !schemeNums.includes(n)).length;
     images[row.code] = img;
-    if (!img) offImages.push(row.code);
+    schemes[row.code] = sch;
+    if (!img && !sch) offImages.push(row.code);
     const passes = section
       ? section.passages
       : plan.passages.filter((p) => p.to_q >= from && p.from_q <= to).map((p) => ({ sentences: p.sentences, questions: p.questions }));
@@ -94,7 +98,7 @@ export function applySampleCards(
   }
   return {
     ...cards,
-    images: { ...cards.images, counts: images },
+    images: { ...cards.images, counts: images, schemes },
     passages: { ...cards.passages, per },
     off: { ...cards.off, images: offImages, passages: offPassages },
   };
@@ -106,7 +110,7 @@ export function cardsPayload(d: CardsDraft): SetCards {
   return {
     bank: { ...d.bank, source: sourceField(pickedBankSources(d.bank)), sources: pickedBankSources(d.bank), counts: zero("bank", d.bank.counts) },
     variant: { ...d.variant, source: sourceField(pickedBankSources(d.variant)), sources: pickedBankSources(d.variant), counts: zero("variant", d.variant.counts) },
-    images: { ...d.images, source: sourceField(pickedSources(d.images)), sources: pickedSources(d.images), counts: zero("images", d.images.counts) },
+    images: { ...d.images, source: sourceField(pickedSources(d.images)), sources: pickedSources(d.images), counts: zero("images", d.images.counts), schemes: zero("images", d.images.schemes ?? {}) },
     passages: {
       ...d.passages,
       source: sourceField(pickedSources(d.passages)),
@@ -319,7 +323,8 @@ export default function AiBrainSetCards({ sector, grade, formats, rows, value, o
             <tr>
               {headCheck("images")}
               <th className={th}>Fənn</th>
-              <th className={`${th} text-center`}>Şəkilli / Sxemli sual sayı</th>
+              <th className={`${th} text-center`}>Şəkilli sual sayı</th>
+              <th className={`${th} text-center`}>Sxemli sual sayı</th>
             </tr>
           }
         >
@@ -338,9 +343,17 @@ export default function AiBrainSetCards({ sector, grade, formats, rows, value, o
               <td className={`${td} text-center`}>
                 <Stepper
                   value={value.images.counts[r.code] ?? 0}
-                  max={r.size}
+                  max={Math.max(0, r.size - (value.images.schemes?.[r.code] ?? 0))}
                   disabled={!isOn("images", r.code)}
                   onChange={(n) => onChange({ ...value, images: { ...value.images, counts: { ...value.images.counts, [r.code]: n } } })}
+                />
+              </td>
+              <td className={`${td} text-center`}>
+                <Stepper
+                  value={value.images.schemes?.[r.code] ?? 0}
+                  max={Math.max(0, r.size - (value.images.counts[r.code] ?? 0))}
+                  disabled={!isOn("images", r.code)}
+                  onChange={(n) => onChange({ ...value, images: { ...value.images, schemes: { ...(value.images.schemes ?? {}), [r.code]: n } } })}
                 />
               </td>
             </tr>
@@ -463,7 +476,7 @@ function Summary({ sector, grade, rows, value }: { sector: BookSector; grade: nu
     const bankMiss = bankQ.data ? Math.max(0, bank - bankHave) : 0;
     const varMiss = varQ.data ? Math.max(0, variant - varHave) : 0;
     const ai = rest - bank - variant;
-    const wantImg = p.images.counts[r.code] ?? 0;
+    const wantImg = (p.images.counts[r.code] ?? 0) + (p.images.schemes?.[r.code] ?? 0);
     const img = Math.min(wantImg, ai + bankMiss + varMiss);
     return { r, passage, bank, variant, ai, bankMiss, varMiss, wantImg, img, aiTotal: ai + bankMiss + varMiss };
   });
@@ -483,7 +496,7 @@ function Summary({ sector, grade, rows, value }: { sector: BookSector; grade: nu
               <th className={`${th} text-center`}>Variant</th>
               <th className={`${th} text-center`}>Oxu mətni</th>
               <th className={`${th} text-center`}>AI yeni yazacaq</th>
-              <th className={`${th} text-center`}>Şəkilli</th>
+              <th className={`${th} text-center`}>Şəkilli / sxemli</th>
             </tr>
           }
         >

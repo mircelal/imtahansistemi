@@ -489,3 +489,12 @@ def test_card_sources_keep_several_picks():
     assert card_sources({"source": "book", "sources": ["book", "ai"]}) == {"book", "ai"}
     assert bank_sources({"source": "all"}) == {"book", "exam", "ai"}
     assert bank_sources({"source": "book", "sources": ["book", "exam"]}) == {"book", "exam"}
+
+
+def test_plan_cards_split_picture_and_scheme():
+    secs = format_sections("monitorinq_iv")
+    riy = next(s.code for s in secs if s.subject == "riyaziyyat")
+    cards = {"bank": {"counts": {}}, "variant": {"counts": {}}, "images": {"counts": {riy: 2}, "schemes": {riy: 1}}, "passages": {"per": {}}}
+    plan = build_plan(secs, {}, DEFAULT_SHARES, seed=4, cards=cards)
+    kinds = [r["options"]["image_kind"] for r in plan if r["section"] == riy and r["want_image"]]
+    assert kinds.count("picture") == 2 and kinds.count("scheme") == 1

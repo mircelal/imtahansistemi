@@ -303,14 +303,15 @@ def build_plan(
     left: dict[tuple[str, str], int] = {}
     group_ids: dict[tuple, int] = {}
     lay_images = set((layout or {}).get("images") or [])
+    lay_schemes = set((layout or {}).get("schemes") or [])
     lay_choices = {int(k): int(v) for k, v in ((layout or {}).get("choices") or {}).items()}
 
     def take(card: str, code: str, k: int) -> int:
         """Kartın bu fənn üçün qalan sayından k-ya qədər götürür."""
-        c = (cards or {}).get(card) or {}
+        c = (cards or {}).get("images" if card == "schemes" else card) or {}
         key = (card, code)
         if key not in left:
-            raw = (c.get("per") or {}).get(code, {}).get("texts", 0) if card == "passages" else (c.get("counts") or {}).get(code, 0)
+            raw = (c.get("per") or {}).get(code, {}).get("texts", 0) if card == "passages" else ((c.get("schemes") or {}).get(code, 0) if card == "schemes" else (c.get("counts") or {}).get(code, 0))
             left[key] = max(0, int(raw or 0))
         got = min(k, left[key])
         left[key] -= got
@@ -457,18 +458,32 @@ def build_plan(
             for i in idx[k_bank : k_bank + k_var]:
                 rows[i]["origin"] = "variant"
         ai_idx = [i for i in range(n) if rows[i]["origin"] == "ai" and rows[i]["group_no"] is None and i not in fixed]
+        split = cards is not None and (cards.get("images") or {}).get("schemes") is not None
         if cards is not None:
             k = take("images", sec.code, len(ai_idx))
+            k_scheme = take("schemes", sec.code, len(ai_idx) - k) if split else 0
         elif cfg.get("images") is not None:
             left = images_left.setdefault(sec.code, int(cfg["images"]))
             k = min(len(ai_idx), left)
             images_left[sec.code] = left - k
+            k_scheme = 0
         else:
             k = round(len(ai_idx) * shares.get("image", 0) / 100) if sec.subject in IMAGE_SUBJECTS else 0
-        for i in rng.sample(ai_idx, k):
+            k_scheme = 0
+        picked = rng.sample(ai_idx, k + k_scheme) if k + k_scheme else []
+        for i in picked[:k]:
             rows[i]["want_image"] = True
+            if split:
+                rows[i]["options"] = {**(rows[i]["options"] or {}), "image_kind": "picture"}
+        for i in picked[k:]:
+            rows[i]["want_image"] = True
+            rows[i]["options"] = {**(rows[i]["options"] or {}), "image_kind": "scheme"}
         for i in fixed:
             rows[i]["want_image"] = True
+            if rows[i]["number"] in lay_schemes:
+                rows[i]["options"] = {**(rows[i]["options"] or {}), "image_kind": "scheme"}
+            elif layout is not None:
+                rows[i]["options"] = {**(rows[i]["options"] or {}), "image_kind": "picture"}
         _stamp_book_profile(rows, topics)
         items.extend(rows)
     return items
@@ -478,7 +493,9 @@ BATCH = 5
 TOPIC_PAGES = 8
 TOPIC_CHARS = 7000
 EXAMPLES = 3
-IMAGE_CATEGORIES = ("diagram", "chart", "map", "illustration", "photo")
+PICTURE_CATEGORIES = ("photo", "illustration")
+SCHEME_CATEGORIES = ("diagram", "chart", "map", "table")
+IMAGE_CATEGORIES = PICTURE_CATEGORIES + SCHEME_CATEGORIES
 
 QTYPE_RULES = {
     "mcq": "qapalı sual: dəqiq 5 variant (A–E), yalnız biri doğru; answer — doğru hərf.",
@@ -929,10 +946,12 @@ async def _pick_asset(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, kind: str
     card = (ctx.cards or {}).get("images" if kind == "image" else "passages") or {}
     sources = card_sources(card)
     rows: list[AiBrainAsset] = []
+    visual = (it.options or {}).get("image_kind")
+    categories = SCHEME_CATEGORIES if visual == "scheme" else PICTURE_CATEGORIES if visual == "picture" else IMAGE_CATEGORIES
     if "exam" in sources:
         stmt = test_assets(ctx.set.sector, ctx.set.grade_level, it.subject, kind)
         if kind == "image":
-            stmt = stmt.where(AiBrainAsset.category.in_(IMAGE_CATEGORIES))
+            stmt = stmt.where(AiBrainAsset.category.in_(categories))
         else:
             stmt = stmt.where(AiBrainAsset.word_count.between(30, 700))
         if ctx.used_assets:
@@ -943,7 +962,7 @@ async def _pick_asset(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, kind: str
         if books:
             stmt = select(AiBrainAsset).where(AiBrainAsset.book_id.in_(books), AiBrainAsset.kind == kind, AiBrainAsset.hidden.is_(False))
             if kind == "image":
-                stmt = stmt.where(AiBrainAsset.category.in_(IMAGE_CATEGORIES))
+                stmt = stmt.where(AiBrainAsset.category.in_(categories))
             else:
                 stmt = stmt.where(AiBrainAsset.word_count.between(30, 700))
             if ctx.used_assets:
@@ -1050,7 +1069,8 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
             if asset is not None and asset.description:
                 line += f" Şəklin təsviri: {asset.description}"
         elif it.want_image and "ai" in card_sources((ctx.cards or {}).get("images")):
-            line += " — sual şəkil və ya sxem əsasında olsun; şəkli və ya sxemi sualın mətnində aydın təsvir et."
+            kind_word = "sxem" if (it.options or {}).get("image_kind") == "scheme" else "şəkil" if (it.options or {}).get("image_kind") == "picture" else "şəkil və ya sxem"
+            line += f" — sual {kind_word} əsasında olsun; {kind_word} sualın mətnində aydın təsvir et."
         tasks.append(line)
     sample_text, sample_images = await sample_parts(ctx.sample, [it.number for it in batch])
     if sample_text:

@@ -96,6 +96,7 @@ export async function retrySample(id: number): Promise<AiBrainSample> {
 
 export type SampleCardPlan = {
   images: number[];
+  schemes?: number[];
   passages: { from_q: number; to_q: number; questions: number; sentences: number }[];
   sections?: {
     subject: string;
@@ -103,6 +104,8 @@ export type SampleCardPlan = {
     from_q: number;
     to_q: number;
     images: number;
+    pictures?: number;
+    schemes?: number;
     passages: { sentences: number; questions: number }[];
   }[];
 };

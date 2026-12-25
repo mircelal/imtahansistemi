@@ -140,6 +140,7 @@ class AiBrainImageCard(BaseModel):
     source: str = Field(default="book", pattern="^(all|book|exam|ai)$")
     sources: list[str] = []
     counts: dict[str, int] = {}
+    schemes: dict[str, int] | None = None
 
 
 class AiBrainPassageItem(BaseModel):
