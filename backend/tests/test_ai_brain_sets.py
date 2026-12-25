@@ -6,6 +6,7 @@ from app.models.entities import AiBrainSetItem
 from app.services.ai_brain_sets import (
     DEFAULT_SHARES,
     build_plan,
+    lang_rule,
     bank_sources,
     card_sources,
     format_catalog,
@@ -16,6 +17,12 @@ from app.services.ai_brain_sets import (
     parse_generated,
     split_counts,
 )
+
+
+def test_russian_subject_is_written_fully_in_russian():
+    assert "tam rus dilində" in lang_rule("az", "rus_dili")
+    assert "ingilis" in lang_rule("az", "ingilis")
+    assert "Azərbaycan" in lang_rule("az", "ana_dili")
 
 
 def test_fixed_format_keeps_edited_number_range():

@@ -560,6 +560,8 @@ def lang_rule(sector: str, subject: str | None) -> str:
     base = "Sualları rus dilində yaz." if sector == "ru" else "Sualları Azərbaycan dilində (latın qrafikası) yaz."
     if subject == "ingilis":
         return "Sualların mətni ingilis dilində olsun (sinif səviyyəsinə uyğun sadə ingilis dili)."
+    if subject == "rus_dili":
+        return "Sualın şərti, variantları və oxu mətni tam rus dilində olsun. Azərbaycan dilində şərt yazma."
     return base
 
 
