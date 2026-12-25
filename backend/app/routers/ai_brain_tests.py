@@ -41,6 +41,8 @@ from app.services.ai_brain_tests import (
     bank_options,
     difficulty_level,
     norm_answer,
+    fill_test_from_sample,
+    matching_sample,
     recount_test,
     stem_html,
 )
@@ -152,6 +154,11 @@ async def retry_test(test_id: int, db: AsyncSession = Depends(get_db), _user: Us
         select(AiBrainTestQuestion.id).where(AiBrainTestQuestion.test_id == test_id, AiBrainTestQuestion.bank_question_id.is_not(None))
     ):
         raise HTTPException(status_code=409, detail="Bu testdən banka sual yazılıb — yenidən emal suallar siyahısını silər")
+    sample = await matching_sample(db, test)
+    if sample is not None and await fill_test_from_sample(db, test, sample):
+        await db.commit()
+        await db.refresh(test)
+        return test
     if test.assets_status == "hold" and await db.scalar(select(AiBrainTestQuestion.id).where(AiBrainTestQuestion.test_id == test_id)):
         test.status, test.status_message = "solve", "Hazır suallar həll növbəsində"
         await db.commit()

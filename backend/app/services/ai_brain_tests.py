@@ -14,7 +14,7 @@ from sqlalchemy import and_, delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.models.entities import AiBrainBook, AiBrainBookTopic, AiBrainTest, AiBrainTestQuestion
+from app.models.entities import AiBrainBook, AiBrainBookTopic, AiBrainSample, AiBrainSampleQuestion, AiBrainTest, AiBrainTestQuestion
 from app.services.ai_brain_books import LEASE_S, OcrUnavailable, claude_chat, open_document, read_document_page
 from app.services.ai_question_generate import _extract_json_object
 from app.services.storage import StorageService
@@ -463,6 +463,68 @@ async def recount_test(db: AsyncSession, test: AiBrainTest) -> None:
     )
     test.n_questions = sum(rows.values())
     test.n_flagged = rows.get("flagged", 0)
+
+
+async def matching_sample(db: AsyncSession, test: AiBrainTest) -> AiBrainSample | None:
+    rows = list(
+        (
+            await db.scalars(
+                select(AiBrainSample)
+                .where(
+                    AiBrainSample.status == "ready",
+                    AiBrainSample.title == test.title,
+                    AiBrainSample.sector == test.sector,
+                    AiBrainSample.grade_level == test.grade_level,
+                )
+                .order_by(AiBrainSample.id.desc())
+            )
+        ).all()
+    )
+    named = [s for s in rows if s.original_filename == test.original_filename]
+    if named:
+        return named[0]
+    return rows[0] if len(rows) == 1 else None
+
+
+async def fill_test_from_sample(db: AsyncSession, test: AiBrainTest, sample: AiBrainSample) -> int:
+    """Nümunədəki hazır sualları testə yazır. Səhifə oxunmur."""
+    from app.services.ai_brain_samples import infer_subject
+
+    rows = list(
+        (
+            await db.scalars(
+                select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id).order_by(AiBrainSampleQuestion.number)
+            )
+        ).all()
+    )
+    if not rows:
+        return 0
+    await db.execute(delete(AiBrainTestQuestion).where(AiBrainTestQuestion.test_id == test.id))
+    subjects = test_subjects(test)
+    cur = subjects[0]
+    for i, row in enumerate(rows, 1):
+        parsed = sample_question(row.text, row.kind)
+        guess = infer_subject(row.text, sample.sector)
+        if guess in subjects:
+            cur = guess
+        db.add(
+            AiBrainTestQuestion(
+                test_id=test.id,
+                order_no=i,
+                subject=cur,
+                qtype=parsed["qtype"],
+                stem=parsed["stem"],
+                options={"choices": parsed["choices"]} if parsed["choices"] else {},
+                has_image=parsed["has_image"],
+                stem_hash=stem_hash(parsed["stem"], parsed["choices"]),
+            )
+        )
+    if not any((p or "").strip() for p in (test.page_texts or [])):
+        test.page_texts = ["\n\n".join(row.text for row in rows)]
+    test.n_questions, test.n_flagged = len(rows), 0
+    test.status, test.status_message = "solve", "Hazır suallar həll növbəsində"
+    test.assets_status, test.assets_message = "hold", "Həll bitəndən sonra"
+    return len(rows)
 
 
 async def solve_imported_test(db: AsyncSession, test_id: int) -> None:
