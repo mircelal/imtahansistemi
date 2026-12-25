@@ -43,6 +43,7 @@ import StudentExamDetailPage from "../../pages/Student/StudentExamDetailPage";
 import StudentAttemptReviewPage from "../../pages/Student/StudentAttemptReviewPage";
 import StudentBonusesPage from "../../pages/Student/StudentBonusesPage";
 import AdminBonusesPage from "../../pages/AdminBonuses";
+import SystemBrainPage from "../../pages/SystemBrain";
 import CertificatesPage from "../../pages/Certificates";
 import StudentCertificatesPage from "../../pages/Student/StudentCertificatesPage";
 import CertificateVerifyPage from "../../pages/CertificateVerify";
@@ -209,6 +210,7 @@ export default function AppShell() {
         <div className={lockMainScroll ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "contents"}>
         <Routes>
           <Route path="/" element={<DashboardPage />} />
+          <Route path="/beyin" element={<SystemBrainPage />} />
           <Route
             path="/yoxlama"
             element={

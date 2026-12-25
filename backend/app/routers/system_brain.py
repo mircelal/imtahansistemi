@@ -1,0 +1,43 @@
+"""Ümumi beyin — söhbət və şəxsi yaddaş."""
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.deps import get_current_user
+from app.limiter import limiter
+from app.models.entities import User
+from app.services import system_brain
+
+router = APIRouter(prefix="/api/system-brain", tags=["system-brain"])
+
+
+class BrainChatIn(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+
+
+@router.get("/history")
+async def brain_history(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    if current_user.deleted_at is not None:
+        raise HTTPException(status_code=401, detail="Account deleted")
+    messages = await system_brain.history(db, current_user.id)
+    notes = await system_brain.notes_for(db, current_user.id)
+    return {
+        "messages": [{"role": m.role, "content": m.content} for m in messages],
+        "notes": [n.content for n in notes],
+    }
+
+
+@router.post("/chat")
+@limiter.limit("10/minute")
+async def brain_chat(
+    request: Request,
+    payload: BrainChatIn,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_user.deleted_at is not None:
+        raise HTTPException(status_code=401, detail="Account deleted")
+    reply = await system_brain.answer(db, current_user, payload.message)
+    return {"answer": reply}

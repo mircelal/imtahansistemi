@@ -57,6 +57,7 @@ from app.routers import (
     student_portal,
     student_self_check,
     students_admin,
+    system_brain,
     tickets,
     users,
 )
@@ -99,6 +100,7 @@ app.include_router(ai_brain_samples.router)
 app.include_router(ai_brain_telegram.router)
 app.include_router(ai_brain_tests.router)
 app.include_router(ai_brain_sets.router)
+app.include_router(system_brain.router)
 app.include_router(booklet_sales.router)
 app.include_router(course_exam_sales.router)
 app.include_router(admin_course_exam_sales.router)
