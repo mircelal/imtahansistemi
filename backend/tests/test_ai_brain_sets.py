@@ -368,6 +368,8 @@ def test_card_queries_filter_source():
     assert "JOIN ai_brain_tests" in exam and "ai_brain_tests.format" in exam and "ai_brain_tests.grade_level" in exam
     book = str(book_questions("az", None, 4, exclude_set=7).compile(dialect=postgresql.dialect()))
     assert "JOIN ai_brain_sets" in book and "ai_brain_sets.format" not in book and "bank_question_id IS NOT NULL" in book
+    free = str(exam_questions("az", "serbest_1", 4).compile(dialect=postgresql.dialect()))
+    assert "ai_brain_tests.format IS NULL" in free
     assets = str(test_assets("ru", 5, "ingilis", "passage").compile(dialect=postgresql.dialect()))
     assert "ai_brain_assets.test_id" in assets and "ai_brain_assets.subject" in assets
 

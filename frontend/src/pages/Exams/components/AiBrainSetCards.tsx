@@ -559,7 +559,7 @@ function BankCardView(props: {
   const { card, sector, grade, rows } = props;
   const g = card.grade ?? grade;
   const availQ = useAvail(sector, grade, card);
-  const fixed = props.formats.filter((f) => !f.free);
+  const fixed = props.formats.filter((f) => f.available);
   return (
     <Card title={props.title} icon={props.icon} tone={props.tone}>
       <div className="grid gap-2 sm:grid-cols-2">

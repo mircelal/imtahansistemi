@@ -787,10 +787,22 @@ async def ai_bank_questions(db: AsyncSession, sector: str, grade: int | None, su
             continue
         if grade and grd != grade:
             continue
-        if fmt and kind != fmt:
+        if fmt and (fmt in FREE_FORMATS or fmt == "serbest"):
+            if kind and kind not in FREE_FORMATS and kind != "serbest":
+                continue
+        elif fmt and kind != fmt:
             continue
         out.append(BankPick(row, code))
     return out
+
+
+def format_clause(column, fmt: str | None):
+    """Rəsmi format dəqiq uyğun gəlir; sərbəst format rəsmi növü olmayan sualları da götürür."""
+    if not fmt:
+        return None
+    if fmt in FREE_FORMATS or fmt == "serbest":
+        return or_(column == fmt, column.is_(None), column.in_(FREE_FORMATS), column == "serbest")
+    return column == fmt
 
 
 def exam_questions(sector: str, fmt: str | None, grade: int | None):
@@ -800,8 +812,9 @@ def exam_questions(sector: str, fmt: str | None, grade: int | None):
         .join(AiBrainTest, AiBrainTest.id == AiBrainTestQuestion.test_id)
         .where(AiBrainTest.sector == sector, AiBrainTestQuestion.has_image.is_(False), AiBrainTestQuestion.status.in_(USABLE_STATUSES))
     )
-    if fmt:
-        stmt = stmt.where(AiBrainTest.format == fmt)
+    clause = format_clause(AiBrainTest.format, fmt)
+    if clause is not None:
+        stmt = stmt.where(clause)
     if grade:
         stmt = stmt.where(AiBrainTest.grade_level == grade)
     return stmt
@@ -820,8 +833,9 @@ def book_questions(sector: str, fmt: str | None, grade: int | None, exclude_set:
             or_(AiBrainSetItem.status == "approved", AiBrainSetItem.bank_question_id.is_not(None)),
         )
     )
-    if fmt:
-        stmt = stmt.where(AiBrainSet.format == fmt)
+    clause = format_clause(AiBrainSet.format, fmt)
+    if clause is not None:
+        stmt = stmt.where(clause)
     if grade:
         stmt = stmt.where(AiBrainSet.grade_level == grade)
     if exclude_set:
