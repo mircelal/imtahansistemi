@@ -10,6 +10,7 @@ import {
   listSampleQuestions,
   listSamples,
   retrySample,
+  sendSampleToBase,
   updateSample,
   uploadSample,
   type AiBrainSample,
@@ -37,6 +38,7 @@ export default function AiBrainSamplesPanel() {
   const [openId, setOpenId] = useState<number | null>(null);
   const [editId, setEditId] = useState<number | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   const formatsQ = useQuery({ queryKey: ["ai-brain-set-formats"], queryFn: listSetFormats });
   const formats = (formatsQ.data ?? []).filter((f) => f.available);
@@ -76,6 +78,18 @@ export default function AiBrainSamplesPanel() {
   });
   const delMut = useMutation({ mutationFn: deleteSample, onSuccess: refresh, onError: onErr("Silinmədi") });
   const retryMut = useMutation({ mutationFn: retrySample, onSuccess: refresh, onError: onErr("Növbəyə qoyulmadı") });
+  const baseMut = useMutation({
+    mutationFn: sendSampleToBase,
+    onSuccess: async () => {
+      setErr(null);
+      setNote("Ümumi bazaya göndərildi. Suallar «Ümumi baza» bölməsində emal olunur.");
+      await qc.invalidateQueries({ queryKey: ["ai-brain-tests"] });
+    },
+    onError: (e: unknown) => {
+      setNote(null);
+      onErr("Ümumi bazaya göndərilmədi")(e);
+    },
+  });
 
   return (
     <div className="space-y-4">
@@ -139,6 +153,7 @@ export default function AiBrainSamplesPanel() {
         <p className="text-[15px] font-semibold text-[#1d1d1f]">
           Format nümunələri <span className="text-[13px] font-normal text-[#6e6e73]">· {samplesQ.data?.length ?? 0}</span>
         </p>
+        {note ? <p className="text-[13px] text-emerald-700">{note}</p> : null}
         {samplesQ.isLoading ? <div className="h-16 animate-pulse rounded-xl bg-[#f2f2f7]" /> : null}
         {!samplesQ.isLoading && !(samplesQ.data ?? []).length ? <p className="text-[13px] text-[#6e6e73]">Hələ nümunə yoxdur.</p> : null}
         <ul className="divide-y divide-slate-100">
@@ -161,6 +176,18 @@ export default function AiBrainSamplesPanel() {
                 {s.n_questions ? (
                   <button type="button" className={smallBtn} onClick={() => setOpenId(openId === s.id ? null : s.id)}>
                     {openId === s.id ? "Bağla" : `Suallar (${s.n_questions})`}
+                  </button>
+                ) : null}
+                {s.status === "ready" ? (
+                  <button
+                    type="button"
+                    className={smallBtn}
+                    disabled={baseMut.isPending}
+                    onClick={() => {
+                      if (window.confirm(`«${s.title}» ümumi bazaya göndərilsin? Nümunə öz yerində qalır.`)) baseMut.mutate(s.id);
+                    }}
+                  >
+                    Ümumi bazaya göndər
                   </button>
                 ) : null}
                 {s.status === "ready" || s.status === "error" ? (

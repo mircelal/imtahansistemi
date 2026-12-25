@@ -102,6 +102,11 @@ export async function retrySample(id: number): Promise<AiBrainSample> {
   return data;
 }
 
+export async function sendSampleToBase(id: number): Promise<{ id: number }> {
+  const { data } = await api.post<{ id: number }>(`/api/ai-brain/samples/${id}/base`);
+  return data;
+}
+
 export type SampleCardPlan = {
   images: number[];
   schemes?: number[];

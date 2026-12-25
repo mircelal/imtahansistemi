@@ -13,12 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.deps import require_admin
-from app.models.entities import AiBrainSample, AiBrainSampleQuestion, User
-from app.schemas.ai_brain import AiBrainSampleOut, AiBrainSampleQuestionOut, AiBrainSampleUpdate
+from app.models.entities import AiBrainSample, AiBrainSampleQuestion, AiBrainTest, User
+from app.schemas.ai_brain import AiBrainSampleOut, AiBrainSampleQuestionOut, AiBrainSampleUpdate, AiBrainTestOut
 from app.services.ai_brain_books import SECTORS, SUBJECTS
-from app.services.ai_brain_tests import EXTRA_SUBJECTS
+from app.services.ai_brain_tests import EXTRA_SUBJECTS, MAX_TEST_BYTES
 from app.services.ai_brain_samples import MAX_SAMPLE_BYTES, load_layout, page_image, page_key
-from app.services.ai_brain_sets import FORMATS
+from app.services.ai_brain_sets import FORMATS, is_free
 from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/ai-brain/samples", tags=["ai-brain"])
@@ -123,6 +123,59 @@ async def delete_sample(sample_id: int, db: AsyncSession = Depends(get_db), _use
         except Exception:  # noqa: BLE001
             pass
     return {"ok": True}
+
+
+@router.post("/{sample_id}/base", response_model=AiBrainTestOut)
+async def sample_to_base(sample_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(require_admin)):
+    """Hazır nümunənin PDF-ini ümumi bazaya köhnə test kimi qoyur. Nümunə öz yerində qalır."""
+    sample = await _sample(db, sample_id)
+    if sample.status != "ready":
+        raise HTTPException(status_code=409, detail="Nümunə hələ hazır deyil")
+    subjects = [s for s in (sample.subjects or []) if s in SUBJECTS or s in EXTRA_SUBJECTS]
+    if not subjects:
+        raise HTTPException(status_code=400, detail="Fənn seçilməyib — Redaktə ilə fənn yazın")
+    if sample.grade_level is None or not 1 <= sample.grade_level <= 11:
+        raise HTTPException(status_code=400, detail="Sinif seçilməyib — Redaktə ilə sinif yazın")
+    exists = await db.scalar(
+        select(AiBrainTest.id).where(
+            AiBrainTest.title == sample.title,
+            AiBrainTest.original_filename == sample.original_filename,
+            AiBrainTest.sector == sample.sector,
+            AiBrainTest.grade_level == sample.grade_level,
+        )
+    )
+    if exists:
+        raise HTTPException(status_code=409, detail="Bu nümunə artıq ümumi bazadadır")
+    try:
+        raw = await asyncio.to_thread(StorageService().get_bytes, get_settings().minio_bucket_uploads, sample.object_key)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=404, detail="Nümunə faylı tapılmadı")
+    if not raw:
+        raise HTTPException(status_code=404, detail="Nümunə faylı tapılmadı")
+    if len(raw) > MAX_TEST_BYTES:
+        raise HTTPException(status_code=400, detail="Fayl 50 MB-dan böyük ola bilməz")
+    fname = sample.original_filename.replace("\\", "_").replace("/", "_")[:180]
+    key = f"ai-brain/tests/{uuid.uuid4().hex}_{fname}"
+    await asyncio.to_thread(StorageService().upload_bytes, get_settings().minio_bucket_uploads, key, raw, "application/pdf")
+    fmt = None if is_free(sample.format) or sample.format not in FORMATS else sample.format
+    test = AiBrainTest(
+        title=sample.title[:255],
+        sector=sample.sector,
+        subject=subjects[0],
+        subjects=subjects,
+        format=fmt,
+        grade_level=sample.grade_level,
+        original_filename=fname,
+        object_key=key,
+        byte_size=len(raw),
+        status="queued",
+        status_message="Növbədə",
+        uploaded_by_id=user.id,
+    )
+    db.add(test)
+    await db.commit()
+    await db.refresh(test)
+    return test
 
 
 @router.post("/{sample_id}/retry", response_model=AiBrainSampleOut)
