@@ -27,7 +27,7 @@ CHUNK_CHARS = 9000
 SOLVE_BATCH = 8
 MAX_TOPICS = 150
 QTYPES = ("mcq", "tf", "grid_in", "essay")
-USABLE_STATUSES = ("draft", "approved")
+USABLE_STATUSES = ("draft", "approved", "flagged")
 SUBJECT_NAMES = {"ana_dili": "ana dili", "riyaziyyat": "riyaziyyat", "ingilis": "ingilis dili", "tebiet": "təbiət"}
 EXTRA_SUBJECTS = {
     "fizika": "fizika",
@@ -324,6 +324,23 @@ async def _solve(db: AsyncSession, test: AiBrainTest, qs: list[AiBrainTestQuesti
     return cost
 
 
+def answered(q: AiBrainTestQuestion) -> bool:
+    if q.qtype == "essay":
+        return bool(q.answer_1)
+    return bool((q.options or {}).get("correct_key"))
+
+
+async def ensure_answered(db: AsyncSession, q: AiBrainTestQuestion) -> float:
+    """Cavabı olmayan sual yalnız istifadə olunanda həll olunur."""
+    if answered(q):
+        return 0.0
+    test = await db.get(AiBrainTest, q.test_id)
+    if test is None:
+        return 0.0
+    subject = q.subject or test.subject
+    return await _solve(db, test, [q], await _topics(db, test, subject), subject)
+
+
 def apply_solutions(q: AiBrainTestQuestion, a1: dict, a2: dict, topics: dict) -> None:
     def _int(v, lo, hi):
         try:
@@ -568,18 +585,11 @@ async def solve_imported_test(db: AsyncSession, test_id: int) -> None:
     try:
         qs = list((await db.scalars(select(AiBrainTestQuestion).where(AiBrainTestQuestion.test_id == test.id).order_by(AiBrainTestQuestion.order_no))).all())
         await mark_duplicates(db, test, qs)
-        todo = [q for q in qs if q.status != "duplicate"]
-        cost = 0.0
-        for subject in test_subjects(test):
-            part = [q for q in todo if (q.subject or test.subject) == subject]
-            if part:
-                cost += await _solve(db, test, part, await _topics(db, test, subject), subject)
-        test.cost_usd = (test.cost_usd or 0) + cost
         await recount_test(db, test)
         test.status = "ready" if qs else "error"
         test.assets_status = "queued" if qs else None
         test.status_message = (
-            f"{test.n_questions} sual · {test.n_flagged} yoxlanmalı · xərc {test.cost_usd:.2f} $" if qs else "Sual tapılmadı"
+            f"{test.n_questions} sual · cavab istifadə olunanda həll olunur" if qs else "Sual tapılmadı"
         )
     except OcrUnavailable:
         test.status, test.status_message = "error", "AI deaktivdir — Admin → Sistem ayarları → AI"
@@ -625,17 +635,12 @@ async def process_test(db: AsyncSession, test_id: int) -> None:
             qs.append(q)
         await db.flush()
         await mark_duplicates(db, test, qs)
-        todo = [q for q in qs if q.status != "duplicate"]
-        for subject in subjects:
-            part = [q for q in todo if q.subject == subject]
-            if part:
-                cost += await _solve(db, test, part, await _topics(db, test, subject), subject)
         test.cost_usd = (test.cost_usd or 0) + cost
         await recount_test(db, test)
         test.status = "ready" if qs else "error"
         test.assets_status = "queued" if qs else None
         test.status_message = (
-            f"{test.n_questions} sual · {test.n_flagged} yoxlanmalı · xərc {test.cost_usd:.2f} $" if qs else "Sual tapılmadı"
+            f"{test.n_questions} sual · cavab istifadə olunanda həll olunur · xərc {test.cost_usd:.2f} $" if qs else "Sual tapılmadı"
         )
     except OcrUnavailable:
         test.status, test.status_message = "error", "AI deaktivdir — Admin → Sistem ayarları → AI"

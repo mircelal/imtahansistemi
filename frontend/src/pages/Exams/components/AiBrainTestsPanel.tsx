@@ -134,8 +134,7 @@ function TestsBase() {
         <div>
           <p className="text-[15px] font-semibold text-[#1d1d1f]">Köhnə test yüklə</p>
           <p className="mt-0.5 text-[12px] text-[#6e6e73]">
-            Word (.docx) və ya PDF, 50 MB-a qədər. Sistem sualları ayırır, AI hər sualı iki dəfə müstəqil həll edir; cavablar üst-üstə
-            düşməyən suallar «Yoxlanmalı» kimi işarələnir. Mövzu dərsliklərin mövzu siyahısından seçilir.
+            Word (.docx) və ya PDF, 50 MB-a qədər. Sistem sualları ayırır. Cavab sual yeni imtahanda və ya bankda istifadə olunanda həll olunur.
           </p>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -383,7 +382,7 @@ function TestQuestions({ test }: { test: AiBrainTest }) {
   const counts = all.reduce<Record<string, number>>((m, q) => ({ ...m, [q.status]: (m[q.status] ?? 0) + 1 }), {});
   const visible = filter === "all" ? all : all.filter((q) => q.status === filter);
   const committable = (q: AiBrainTestQuestion) =>
-    !q.bank_question_id && q.status !== "rejected" && q.status !== "duplicate" && (q.qtype === "essay" || !!q.options?.correct_key);
+    !q.bank_question_id && q.status !== "rejected" && q.status !== "duplicate";
   const chosen = all.filter((q) => picked.has(q.id) && committable(q));
   const patch = (id: number, body: TestQuestionPatch) => patchMut.mutate({ id, body });
 

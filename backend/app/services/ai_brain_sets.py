@@ -32,7 +32,7 @@ from app.models.entities import (
 )
 from app.services.ai_brain_books import LEASE_S, OcrUnavailable, claude_chat
 from app.services.ai_brain_samples import SampleRef, load_sample, sample_parts, too_similar
-from app.services.ai_brain_tests import EXTRA_SUBJECTS, SUBJECT_NAMES, USABLE_STATUSES, difficulty_level, norm_answer, question_difficulty
+from app.services.ai_brain_tests import EXTRA_SUBJECTS, SUBJECT_NAMES, USABLE_STATUSES, answered, difficulty_level, ensure_answered, norm_answer, question_difficulty
 from app.services.ai_question_generate import _extract_json_object
 from app.services.exam_score_rules import get_rule
 from app.services.exam_score_rules.common import multi_select_letters
@@ -862,7 +862,7 @@ async def _pick_card(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, card: dict
         rows += (await db.scalars(stmt.limit(200))).all()
     if "ai" in sources and it.qtype == "mcq" and not it.multi:
         rows += [q for q in await ai_bank_questions(db, s.sector, grade, it.subject, fmt) if q.id not in ctx.used_bank][:200]
-    rows = [q for q in rows if (q.options or {}).get("correct_key") or q.qtype == "essay"]
+    rows = [q for q in rows if isinstance(q, AiBrainTestQuestion) or (q.options or {}).get("correct_key") or q.qtype == "essay"]
     n_ch = int((it.options or {}).get("n_choices") or 0)
     if n_ch:
         rows = [q for q in rows if len((q.options or {}).get("choices") or []) == n_ch]
@@ -879,7 +879,6 @@ async def _pick_old(db: AsyncSession, ctx: _Ctx, it: AiBrainSetItem, *, in_bank:
     if ctx.cards is not None:
         return await _pick_card(db, ctx, it, ctx.cards.get("bank" if in_bank else "variant") or {})
     rows = (await db.scalars(_old_questions(ctx, it, in_bank=in_bank).limit(200))).all()
-    rows = [q for q in rows if (q.options or {}).get("correct_key") or q.qtype == "essay"]
     if not rows:
         return None
     want_bloom = (it.options or {}).get("bloom_target")
@@ -1261,7 +1260,12 @@ async def process_set(db: AsyncSession, set_id: int) -> None:
             if q is None:
                 it.origin = "ai"
             elif it.origin == "bank":
-                _copy_old(it, q)
+                if isinstance(q, AiBrainTestQuestion):
+                    s.cost_usd = (s.cost_usd or 0) + await ensure_answered(db, q)
+                if isinstance(q, AiBrainTestQuestion) and not answered(q):
+                    it.origin = "ai"
+                else:
+                    _copy_old(it, q)
             else:
                 _set_source(it, q)
         if it.group_no is not None and it.group_no not in passages:

@@ -41,6 +41,7 @@ from app.services.ai_brain_tests import (
     bank_options,
     difficulty_level,
     norm_answer,
+    ensure_answered,
     fill_test_from_sample,
     matching_sample,
     recount_test,
@@ -306,6 +307,8 @@ async def commit_questions(
         if q.bank_question_id or q.status in ("rejected", "duplicate"):
             skipped.append(f"#{q.order_no}: artıq bankdadır və ya rədd olunub")
             continue
+        if q.qtype != "essay" and not (q.options or {}).get("correct_key"):
+            test.cost_usd = (test.cost_usd or 0) + await ensure_answered(db, q)
         if q.qtype != "essay" and not (q.options or {}).get("correct_key"):
             skipped.append(f"#{q.order_no}: düzgün cavab seçilməyib")
             continue
