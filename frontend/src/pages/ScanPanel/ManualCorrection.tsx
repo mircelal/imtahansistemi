@@ -119,9 +119,20 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
     enabled: examId != null && resultId != null
   });
 
+  const cardScope = (() => {
+    const det = (resultQ.data?.detected_answers ?? {}) as Record<string, unknown>;
+    const group = String(det.id_grp ?? "");
+    const alt = String(det.id_alt ?? "").toUpperCase();
+    if (group === "1") return alt === "İ" || alt === "I" ? "I-RI" : "I-RK";
+    if (group === "2") return "II";
+    if (group === "3") return alt === "C" ? "III-TC" : "III-DT";
+    if (group === "4") return "IV";
+    return "";
+  })();
+
   const keyQ = useQuery({
-    queryKey: ["answer-key", examId],
-    queryFn: () => getAnswerKey(examId!),
+    queryKey: ["answer-key", examId, cardScope],
+    queryFn: () => getAnswerKey(examId!, "A", cardScope),
     enabled: examId != null && resultId != null
   });
 

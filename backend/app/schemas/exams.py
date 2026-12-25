@@ -263,6 +263,7 @@ class AnswerKeyItem(BaseModel):
     accepted_answers: list[str] | None = None
     tolerance: float | None = Field(default=None, ge=0)
     variant: str = Field(default="A", max_length=8)
+    block_scope: str = Field(default="", max_length=16)
 
 
 class ExamDashboardResultRowOut(BaseModel):

@@ -42,12 +42,17 @@ def exam_booklet_variants(exam: Exam) -> list[str]:
 async def _variant_answer_key_counts(db: AsyncSession, exam_id: int) -> dict[str, int]:
     rows = (
         await db.execute(
-            select(AnswerKey.variant, func.count(AnswerKey.id))
+            select(AnswerKey.variant, AnswerKey.block_scope, func.count(AnswerKey.id))
             .where(AnswerKey.exam_id == exam_id)
-            .group_by(AnswerKey.variant)
+            .group_by(AnswerKey.variant, AnswerKey.block_scope)
         )
     ).all()
-    return {str(v or "A").upper(): int(c or 0) for v, c in rows}
+    # Eyni variantda bir neçə blok ola bilər — variant sayı ən dolu siyahıya görə yox, cəmə görə şişməsin.
+    out: dict[str, int] = {}
+    for variant, _scope, count in rows:
+        key = str(variant or "A").upper()
+        out[key] = max(out.get(key, 0), int(count or 0))
+    return out
 
 
 async def answer_key_completeness(
@@ -59,6 +64,39 @@ async def answer_key_completeness(
 ) -> tuple[bool, int, str | None]:
     """Return (complete, total_rows, detail)."""
     qc = int(exam.question_count or 0)
+    from app.services.blok_answer_scope import BLOK_ANSWER_SCOPES, exam_uses_blok_scopes
+
+    if exam_uses_blok_scopes(exam) and qc >= 1:
+        rows = (
+            await db.execute(
+                select(AnswerKey.variant, AnswerKey.block_scope, func.count(AnswerKey.id))
+                .where(AnswerKey.exam_id == exam.id)
+                .group_by(AnswerKey.variant, AnswerKey.block_scope)
+            )
+        ).all()
+        by_scope: dict[tuple[str, str], int] = {
+            (str(v or "A").upper(), str(scope or "")): int(c or 0) for v, scope, c in rows
+        }
+        total = sum(by_scope.values())
+        variants = exam_booklet_variants(exam)
+        needed = variants if answer_key_only and not is_online and len(variants) > 1 else [variants[0] if variants else "A"]
+        scoped_any = any(scope for _v, scope in by_scope)
+        if not scoped_any:
+            counts = await _variant_answer_key_counts(db, exam.id)
+            primary = needed[0]
+            primary_n = counts.get(primary, 0)
+            return primary_n >= qc, total, f"{primary_n}/{qc} cavab sətiri (variant {primary})"
+        missing = 0
+        done = 0
+        slots = len(needed) * len(BLOK_ANSWER_SCOPES)
+        for variant in needed:
+            for scope, _label in BLOK_ANSWER_SCOPES:
+                if by_scope.get((variant, scope), 0) >= qc:
+                    done += 1
+                else:
+                    missing += 1
+        detail = f"{done}/{slots} blok açarı ({qc} sual)"
+        return missing == 0, total, detail
     counts = await _variant_answer_key_counts(db, exam.id)
     total = sum(counts.values())
     if qc < 1:

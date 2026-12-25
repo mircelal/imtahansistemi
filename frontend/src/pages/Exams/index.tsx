@@ -100,6 +100,7 @@ import ExamAnswerSheetStep from "./components/ExamAnswerSheetStep";
 import ExamBookletUploadCard from "./components/ExamBookletUploadCard";
 import OnlineBookletImportCard from "./components/OnlineBookletImportCard";
 import BlokQebulByGrade, { type GradeQebulSelection } from "./components/BlokQebulByGrade";
+import { BLOK_ANSWER_SCOPES, type BlokAnswerScope } from "./blokAnswerScopes";
 import QuestionKindList from "./components/QuestionKindList";
 import ExamSubjectCodeSelect, {
   slugSubjectCode,
@@ -317,6 +318,7 @@ function ExamsWizardPage() {
   const [examId, setExamId] = useState<number | null>(null);
   const [answerRows, setAnswerRows] = useState<AnswerKeyRow[]>([]);
   const [answerKeyVariant, setAnswerKeyVariant] = useState("A");
+  const [answerKeyScope, setAnswerKeyScope] = useState<BlokAnswerScope>("I-RK");
   const [importMsg, setImportMsg] = useState<string | null>(null);
   const [pdfMsg, setPdfMsg] = useState<string | null>(null);
   const [participantLabel, setParticipantLabel] = useState("");
@@ -1430,6 +1432,9 @@ function ExamsWizardPage() {
     return bookletVariants.length > 0 ? bookletVariants : ["A"];
   }, [answerKeyOnlyMode, bookletVariants]);
 
+  const blokAnswerScope =
+    (examQuery.data?.exam_category || "").toLowerCase() === "blok" ? answerKeyScope : "";
+
   async function persistBookletVariants(next: string[]) {
     const cleaned = next
       .map((v) => String(v).trim().toUpperCase())
@@ -1506,7 +1511,7 @@ function ExamsWizardPage() {
     (async () => {
       let existing: Awaited<ReturnType<typeof getAnswerKey>> = [];
       try {
-        existing = await getAnswerKey(examId, answerKeyVariant);
+        existing = await getAnswerKey(examId, answerKeyVariant, blokAnswerScope);
       } catch {
         existing = [];
       }
@@ -1539,7 +1544,7 @@ function ExamsWizardPage() {
     return () => {
       cancelled = true;
     };
-  }, [step, examId, plannedQuestionCount, orderedQuestions, answerKeyVariant, examQuery.data?.grading_config]);
+  }, [step, examId, plannedQuestionCount, orderedQuestions, answerKeyVariant, answerKeyScope, examQuery.data?.grading_config, examQuery.data?.exam_category]);
 
   const saveGradingMut = useMutation({
     mutationFn: async () => {
@@ -1653,7 +1658,7 @@ function ExamsWizardPage() {
       if (!isOnlineExam && kindRunRows.length > 0) {
         await saveGradingMut.mutateAsync();
       }
-      return saveAnswerKey(examId!, answerRows, answerKeyVariant);
+      return saveAnswerKey(examId!, answerRows, answerKeyVariant, blokAnswerScope);
     },
     onSuccess: async () => {
       const ready = await readinessQuery.refetch();
@@ -1673,6 +1678,16 @@ function ExamsWizardPage() {
         return;
       }
       const keyOk = Boolean(ready.data?.steps.find((s) => s.id === "answer_key")?.complete);
+      if (blokAnswerScope) {
+        const scopeIdx = BLOK_ANSWER_SCOPES.findIndex((s) => s.id === answerKeyScope);
+        const nextScope = scopeIdx >= 0 ? BLOK_ANSWER_SCOPES[scopeIdx + 1] : undefined;
+        if (nextScope) {
+          setImportMsg(`${BLOK_ANSWER_SCOPES[scopeIdx].label} saxlanıldı — növbəti: ${nextScope.label}`);
+          setAnswerKeyVariant(answerKeyVariants[0] ?? "A");
+          setAnswerKeyScope(nextScope.id);
+          return;
+        }
+      }
       if (keyOk) {
         goToWizardStep(3, ready.data);
       } else {
@@ -3821,7 +3836,7 @@ function ExamsWizardPage() {
                         try {
                           await applyDimExamPreset(examId);
                           await queryClient.invalidateQueries({ queryKey: ["exam", examId] });
-                          const existing = await getAnswerKey(examId, answerKeyVariant);
+                          const existing = await getAnswerKey(examId, answerKeyVariant, blokAnswerScope);
                           if (existing.length) {
                             setAnswerRows(
                               [...existing].sort((a, b) => a.question_number - b.question_number),
@@ -3838,6 +3853,31 @@ function ExamsWizardPage() {
                     >
                       Növə görə avtomatik açar
                     </button>
+                  </div>
+                ) : null}
+
+                {(answerKeyOnlyMode || cavablarMode) &&
+                (examQuery.data?.exam_category || "").toLowerCase() === "blok" ? (
+                  <div className="mt-4 space-y-2">
+                    <p className="text-[13px] font-medium text-[#6e6e73]">Cavab siyahısı</p>
+                    <p className="text-[12px] text-[#8e8e93]">Hər blok və alt blokun öz cavabı var.</p>
+                    <div className="flex flex-wrap gap-2" role="group" aria-label="Blok cavab siyahısı">
+                      {BLOK_ANSWER_SCOPES.map((scope) => {
+                        const on = answerKeyScope === scope.id;
+                        return (
+                          <button
+                            key={scope.id}
+                            type="button"
+                            className={`min-h-9 rounded-[10px] px-3 text-[13px] font-semibold ${
+                              on ? "bg-[#007aff] text-white" : "bg-[#f2f2f7] text-[#1d1d1f]"
+                            }`}
+                            onClick={() => setAnswerKeyScope(scope.id)}
+                          >
+                            {scope.label}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 ) : null}
 
@@ -3915,7 +3955,7 @@ function ExamsWizardPage() {
                         if (!f || examId == null) return;
                         try {
                           const r = await importAnswerKeyExcel(examId, f);
-                          const existing = await getAnswerKey(examId, answerKeyVariant);
+                          const existing = await getAnswerKey(examId, answerKeyVariant, blokAnswerScope);
                           setAnswerRows(
                             [...existing].sort((a, b) => a.question_number - b.question_number),
                           );
@@ -3975,7 +4015,7 @@ function ExamsWizardPage() {
                             try {
                               const r = await importSessionAnswerKeyExcel(sessionIdForBanner, f);
                               if (examId != null) {
-                                const existing = await getAnswerKey(examId, answerKeyVariant);
+                                const existing = await getAnswerKey(examId, answerKeyVariant, blokAnswerScope);
                                 setAnswerRows(
                                   [...existing].sort(
                                     (a, b) => a.question_number - b.question_number,
@@ -4086,7 +4126,7 @@ function ExamsWizardPage() {
                             onClick={async () => {
                               if (examId == null) return;
                               try {
-                                const fromA = await getAnswerKey(examId, "A");
+                                const fromA = await getAnswerKey(examId, "A", blokAnswerScope);
                                 if (fromA.length === plannedQuestionCount) {
                                   setAnswerRows(
                                     [...fromA]
@@ -4400,7 +4440,7 @@ function ExamsWizardPage() {
                               await queryClient.invalidateQueries({
                                 queryKey: ["questions", examId],
                               });
-                              const existing = await getAnswerKey(examId, answerKeyVariant);
+                              const existing = await getAnswerKey(examId, answerKeyVariant, blokAnswerScope);
                               if (existing.length) {
                                 const byQn = new Map(existing.map((r) => [r.question_number, r]));
                                 setAnswerRows((prev) =>

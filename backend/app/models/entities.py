@@ -978,7 +978,13 @@ class Question(Base):
 class AnswerKey(Base):
     __tablename__ = "answer_keys"
     __table_args__ = (
-        UniqueConstraint("exam_id", "variant", "question_number", name="uq_answer_keys_exam_variant_question"),
+        UniqueConstraint(
+            "exam_id",
+            "variant",
+            "block_scope",
+            "question_number",
+            name="uq_answer_keys_exam_variant_scope_question",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
@@ -987,6 +993,8 @@ class AnswerKey(Base):
     question_number: Mapped[int] = mapped_column(Integer)
     # Kitabça / kart variantı (A–D); köhnə imtahanlar üçün default A
     variant: Mapped[str] = mapped_column(String(8), default="A", index=True)
+    # BLOK: I-RK, I-RI, II, III-DT, III-TC, III-DT+TC, IV. Digər imtahanlarda boş.
+    block_scope: Mapped[str] = mapped_column(String(16), default="", index=True)
     # MCQ: "A"–"E"; grid_in: çoxsimvollu (məs. "042"); essay: boş ("") — əl ilə qiymətləndirilir
     correct_answer: Mapped[str] = mapped_column(String(64))
     points: Mapped[float] = mapped_column(Float, default=1.0)

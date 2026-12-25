@@ -825,8 +825,15 @@ async def download_session_answer_key_template(
             )
         ).all()
     )
+    from app.services.blok_answer_scope import exam_uses_blok_scopes
+
     grades = [
-        (int(ch.grade_level or 0), str(ch.language_section or "az"), int(ch.question_count or 100))
+        (
+            int(ch.grade_level or 0),
+            str(ch.language_section or "az"),
+            int(ch.question_count or 100),
+            exam_uses_blok_scopes(ch),
+        )
         for ch in children
         if ch.grade_level and ch.language_section
     ]

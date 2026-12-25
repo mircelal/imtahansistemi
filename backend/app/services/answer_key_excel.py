@@ -14,7 +14,9 @@ from app.models.entities import AnswerKey, Exam, Question
 from app.services.answer_key_validation import validate_answer_key_item
 
 SINGLE_HEADERS = ["Sual", "Variant", "Cavab", "Xal", "Qəbul_olunan", "Tolerans"]
+SINGLE_BLOK_HEADERS = ["Sual", "Variant", "Blok", "Cavab", "Xal", "Qəbul_olunan", "Tolerans"]
 BULK_HEADERS = ["Sinif", "Dil", "Variant", "Sual", "Cavab", "Xal", "Qəbul_olunan", "Tolerans"]
+BULK_BLOK_HEADERS = ["Sinif", "Dil", "Variant", "Blok", "Sual", "Cavab", "Xal", "Qəbul_olunan", "Tolerans"]
 
 
 def _cell_str(v: Any) -> str:
@@ -47,6 +49,7 @@ def build_single_template(
     variant: str = "A",
     variants: Sequence[str] | None = None,
     points_by_q: dict[int, float] | None = None,
+    block_scopes: Sequence[str] | None = None,
 ) -> bytes:
     """Bir və ya bir neçə kitabça variantı üçün şablon.
 
@@ -61,10 +64,12 @@ def build_single_template(
     wb = Workbook()
     ws = wb.active
     ws.title = "Açar"
-    ws.append(SINGLE_HEADERS)
+    scopes = [str(s).strip() for s in (block_scopes or []) if str(s).strip()]
+    ws.append(SINGLE_BLOK_HEADERS if scopes else SINGLE_HEADERS)
+    answer_col = "D" if scopes else "C"
     # Cavab sütunu görünən olsun
-    ws["C1"].font = Font(bold=True, color="9A3412")
-    ws["C1"].fill = PatternFill("solid", fgColor="FFEDD5")
+    ws[f"{answer_col}1"].font = Font(bold=True, color="9A3412")
+    ws[f"{answer_col}1"].fill = PatternFill("solid", fgColor="FFEDD5")
     qc = max(1, int(question_count))
     if variants:
         var_list = [str(v).strip().upper()[:8] or "A" for v in variants if str(v).strip()]
@@ -72,10 +77,15 @@ def build_single_template(
             var_list = [(variant or "A").upper()[:8] or "A"]
     else:
         var_list = [(variant or "A").upper()[:8] or "A"]
-    for var in var_list:
-        for i in range(1, qc + 1):
-            pts = float((points_by_q or {}).get(i, 1.0))
-            ws.append([i, var, "", pts, "", ""])
+    scope_list = scopes or [""]
+    for scope in scope_list:
+        for var in var_list:
+            for i in range(1, qc + 1):
+                pts = float((points_by_q or {}).get(i, 1.0))
+                if scopes:
+                    ws.append([i, var, scope, "", pts, "", ""])
+                else:
+                    ws.append([i, var, "", pts, "", ""])
     last_row = ws.max_row
     if last_row >= 2:
         dv = DataValidation(
@@ -87,13 +97,16 @@ def build_single_template(
             error="Cavab A–E və ya T/F olmalıdır",
         )
         ws.add_data_validation(dv)
-        dv.add(f"C2:C{last_row}")
-    for idx, width in enumerate((8, 10, 12, 8, 14, 10), start=1):
+        dv.add(f"{answer_col}2:{answer_col}{last_row}")
+    widths = (8, 10, 12, 12, 8, 14, 10) if scopes else (8, 10, 12, 8, 14, 10)
+    for idx, width in enumerate(widths, start=1):
         ws.column_dimensions[get_column_letter(idx)].width = width
     ws.freeze_panes = "A2"
     tip = wb.create_sheet("Oxu")
     tip.append(["Cavab sütununu doldurun (A–E)."])
     tip.append([f"Variantlar: {', '.join(var_list)}"])
+    if scopes:
+        tip.append(["Blok: I-RK, I-RI, II, III-DT, III-TC, III-DT+TC, IV"])
     tip.append(["Sonra faylı yükləyin."])
     wb.active = ws
     buf = BytesIO()
@@ -102,26 +115,41 @@ def build_single_template(
 
 
 def build_bulk_template(
-    grades: list[tuple[int, str, int]],
+    grades: list[tuple],
 ) -> bytes:
-    """grades: (grade_level, language_section, question_count)."""
+    """grades: (grade_level, language_section, question_count[, is_blok])."""
+    from app.services.blok_answer_scope import BLOK_ANSWER_SCOPES
+
     wb = Workbook()
     # Vərəq 1: toplu cədvəl
     ws = wb.active
     ws.title = "Açar"
-    ws.append(BULK_HEADERS)
-    for grade, lang, qc in grades:
-        for i in range(1, max(1, int(qc)) + 1):
-            ws.append([grade, lang, "A", i, "", 1.0, "", ""])
+    any_blok = any(len(item) > 3 and item[3] for item in grades)
+    ws.append(BULK_BLOK_HEADERS if any_blok else BULK_HEADERS)
+    for item in grades:
+        grade, lang, qc = item[0], item[1], item[2]
+        scopes = [code for code, _label in BLOK_ANSWER_SCOPES] if len(item) > 3 and item[3] else [""]
+        for scope in scopes:
+            for i in range(1, max(1, int(qc)) + 1):
+                if any_blok:
+                    ws.append([grade, lang, "A", scope, i, "", 1.0, "", ""])
+                else:
+                    ws.append([grade, lang, "A", i, "", 1.0, "", ""])
     # Əlavə: hər sinif×dil üçün ayrıca vərəq
-    for grade, lang, qc in grades:
+    for item in grades:
+        grade, lang, qc = item[0], item[1], item[2]
         name = f"{grade}-{lang}"[:31]
         if name in wb.sheetnames:
             continue
         sh = wb.create_sheet(name)
-        sh.append(SINGLE_HEADERS)
-        for i in range(1, max(1, int(qc)) + 1):
-            sh.append([i, "A", "", 1.0, "", ""])
+        scopes = [code for code, _label in BLOK_ANSWER_SCOPES] if len(item) > 3 and item[3] else []
+        sh.append(SINGLE_BLOK_HEADERS if scopes else SINGLE_HEADERS)
+        for scope in scopes or [""]:
+            for i in range(1, max(1, int(qc)) + 1):
+                if scopes:
+                    sh.append([i, "A", scope, "", 1.0, "", ""])
+                else:
+                    sh.append([i, "A", "", 1.0, "", ""])
     buf = BytesIO()
     wb.save(buf)
     return buf.getvalue()
@@ -153,10 +181,19 @@ async def apply_rows_to_exam(
     if expected < 1:
         raise HTTPException(status_code=400, detail="İmtahan üçün sual sayı təyin edilməyib")
 
-    by_variant: dict[str, list[dict[str, Any]]] = {}
+    from app.services.blok_answer_scope import exam_uses_blok_scopes, normalize_block_scope
+
+    blok = exam_uses_blok_scopes(exam)
+    by_variant: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for r in rows:
         var = str(r.get("variant") or "A").strip().upper()[:8] or "A"
-        by_variant.setdefault(var, []).append(r)
+        scope = normalize_block_scope(r.get("block_scope")) if blok else ""
+        if blok and not scope:
+            raise HTTPException(
+                status_code=400,
+                detail="BLOK Excel-də Blok sütunu lazımdır: I-RK, I-RI, II, III-DT, III-TC, III-DT+TC, IV",
+            )
+        by_variant.setdefault((var, scope), []).append(r)
 
     q_rows = list(
         (await db.scalars(select(Question).where(Question.exam_id == exam.id).order_by(Question.order_index.asc()))).all()
@@ -169,10 +206,11 @@ async def apply_rows_to_exam(
     saved = 0
     errors: list[str] = []
 
-    for variant_u, vrows in by_variant.items():
+    for (variant_u, scope_u), vrows in by_variant.items():
+        label = f"Variant {variant_u}" + (f" · {scope_u}" if scope_u else "")
         if len(vrows) != expected:
             errors.append(
-                f"Variant {variant_u}: {len(vrows)} sətir, gözlənilən {expected}"
+                f"{label}: {len(vrows)} sətir, gözlənilən {expected}"
             )
             continue
         seen: set[int] = set()
@@ -180,10 +218,10 @@ async def apply_rows_to_exam(
         for r in vrows:
             qn = int(r["question_number"])
             if qn < 1 or qn > expected:
-                errors.append(f"Variant {variant_u}: sual {qn} 1–{expected} aralığında deyil")
+                errors.append(f"{label}: sual {qn} 1–{expected} aralığında deyil")
                 continue
             if qn in seen:
-                errors.append(f"Variant {variant_u}: təkrar sual {qn}")
+                errors.append(f"{label}: təkrar sual {qn}")
                 continue
             seen.add(qn)
             try:
@@ -208,11 +246,15 @@ async def apply_rows_to_exam(
 
         if len(normalized) != expected:
             if len(normalized) > 0:
-                errors.append(f"Variant {variant_u}: yalnız {len(normalized)}/{expected} sətir keçdi")
+                errors.append(f"{label}: yalnız {len(normalized)}/{expected} sətir keçdi")
             continue
 
         await db.execute(
-            delete(AnswerKey).where(AnswerKey.exam_id == exam.id, AnswerKey.variant == variant_u)
+            delete(AnswerKey).where(
+                AnswerKey.exam_id == exam.id,
+                AnswerKey.variant == variant_u,
+                AnswerKey.block_scope == scope_u,
+            )
         )
         for qn, ca, pts, accepted, tol in normalized:
             q_row = by_order.get(qn)
@@ -222,6 +264,7 @@ async def apply_rows_to_exam(
                     question_id=q_row.id if q_row is not None else None,
                     question_number=qn,
                     variant=variant_u,
+                    block_scope=scope_u,
                     correct_answer=ca,
                     points=pts,
                     accepted_answers=accepted,
@@ -272,6 +315,7 @@ def _parse_answer_sheet_rows(ws: Any) -> tuple[list[dict[str, Any]], int]:
     hm = _header_map(tuple(header))
     c_sual = _col(hm, "sual", "№", "no", "number")
     c_var = _col(hm, "variant", "kitabça", "kitabca")
+    c_blok = _col(hm, "blok", "block", "block_scope", "qrup")
     c_cavab = _col(hm, "cavab", "correct", "correct_answer", "answer")
     c_xal = _col(hm, "xal", "points", "bal")
     c_acc = _col(hm, "qəbul_olunan", "qebul_olunan", "accepted", "accepted_answers")
@@ -297,6 +341,7 @@ def _parse_answer_sheet_rows(ws: Any) -> tuple[list[dict[str, Any]], int]:
             blank_answers += 1
             continue
         var = _cell_str(row[c_var] if c_var is not None and c_var < len(row) else "A") or "A"
+        blok = _cell_str(row[c_blok] if c_blok is not None and c_blok < len(row) else "")
         xal_raw = _cell_str(row[c_xal] if c_xal is not None and c_xal < len(row) else "1") or "1"
         try:
             pts = float(xal_raw.replace(",", "."))
@@ -308,6 +353,7 @@ def _parse_answer_sheet_rows(ws: Any) -> tuple[list[dict[str, Any]], int]:
             {
                 "question_number": qn,
                 "variant": var,
+                "block_scope": blok,
                 "correct_answer": cavab,
                 "points": pts,
                 "accepted_answers": _parse_accepted(acc),
@@ -385,6 +431,7 @@ def parse_bulk_workbook(data: bytes) -> dict[tuple[int, str], list[dict[str, Any
             c_dil = _col(hm, "dil", "lang", "language", "language_section")
             c_sual = _col(hm, "sual", "№", "no")
             c_var = _col(hm, "variant")
+            c_blok = _col(hm, "blok", "block", "block_scope", "qrup")
             c_cavab = _col(hm, "cavab", "correct", "correct_answer")
             c_xal = _col(hm, "xal", "points", "bal")
             c_acc = _col(hm, "qəbul_olunan", "qebul_olunan", "accepted")
@@ -405,6 +452,7 @@ def parse_bulk_workbook(data: bytes) -> dict[tuple[int, str], list[dict[str, Any
                     if cavab in ("-", "—"):
                         cavab = ""
                     var = _cell_str(row[c_var] if c_var is not None else "A") or "A"
+                    blok = _cell_str(row[c_blok] if c_blok is not None and c_blok < len(row) else "")
                     xal_raw = _cell_str(row[c_xal] if c_xal is not None else "1") or "1"
                     pts = float(xal_raw.replace(",", "."))
                     acc = _cell_str(row[c_acc] if c_acc is not None else "")
@@ -414,6 +462,7 @@ def parse_bulk_workbook(data: bytes) -> dict[tuple[int, str], list[dict[str, Any
                         {
                             "question_number": qn,
                             "variant": var,
+                            "block_scope": blok,
                             "correct_answer": cavab,
                             "points": pts,
                             "accepted_answers": _parse_accepted(acc),
@@ -447,6 +496,7 @@ def parse_bulk_workbook(data: bytes) -> dict[tuple[int, str], list[dict[str, Any
         hm = _header_map(tuple(header))
         c_sual = _col(hm, "sual", "№", "no")
         c_var = _col(hm, "variant")
+        c_blok = _col(hm, "blok", "block", "block_scope", "qrup")
         c_cavab = _col(hm, "cavab", "correct", "correct_answer")
         c_xal = _col(hm, "xal", "points", "bal")
         c_acc = _col(hm, "qəbul_olunan", "qebul_olunan", "accepted")
@@ -462,6 +512,7 @@ def parse_bulk_workbook(data: bytes) -> dict[tuple[int, str], list[dict[str, Any
             if cavab in ("-", "—"):
                 cavab = ""
             var = _cell_str(row[c_var] if c_var is not None else "A") or "A"
+            blok = _cell_str(row[c_blok] if c_blok is not None and c_blok < len(row) else "")
             xal_raw = _cell_str(row[c_xal] if c_xal is not None else "1") or "1"
             pts = float(xal_raw.replace(",", "."))
             acc = _cell_str(row[c_acc] if c_acc is not None else "")
@@ -470,6 +521,7 @@ def parse_bulk_workbook(data: bytes) -> dict[tuple[int, str], list[dict[str, Any
                 {
                     "question_number": qn,
                     "variant": var,
+                    "block_scope": blok,
                     "correct_answer": cavab,
                     "points": pts,
                     "accepted_answers": _parse_accepted(acc),

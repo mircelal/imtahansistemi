@@ -772,6 +772,13 @@ async def score_attempt(db: AsyncSession, attempt: ExamAttempt, exam: Exam) -> d
     ).all()
     if not keys:
         keys = (await db.scalars(select(AnswerKey).where(AnswerKey.exam_id == exam.id))).all()
+    from app.services.blok_answer_scope import filter_keys_for_blok
+
+    keys = filter_keys_for_blok(
+        list(keys),
+        exam,
+        blok_pick=await blok_pick_for_student(db, exam.id, attempt.student_id),
+    )
     key_by_qid = {k.question_id: k for k in keys if k.question_id}
     key_by_num = {k.question_number: k for k in keys}
     essay_grades = (
@@ -1083,6 +1090,17 @@ def attempt_is_open(attempt: ExamAttempt, now: datetime | None = None) -> bool:
 
 def online_gradable_ready(questions: list[Question], keys: list[AnswerKey]) -> tuple[bool, str | None]:
     """Onlayn start üçün: qapalı sualların düzgün cavabı məlum olmalıdır."""
+    named = {str(getattr(k, "block_scope", None) or "") for k in keys if str(getattr(k, "block_scope", None) or "")}
+    one_scope = len(named) == 1 and all(str(getattr(k, "block_scope", None) or "") in named for k in keys)
+    if named and not one_scope:
+        from app.services.blok_answer_scope import BLOK_ANSWER_SCOPES
+
+        for scope, label in BLOK_ANSWER_SCOPES:
+            subset = [k for k in keys if str(getattr(k, "block_scope", None) or "") == scope]
+            ok, msg = online_gradable_ready(questions, subset)
+            if not ok:
+                return False, f"{label}: {msg}"
+        return True, None
     key_by_qid = {k.question_id: k for k in keys if k.question_id}
     key_by_num = {k.question_number: k for k in keys}
     missing: list[int] = []

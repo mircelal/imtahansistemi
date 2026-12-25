@@ -1347,10 +1347,27 @@ async def update_exam(
             await db.scalar(
                 select(func.count())
                 .select_from(AnswerKey)
-                .where(AnswerKey.exam_id == exam_id, AnswerKey.variant == "A")
+                .where(
+                    AnswerKey.exam_id == exam_id,
+                    AnswerKey.variant == "A",
+                    AnswerKey.block_scope == "",
+                )
             )
             or 0
         )
+        if ak_primary == 0:
+            ak_primary = int(
+                await db.scalar(
+                    select(func.count())
+                    .select_from(AnswerKey)
+                    .where(
+                        AnswerKey.exam_id == exam_id,
+                        AnswerKey.variant == "A",
+                        AnswerKey.block_scope == "I-RK",
+                    )
+                )
+                or 0
+            )
         ak_total = int(
             await db.scalar(select(func.count()).select_from(AnswerKey).where(AnswerKey.exam_id == exam_id)) or 0
         )
@@ -1398,6 +1415,7 @@ async def save_answer_key(
     exam_id: int,
     payload: list[AnswerKeyItem],
     variant: str = Query("A", max_length=8, description="Kitabça variantı A–D"),
+    block_scope: str = Query("", max_length=16, description="BLOK qrupu: I-RK, II, ..."),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -1408,6 +1426,9 @@ async def save_answer_key(
     if exam_row is None:
         raise HTTPException(status_code=404, detail="Exam not found")
     assert_exam_content_editable(exam_row)
+    from app.services.blok_answer_scope import require_scope_for_exam
+
+    scope_u = require_scope_for_exam(exam_row, block_scope)
     expected = int(exam_row.question_count or 0)
     if expected < 1:
         raise HTTPException(status_code=400, detail="İmtahan üçün sual sayı təyin edilməyib")
@@ -1461,7 +1482,11 @@ async def save_answer_key(
         expected,
     )
     await db.execute(
-        delete(AnswerKey).where(AnswerKey.exam_id == exam_id, AnswerKey.variant == variant_u)
+        delete(AnswerKey).where(
+            AnswerKey.exam_id == exam_id,
+            AnswerKey.variant == variant_u,
+            AnswerKey.block_scope == scope_u,
+        )
     )
     for qn, ca, pts, accepted, tol in normalized:
         q_row = by_order.get(qn)
@@ -1472,6 +1497,7 @@ async def save_answer_key(
                 question_id=q_row.id if q_row is not None else None,
                 question_number=qn,
                 variant=variant_u,
+                block_scope=scope_u,
                 correct_answer=ca,
                 points=final_pts,
                 accepted_answers=accepted,
@@ -1482,7 +1508,7 @@ async def save_answer_key(
         if q_row is not None and q_row.qtype is not None:
             qtype_val = q_row.qtype.value if hasattr(q_row.qtype, "value") else str(q_row.qtype)
         is_essay = (open_kind_by_qn.get(qn) or "").strip().lower() == "essay" or qtype_val.lower() == "essay"
-        if q_row is not None and is_essay:
+        if q_row is not None and is_essay and not scope_u:
             from app.services.essay_ai_grading import best_model_answer
 
             full_model = best_model_answer(accepted or [], ca)
@@ -1493,13 +1519,14 @@ async def save_answer_key(
                 opts_now.pop("model_answer", None)
             q_row.options = opts_now
     await db.commit()
-    return {"message": "Saved", "count": len(payload), "variant": variant_u}
+    return {"message": "Saved", "count": len(payload), "variant": variant_u, "block_scope": scope_u}
 
 
 @router.get("/{exam_id}/answer-key", response_model=list[AnswerKeyItem])
 async def get_answer_key(
     exam_id: int,
     variant: str = Query("A", max_length=8, description="Kitabça variantı A–D"),
+    block_scope: str = Query("", max_length=16, description="BLOK qrupu: I-RK, II, ..."),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -1507,14 +1534,39 @@ async def get_answer_key(
     await ensure_exam_write(exam_id, user, db)
     if user.role == UserRole.OPERATOR:
         raise HTTPException(status_code=403, detail="Forbidden")
+    exam_row = await db.get(Exam, exam_id)
+    if exam_row is None:
+        raise HTTPException(status_code=404, detail="Exam not found")
+    from app.services.blok_answer_scope import exam_uses_blok_scopes, normalize_block_scope
+
     variant_u = (variant or "A").strip().upper()[:8] or "A"
+    scope_u = normalize_block_scope(block_scope) if exam_uses_blok_scopes(exam_row) else ""
+    if exam_uses_blok_scopes(exam_row) and not scope_u:
+        scope_u = "I-RK"
     rows = (
         await db.scalars(
             select(AnswerKey)
-            .where(AnswerKey.exam_id == exam_id, AnswerKey.variant == variant_u)
+            .where(
+                AnswerKey.exam_id == exam_id,
+                AnswerKey.variant == variant_u,
+                AnswerKey.block_scope == scope_u,
+            )
             .order_by(AnswerKey.question_number)
         )
     ).all()
+    # Köhnə tək siyahı: qrup açarı hələ yazılmayıbsa boş scope göstərilir.
+    if not rows and scope_u:
+        rows = (
+            await db.scalars(
+                select(AnswerKey)
+                .where(
+                    AnswerKey.exam_id == exam_id,
+                    AnswerKey.variant == variant_u,
+                    AnswerKey.block_scope == "",
+                )
+                .order_by(AnswerKey.question_number)
+            )
+        ).all()
     return [
         AnswerKeyItem(
             question_number=r.question_number,
@@ -1523,6 +1575,7 @@ async def get_answer_key(
             accepted_answers=r.accepted_answers,
             tolerance=r.tolerance,
             variant=getattr(r, "variant", None) or variant_u,
+            block_scope=getattr(r, "block_scope", None) or "",
         )
         for r in rows
     ]
@@ -1548,10 +1601,14 @@ async def download_answer_key_template(
     tpl_variants = list(variants) if ako else [variants[0]]
     qc = int(exam.question_count or 10)
     pts_map = points_map_from_grading_policy(dict(exam.grading_policy or {}), qc)
+    from app.services.blok_answer_scope import BLOK_ANSWER_SCOPES, exam_uses_blok_scopes
+
+    scopes = [code for code, _label in BLOK_ANSWER_SCOPES] if exam_uses_blok_scopes(exam) else None
     data = build_single_template(
         question_count=qc,
         variants=tpl_variants,
         points_by_q=pts_map,
+        block_scopes=scopes,
     )
     return StreamingResponse(
         iter([data]),

@@ -354,18 +354,19 @@ export type AnswerKeyRow = {
   accepted_answers?: string[] | null;
   tolerance?: number | null;
   variant?: string;
+  block_scope?: string;
 };
 
-export async function getAnswerKey(examId: number, variant = "A") {
+export async function getAnswerKey(examId: number, variant = "A", blockScope = "") {
   const { data } = await api.get<AnswerKeyRow[]>(`/api/exams/${examId}/answer-key`, {
-    params: { variant },
+    params: { variant, block_scope: blockScope },
   });
   return data;
 }
 
-export async function saveAnswerKey(examId: number, rows: AnswerKeyRow[], variant = "A") {
+export async function saveAnswerKey(examId: number, rows: AnswerKeyRow[], variant = "A", blockScope = "") {
   await api.post(`/api/exams/${examId}/answer-key`, rows, {
-    params: { variant },
+    params: { variant, block_scope: blockScope },
   });
 }
 

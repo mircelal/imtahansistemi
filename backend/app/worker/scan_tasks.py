@@ -999,7 +999,20 @@ def _max_score_for_exam(db: Any, exam_id: int) -> float:
         )
         by_v = group_answer_keys_by_variant(keys)
         keys = by_v.get("A") or (by_v[sorted(by_v.keys())[0]] if by_v else [])
-    return sum(float(k.points) for k in keys) if keys else 0.0
+    from app.services.blok_answer_scope import key_scope
+
+    scopes = sorted({key_scope(k) for k in keys if key_scope(k)})
+    if scopes:
+        keys = [k for k in keys if key_scope(k) == scopes[0]]
+    seen: set[int] = set()
+    total = 0.0
+    for k in keys:
+        qn = int(k.question_number)
+        if qn in seen:
+            continue
+        seen.add(qn)
+        total += float(k.points)
+    return total
 
 
 def _persist_notice_result(

@@ -468,6 +468,9 @@ def score_exam(
     merged_types.update(question_types or {})
     essay_from_rule = {n for n, kind in merged_types.items() if kind == "essay"}
     essay_question_numbers = set(essay_question_numbers or set()) | essay_from_rule
+    from app.services.blok_answer_scope import filter_keys_for_blok
+
+    keys = filter_keys_for_blok(keys, exam, detected=detected, blok_pick=blok_pick)
     per_q = _compute_per_question(
         detected,
         keys,

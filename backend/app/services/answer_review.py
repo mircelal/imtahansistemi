@@ -60,6 +60,16 @@ async def build_scan_attempt_review(
         ).all()
     )
     keys = list((await db.scalars(select(AnswerKey).where(AnswerKey.exam_id == exam.id))).all())
+    from app.services.blok_answer_scope import filter_keys_for_blok
+    from app.services.scan_scoring import blok_pick_for_student
+
+    detected = scan_result.detected_answers if isinstance(scan_result.detected_answers, dict) else {}
+    keys = filter_keys_for_blok(
+        keys,
+        exam,
+        detected=detected,
+        blok_pick=await blok_pick_for_student(db, exam.id, scan_result.student_id),
+    )
     key_by_qid = {k.question_id: k for k in keys if k.question_id}
     key_by_num = {k.question_number: k for k in keys}
 
