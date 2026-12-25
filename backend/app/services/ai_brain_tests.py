@@ -178,7 +178,7 @@ def parse_split(raw: dict) -> tuple[list[dict], str]:
     return out, str(raw.get("tail") or "").strip()
 
 
-_SAMPLE_CHOICE = re.compile(r"(?:^|\n|(?<=\s))([A-E])\s*[\)\.]\s*")
+_SAMPLE_CHOICE = re.compile(r"(?:^|\n|(?<=\s))([A-Ea-e])\s*[\)\.]\s*")
 _SAMPLE_IMAGE = re.compile(r"şəkil(?!çi)|şəkl(?!çi)|diaqram|qrafik|cədvəl|sxem", re.IGNORECASE)
 _SAMPLE_KIND = {"tf": "tf", "grid_in": "grid_in", "essay": "essay", "choice_group": "essay"}
 
@@ -193,7 +193,7 @@ def sample_question(text: str, kind: str | None) -> dict:
             end = hits[i + 1].start() if i + 1 < len(hits) else len(raw)
             body = raw[hit.end() : end].strip()
             if body:
-                choices.append({"key": hit.group(1), "text": body})
+                choices.append({"key": hit.group(1).upper(), "text": body})
     stem = raw[: hits[0].start()].strip() if choices else raw
     stem = re.sub(r"^\d{1,3}\s*[\.\)]\s*", "", stem).strip() or raw
     qtype = _SAMPLE_KIND.get(kind or "", "mcq" if len(choices) >= 2 else "essay")
@@ -424,6 +424,9 @@ async def recheck_test(db: AsyncSession, test_id: int) -> None:
     if test is None:
         return
     try:
+        sample = await matching_sample(db, test)
+        if sample is not None:
+            await refresh_flagged_from_sample(db, test, sample)
         flagged = (
             await db.scalars(
                 select(AiBrainTestQuestion)
@@ -515,7 +518,7 @@ async def fill_test_from_sample(db: AsyncSession, test: AiBrainTest, sample: AiB
                 qtype=parsed["qtype"],
                 stem=parsed["stem"],
                 options={"choices": parsed["choices"]} if parsed["choices"] else {},
-                has_image=parsed["has_image"],
+                has_image=False,
                 stem_hash=stem_hash(parsed["stem"], parsed["choices"]),
             )
         )
@@ -525,6 +528,36 @@ async def fill_test_from_sample(db: AsyncSession, test: AiBrainTest, sample: AiB
     test.status, test.status_message = "solve", "Hazır suallar həll növbəsində"
     test.assets_status, test.assets_message = "hold", "Həll bitəndən sonra"
     return len(rows)
+
+
+async def refresh_flagged_from_sample(db: AsyncSession, test: AiBrainTest, sample: AiBrainSample) -> None:
+    """Yoxlanmalı sualların tipini və variantını nümunə mətnindən yeniləyir."""
+    rows = list(
+        (
+            await db.scalars(
+                select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id).order_by(AiBrainSampleQuestion.number)
+            )
+        ).all()
+    )
+    flagged = list(
+        (
+            await db.scalars(
+                select(AiBrainTestQuestion).where(AiBrainTestQuestion.test_id == test.id, AiBrainTestQuestion.status == "flagged")
+            )
+        ).all()
+    )
+    by_order = {i: row for i, row in enumerate(rows, 1)}
+    for q in flagged:
+        row = by_order.get(q.order_no)
+        if row is None:
+            continue
+        parsed = sample_question(row.text, row.kind)
+        q.qtype = parsed["qtype"]
+        q.stem = parsed["stem"]
+        q.options = {"choices": parsed["choices"]} if parsed["choices"] else {}
+        q.has_image = False
+        q.stem_hash = stem_hash(parsed["stem"], parsed["choices"])
+    await db.flush()
 
 
 async def solve_imported_test(db: AsyncSession, test_id: int) -> None:

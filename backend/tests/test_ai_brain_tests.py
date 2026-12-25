@@ -137,6 +137,8 @@ def test_sample_question_keeps_ready_text():
     got = sample_question("12. 5 + 3 neçədir?\nA) 7\nB) 8\nC) 9", "mcq")
     assert got["qtype"] == "mcq" and got["stem"] == "5 + 3 neçədir?"
     assert [c["key"] for c in got["choices"]] == ["A", "B", "C"]
+    low = sample_question("5 + 3 neçədir?\na) 7\nb) 8", "mcq")
+    assert low["qtype"] == "mcq" and [c["key"] for c in low["choices"]] == ["A", "B"]
     assert sample_question("Şəkildəki fiqurun sahəsini yazın.", "grid_in")["has_image"]
 
 
