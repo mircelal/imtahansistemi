@@ -22,6 +22,8 @@ export type SetSubjectInput = {
   title?: string;
   subject?: string | null;
   count?: number;
+  from_q?: number;
+  to_q?: number;
   book_ids: number[];
   topic_ids: number[];
   mix: [number, number, number];

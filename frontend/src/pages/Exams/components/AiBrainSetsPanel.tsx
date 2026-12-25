@@ -106,7 +106,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         ? [freeSubject()]
         : fmt.subjects.map((s, k) => {
             const subject = fmt.pick_subjects ? BLOK_DEFAULTS[k] ?? null : s.subject;
-            return freshSubject(s.code, fmt.pick_subjects ? nameOf(subject) : s.title, subject);
+            return { ...freshSubject(s.code, fmt.pick_subjects ? nameOf(subject) : s.title, subject, s.to_q - s.from_q + 1), from_q: s.from_q, to_q: s.to_q };
           }),
     );
   }, [fmt?.slug, sector, grade, booksQ.data]);
@@ -114,17 +114,18 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   const ranges = useMemo(() => {
     let n = 1;
     return subjects.map((s) => {
-      const r = { from: n, to: n + (s.count ?? 0) - 1 };
-      n += s.count ?? 0;
-      return r;
+      const from = s.from_q ?? n;
+      const to = s.to_q ?? from + (s.count ?? 0) - 1;
+      n = Math.max(n, to + 1);
+      return { from, to };
     });
   }, [subjects]);
-  const total = fmt?.free ? subjects.reduce((n, s) => n + (s.count ?? 0), 0) : fmt?.question_count ?? 0;
-
   const cardRows: CardRow[] = subjects.map((s) => {
     const fs = fmt?.subjects.find((x) => x.code === s.code);
-    return { code: s.code, title: s.title, subject: s.subject, size: fmt?.free || !fs ? s.count ?? 0 : fs.to_q - fs.from_q + 1 };
+    return { code: s.code, title: s.title, subject: s.subject, size: s.count ?? (fs ? fs.to_q - fs.from_q + 1 : 0) };
   });
+  const total = cardRows.reduce((n, r) => n + r.size, 0);
+  const paper = fmt?.free ? Math.max(0, ...ranges.map((r) => r.to)) : fmt?.question_count ?? 0;
   const rowsKey = cardRows.map((r) => `${r.code}:${r.subject}:${r.size}`).join(",");
   useEffect(() => {
     setCards((prev) => defaultCards(cardRows, prev ?? undefined));
@@ -134,9 +135,9 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
     if (fmt) setRuns(fmt.free ? [{ from_q: 1, to_q: Math.max(1, total), qtype: "mcq" }] : fmt.runs.map((r) => ({ ...r })));
   }, [fmt?.slug]);
   useEffect(() => {
-    if (fmt?.free && total > 0) setRuns((rs) => (rs.length === 1 && rs[0].qtype === "mcq" ? [{ ...rs[0], from_q: 1, to_q: total }] : rs));
-  }, [total]);
-  const runsError = total ? kindRunCoverageError(runs, total) : null;
+    if (fmt?.free && paper > 0) setRuns((rs) => (rs.length === 1 && rs[0].qtype === "mcq" ? [{ ...rs[0], from_q: 1, to_q: paper }] : rs));
+  }, [paper]);
+  const runsError = paper ? kindRunCoverageError(runs, paper) : null;
 
   const samplesQ = useQuery({
     queryKey: ["ai-brain-samples", "all"],
@@ -164,13 +165,13 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         if (!alive) return;
         const byNum = new Map<number, KindRun>();
         if (fmt.free) {
-          for (let n = 1; n <= total; n++) byNum.set(n, { from_q: n, to_q: n, qtype: "mcq" });
+          for (let n = 1; n <= paper; n++) byNum.set(n, { from_q: n, to_q: n, qtype: "mcq" });
         } else {
           for (const r of fmt.runs) for (let n = r.from_q; n <= r.to_q; n++) byNum.set(n, { from_q: n, to_q: n, qtype: r.qtype, parts: r.parts, choices: r.choices });
         }
         for (const q of qs) {
           const k = q.kind ?? "";
-          if (fmt.free && (q.number < 1 || q.number > total)) continue;
+          if (fmt.free && (q.number < 1 || q.number > paper)) continue;
           if (k === "multi" || k === "mcq") byNum.set(q.number, { from_q: q.number, to_q: q.number, qtype: "mcq" });
           else if (k === "choice_group" || k === "grid_in" || k === "essay" || k === "tf") byNum.set(q.number, { from_q: q.number, to_q: q.number, qtype: k });
         }
@@ -187,7 +188,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
     return () => {
       alive = false;
     };
-  }, [sampleId, fmt?.slug, total]);
+  }, [sampleId, fmt?.slug, paper]);
 
   // Nümunə seçiləndə şəkilli və oxu mətni kartları nümunənin sayına keçir. Bank və variant dəyişmir.
   const cardsReady = cards != null;
@@ -226,17 +227,14 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
 
   const patch = (i: number, p: Partial<SubjectDraft>) => setSubjects((ss) => ss.map((s, j) => (j === i ? { ...s, ...p } : s)));
   const setRange = (i: number, from: number, to: number) =>
-    setSubjects((ss) => {
-      const counts = ss.map((s) => s.count ?? 0);
-      const before = counts.slice(0, Math.max(0, i - 1)).reduce((n, c) => n + c, 0);
-      let start = i === 0 ? 1 : Math.max(before + 1, Math.min(100, Math.floor(from) || before + 1));
-      let end = Math.max(start, Math.min(100, Math.floor(to) || start));
-      if (i > 0) counts[i - 1] = start - 1 - before;
-      counts[i] = end - start + 1;
-      const sum = counts.reduce((n, c) => n + c, 0);
-      if (sum > 100) counts[i] = Math.max(0, counts[i] - (sum - 100));
-      return ss.map((s, j) => ({ ...s, count: counts[j] }));
-    });
+    setSubjects((ss) =>
+      ss.map((s, j) => {
+        if (j !== i) return s;
+        const start = Math.max(1, Math.min(100, Math.floor(from) || 1));
+        const end = Math.max(start, Math.min(100, Math.floor(to) || start));
+        return { ...s, from_q: start, to_q: end, count: end - start + 1 };
+      }),
+    );
   const move = (i: number, d: -1 | 1) =>
     setSubjects((ss) => {
       const out = [...ss];
@@ -345,7 +343,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
         </label>
       ) : null}
 
-      <QuestionKindList runs={runs} questionCount={total} onChange={setRuns} />
+      <QuestionKindList runs={runs} questionCount={paper} onChange={setRuns} />
 
       <div className="space-y-2">
         {subjects.map((s, i) => {
@@ -376,7 +374,12 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
                   <>
                     <span className="text-[13px] font-semibold text-[#1d1d1f]">{fmt.subjects[i]?.title}</span>
                     {subjectSelect}
-                    {range ? <span className="text-[12px] text-[#6e6e73]">№ {range.from_q}–{range.to_q}</span> : null}
+                    <span className="flex items-center gap-1 text-[12px] text-[#6e6e73]">
+                      №
+                      <input type="number" min={1} max={100} className={numCls} value={ranges[i].from} aria-label="Başlanğıc nömrə" onChange={(e) => setRange(i, Number(e.target.value), ranges[i].to)} />
+                      –
+                      <input type="number" min={1} max={100} className={numCls} value={ranges[i].to} aria-label="Son nömrə" onChange={(e) => setRange(i, ranges[i].from, Number(e.target.value))} />
+                    </span>
                   </>
                 ) : fmt.free ? (
                   <>
@@ -387,7 +390,10 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
                       max={100}
                       className={numCls}
                       value={s.count ?? 0}
-                      onChange={(e) => patch(i, { count: Math.max(0, Math.min(100, Number(e.target.value))) })}
+                      onChange={(e) => {
+                        const count = Math.max(0, Math.min(100, Number(e.target.value)));
+                        patch(i, { count, from_q: ranges[i].from, to_q: ranges[i].from + Math.max(count, 1) - 1 });
+                      }}
                     />
                     <span className="flex items-center gap-1 text-[12px] text-[#6e6e73]">
                       sual · №
@@ -397,7 +403,6 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
                         max={100}
                         className={numCls}
                         value={ranges[i].from}
-                        disabled={i === 0}
                         aria-label="Başlanğıc nömrə"
                         onChange={(e) => setRange(i, Number(e.target.value), ranges[i].to)}
                       />
@@ -419,10 +424,15 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
                     </span>
                   </>
                 ) : (
-                  <p className="text-[14px] font-semibold text-[#1d1d1f]">
-                    {s.title}
-                    {range ? <span className="ml-2 text-[12px] font-normal text-[#6e6e73]">№ {range.from_q}–{range.to_q}</span> : null}
-                  </p>
+                  <>
+                    <p className="text-[14px] font-semibold text-[#1d1d1f]">{s.title}</p>
+                    <span className="flex items-center gap-1 text-[12px] text-[#6e6e73]">
+                      №
+                      <input type="number" min={1} max={100} className={numCls} value={ranges[i].from} aria-label="Başlanğıc nömrə" onChange={(e) => setRange(i, Number(e.target.value), ranges[i].to)} />
+                      –
+                      <input type="number" min={1} max={100} className={numCls} value={ranges[i].to} aria-label="Son nömrə" onChange={(e) => setRange(i, ranges[i].from, Number(e.target.value))} />
+                    </span>
+                  </>
                 )}
                 <span className="flex items-center gap-1 text-[12px] text-[#6e6e73]">
                   Asan/orta/çətin %

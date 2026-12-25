@@ -31,7 +31,7 @@ from app.models.entities import (
     QuestionType,
 )
 from app.services.ai_brain_books import LEASE_S, OcrUnavailable, claude_chat
-from app.services.ai_brain_samples import SampleRef, load_sample, sample_parts, too_similar
+from app.services.ai_brain_samples import SampleRef, load_sample, sample_match, sample_parts, too_similar
 from app.services.ai_brain_tests import EXTRA_SUBJECTS, SUBJECT_NAMES, USABLE_STATUSES, answered, difficulty_level, ensure_answered, norm_answer, question_difficulty
 from app.services.ai_question_generate import _extract_json_object
 from app.services.exam_score_rules import get_rule
@@ -89,22 +89,46 @@ def format_sections(fmt: str, custom: list[dict] | None = None, runs: list[dict]
         spans, n = [], 1
         for s in custom or []:
             count = int(s.get("count") or 0)
+            start, end = s.get("from_q"), s.get("to_q")
+            if start and end:
+                a, b = int(start), int(end)
+                if b < a or b > SERBEST_MAX:
+                    raise ValueError("Sual nömrəsi aralığı yanlışdır")
+                count = b - a + 1
+            else:
+                if count <= 0:
+                    continue
+                a, b = n, n + count - 1
             if count <= 0:
                 continue
-            if n + count - 1 > SERBEST_MAX:
-                raise ValueError(f"Sərbəst formatda ən çox {SERBEST_MAX} sual ola bilər")
-            spans.append((str(s["code"]), str(s.get("title") or s["code"]), s.get("subject"), n, n + count - 1))
-            n += count
+            if b > SERBEST_MAX:
+                raise ValueError(f"Sərbəst formatda sual nömrəsi ən çox {SERBEST_MAX} ola bilər")
+            spans.append((str(s["code"]), str(s.get("title") or s["code"]), s.get("subject"), a, b))
+            n = max(n, b + 1)
+        if sum(b - a + 1 for _c, _t, _s, a, b in spans) > SERBEST_MAX * 2:
+            raise ValueError(f"Sərbəst formatda ən çox {SERBEST_MAX * 2} sual yazıla bilər")
         base = [Section(c, t, sub, a, b, "mcq") for c, t, sub, a, b in spans]
     else:
         base = _rule_sections(fmt)
-        if fmt in PICK_SUBJECT_FORMATS:
-            picked = {str(s["code"]): s for s in custom or []}
-            for sec in base:
-                s = picked.get(sec.code)
-                if s and s.get("subject"):
-                    sec.subject = str(s["subject"])
-                    sec.title = str(s.get("title") or sec.title)
+        picked = {str(s["code"]): s for s in custom or []}
+        collapsed: list[Section] = []
+        seen: set[str] = set()
+        for sec in base:
+            s = picked.get(sec.code)
+            if fmt in PICK_SUBJECT_FORMATS and s and s.get("subject"):
+                sec.subject = str(s["subject"])
+                sec.title = str(s.get("title") or sec.title)
+            if not s or not s.get("from_q") or not s.get("to_q"):
+                collapsed.append(sec)
+                continue
+            if sec.code in seen:
+                continue
+            a, b = int(s["from_q"]), int(s["to_q"])
+            if a < 1 or b < a:
+                raise ValueError("Sual nömrəsi aralığı yanlışdır")
+            seen.add(sec.code)
+            collapsed.append(Section(sec.code, sec.title, sec.subject, a, b, "mcq", any(x.multi for x in base if x.code == sec.code)))
+        base = collapsed
     if not runs:
         return base
     total = max((s.to_q for s in base), default=0)
@@ -1058,7 +1082,7 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
             line += f", anlayış sıxlığı {dens}/1000 söz"
             if float(dens) >= 8:
                 line += "; sual mövzunun terminləri və anlayışlar arasındakı əlaqə üzərində qurulsun"
-        aq = ctx.sample.questions.get(it.number) if ctx.sample else None
+        aq = sample_match(ctx.sample, it.number, it.subject, (ctx.set.config or {}).get("layout"))
         prof = (aq.analysis or {}) if aq is not None else {}
         if prof.get("chars"):
             line += f" — nümunədə təxminən {prof['chars']} simvol"
@@ -1085,7 +1109,8 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
             kind_word = "sxem" if (it.options or {}).get("image_kind") == "scheme" else "şəkil" if (it.options or {}).get("image_kind") == "picture" else "şəkil və ya sxem"
             line += f" — sual {kind_word} əsasında olsun; {kind_word} sualın mətnində aydın təsvir et."
         tasks.append(line)
-    sample_text, sample_images = await sample_parts(ctx.sample, [it.number for it in batch])
+    sample_rows = [q for it in batch if (q := sample_match(ctx.sample, it.number, it.subject, (ctx.set.config or {}).get("layout")))]
+    sample_text, sample_images = await sample_parts(ctx.sample, [it.number for it in batch], sample_rows)
     if sample_text:
         parts.append(sample_text)
     parts.append("Yazılacaq suallar:\n" + "\n".join(tasks))
@@ -1134,7 +1159,7 @@ async def _generate(db: AsyncSession, ctx: _Ctx, batch: list[AiBrainSetItem], im
         it.explanation, it.bloom, it.steps, it.source_page = g["explanation"], g["bloom"], g["steps"], g["source_page"]
         it.difficulty = question_difficulty(it.bloom, it.steps)
         it.status = "checking"
-        sq = ctx.sample.questions.get(it.number) if ctx.sample else None
+        sq = sample_match(ctx.sample, it.number, it.subject, (ctx.set.config or {}).get("layout"))
         if sq is not None and too_similar(it.stem, sq.text):
             it.status, it.flag_reason = "flagged", "Nümunə sualına çox oxşayır"
     return cost

@@ -103,6 +103,8 @@ class AiBrainSetSubjectIn(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     subject: str | None = None
     count: int | None = Field(default=None, ge=0, le=100)
+    from_q: int | None = Field(default=None, ge=1, le=100)
+    to_q: int | None = Field(default=None, ge=1, le=100)
     book_ids: list[int] = []
     topic_ids: list[int] = []
     test_ids: list[int] = Field(default_factory=list, max_length=200)

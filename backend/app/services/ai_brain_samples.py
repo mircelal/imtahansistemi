@@ -862,11 +862,31 @@ async def load_layout(
             doc.close()
 
 
-async def sample_parts(ref: SampleRef | None, numbers: list[int]) -> tuple[str, list[bytes]]:
+def sample_match(ref: SampleRef | None, number: int, subject: str | None, layout: dict | None) -> AiBrainSampleQuestion | None:
+    """Eyni nömrə bir neçə fəndə olanda nümunə sualını fənnə görə seçir."""
+    if ref is None:
+        return None
+    hits = []
+    for q in ref.questions.values():
+        src = (q.analysis or {}).get("src")
+        if (src if isinstance(src, int) else q.number) == number:
+            hits.append(q)
+    if len(hits) == 1:
+        return hits[0]
+    sections = (layout or {}).get("sections") or []
+    if subject:
+        for q in hits:
+            si = (q.analysis or {}).get("section")
+            if isinstance(si, int) and 0 <= si < len(sections) and sections[si].get("subject") == subject:
+                return q
+    return hits[0] if hits else ref.questions.get(number)
+
+
+async def sample_parts(ref: SampleRef | None, numbers: list[int], rows: list[AiBrainSampleQuestion] | None = None) -> tuple[str, list[bytes]]:
     """Generasiya üçün: nömrələrin nümunə mətni və ən çox BATCH_PAGES səhifə şəkli."""
     if ref is None:
         return "", []
-    qs = [ref.questions[n] for n in numbers if n in ref.questions]
+    qs = rows if rows else [ref.questions[n] for n in numbers if n in ref.questions]
     if not qs:
         return "", []
     lines = [

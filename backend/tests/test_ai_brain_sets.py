@@ -18,6 +18,25 @@ from app.services.ai_brain_sets import (
 )
 
 
+def test_fixed_format_keeps_edited_number_range():
+    runs = [{"from_q": 1, "to_q": 81, "qtype": "mcq"}]
+    secs = format_sections("buraxilis_9", [{"code": "xarici", "from_q": 1, "to_q": 26}, {"code": "az_dil", "from_q": 1, "to_q": 26}], runs)
+    assert sum(len(s.numbers) for s in secs if s.code in ("xarici", "az_dil")) == 52
+    assert {s.code for s in secs if s.from_q == 1 and s.to_q >= 1} >= {"xarici", "az_dil"}
+
+
+def test_free_sections_keep_same_numbers_for_two_languages():
+    secs = format_sections(
+        "serbest",
+        [
+            {"code": "en", "title": "İngilis", "subject": "ingilis", "from_q": 1, "to_q": 30, "count": 30},
+            {"code": "ru", "title": "Rus", "subject": "rus_dili", "from_q": 1, "to_q": 30, "count": 30},
+            {"code": "az", "title": "Azərbaycan", "subject": "ana_dili", "from_q": 31, "to_q": 50, "count": 20},
+        ],
+    )
+    assert [(s.code, s.from_q, s.to_q) for s in secs] == [("en", 1, 30), ("ru", 1, 30), ("az", 31, 50)]
+
+
 def test_format_sections_follow_score_rules():
     iv = format_sections("monitorinq_iv")
     assert sum(len(s.numbers) for s in iv) == 60
