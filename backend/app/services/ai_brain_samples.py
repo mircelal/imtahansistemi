@@ -11,6 +11,7 @@ import base64
 import difflib
 import logging
 import re
+import uuid
 from datetime import datetime, timedelta
 
 from sqlalchemy import and_, delete, or_, select
@@ -403,6 +404,27 @@ async def process_sample(db: AsyncSession, sample_id: int) -> None:
         return
     storage, bucket = StorageService(), get_settings().minio_bucket_uploads
     try:
+        if not sample.object_key:
+            if not sample.source_url:
+                raise ValueError("Fayl yoxdur")
+            from app.services.ai_brain_sources import download_book
+            from app.services.ai_brain_telegram import download as tg_download
+            from app.services.ai_brain_telegram import is_telegram
+
+            sample.status_message = "Endirilir…"
+            await db.commit()
+            if is_telegram(sample.source_url):
+                data, fname = await tg_download(db, sample.source_url)
+            else:
+                data, fname = await download_book(sample.source_url)
+            if not fname.lower().endswith(".pdf"):
+                raise ValueError("Format nümunəsi üçün PDF lazımdır")
+            if len(data) > MAX_SAMPLE_BYTES:
+                raise ValueError("Fayl 50 MB-dan böyük ola bilməz")
+            key = f"ai-brain/samples/src/{uuid.uuid4().hex}_{fname}"
+            await asyncio.to_thread(storage.upload_bytes, bucket, key, data, "application/pdf")
+            sample.object_key, sample.original_filename, sample.byte_size = key, fname, len(data)
+            await db.commit()
         await db.execute(delete(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id))
         data = await asyncio.to_thread(storage.get_bytes, bucket, sample.object_key)
         doc = await asyncio.to_thread(open_document, data, sample.original_filename)

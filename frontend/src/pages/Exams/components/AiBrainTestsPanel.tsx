@@ -22,6 +22,7 @@ import {
   type TestQuestionStatus,
 } from "../../../api/aiBrainTests";
 import { formatSubjects, listSetFormats, subjectName, type SetFormat } from "../../../api/aiBrainSets";
+import AiBrainImportPanel from "./AiBrainImportPanel";
 import AiBrainSamplesPanel from "./AiBrainSamplesPanel";
 import SubjectChips from "./SubjectChips";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
@@ -144,6 +145,7 @@ function TestsBase() {
 
   return (
     <div className="space-y-4">
+      <AiBrainImportPanel dest="test" />
       <div className="space-y-3 rounded-[14px] bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
         <div>
           <p className="text-[15px] font-semibold text-[#1d1d1f]">Köhnə test yüklə</p>

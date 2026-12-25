@@ -380,6 +380,8 @@ export type AiBrainSourceItem = {
   file_name: string | null;
   book_id: number | null;
   book_status: AiBrainBook["status"] | null;
+  test_id?: number | null;
+  sample_id?: number | null;
 };
 
 export type ImportPick = { id: number; sector: BookSector; subject: BookSubject; grade_level: number };
@@ -411,9 +413,10 @@ export async function listSourceItems(id: number): Promise<AiBrainSourceItem[]> 
 export async function importSourceItems(
   id: number,
   items: ImportPick[],
-  target: "book" | "test" = "book",
+  target: "book" | "test" | "sample" = "book",
+  format?: string,
 ): Promise<{ created: number; skipped: number }> {
-  const { data } = await api.post<{ created: number; skipped: number }>(`/api/ai-brain/sources/${id}/import`, { items, target });
+  const { data } = await api.post<{ created: number; skipped: number }>(`/api/ai-brain/sources/${id}/import`, { items, target, format });
   return data;
 }
 

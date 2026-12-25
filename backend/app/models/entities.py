@@ -1772,6 +1772,8 @@ class AiBrainTest(Base):
     original_filename: Mapped[str] = mapped_column(String(512))
     object_key: Mapped[str] = mapped_column(String(512))
     byte_size: Mapped[int] = mapped_column(Integer, default=0)
+    source_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    source_ref: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     # queued | processing | ready | error
     status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
     status_message: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -1872,6 +1874,8 @@ class AiBrainSample(Base):
     original_filename: Mapped[str] = mapped_column(String(512))
     object_key: Mapped[str] = mapped_column(String(512))
     byte_size: Mapped[int] = mapped_column(Integer, default=0)
+    source_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    source_ref: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     page_count: Mapped[int] = mapped_column(Integer, default=0)
     # queued | processing | ready | error
     status: Mapped[str] = mapped_column(String(16), default="queued", index=True)

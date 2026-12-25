@@ -16,6 +16,7 @@ import {
   type AiBrainSample,
 } from "../../../api/aiBrainSamples";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
+import AiBrainImportPanel from "./AiBrainImportPanel";
 import SubjectChips from "./SubjectChips";
 
 const smallBtn = `${examSecondaryBtn} !min-h-8 !px-3 !text-[13px]`;
@@ -93,6 +94,7 @@ export default function AiBrainSamplesPanel() {
 
   return (
     <div className="space-y-4">
+      <AiBrainImportPanel dest="sample" />
       <div className="space-y-3 rounded-[14px] bg-white p-4 shadow-sm ring-1 ring-slate-200/70">
         <div>
           <p className="text-[15px] font-semibold text-[#1d1d1f]">Format nümunəsi yüklə</p>

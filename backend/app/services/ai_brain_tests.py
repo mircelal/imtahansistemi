@@ -8,6 +8,7 @@ import html
 import io
 import logging
 import re
+import uuid
 from datetime import datetime, timedelta
 
 from sqlalchemy import and_, delete, func, or_, select
@@ -276,7 +277,34 @@ def stem_html(stem: str) -> str:
     return "<p>" + html.escape(stem).replace("\n", "<br/>") + "</p>"
 
 
+async def ensure_test_file(db: AsyncSession, test: AiBrainTest) -> None:
+    """Linkdən gələn testin faylını növbədə endirir."""
+    if test.object_key:
+        return
+    if not test.source_url:
+        raise ValueError("Fayl yoxdur")
+    from app.services.ai_brain_sources import download_book
+    from app.services.ai_brain_telegram import download as tg_download
+    from app.services.ai_brain_telegram import is_telegram
+
+    test.status_message = "Endirilir…"
+    await db.commit()
+    if is_telegram(test.source_url):
+        data, fname = await tg_download(db, test.source_url)
+    else:
+        data, fname = await download_book(test.source_url)
+    if not fname.lower().endswith(TEST_EXT):
+        raise ValueError("Yalnız Word (.docx) və ya PDF qəbul olunur")
+    if len(data) > MAX_TEST_BYTES:
+        raise ValueError("Fayl 50 MB-dan böyük ola bilməz")
+    key = f"ai-brain/tests/{uuid.uuid4().hex}_{fname}"
+    await asyncio.to_thread(StorageService().upload_bytes, get_settings().minio_bucket_uploads, key, data, "application/octet-stream")
+    test.object_key, test.original_filename, test.byte_size = key, fname, len(data)
+    await db.commit()
+
+
 async def _read_pages(db: AsyncSession, test: AiBrainTest) -> tuple[list[str], float]:
+    await ensure_test_file(db, test)
     data = await asyncio.to_thread(StorageService().get_bytes, get_settings().minio_bucket_uploads, test.object_key)
     if test.original_filename.lower().endswith(".docx"):
         return [await asyncio.to_thread(docx_text, data)], 0.0

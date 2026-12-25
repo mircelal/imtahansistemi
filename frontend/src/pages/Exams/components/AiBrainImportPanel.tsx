@@ -22,8 +22,11 @@ import {
   type BookSubject,
   type ImportPick,
 } from "../../../api/aiBrainBooks";
+import { listSetFormats } from "../../../api/aiBrainSets";
 import SubjectPick from "./SubjectPick";
 import { examInput, examLabel, examPrimaryBtn, examSecondaryBtn } from "./examUiTokens";
+
+type ImportDest = "book" | "test" | "sample";
 
 const GRADES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 const PILOT = 3;
@@ -95,7 +98,7 @@ function TelegramConnect() {
   );
 }
 
-export default function AiBrainImportPanel() {
+export default function AiBrainImportPanel({ dest = "book" }: { dest?: ImportDest }) {
   const qc = useQueryClient();
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
@@ -132,8 +135,11 @@ export default function AiBrainImportPanel() {
       <div>
         <p className="text-[15px] font-semibold text-[#1d1d1f]">Linklərdən idxal</p>
         <p className="mt-0.5 text-[12px] text-[#6e6e73]">
-          Kitab kataloqunun, PDF-li səhifənin, birbaşa PDF-in və ya açıq Telegram kanalının (t.me/...) linkini əlavə edin. Sistem
-          kitabları tapır, fənn və sinfi addan təxmin edir — yoxlayıb seçdiklərinizi gətirin. Gətirilən kitablar endirilib avtomatik oxunur.
+          {dest === "sample"
+            ? "Kataloqun, PDF-li səhifənin, birbaşa PDF-in və ya açıq Telegram kanalının linkini əlavə edin. Seçilənlər format nümunəsinə düşür və oxunur."
+            : dest === "test"
+              ? "Kataloqun, PDF-li səhifənin, birbaşa PDF-in və ya açıq Telegram kanalının linkini əlavə edin. Seçilənlər ümumi bazaya düşür. Cavab sual istifadə olunanda həll olunur."
+              : "Kitab kataloqunun, PDF-li səhifənin, birbaşa PDF-in və ya açıq Telegram kanalının (t.me/...) linkini əlavə edin. Sistem kitabları tapır, fənn və sinfi addan təxmin edir — yoxlayıb seçdiklərinizi gətirin. Gətirilən kitablar endirilib avtomatik oxunur."}
         </p>
       </div>
       <div className="grid gap-3 sm:grid-cols-[1fr_220px_auto] sm:items-end">
@@ -168,7 +174,7 @@ export default function AiBrainImportPanel() {
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" className={smallBtn} onClick={() => setOpenId(openId === s.id ? null : s.id)}>
-                    {openId === s.id ? "Bağla" : "Kitabları seç"}
+                    {openId === s.id ? "Bağla" : dest === "book" ? "Kitabları seç" : "Faylları seç"}
                   </button>
                   <button type="button" className={smallBtn} disabled={scanMut.isPending} onClick={() => scanMut.mutate(s.id)}>
                     {scanMut.isPending && scanMut.variables === s.id ? "Skan olunur…" : "Yenidən skan"}
@@ -184,7 +190,7 @@ export default function AiBrainImportPanel() {
                   </button>
                 </div>
               </div>
-              {openId === s.id ? <SourceItems source={s} /> : null}
+              {openId === s.id ? <SourceItems source={s} dest={dest} /> : null}
             </li>
           ))}
         </ul>
@@ -195,7 +201,7 @@ export default function AiBrainImportPanel() {
 
 type Edit = Partial<Pick<ImportPick, "sector" | "subject" | "grade_level">>;
 
-function SourceItems({ source }: { source: AiBrainSource }) {
+function SourceItems({ source, dest }: { source: AiBrainSource; dest: ImportDest }) {
   const qc = useQueryClient();
   const [sector, setSector] = useState<BookSector | "">("");
   const [subject, setSubject] = useState<BookSubject | "" | "other">("");
@@ -204,13 +210,19 @@ function SourceItems({ source }: { source: AiBrainSource }) {
   const [edits, setEdits] = useState<Record<number, Edit>>({});
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [msg, setMsg] = useState<string | null>(null);
-  const [target, setTarget] = useState<"book" | "test">("book");
+  const [target, setTarget] = useState<ImportDest>(dest);
+  const [format, setFormat] = useState("");
+  const formatsQ = useQuery({ queryKey: ["ai-brain-set-formats"], queryFn: listSetFormats, enabled: dest === "sample" });
+  const formats = (formatsQ.data ?? []).filter((f) => f.available);
   const tg = source.kind === "telegram";
   const fits = (i: AiBrainSourceItem) => {
     if (!i.file_name) return true;
     const n = i.file_name.toLowerCase();
-    return target === "book" ? /\.(pdf|png|jpe?g)$/.test(n) : /\.(pdf|docx)$/.test(n);
+    if (target === "book") return /\.(pdf|png|jpe?g)$/.test(n);
+    if (target === "sample") return n.endsWith(".pdf");
+    return /\.(pdf|docx)$/.test(n);
   };
+  const taken = (i: AiBrainSourceItem) => (target === "book" ? !!i.book_id : target === "test" ? !!i.test_id : !!i.sample_id);
 
   const itemsQ = useQuery({
     queryKey: ["ai-brain-source-items", source.id],
@@ -231,7 +243,7 @@ function SourceItems({ source }: { source: AiBrainSource }) {
       (grade === "" || i.grade_level === grade) &&
       (!q || i.title.toLowerCase().includes(q)),
   );
-  const ready = (i: AiBrainSourceItem) => (tg && target === "test" ? true : !i.book_id) && fits(i) && !!i.sector && !!i.subject && !!i.grade_level;
+  const ready = (i: AiBrainSourceItem) => !taken(i) && fits(i) && !!i.sector && !!i.subject && !!i.grade_level && (target !== "sample" || !!format);
   const chosen = items.filter((i) => picked.has(i.id) && ready(i));
 
   const edit = (id: number, patch: Edit) => setEdits((e) => ({ ...e, [id]: { ...e[id], ...patch } }));
@@ -249,18 +261,22 @@ function SourceItems({ source }: { source: AiBrainSource }) {
         source.id,
         list.map((i) => ({ id: i.id, sector: i.sector!, subject: i.subject!, grade_level: i.grade_level! })),
         target,
+        target === "sample" ? format : undefined,
       ),
     onSuccess: async (r) => {
       setMsg(
-        target === "test"
-          ? `${r.created} test «Köhnə testlər»ə qoyuldu.`
-          : `${r.created} kitab növbəyə qoyuldu${r.skipped ? `, ${r.skipped} artıq var idi` : ""}. «Dərsliklər» siyahısında izləyin.`,
+        target === "sample"
+          ? `${r.created} nümunə növbəyə qoyuldu${r.skipped ? `, ${r.skipped} artıq var idi` : ""}.`
+          : target === "test"
+            ? `${r.created} test ümumi bazaya qoyuldu${r.skipped ? `, ${r.skipped} artıq var idi` : ""}.`
+            : `${r.created} kitab növbəyə qoyuldu${r.skipped ? `, ${r.skipped} artıq var idi` : ""}. «Dərsliklər» siyahısında izləyin.`,
       );
       setPicked(new Set());
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["ai-brain-source-items", source.id] }),
         qc.invalidateQueries({ queryKey: ["ai-brain-books"] }),
         qc.invalidateQueries({ queryKey: ["ai-brain-tests"] }),
+        qc.invalidateQueries({ queryKey: ["ai-brain-samples"] }),
       ]);
     },
     onError: (e: unknown) => setMsg(getApiErrorMessage(e) || "Gətirilmədi"),
@@ -291,7 +307,18 @@ function SourceItems({ source }: { source: AiBrainSource }) {
         <input className={`${smallSelect} min-w-[180px] flex-1`} value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Adda axtar…" />
       </div>
 
-      {tg ? (
+      {dest === "sample" ? (
+        <label className="flex flex-wrap items-center gap-2 text-[13px] text-[#3a3a3c]">
+          Format
+          <select className={smallSelect} value={format} onChange={(e) => setFormat(e.target.value)}>
+            <option value="">Format seçin</option>
+            {formats.map((f) => (
+              <option key={f.slug} value={f.slug}>{f.name}</option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {tg && dest === "book" ? (
         <div className="flex flex-wrap items-center gap-2 text-[13px]">
           <span className="text-[#3a3a3c]">Seçilənlər hara getsin:</span>
           {(["book", "test"] as const).map((t) => (
@@ -351,9 +378,9 @@ function SourceItems({ source }: { source: AiBrainSource }) {
               {i.title}
               {!fits(i) ? <span className="ml-2 text-[11px] text-[#6e6e73]">bu seçimə uyğun deyil</span> : null}
             </a>
-            {i.book_id && !(tg && target === "test") ? (
+            {taken(i) ? (
               <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
-                Gətirilib · {i.book_status ? BOOK_STATUS_LABELS[i.book_status] : ""}
+                Gətirilib{target === "book" && i.book_status ? ` · ${BOOK_STATUS_LABELS[i.book_status]}` : ""}
               </span>
             ) : (
               <>
