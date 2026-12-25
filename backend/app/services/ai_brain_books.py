@@ -460,7 +460,7 @@ async def run_book_loop() -> None:
     from app.services.ai_brain_samples import claim_next_sample, process_sample
     from app.services.ai_brain_sets import claim_next_set, process_set
     from app.services.ai_brain_test_assets import claim_assets_test, process_test_assets
-    from app.services.ai_brain_tests import claim_next_test, process_test, recheck_test
+    from app.services.ai_brain_tests import claim_next_test, process_test, recheck_test, solve_imported_test
     from app.services.ai_brain_topics import claim_topics_book, process_topics
 
     while True:
@@ -477,7 +477,12 @@ async def run_book_loop() -> None:
                 test_id = await claim_next_test(db)
                 if test_id is not None:
                     test = await db.get(AiBrainTest, test_id)
-                    await (recheck_test if test is not None and test.status == "rechecking" else process_test)(db, test_id)
+                    if test is not None and test.status == "rechecking":
+                        await recheck_test(db, test_id)
+                    elif test is not None and test.status == "solving":
+                        await solve_imported_test(db, test_id)
+                    else:
+                        await process_test(db, test_id)
                     continue
                 test_id = await claim_assets_test(db)
                 if test_id is not None:

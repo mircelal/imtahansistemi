@@ -146,12 +146,17 @@ async def update_test(
 @router.post("/{test_id}/retry", response_model=AiBrainTestOut)
 async def retry_test(test_id: int, db: AsyncSession = Depends(get_db), _user: User = Depends(require_admin)):
     test = await _test(db, test_id)
-    if test.status in ("processing", "recheck", "rechecking"):
+    if test.status in ("processing", "recheck", "rechecking", "solve", "solving"):
         raise HTTPException(status_code=409, detail="Test hazırda emal olunur")
     if await db.scalar(
         select(AiBrainTestQuestion.id).where(AiBrainTestQuestion.test_id == test_id, AiBrainTestQuestion.bank_question_id.is_not(None))
     ):
         raise HTTPException(status_code=409, detail="Bu testdən banka sual yazılıb — yenidən emal suallar siyahısını silər")
+    if test.assets_status == "hold" and await db.scalar(select(AiBrainTestQuestion.id).where(AiBrainTestQuestion.test_id == test_id)):
+        test.status, test.status_message = "solve", "Hazır suallar həll növbəsində"
+        await db.commit()
+        await db.refresh(test)
+        return test
     await db.execute(delete(AiBrainTestQuestion).where(AiBrainTestQuestion.test_id == test_id))
     test.status, test.status_message, test.n_questions, test.n_flagged = "queued", "Növbədə", 0, 0
     await db.commit()

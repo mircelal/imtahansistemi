@@ -14,6 +14,7 @@ from app.services.ai_brain_tests import (
     norm_answer,
     parse_split,
     question_difficulty,
+    sample_question,
     stem_hash,
 )
 from app.services.bank_question_options import normalize_bank_options
@@ -130,6 +131,13 @@ def test_bank_options_valid_for_bank():
 
 def test_difficulty_level():
     assert [difficulty_level(s) for s in (None, 10, 40, 80)] == ["medium", "easy", "medium", "hard"]
+
+
+def test_sample_question_keeps_ready_text():
+    got = sample_question("12. 5 + 3 neçədir?\nA) 7\nB) 8\nC) 9", "mcq")
+    assert got["qtype"] == "mcq" and got["stem"] == "5 + 3 neçədir?"
+    assert [c["key"] for c in got["choices"]] == ["A", "B", "C"]
+    assert sample_question("Şəkildəki fiqurun sahəsini yazın.", "grid_in")["has_image"]
 
 
 def test_docx_text():

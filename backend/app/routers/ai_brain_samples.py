@@ -13,12 +13,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.deps import require_admin
-from app.models.entities import AiBrainSample, AiBrainSampleQuestion, AiBrainTest, User
+from app.models.entities import AiBrainSample, AiBrainSampleQuestion, AiBrainTest, AiBrainTestQuestion, User
 from app.schemas.ai_brain import AiBrainSampleOut, AiBrainSampleQuestionOut, AiBrainSampleUpdate, AiBrainTestOut
-from app.services.ai_brain_books import SECTORS, SUBJECTS
-from app.services.ai_brain_tests import EXTRA_SUBJECTS, MAX_TEST_BYTES
-from app.services.ai_brain_samples import MAX_SAMPLE_BYTES, load_layout, page_image, page_key
+from app.services.ai_brain_books import SECTORS, SUBJECTS, open_document
+from app.services.ai_brain_samples import MAX_SAMPLE_BYTES, infer_subject, load_layout, page_image, page_key
 from app.services.ai_brain_sets import FORMATS, is_free
+from app.services.ai_brain_tests import EXTRA_SUBJECTS, MAX_TEST_BYTES, sample_question, stem_hash
 from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/ai-brain/samples", tags=["ai-brain"])
@@ -157,6 +157,18 @@ async def sample_to_base(sample_id: int, db: AsyncSession = Depends(get_db), use
     fname = sample.original_filename.replace("\\", "_").replace("/", "_")[:180]
     key = f"ai-brain/tests/{uuid.uuid4().hex}_{fname}"
     await asyncio.to_thread(StorageService().upload_bytes, get_settings().minio_bucket_uploads, key, raw, "application/pdf")
+    rows = list(
+        (
+            await db.scalars(
+                select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id).order_by(AiBrainSampleQuestion.number)
+            )
+        ).all()
+    )
+    if not rows:
+        raise HTTPException(status_code=409, detail="Nümunədə hazır sual yoxdur")
+    pages = await asyncio.to_thread(_pdf_texts, raw, fname)
+    if not any(p.strip() for p in pages):
+        pages = ["\n\n".join(q.text for q in rows)]
     fmt = None if is_free(sample.format) or sample.format not in FORMATS else sample.format
     test = AiBrainTest(
         title=sample.title[:255],
@@ -168,14 +180,45 @@ async def sample_to_base(sample_id: int, db: AsyncSession = Depends(get_db), use
         original_filename=fname,
         object_key=key,
         byte_size=len(raw),
-        status="queued",
-        status_message="Növbədə",
+        page_texts=pages,
+        status="solve",
+        status_message="Hazır suallar həll növbəsində",
+        assets_status="hold",
+        assets_message="Həll bitəndən sonra",
+        n_questions=len(rows),
         uploaded_by_id=user.id,
     )
     db.add(test)
+    await db.flush()
+    cur = subjects[0]
+    for i, row in enumerate(rows, 1):
+        parsed = sample_question(row.text, row.kind)
+        guess = infer_subject(row.text, sample.sector)
+        if guess in subjects:
+            cur = guess
+        db.add(
+            AiBrainTestQuestion(
+                test_id=test.id,
+                order_no=i,
+                subject=cur,
+                qtype=parsed["qtype"],
+                stem=parsed["stem"],
+                options={"choices": parsed["choices"]} if parsed["choices"] else {},
+                has_image=parsed["has_image"],
+                stem_hash=stem_hash(parsed["stem"], parsed["choices"]),
+            )
+        )
     await db.commit()
     await db.refresh(test)
     return test
+
+
+def _pdf_texts(raw: bytes, filename: str) -> list[str]:
+    doc = open_document(raw, filename)
+    try:
+        return [doc[i].get_text() or "" for i in range(doc.page_count)]
+    finally:
+        doc.close()
 
 
 @router.post("/{sample_id}/retry", response_model=AiBrainSampleOut)

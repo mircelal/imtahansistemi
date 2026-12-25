@@ -82,7 +82,7 @@ export default function AiBrainSamplesPanel() {
     mutationFn: sendSampleToBase,
     onSuccess: async () => {
       setErr(null);
-      setNote("Ümumi bazaya göndərildi. Suallar «Ümumi baza» bölməsində emal olunur.");
+      setNote("Ümumi bazaya göndərildi. Hazır suallar götürüldü, yalnız həll işləyir.");
       await qc.invalidateQueries({ queryKey: ["ai-brain-tests"] });
     },
     onError: (e: unknown) => {

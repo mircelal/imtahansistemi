@@ -178,6 +178,35 @@ def parse_split(raw: dict) -> tuple[list[dict], str]:
     return out, str(raw.get("tail") or "").strip()
 
 
+_SAMPLE_CHOICE = re.compile(r"(?:^|\n|(?<=\s))([A-E])\s*[\)\.]\s*")
+_SAMPLE_IMAGE = re.compile(r"şəkil(?!çi)|şəkl(?!çi)|diaqram|qrafik|cədvəl|sxem", re.IGNORECASE)
+_SAMPLE_KIND = {"tf": "tf", "grid_in": "grid_in", "essay": "essay", "choice_group": "essay"}
+
+
+def sample_question(text: str, kind: str | None) -> dict:
+    """Nümunədə artıq ayrılmış sual mətni. Səhifə yenidən oxunmur."""
+    raw = (text or "").strip()
+    hits = list(_SAMPLE_CHOICE.finditer(raw))
+    choices = []
+    if len(hits) >= 2:
+        for i, hit in enumerate(hits[:5]):
+            end = hits[i + 1].start() if i + 1 < len(hits) else len(raw)
+            body = raw[hit.end() : end].strip()
+            if body:
+                choices.append({"key": hit.group(1), "text": body})
+    stem = raw[: hits[0].start()].strip() if choices else raw
+    stem = re.sub(r"^\d{1,3}\s*[\.\)]\s*", "", stem).strip() or raw
+    qtype = _SAMPLE_KIND.get(kind or "", "mcq" if len(choices) >= 2 else "essay")
+    if qtype == "mcq" and len(choices) < 2:
+        qtype = "essay"
+    return {
+        "qtype": qtype,
+        "stem": stem[:20000],
+        "choices": choices if qtype == "mcq" else [],
+        "has_image": bool(_SAMPLE_IMAGE.search(raw)),
+    }
+
+
 def chunk_texts(pages: list[str]) -> list[str]:
     chunks, cur = [], ""
     for p in pages:
@@ -365,8 +394,8 @@ async def claim_next_test(db: AsyncSession) -> int | None:
         select(AiBrainTest)
         .where(
             or_(
-                AiBrainTest.status.in_(("queued", "recheck")),
-                and_(AiBrainTest.status.in_(("processing", "rechecking")), or_(AiBrainTest.lease_until.is_(None), AiBrainTest.lease_until < now)),
+                AiBrainTest.status.in_(("queued", "recheck", "solve")),
+                and_(AiBrainTest.status.in_(("processing", "rechecking", "solving")), or_(AiBrainTest.lease_until.is_(None), AiBrainTest.lease_until < now)),
             )
         )
         .order_by(AiBrainTest.id)
@@ -378,8 +407,12 @@ async def claim_next_test(db: AsyncSession) -> int | None:
     if test is None:
         await db.rollback()
         return None
-    again = test.status in ("recheck", "rechecking")
-    test.status, test.status_message = ("rechecking", "Yoxlanmalı suallar yenidən həll olunur…") if again else ("processing", "Oxunur…")
+    if test.status in ("recheck", "rechecking"):
+        test.status, test.status_message = "rechecking", "Yoxlanmalı suallar yenidən həll olunur…"
+    elif test.status in ("solve", "solving"):
+        test.status, test.status_message = "solving", "Hazır suallar həll olunur…"
+    else:
+        test.status, test.status_message = "processing", "Oxunur…"
     test.lease_until = now + timedelta(seconds=LEASE_S)
     await db.commit()
     return test.id
@@ -430,6 +463,36 @@ async def recount_test(db: AsyncSession, test: AiBrainTest) -> None:
     )
     test.n_questions = sum(rows.values())
     test.n_flagged = rows.get("flagged", 0)
+
+
+async def solve_imported_test(db: AsyncSession, test_id: int) -> None:
+    """Nümunədən gələn hazır suallar. Səhifə oxunmur, suallar yenidən ayrılmır, yalnız həll olunur."""
+    test = await db.get(AiBrainTest, test_id)
+    if test is None:
+        return
+    try:
+        qs = list((await db.scalars(select(AiBrainTestQuestion).where(AiBrainTestQuestion.test_id == test.id).order_by(AiBrainTestQuestion.order_no))).all())
+        await mark_duplicates(db, test, qs)
+        todo = [q for q in qs if q.status != "duplicate"]
+        cost = 0.0
+        for subject in test_subjects(test):
+            part = [q for q in todo if (q.subject or test.subject) == subject]
+            if part:
+                cost += await _solve(db, test, part, await _topics(db, test, subject), subject)
+        test.cost_usd = (test.cost_usd or 0) + cost
+        await recount_test(db, test)
+        test.status = "ready" if qs else "error"
+        test.assets_status = "queued" if qs else None
+        test.status_message = (
+            f"{test.n_questions} sual · {test.n_flagged} yoxlanmalı · xərc {test.cost_usd:.2f} $" if qs else "Sual tapılmadı"
+        )
+    except OcrUnavailable:
+        test.status, test.status_message = "error", "AI deaktivdir — Admin → Sistem ayarları → AI"
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("nümunə testi %s həll olunmadı", test_id)
+        test.status, test.status_message = "error", f"Həll alınmadı: {exc}"[:500]
+    test.lease_until = None
+    await db.commit()
 
 
 async def process_test(db: AsyncSession, test_id: int) -> None:

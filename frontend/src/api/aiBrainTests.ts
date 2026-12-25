@@ -11,7 +11,7 @@ export type AiBrainTest = {
   grade_level: number | null;
   original_filename: string;
   byte_size: number;
-  status: "queued" | "processing" | "ready" | "error" | "recheck" | "rechecking";
+  status: "queued" | "processing" | "ready" | "error" | "recheck" | "rechecking" | "solve" | "solving";
   status_message: string | null;
   assets_status?: string | null;
   assets_message?: string | null;

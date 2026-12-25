@@ -33,6 +33,8 @@ const STATUS_CLS: Record<AiBrainTest["status"], string> = {
   ready: "bg-emerald-100 text-emerald-800",
   recheck: "bg-amber-100 text-amber-900",
   rechecking: "bg-sky-100 text-sky-800",
+  solve: "bg-amber-100 text-amber-900",
+  solving: "bg-sky-100 text-sky-800",
   error: "bg-rose-100 text-rose-800",
 };
 const STATUS_LABELS: Record<AiBrainTest["status"], string> = {
@@ -42,8 +44,10 @@ const STATUS_LABELS: Record<AiBrainTest["status"], string> = {
   error: "Xəta",
   recheck: "Növbədə",
   rechecking: "Həll olunur",
+  solve: "Növbədə",
+  solving: "Həll olunur",
 };
-const busy = (s: AiBrainTest["status"]) => s === "queued" || s === "processing" || s === "recheck" || s === "rechecking";
+const busy = (s: AiBrainTest["status"]) => s === "queued" || s === "processing" || s === "recheck" || s === "rechecking" || s === "solve" || s === "solving";
 
 export default function AiBrainTestsPanel() {
   const [tab, setTab] = useState<"base" | "samples">("base");
