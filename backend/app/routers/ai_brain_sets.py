@@ -176,8 +176,8 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
     sample_rows: list[AiBrainSampleQuestion] = []
     if body.sample_id is not None:
         sample = await db.get(AiBrainSample, body.sample_id)
-        if sample is None or sample.status != "ready" or sample.format != body.format:
-            raise HTTPException(status_code=400, detail="Format nümunəsi hazır deyil və ya bu formata aid deyil")
+        if sample is None or sample.status != "ready" or sample.sector != body.sector:
+            raise HTTPException(status_code=400, detail="Format nümunəsi hazır deyil və ya bu bölməyə aid deyil")
         sample_rows = list((await db.scalars(select(AiBrainSampleQuestion).where(AiBrainSampleQuestion.sample_id == sample.id))).all())
         layout = await load_layout(
             db,

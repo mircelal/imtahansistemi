@@ -139,8 +139,8 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   const runsError = total ? kindRunCoverageError(runs, total) : null;
 
   const samplesQ = useQuery({
-    queryKey: ["ai-brain-samples", slug],
-    queryFn: () => listSamples(slug ?? undefined),
+    queryKey: ["ai-brain-samples", "all"],
+    queryFn: () => listSamples(),
     enabled: !!fmt,
   });
   const readySamples = (samplesQ.data ?? []).filter((s) => s.status === "ready" && s.sector === sector);
@@ -149,10 +149,11 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
   useEffect(() => {
     const wanted = new Set(subjects.map((s) => s.subject).filter(Boolean));
     const score = (s: (typeof readySamples)[number]) =>
-      (s.grade_level === grade ? 10 : 0) + (s.subjects ?? []).filter((x) => wanted.has(x)).length;
-    const best = [...readySamples].sort((a, b) => score(b) - score(a))[0];
+      (s.format === slug ? 20 : 0) + (s.grade_level === grade ? 10 : 0) + (s.subjects ?? []).filter((x) => wanted.has(x)).length;
+    const same = readySamples.filter((s) => s.format === slug);
+    const best = [...(same.length ? same : [])].sort((a, b) => score(b) - score(a))[0];
     setSampleId(best?.id ?? null);
-  }, [samplesQ.data, sector, grade, setSubjectKey]);
+  }, [samplesQ.data, sector, grade, setSubjectKey, slug]);
 
   // Nümunə seçiləndə «Sual tipi» siyahısı nümunədəki nömrələrin tipinə keçir.
   useEffect(() => {
@@ -319,7 +320,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
             <option value="">Nümunəsiz</option>
             {readySamples.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.title} · {s.n_questions} sual{s.grade_level ? ` · ${gradeLabel(s.grade_level)}` : ""}
+                {s.title} · {formatsQ.data?.find((f) => f.slug === s.format)?.name ?? s.format} · {s.n_questions} sual{s.grade_level ? ` · ${gradeLabel(s.grade_level)}` : ""}
                 {s.subjects?.length ? ` · ${s.subjects.map((x) => subjectName(x, sector)).join(", ")}` : ""}
               </option>
             ))}
@@ -327,7 +328,7 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
           <span className="block text-[11px] text-[#6e6e73]">
             {readySamples.length
               ? "Hər nömrə nümunədəki eyni nömrənin formasında yazılır. Nümunə seçiləndə şəkilli-sxemli say və oxu mətni kartları nümunəyə görə dolur. Bank və variant sayını siz seçirsiniz."
-              : "Bu format üçün hazır nümunə yoxdur — «Köhnə testlər → Format nümunələri»ndən yükləyin."}
+              : "Hazır nümunə yoxdur — «Köhnə testlər → Format nümunələri»ndən yükləyin."}
           </span>
         </label>
       ) : null}
