@@ -45,10 +45,9 @@ def test_blok_weights_follow_selected_group():
     from app.services.scan_scoring import blok_qebul_weights
 
     gc = get_rule("blok").formula_config()
-    gc["qebul_by_grade"] = {"11": {"group": "III", "altqrup": "TC"}, "10": {"group": "IV", "altqrup": "-"}}
     assert blok_qebul_weights(gc, 11) == {"fenn_1": 1.5, "fenn_2": 1.5, "fenn_3": 1.0}
-    assert blok_qebul_weights(gc, 9) == {}
-    assert blok_qebul_weights({"subjects": gc["subjects"]}, 11) == {}
+    assert blok_qebul_weights(gc, 9) == {"fenn_1": 1.5, "fenn_2": 1.5, "fenn_3": 1.0}
+    assert blok_qebul_weights({"subjects": gc["subjects"]}, 11) == {"fenn_1": 1.5, "fenn_2": 1.5, "fenn_3": 1.0}
 
 
 def test_blok_weights_use_question_blocks_order():
@@ -61,7 +60,6 @@ def test_blok_weights_use_question_blocks_order():
             {"subject_code": "b", "from_q": 31, "to_q": 60},
             {"subject_code": "c", "from_q": 61, "to_q": 90},
         ],
-        "qebul_by_grade": {"11": {"group": "I", "altqrup": "RK"}},
     }
     assert blok_qebul_weights(gc, None) == {"a": 1.5, "b": 1.5, "c": 1.0}
 
@@ -84,7 +82,6 @@ def test_score_exam_blok_uses_group_weights_and_y_over_4():
     gc = exam_updates_from_rule(rule)["grading_config"]
     for s in gc["subjects"]:
         s["formula_params"] = {**s["formula_params"], "options_k": 5}
-    gc["qebul_by_grade"] = {"11": {"group": "I", "altqrup": "RK"}}
     exam = SimpleNamespace(
         id=1, negative_marking=False, negative_ratio=0.0, grading_config=gc, grading_policy={},
         exam_category="blok", grade_level=11,
@@ -106,11 +103,19 @@ def test_score_exam_blok_uses_group_weights_and_y_over_4():
         essay_grades={n: 1.0 for n in essays}, essay_question_numbers=essays,
         essay_max_points={n: 1.0 for n in essays}, question_types=kinds,
     )
-    assert br["subject_titles"] == {"fenn_1": "Riyaziyyat", "fenn_2": "Fizika", "fenn_3": "Kimya"}
-    assert br["by_subject_relative"]["fenn_1"]["title"] == "Riyaziyyat"
+    assert br["subject_titles"] == {"fenn_1": "Fənn I", "fenn_2": "Fənn II", "fenn_3": "Fənn III"}
     # Fənn I: (18 − 4/4 + 5 + 2·3)·100/33 = 84.8 → ·1.5; Fənn II 100·1.5; Fənn III 100·1
     assert mx == pytest.approx(400.0)
     assert score == pytest.approx(84.8 * 1.5 + 150 + 100)
+
+    score_g, mx_g, br_g = score_exam(
+        {**detected, "id_grp": "1", "id_alt": "K"}, keys, exam,
+        essay_grades={n: 1.0 for n in essays}, essay_question_numbers=essays,
+        essay_max_points={n: 1.0 for n in essays}, question_types=kinds,
+    )
+    assert mx_g == pytest.approx(400.0)
+    assert score_g == pytest.approx(score)
+    assert br_g["subject_titles"] == {"fenn_1": "Riyaziyyat", "fenn_2": "Fizika", "fenn_3": "Kimya"}
 
 
 @pytest.mark.parametrize(
@@ -144,7 +149,6 @@ def test_card_group_bubble_wins_over_exam_setting():
     from app.services.scan_scoring import _subjects_meta, blok_pick_from_card, blok_subjects_meta
 
     gc = exam_updates_from_rule(get_rule("blok"))["grading_config"]
-    gc["qebul_by_grade"] = {"11": {"group": "I", "altqrup": "RK"}}
     exam = SimpleNamespace(grading_config=gc, exam_category="blok", grade_level=11)
     pick = blok_pick_from_card({"id_grp": "3", "id_alt": "C"})
     assert pick == {"group": "3", "altqrup": "C"}

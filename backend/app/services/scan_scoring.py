@@ -339,10 +339,7 @@ def blok_qebul_weights(
     grade_level: Any,
     pick: dict[str, Any] | None = None,
 ) -> dict[str, float]:
-    """BLOK: ixtisas qrupu/altqrup çəkiləri fənn sırası ilə (DİM qəbul II).
-
-    ``pick`` (kart və ya bilet) verilməyibsə imtahanda sinif üçün seçilən qrup götürülür.
-    """
+    """BLOK: fənn sırası ilə 1.5 / 1.5 / 1. Qrup yalnız fənn adını dəyişir."""
     return {code: w for code, (w, _title) in blok_qebul_subjects(gc, grade_level, pick).items()}
 
 
@@ -351,31 +348,26 @@ def blok_qebul_subjects(
     grade_level: Any,
     pick: dict[str, Any] | None = None,
 ) -> dict[str, tuple[float, str]]:
-    """BLOK fənn kodu → (çəki, qrupa görə fənn adı)."""
+    """BLOK fənn kodu → (çəki, qrupa görə fənn adı).
+
+    Çəki həmişə 1.5 / 1.5 / 1-dir, cəm 400. Qrup kartdan və ya biletdən gəlirsə fənn adı da yazılır.
+    """
     if not isinstance(gc, dict):
         return {}
-    if not isinstance(pick, dict):
-        picks = gc.get("qebul_by_grade")
-        if not isinstance(picks, dict) or not picks:
-            return {}
-        pick = picks.get(str(grade_level)) if grade_level is not None else None
-        if pick is None and len(picks) == 1:
-            pick = next(iter(picks.values()))
-        if not isinstance(pick, dict):
-            return {}
-    slug = qebul_slug_for_pick(pick.get("group"), pick.get("altqrup"))
-    if not slug:
-        return {}
-    from app.services.exam_scoring_profiles import BUILTIN_SCORING_PROFILES
+    titles: list[str] = []
+    if isinstance(pick, dict):
+        slug = qebul_slug_for_pick(pick.get("group"), pick.get("altqrup"))
+        if slug:
+            from app.services.exam_scoring_profiles import BUILTIN_SCORING_PROFILES
 
-    profile = next((p for p in BUILTIN_SCORING_PROFILES if p["slug"] == slug), None)
-    if profile is None:
-        return {}
-    weights = [
-        (float(s["weight"]), str(s["title"]))
-        for s in sorted(profile["formula_config"]["subjects"], key=lambda s: int(s.get("from_q") or 0))
-        if not s.get("is_extra")
-    ]
+            profile = next((p for p in BUILTIN_SCORING_PROFILES if p["slug"] == slug), None)
+            if profile is not None:
+                titles = [
+                    str(s["title"])
+                    for s in sorted(profile["formula_config"]["subjects"], key=lambda s: int(s.get("from_q") or 0))
+                    if not s.get("is_extra")
+                ]
+    weights = [1.5, 1.5, 1.0]
     starts: dict[str, int] = {}
     for b in gc.get("question_blocks") or []:
         if isinstance(b, dict) and b.get("subject_code") and b.get("from_q") is not None:
@@ -389,7 +381,11 @@ def blok_qebul_subjects(
         start = int(s["from_q"]) if s.get("from_q") is not None else starts.get(code, 10**6)
         codes.append((start, idx, code))
     codes.sort()
-    return {code: w for (_, _, code), w in zip(codes, weights)}
+    out: dict[str, tuple[float, str]] = {}
+    for idx, ((_, _, code), weight) in enumerate(zip(codes, weights)):
+        title = titles[idx] if idx < len(titles) else ""
+        out[code] = (weight, title)
+    return out
 
 
 def exam_is_blok(exam: Any) -> bool:
@@ -413,7 +409,8 @@ def blok_subjects_meta(
             meta["formula_params"] = {**params, "options_k": 4}
     for code, (w, title) in blok_qebul_subjects(gc, getattr(exam, "grade_level", None), pick).items():
         out.setdefault(code, {})["weight"] = w
-        out[code]["title"] = title
+        if title:
+            out[code]["title"] = title
     return out
 
 
@@ -459,7 +456,7 @@ def score_exam(
     """
     Qaytarır: (score, max_score, score_breakdown).
 
-    BLOK: qrup əvvəl kartdan (Qrup/Alt qrup), sonra ``blok_pick``-dən (bilet), sonra imtahandan.
+    BLOK: çəki 1.5 / 1.5 / 1, cəm 400. Qrup əvvəl kartdan, sonra biletdən götürülür.
     """
     gc = exam.grading_config if isinstance(exam.grading_config, dict) else {}
     gp = exam.grading_policy if isinstance(exam.grading_policy, dict) else {}

@@ -99,7 +99,6 @@ import ExamStepSubNav from "./components/ExamStepSubNav";
 import ExamAnswerSheetStep from "./components/ExamAnswerSheetStep";
 import ExamBookletUploadCard from "./components/ExamBookletUploadCard";
 import OnlineBookletImportCard from "./components/OnlineBookletImportCard";
-import BlokQebulByGrade, { type GradeQebulSelection } from "./components/BlokQebulByGrade";
 import { BLOK_ANSWER_SCOPES, type BlokAnswerScope } from "./blokAnswerScopes";
 import QuestionKindList from "./components/QuestionKindList";
 import ExamSubjectCodeSelect, {
@@ -335,7 +334,6 @@ function ExamsWizardPage() {
   /** AKO default: tək A — DİM-də 4 gələ bilər, UI-dan 1–6 dəyişilir */
   const [bookletVariants, setBookletVariants] = useState<string[]>(["A"]);
   const [bookletVariantsSaving, setBookletVariantsSaving] = useState(false);
-  const [qebulByGrade, setQebulByGrade] = useState<Record<string, GradeQebulSelection>>({});
   const [bookletColumns, setBookletColumns] = useState<1 | 2>(1);
   const [bookletPreviewHtml, setBookletPreviewHtml] = useState<string | null>(null);
   const [bookletPreviewBusy, setBookletPreviewBusy] = useState(false);
@@ -766,21 +764,6 @@ function ExamsWizardPage() {
     } else {
       setBookletVariants([...(bc.variants ?? DEFAULT_BOOKLET_VARIANTS)]);
       setBookletVariant(bc.variants?.[0] ?? "A");
-    }
-    const rawQebul = gc.qebul_by_grade;
-    if (rawQebul && typeof rawQebul === "object" && !Array.isArray(rawQebul)) {
-      const parsed: Record<string, GradeQebulSelection> = {};
-      for (const [k, v] of Object.entries(rawQebul as Record<string, unknown>)) {
-        if (!v || typeof v !== "object") continue;
-        const o = v as { group?: unknown; altqrup?: unknown };
-        parsed[k] = {
-          group: (String(o.group ?? "") as GradeQebulSelection["group"]) || "",
-          altqrup: String(o.altqrup ?? ""),
-        };
-      }
-      setQebulByGrade(parsed);
-    } else {
-      setQebulByGrade({});
     }
     if (ex.grade_level != null) {
       const lang = ex.language_section === "rus" ? "Rus" : "Azərbaycan";
@@ -1607,6 +1590,7 @@ function ExamsWizardPage() {
       const dimMeta: Record<string, unknown> = {};
       if (prevGc.ixtisas_qrup != null) dimMeta.ixtisas_qrup = prevGc.ixtisas_qrup;
       if (prevGc.altqrup != null) dimMeta.altqrup = prevGc.altqrup;
+      if (prevGc.qebul_by_grade != null) dimMeta.qebul_by_grade = prevGc.qebul_by_grade;
       if (Array.isArray(prevGc.extra_subject_codes)) {
         dimMeta.extra_subject_codes = prevGc.extra_subject_codes;
       } else {
@@ -1621,7 +1605,6 @@ function ExamsWizardPage() {
           question_blocks,
           ...dimMeta,
           ...(kindRunRows.length ? { kind_runs: kindRunRows } : {}),
-          qebul_by_grade: qebulByGrade,
           answer_card_identity: answerCardIdentity,
           answer_card_title: answerCardTitle.trim(),
           answer_card_subtitle: answerCardSubtitle.trim(),
@@ -3551,38 +3534,6 @@ function ExamsWizardPage() {
                     : ` · ${examQuery.data?.options_per_question ?? 4} bənd`}
                   {cavablarMode ? " · növə görə avtomatik format" : ""}
                 </p>
-
-                {cavablarMode &&
-                (examQuery.data?.exam_category || "").toLowerCase() === "blok" ? (
-                  <div className="mt-4 space-y-2">
-                    <BlokQebulByGrade
-                      grades={
-                        examQuery.data?.grade_level != null
-                          ? [8, 9, 10, 11].includes(examQuery.data.grade_level)
-                            ? [8, 9, 10, 11]
-                            : [examQuery.data.grade_level]
-                          : [8, 9, 10, 11]
-                      }
-                      value={qebulByGrade}
-                      disabled={saveGradingMut.isPending}
-                      onChange={setQebulByGrade}
-                    />
-                    <button
-                      type="button"
-                      className="inline-flex min-h-9 items-center rounded-[10px] bg-[#007aff] px-3 text-[13px] font-semibold text-white disabled:opacity-40"
-                      disabled={saveGradingMut.isPending || examId == null}
-                      onClick={() => {
-                        setGradingSaveError(null);
-                        saveGradingMut.mutate(undefined, {
-                          onError: (e) =>
-                            setGradingSaveError(e instanceof Error ? e.message : "Saxlama xətası"),
-                        });
-                      }}
-                    >
-                      {saveGradingMut.isPending ? "Saxlanır…" : "Qəbul seçimini saxla"}
-                    </button>
-                  </div>
-                ) : null}
 
                 {!isOnlineExam && !cavablarMode ? (
                   <div className="mt-4 rounded-[14px] bg-[#f2f2f7]/80 px-3.5 py-3 ring-1 ring-slate-200/70">

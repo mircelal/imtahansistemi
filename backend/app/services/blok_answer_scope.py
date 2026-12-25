@@ -87,17 +87,7 @@ def pick_for_exam(exam: Any, detected: dict[str, Any] | None, blok_pick: dict[st
         return card
     if isinstance(blok_pick, dict) and blok_pick.get("group"):
         return blok_pick
-    gc = getattr(exam, "grading_config", None)
-    if not isinstance(gc, dict):
-        return None
-    picks = gc.get("qebul_by_grade")
-    if not isinstance(picks, dict) or not picks:
-        return None
-    grade = getattr(exam, "grade_level", None)
-    row = picks.get(str(grade)) if grade is not None else None
-    if row is None and len(picks) == 1:
-        row = next(iter(picks.values()))
-    return row if isinstance(row, dict) else None
+    return None
 
 
 def filter_keys_for_blok(
