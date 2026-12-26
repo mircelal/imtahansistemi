@@ -1,11 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, Navigate, useNavigate } from "react-router-dom";
 import { listOperators } from "../../api/auth";
 import { setupCourse, uploadCourseLogo } from "../../api/courses";
-import { getAdminSettings } from "../../api/settings";
 import { uploadUserAvatar } from "../../api/users";
 import Button from "../../components/ui/Button";
 import PageHeader from "../../components/ui/PageHeader";
@@ -28,10 +27,7 @@ type FormValues = {
   can_create_own_exams: boolean;
   can_check_answers: boolean;
   can_design_sheets: boolean;
-  scan_price_azn: string;
-  initial_wallet_azn: string;
   booklet_mode: "named" | "anonymous";
-  booklet_unit_price: string;
   manager_mode: ManagerMode;
   manager_user_id: number | "";
   manager_full_name: string;
@@ -169,10 +165,7 @@ export default function CourseCreatePage() {
       can_create_own_exams: true,
       can_check_answers: true,
       can_design_sheets: true,
-      scan_price_azn: "",
-      initial_wallet_azn: "",
       booklet_mode: "anonymous",
-      booklet_unit_price: "2",
       manager_mode: isAdmin ? "new" : "self",
       manager_user_id: "",
       manager_full_name: "",
@@ -211,24 +204,9 @@ export default function CourseCreatePage() {
     enabled: isAdmin,
   });
 
-  const settingsQ = useQuery({
-    queryKey: ["admin-settings"],
-    queryFn: getAdminSettings,
-    enabled: isAdmin,
-  });
-
-  const globalScanPrice = settingsQ.data?.scan_price_per_sheet ?? 0;
-
   const managerCandidates = (staffQ.data ?? []).filter(
     (u) => u.role === "manager" || u.role === "admin",
   );
-
-  const effectiveScanPrice = useMemo(() => {
-    const raw = watched.scan_price_azn.trim();
-    if (raw === "") return globalScanPrice;
-    const n = Number(raw);
-    return Number.isFinite(n) ? Math.max(0, n) : globalScanPrice;
-  }, [watched.scan_price_azn, globalScanPrice]);
 
   const createMut = useMutation({
     mutationFn: async (v: FormValues) => {
@@ -244,14 +222,6 @@ export default function CourseCreatePage() {
       if (!v.name.trim()) {
         throw new Error("Kurs adı lazımdır");
       }
-      const scanRaw = v.scan_price_azn.trim();
-      const scanCents =
-        scanRaw === "" || !isAdmin ? null : Math.max(0, Math.round(Number(scanRaw) * 100));
-      const walletRaw = v.initial_wallet_azn.trim();
-      const walletAmt =
-        walletRaw === "" || !isAdmin
-          ? null
-          : Math.max(0, Number(walletRaw));
       const created = await setupCourse({
         name: v.name.trim(),
         description: v.description.trim() || undefined,
@@ -260,19 +230,16 @@ export default function CourseCreatePage() {
         can_check_answers: isAdmin ? asBool(v.can_check_answers) : false,
         can_design_sheets: isAdmin ? asBool(v.can_design_sheets) : false,
         menu_permissions: isAdmin ? menuPerms : [],
-        scan_price_cents: Number.isFinite(scanCents as number) ? scanCents : null,
+        scan_price_cents: null,
         booklet_mode: isAdmin ? v.booklet_mode : "anonymous",
-        booklet_unit_price: isAdmin
-          ? Math.max(0, Number(v.booklet_unit_price) || 0)
-          : 0,
+        booklet_unit_price: 0,
         address: v.address.trim() || null,
         phone: v.phone.trim() || null,
         email: v.email.trim() || null,
         map_url: v.map_url.trim() || null,
         region_id: regionId === "" ? null : Number(regionId),
         area_id: areaId === "" ? null : Number(areaId),
-        initial_wallet_amount:
-          walletAmt != null && Number.isFinite(walletAmt) && walletAmt > 0 ? walletAmt : null,
+        initial_wallet_amount: null,
         manager_mode: mode,
         manager_user_id:
           mode === "existing" && v.manager_user_id !== "" ? Number(v.manager_user_id) : undefined,
@@ -561,7 +528,7 @@ export default function CourseCreatePage() {
             <section className={`${hig.card} p-5 sm:p-6`}>
               <p className={hig.kicker}>4 · Kitabça qeydiyyatı</p>
               <h2 className="mt-1 text-[20px] font-semibold tracking-tight text-[#1d1d1f]">
-                Rejim və qiymət
+                Rejim
               </h2>
               <p className="mt-2 text-[14px] leading-snug text-[#6e6e73]">
                 Eyni anda yalnız bir rejim aktivdir. Sonradan dəyişə bilərsiniz; köhnə
@@ -601,63 +568,6 @@ export default function CourseCreatePage() {
                 })}
               </div>
               <input type="hidden" {...register("booklet_mode")} />
-              <div className="mt-5 max-w-xs">
-                <label className="hig-label">Vahid qiymət (AZN)</label>
-                <input
-                  type="number"
-                  step="0.01"
-                  min={0}
-                  className={fieldClass}
-                  {...register("booklet_unit_price")}
-                />
-              </div>
-            </section>
-          ) : null}
-
-          {/* Billing — admin */}
-          {isAdmin ? (
-            <section className={`${hig.card} p-5 sm:p-6`}>
-              <p className={hig.kicker}>5 · Tarif və balans</p>
-              <h2 className="mt-1 text-[20px] font-semibold tracking-tight text-[#1d1d1f]">
-                Yoxlama qiyməti
-              </h2>
-              <p className="mt-2 text-[14px] leading-snug text-[#6e6e73]">
-                Qlobal qiymət indiki sistemdə{" "}
-                <span className="font-semibold tabular-nums text-[#1d1d1f]">
-                  {globalScanPrice.toFixed(2)} AZN
-                </span>
-                /vərəq. Kurs üçün fərqli tarif yazın və ya boş buraxın.
-              </p>
-              <div className="mt-5 grid gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="hig-label">Kurs tarifi (AZN / vərəq)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    className={fieldClass}
-                    placeholder={`Qlobal: ${globalScanPrice.toFixed(2)}`}
-                    {...register("scan_price_azn")}
-                  />
-                  <p className="mt-1.5 text-[12px] text-[#86868b]">
-                    Tətbiq olunacaq: {effectiveScanPrice.toFixed(2)} AZN
-                  </p>
-                </div>
-                <div>
-                  <label className="hig-label">İlkin balans (AZN)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    className={fieldClass}
-                    placeholder="0.00"
-                    {...register("initial_wallet_azn")}
-                  />
-                  <p className="mt-1.5 text-[12px] text-[#86868b]">
-                    Yaradılandan dərhal kisəyə köçürülür (istəyə bağlı).
-                  </p>
-                </div>
-              </div>
             </section>
           ) : null}
 
@@ -726,24 +636,9 @@ export default function CourseCreatePage() {
                   <div className="flex justify-between gap-3">
                     <dt className="text-[#6e6e73]">Kitabça</dt>
                     <dd className="text-right font-semibold text-[#1d1d1f]">
-                      {watched.booklet_mode === "named" ? "Adlı" : "Adsız"} ·{" "}
-                      {Number(watched.booklet_unit_price || 0).toFixed(2)} AZN
+                      {watched.booklet_mode === "named" ? "Adlı" : "Adsız"}
                     </dd>
                   </div>
-                  <div className="flex justify-between gap-3">
-                    <dt className="text-[#6e6e73]">Yoxlama tarifi</dt>
-                    <dd className="font-semibold tabular-nums text-[#1d1d1f]">
-                      {effectiveScanPrice.toFixed(2)} AZN
-                    </dd>
-                  </div>
-                  {watched.initial_wallet_azn.trim() && Number(watched.initial_wallet_azn) > 0 ? (
-                    <div className="flex justify-between gap-3">
-                      <dt className="text-[#6e6e73]">İlkin balans</dt>
-                      <dd className="font-semibold tabular-nums text-[#1d1d1f]">
-                        {Number(watched.initial_wallet_azn).toFixed(2)} AZN
-                      </dd>
-                    </div>
-                  ) : null}
                 </>
               ) : (
                 <p className="rounded-[12px] bg-[#f2f2f7] px-3 py-2 text-[12px] leading-snug text-[#6e6e73]">
