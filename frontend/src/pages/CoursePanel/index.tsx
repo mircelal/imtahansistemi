@@ -16,7 +16,7 @@ import BookletTab from "./tabs/BookletTab";
 import PdfBookletsTab from "./tabs/PdfBookletsTab";
 import ExamSalesTab from "./tabs/ExamSalesTab";
 import ExamsTab from "./tabs/ExamsTab";
-import OperatorsTab from "./tabs/OperatorsTab";
+import OperatorsTab, { CreateOperatorModal } from "./tabs/OperatorsTab";
 import OverviewTab from "./tabs/OverviewTab";
 import ResultsTab from "./tabs/ResultsTab";
 import SalesTab from "./tabs/SalesTab";
@@ -37,6 +37,7 @@ export default function CoursePanelPage({ courseIdOverride }: { courseIdOverride
     user?.role === "admin" || user?.role === "manager" || user?.role === "operator";
   const [editOpen, setEditOpen] = useState(false);
   const [locationOpen, setLocationOpen] = useState(false);
+  const [addOperatorOpen, setAddOperatorOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
 
   const flagQ = useQuery({
@@ -123,6 +124,8 @@ export default function CoursePanelPage({ courseIdOverride }: { courseIdOverride
         onEdit={() => setEditOpen(true)}
         canEditLocation={isManager}
         onEditLocation={() => setLocationOpen(true)}
+        canAddOperator={canManageOperators}
+        onAddOperator={() => setAddOperatorOpen(true)}
         showBackLink={isAdmin}
       />
       {isAdmin && editOpen && dashboard ? (
@@ -133,6 +136,14 @@ export default function CoursePanelPage({ courseIdOverride }: { courseIdOverride
           courseId={courseId}
           dashboard={dashboard}
           onClose={() => setLocationOpen(false)}
+        />
+      ) : null}
+      {canManageOperators && addOperatorOpen && dashboard ? (
+        <CreateOperatorModal
+          courseId={courseId}
+          courseMenuPermissions={dashboard.menu_permissions ?? []}
+          onClose={() => setAddOperatorOpen(false)}
+          onCreated={() => setTab("operators")}
         />
       ) : null}
 

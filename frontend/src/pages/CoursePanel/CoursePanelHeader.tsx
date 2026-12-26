@@ -11,6 +11,8 @@ type Props = {
   onEdit?: () => void;
   canEditLocation?: boolean;
   onEditLocation?: () => void;
+  canAddOperator?: boolean;
+  onAddOperator?: () => void;
   showBackLink?: boolean;
 };
 
@@ -22,6 +24,8 @@ export default function CoursePanelHeader({
   onEdit,
   canEditLocation = false,
   onEditLocation,
+  canAddOperator = false,
+  onAddOperator,
   showBackLink = true,
 }: Props) {
   const stats = dashboard?.stats;
@@ -79,6 +83,15 @@ export default function CoursePanelHeader({
               className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f]"
             >
               Yerləşmə
+            </button>
+          ) : null}
+          {canAddOperator && dashboard ? (
+            <button
+              type="button"
+              onClick={onAddOperator}
+              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white hover:bg-[#0066d6]"
+            >
+              Operator əlavə et
             </button>
           ) : null}
         </div>

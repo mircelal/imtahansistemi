@@ -165,16 +165,18 @@ function OperatorCard({
   );
 }
 
-function CreateOperatorModal({
+export function CreateOperatorModal({
   courseId,
   courseMenuPermissions,
   existingOperatorIds,
   onClose,
+  onCreated,
 }: {
   courseId: number;
   courseMenuPermissions: string[];
-  existingOperatorIds: Set<number>;
+  existingOperatorIds?: Set<number>;
   onClose: () => void;
+  onCreated?: () => void;
 }) {
   const qc = useQueryClient();
   const [mode, setMode] = useState<"new" | "existing">("new");
@@ -189,7 +191,18 @@ function CreateOperatorModal({
     queryKey: ["auth-operators-pool"],
     queryFn: listOperators,
   });
-  const candidates = (poolQ.data ?? []).filter((u) => u.role === "operator" && !existingOperatorIds.has(u.id));
+  const overviewFallbackQ = useQuery({
+    queryKey: ["course-operators-sales-overview", courseId],
+    queryFn: () => listCourseOperatorsSalesOverview(courseId),
+    enabled: existingOperatorIds === undefined,
+  });
+  const existingSet = useMemo(
+    () =>
+      existingOperatorIds ??
+      new Set((overviewFallbackQ.data ?? []).map((o) => o.user_id)),
+    [existingOperatorIds, overviewFallbackQ.data],
+  );
+  const candidates = (poolQ.data ?? []).filter((u) => u.role === "operator" && !existingSet.has(u.id));
 
   const invalidate = async () => {
     await Promise.all([
@@ -211,6 +224,7 @@ function CreateOperatorModal({
       }),
     onSuccess: async () => {
       await invalidate();
+      onCreated?.();
       onClose();
     },
     onError: (e) => setError(errMsg(e)),
@@ -220,6 +234,7 @@ function CreateOperatorModal({
     mutationFn: () => attachCourseOperator(courseId, Number(attachUserId), menus),
     onSuccess: async () => {
       await invalidate();
+      onCreated?.();
       onClose();
     },
     onError: (e) => setError(errMsg(e)),
