@@ -15,7 +15,7 @@ import {
 } from "../../api/answerSheets";
 import { listAnswerSheetPresets } from "../../api/sheetPresets";
 import { listExamSessions } from "../../api/examSessions";
-import { ensureUniversalStocks, listAnswerSheetStocks, stockConfigForKinds, stockPdfForKinds } from "../../api/sheetStocks";
+import { catalogCardPdf, ensureUniversalStocks, listAnswerSheetStocks, stockConfigForKinds } from "../../api/sheetStocks";
 import Button from "../../components/ui/Button";
 import { collapseKindRuns, kindRunCoverageError, type KindRun } from "../Exams/kindRuns";
 import {
@@ -375,7 +375,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   }, [hasExam, examId, savedOk]);
 
   const questionCount = formatQuestionCount ?? examQ.data?.question_count ?? 0;
-  const readyCardName = (rulesQ.data ?? []).find((rule) => rule.slug === chosenFormat)?.answer_card?.trim() || "";
+  const effectiveFormat = chosenFormat || (examQ.data ? formatSlugForExam(examQ.data) : "");
+  const readyCardName = (rulesQ.data ?? []).find((rule) => rule.slug === effectiveFormat)?.answer_card?.trim() || "";
 
   useEffect(() => {
     if (!readyCardName) return;
@@ -384,18 +385,13 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       setPdfBusy(true);
       void (async () => {
         try {
-          try {
-            await ensureUniversalStocks();
-          } catch {
-            /* siyahı kifayətdir */
-          }
-          const stocks = await listAnswerSheetStocks({ scope: "global_only", active_only: true });
-          const hit = stocks.find((stock) => stock.name === readyCardName);
-          if (!hit || cancel) return;
-          const blob = await stockPdfForKinds(hit.id, {
+          const blob = await catalogCardPdf({
+            card_name: readyCardName,
             kind_runs: kindRuns,
             question_count: questionCount,
             session_id: cardSessionId,
+            header_title: title.trim() || undefined,
+            header_subtitle: subtitle.trim() || undefined,
           });
           if (cancel) return;
           const url = URL.createObjectURL(blob);
@@ -404,17 +400,17 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
             return url;
           });
         } catch {
-          /* kart hələ nəşr olunmayıbsa forma açıq qalır */
+          /* kart önizləməsi alınmasa forma açıq qalır */
         } finally {
           if (!cancel) setPdfBusy(false);
         }
       })();
-    }, 400);
+    }, 350);
     return () => {
       cancel = true;
       window.clearTimeout(timer);
     };
-  }, [readyCardName, kindRuns, questionCount, cardSessionId]);
+  }, [readyCardName, kindRuns, questionCount, cardSessionId, title, subtitle]);
 
   useEffect(() => {
     if (!hasExam || examId == null || !cardSheet || readyCardName) return;

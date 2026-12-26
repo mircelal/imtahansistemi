@@ -17,6 +17,7 @@ from app.schemas.answer_sheet_stocks import (
     AnswerSheetStockCreate,
     AnswerSheetStockOut,
     AnswerSheetStockUpdate,
+    CatalogCardPdfBody,
     StockKindsBody,
 )
 from app.services.answer_sheet_stock import (
@@ -269,6 +270,68 @@ def _config_for_kinds(row: AnswerSheetStock, body: StockKindsBody) -> dict:
     if stock_kinds_match_exam(cfg, gc):
         return apply_open_meta(cfg, body.kind_runs)
     return adapt_stock_config_to_exam(cfg, grading_config=gc, question_count=qc)
+
+
+@router.post("/catalog-pdf")
+async def catalog_card_pdf(
+    body: CatalogCardPdfBody,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Katalogdakı universal kartın PDF önizləməsini (silinmiş stokları bərpa etmədən) qaytarır."""
+    from uuid import uuid4
+    from app.services.answer_sheet_stock import (
+        adapt_stock_config_to_exam,
+        apply_open_meta,
+        open_meta_differs,
+        stock_kinds_match_exam,
+    )
+    from app.services.pdf_generator import generate_answer_sheet_pdf
+    from app.services.universal_stock_catalog import catalog_template_config_by_name
+
+    # Əvvəl DB-də aktiv/qeyri-aktiv eyni adlı kartı axtar (QR stabil qalsın)
+    stock_row = await db.scalar(
+        select(AnswerSheetStock)
+        .where(AnswerSheetStock.name == body.card_name.strip(), AnswerSheetStock.course_id.is_(None))
+        .order_by(AnswerSheetStock.is_active.desc(), AnswerSheetStock.id.desc())
+        .limit(1)
+    )
+    if stock_row is not None:
+        cfg = dict(stock_row.template_config or {})
+        max_q = int(stock_row.max_question_count or 0)
+        sheet_uuid = str(stock_row.stock_uuid)
+    else:
+        built = catalog_template_config_by_name(body.card_name)
+        if built is None:
+            raise HTTPException(status_code=404, detail="Hazır kart tapılmadı")
+        cfg, max_q = built
+        sheet_uuid = str(uuid4())
+
+    qc = int(body.question_count or cfg.get("question_count") or max_q or 0)
+    gc = {"kind_runs": body.kind_runs, "question_count": qc}
+    if body.kind_runs and not (stock_kinds_match_exam(cfg, gc) and not open_meta_differs(cfg, body.kind_runs)):
+        if stock_kinds_match_exam(cfg, gc):
+            cfg = apply_open_meta(cfg, body.kind_runs)
+        else:
+            cfg = adapt_stock_config_to_exam(cfg, grading_config=gc, question_count=qc)
+
+    if body.header_title is not None and body.header_title.strip():
+        cfg = {**cfg, "title": body.header_title.strip()[:120]}
+    if body.header_subtitle is not None and body.header_subtitle.strip():
+        cfg = {**cfg, "header_subtitle": body.header_subtitle.strip()[:120]}
+
+    if body.session_id is not None:
+        from app.models.entities import ExamSession
+        from app.routers.exam_sessions import _ensure_session_access
+
+        sess = await db.get(ExamSession, body.session_id)
+        if sess is None:
+            raise HTTPException(status_code=404, detail="Sessiya tapılmadı")
+        await _ensure_session_access(sess, user, db)
+        cfg = {**cfg, "header_subtitle": sess.title[:120], "qr_session_id": sess.id}
+
+    data, _ = generate_answer_sheet_pdf(cfg, exam_id=0, sheet_uuid=sheet_uuid, stock_mode=True)
+    return StreamingResponse(BytesIO(data), media_type="application/pdf")
 
 
 @router.post("/{stock_id}/for-kinds")

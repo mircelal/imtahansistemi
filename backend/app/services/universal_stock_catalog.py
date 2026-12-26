@@ -540,14 +540,14 @@ def _layout_b10_answers(cfg: dict[str, Any], y_ans: float) -> None:
     y = y_ans
     sections.append(sec(1, 1, 3, RX, y, qw, 1, "Dinləmə mətni (1–4)"))
     blocks.append(cg(4, RX + qw + 1.0, y + title_h))
-    y += max(sec_h(3), title_h + ch) + 1.5
+    y += max(sec_h(3), title_h + ch) + 0.8
     # Başlıqsız bölməyə PDF «Sual X–Y» zolağı çəkir və sətirlər yuxarı sürüşür — qısa başlıq ver.
     sections.append(sec(1, 5, 11, RX, y, qw, 1, "Dil qaydaları (5–17)"))
     sections.append(sec(1, 12, 17, RX + qw, y, qw, 1, "12–17"))
-    y += sec_h(7) + 1.5
+    y += sec_h(7) + 0.8
     sections.append(sec(1, 18, 20, RX, y, qw, 1, "I mətn (18–21)"))
     blocks.append(cg(21, RX + qw + 1.0, y + title_h))
-    y += max(sec_h(3), title_h + ch) + 1.5
+    y += max(sec_h(3), title_h + ch) + 0.8
     sections.append(sec(1, 22, 24, RX, y, qw, 1, "II mətn (22–25)"))
     blocks.append(cg(25, RX + qw + 1.0, y + title_h))
     ex = RX + colw + 3.0
@@ -1217,6 +1217,28 @@ TWO_FACE_CARDS: list[tuple[str, str, dict[str, Any]]] = [
         dict(paper="A4", question_count=35, mcq=_rng((1, 30)), grid_in=_rng((31, 35)), essay_p1=[], essay_p2=[]),
     ),
 ]
+
+
+def catalog_template_config_by_name(card_name: str) -> tuple[dict[str, Any], int] | None:
+    """Katalogdakı universal kartı ada görə DB yaratmadan hazırlayır (önizləmə/PDF üçün)."""
+    from app.services.answer_sheet_stock import prepare_stock_template_config
+    from app.services.pdf_generator import CARD_PALETTE, get_omr_template
+
+    wanted = (card_name or "").strip()
+    if not wanted:
+        return None
+    for cap, name, _desc in UNIVERSAL_CARDS:
+        if name == wanted:
+            cfg = {**prepare_stock_template_config(universal_card_config(cap), cap), "palette": CARD_PALETTE}
+            cfg["omr_template"] = get_omr_template(cfg)
+            return cfg, cap
+    for name, _desc, params in TWO_FACE_CARDS:
+        if name == wanted:
+            q = int(params["question_count"])
+            cfg = prepare_stock_template_config(two_face_card_config(**params), q)
+            cfg = {**cfg, "omr_template": get_omr_template(cfg)}
+            return cfg, q
+    return None
 
 
 async def ensure_universal_stocks(db: AsyncSession, admin: User) -> list[AnswerSheetStock]:

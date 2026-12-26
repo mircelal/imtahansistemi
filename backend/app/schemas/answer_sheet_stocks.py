@@ -17,6 +17,15 @@ class StockKindsBody(BaseModel):
     session_id: int | None = Field(default=None, description="Boşdursa kart bütün sessiyalarda keçərlidir")
 
 
+class CatalogCardPdfBody(BaseModel):
+    card_name: str = Field(min_length=1, max_length=255)
+    kind_runs: list[dict[str, Any]] = Field(default_factory=list)
+    question_count: int = Field(default=0, ge=0, le=200)
+    session_id: int | None = None
+    header_title: str | None = Field(default=None, max_length=120)
+    header_subtitle: str | None = Field(default=None, max_length=120)
+
+
 class AnswerSheetStockCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
     description: str | None = None
