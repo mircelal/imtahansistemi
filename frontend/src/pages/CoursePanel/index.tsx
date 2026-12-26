@@ -25,9 +25,9 @@ import SheetsTab from "./tabs/SheetsTab";
 import StudentsTab from "./tabs/StudentsTab";
 import FinanceTab from "./tabs/FinanceTab";
 
-export default function CoursePanelPage() {
+export default function CoursePanelPage({ courseIdOverride }: { courseIdOverride?: number } = {}) {
   const { courseId: courseIdParam } = useParams<{ courseId: string }>();
-  const courseId = Number(courseIdParam);
+  const courseId = courseIdOverride ?? Number(courseIdParam);
   const [params, setParams] = useSearchParams();
   const user = useAuthStore((s) => s.user);
   const isAdmin = user?.role === "admin";
@@ -123,6 +123,7 @@ export default function CoursePanelPage() {
         onEdit={() => setEditOpen(true)}
         canEditLocation={isManager}
         onEditLocation={() => setLocationOpen(true)}
+        showBackLink={isAdmin}
       />
       {isAdmin && editOpen && dashboard ? (
         <CourseAdminEditSheet courseId={courseId} dashboard={dashboard} onClose={closeEdit} />

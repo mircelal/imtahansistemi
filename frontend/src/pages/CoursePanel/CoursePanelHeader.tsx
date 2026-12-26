@@ -11,6 +11,7 @@ type Props = {
   onEdit?: () => void;
   canEditLocation?: boolean;
   onEditLocation?: () => void;
+  showBackLink?: boolean;
 };
 
 export default function CoursePanelHeader({
@@ -21,14 +22,17 @@ export default function CoursePanelHeader({
   onEdit,
   canEditLocation = false,
   onEditLocation,
+  showBackLink = true,
 }: Props) {
   const stats = dashboard?.stats;
 
   return (
     <header className="space-y-4">
-      <Link to="/courses" className="inline-flex items-center text-[15px] font-medium text-[#007aff]">
-        ‹ Kurslar
-      </Link>
+      {showBackLink ? (
+        <Link to="/courses" className="inline-flex items-center text-[15px] font-medium text-[#007aff]">
+          ‹ Kurslar
+        </Link>
+      ) : null}
 
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-start gap-4">
