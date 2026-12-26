@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
   getMarkerCabinet,
   listMyMarkerTasks,
+  markMarkerNotificationsRead,
 } from "../../api/openQuestions";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
@@ -34,11 +35,17 @@ function txTypeLabel(t: string) {
 }
 
 export default function MarkerCabinetPage({ embedded = false }: { embedded?: boolean }) {
+  const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
   const [subTab, setSubTab] = useState<SubTab>("tasks");
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [subjectFilter, setSubjectFilter] = useState<string>("");
   const [examFilter, setExamFilter] = useState<string>("");
+
+  const readNotifMut = useMutation({
+    mutationFn: (id?: number) => markMarkerNotificationsRead(id),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["marker-cabinet"] }),
+  });
 
   const activeTaskIdRaw = params.get("taskId");
   const activeTaskId = activeTaskIdRaw ? Number(activeTaskIdRaw) : null;
@@ -168,6 +175,76 @@ export default function MarkerCabinetPage({ embedded = false }: { embedded?: boo
           </p>
         </Card>
       </div>
+
+      {/* Bildirişlər */}
+      {(cabinet?.notifications ?? []).length > 0 ? (
+        <Card className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <h3 className="text-sm font-semibold text-slate-900">Bildirişlər</h3>
+              {(cabinet?.unread_notifications_count ?? 0) > 0 ? (
+                <Badge variant="warning">{cabinet?.unread_notifications_count} yeni</Badge>
+              ) : (
+                <Badge variant="neutral">Oxunub</Badge>
+              )}
+            </div>
+            {(cabinet?.unread_notifications_count ?? 0) > 0 ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={readNotifMut.isPending}
+                onClick={() => readNotifMut.mutate(undefined)}
+              >
+                Hamısını oxundu et
+              </Button>
+            ) : null}
+          </div>
+          <div className="space-y-1.5 max-h-48 overflow-y-auto">
+            {(cabinet?.notifications ?? []).slice(0, 8).map((n) => (
+              <div
+                key={n.id}
+                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                  n.is_read
+                    ? "border-slate-100 bg-slate-50/50 text-slate-600"
+                    : "border-amber-200 bg-amber-50/70 text-slate-900"
+                }`}
+              >
+                <div className="min-w-0 flex-1">
+                  <span className="font-semibold">{n.title}:</span>{" "}
+                  <span>{n.body}</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-slate-400">
+                    {new Date(n.created_at).toLocaleString("az-AZ")}
+                  </span>
+                  {n.task_id ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => {
+                        if (!n.is_read) readNotifMut.mutate(n.id);
+                        openTask(n.task_id!);
+                      }}
+                    >
+                      Aç
+                    </Button>
+                  ) : !n.is_read ? (
+                    <button
+                      type="button"
+                      onClick={() => readNotifMut.mutate(n.id)}
+                      className="text-[11px] font-medium text-[#007aff] hover:underline"
+                    >
+                      Oxundu
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      ) : null}
 
       {/* Sub-tablar */}
       <div className="flex flex-wrap items-center justify-between gap-2">

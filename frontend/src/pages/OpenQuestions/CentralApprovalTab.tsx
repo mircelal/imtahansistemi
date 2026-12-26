@@ -6,6 +6,8 @@ import {
   approvalTaskCropPath,
   bulkApproveOpenQuestionTasks,
   listApprovalQueue,
+  listExamPublishReadiness,
+  publishExamOpenResults,
   reviewApprovalTask,
   type ApprovalQueueItem,
   type MarkerProfile,
@@ -61,6 +63,20 @@ export default function CentralApprovalTab({ markers }: Props) {
       }),
   });
 
+  const readinessQ = useQuery({
+    queryKey: ["open-q-publish-readiness"],
+    queryFn: listExamPublishReadiness,
+  });
+
+  const publishMut = useMutation({
+    mutationFn: (examId: number) => publishExamOpenResults(examId),
+    onSuccess: async (res) => {
+      await invalidateAll();
+      await qc.invalidateQueries({ queryKey: ["open-q-publish-readiness"] });
+      setBanner(res.message);
+    },
+  });
+
   const rows = queueQ.data ?? [];
 
   useEffect(() => {
@@ -107,6 +123,7 @@ export default function CentralApprovalTab({ markers }: Props) {
   const invalidateAll = async () => {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["open-q-approvals"] }),
+      qc.invalidateQueries({ queryKey: ["open-q-publish-readiness"] }),
       qc.invalidateQueries({ queryKey: ["open-q-dashboard"] }),
       qc.invalidateQueries({ queryKey: ["open-q-finance"] }),
       qc.invalidateQueries({ queryKey: ["open-q-markers"] }),
@@ -171,6 +188,55 @@ export default function CentralApprovalTab({ markers }: Props) {
 
   return (
     <div className="space-y-4">
+      {(readinessQ.data ?? []).length > 0 ? (
+        <Card className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-sm font-semibold text-slate-900">
+              İmtahan nəticələrinin yayımlanması
+            </h3>
+            <span className="text-xs text-slate-500">
+              Bütün açıq sualları təsdiqlənən imtahanları bir kliklə şagirdə yayımlayın
+            </span>
+          </div>
+          {publishMut.isError ? (
+            <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-700">
+              {errMsg(publishMut.error)}
+            </p>
+          ) : null}
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {(readinessQ.data ?? []).slice(0, 9).map((ex) => {
+              const isPublished = ex.essay_grading_status === "submitted";
+              return (
+                <div
+                  key={ex.exam_id}
+                  className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-semibold text-slate-900">{ex.exam_title}</p>
+                    <p className="text-[11px] text-slate-500">
+                      Təsdiq: {ex.approved_tasks} / {ex.total_tasks}
+                      {ex.pending_tasks > 0 ? ` · ${ex.pending_tasks} qalıb` : ""}
+                    </p>
+                  </div>
+                  {isPublished ? (
+                    <Badge variant="success">Yayımlanıb ✓</Badge>
+                  ) : (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!ex.can_publish || publishMut.isPending}
+                      onClick={() => publishMut.mutate(ex.exam_id)}
+                    >
+                      Yayımla
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </Card>
+      ) : null}
+
       <Card className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="flex flex-wrap items-end gap-3">

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 from datetime import datetime
 from typing import Any
 
@@ -17,6 +19,7 @@ from app.models.entities import (
     Exam,
     ExamAttempt,
     ExamGradingAssignment,
+    MarkerNotification,
     MarkerProfile,
     MarkerWalletTransaction,
     OnlineEssayGrade,
@@ -45,13 +48,16 @@ from app.schemas.open_questions import (
     EssayOperatorUpdateIn,
     EssayTaskItemOut,
     ExamAssignedMarkerBrief,
+    ExamPublishReadinessOut,
     FinanceCourseSummaryOut,
     FinanceOverviewOut,
+    MarkNotificationsReadIn,
     MarkerAllocationRow,
     MarkerCabinetSummaryOut,
     MarkerFinanceRowOut,
     MarkerGradeTaskIn,
     MarkerGradeTaskOut,
+    MarkerNotificationOut,
     MarkerProfileCreateIn,
     MarkerProfileOut,
     MarkerProfileUpdateIn,
@@ -63,6 +69,7 @@ from app.schemas.open_questions import (
     OpenQuestionCourseOut,
     OpenQuestionDashboardActivity,
     OpenQuestionDashboardOut,
+    PublishExamResultsOut,
     ReassignTaskIn,
     ReviewTaskActionIn,
     RunAiGradingIn,
@@ -82,6 +89,7 @@ from app.services.essay_grading import (
     parse_item_id,
     replace_graders,
     save_item_grade,
+    submit_essay_results,
 )
 from app.services.storage import StorageService
 from app.config import get_settings
@@ -1211,6 +1219,18 @@ async def distribute_tasks(
     gp["open_question_mode"] = payload.grading_mode
     exam.grading_policy = gp
 
+    for uid, cnt in alloc_counts.items():
+        if cnt > 0:
+            db.add(
+                MarkerNotification(
+                    marker_user_id=uid,
+                    kind="tasks_assigned",
+                    title="Yeni tapşırıqlar təyin olundu",
+                    body=f"«{exam.title}» imtahanından sizə {cnt} açıq sual təyin edildi.",
+                    exam_id=exam.id,
+                )
+            )
+
     await db.commit()
 
     remaining = sum(1 for t in all_tasks if t.status == "pending" and t.marker_user_id is None)
@@ -1263,6 +1283,16 @@ async def reassign_task(
         task.assigned_at = datetime.utcnow()
         task.status = payload.status or "assigned"
         await _ensure_exam_grader_link(db, task.exam_id, payload.marker_user_id, actor.id)
+        db.add(
+            MarkerNotification(
+                marker_user_id=payload.marker_user_id,
+                kind="tasks_assigned",
+                title="Yeni tapşırıq təyin olundu",
+                body=f"{_anon_code(task.id)} · Sual #{task.question_number} sizə yönləndirildi.",
+                exam_id=task.exam_id,
+                task_id=task.id,
+            )
+        )
 
     await db.commit()
     rows = await list_tasks(db, access, exam_id=task.exam_id, limit=500)
@@ -1496,6 +1526,20 @@ async def get_marker_cabinet(db: AsyncSession, user: User) -> MarkerCabinetSumma
         for tx in tx_rows
     ]
 
+    notif_rows = list(
+        (
+            await db.execute(
+                select(MarkerNotification)
+                .where(MarkerNotification.marker_user_id == user.id)
+                .order_by(MarkerNotification.created_at.desc(), MarkerNotification.id.desc())
+                .limit(30)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    unread_cnt = sum(1 for n in notif_rows if not n.is_read)
+
     return MarkerCabinetSummaryOut(
         user_id=user.id,
         full_name=user.full_name,
@@ -1516,6 +1560,20 @@ async def get_marker_cabinet(db: AsyncSession, user: User) -> MarkerCabinetSumma
         pending_balance_azn=pending_bal,
         approved_balance_azn=approved_bal,
         paid_out_azn=paid_out,
+        unread_notifications_count=unread_cnt,
+        notifications=[
+            MarkerNotificationOut(
+                id=n.id,
+                kind=n.kind,
+                title=n.title,
+                body=n.body,
+                exam_id=n.exam_id,
+                task_id=n.task_id,
+                is_read=bool(n.is_read),
+                created_at=n.created_at,
+            )
+            for n in notif_rows
+        ],
         recent_transactions=recent_tx,
     )
 
@@ -2100,12 +2158,34 @@ async def review_task_decision(
         task.reviewed_by_id = reviewer.id
         task.reviewed_at = now
         task.review_notes = note_clean or "Yenidən yoxlama tələb olunur"
+        if task.marker_user_id:
+            db.add(
+                MarkerNotification(
+                    marker_user_id=task.marker_user_id,
+                    kind="revision_requested",
+                    title="Tapşırıq düzəlişə qaytarıldı",
+                    body=f"{_anon_code(task.id)} · Sual #{task.question_number}: {task.review_notes}",
+                    exam_id=task.exam_id,
+                    task_id=task.id,
+                )
+            )
 
     elif payload.action == "reject":
         task.status = "rejected"
         task.reviewed_by_id = reviewer.id
         task.reviewed_at = now
         task.review_notes = note_clean or "Qiymətləndirmə rədd edildi"
+        if task.marker_user_id:
+            db.add(
+                MarkerNotification(
+                    marker_user_id=task.marker_user_id,
+                    kind="task_rejected",
+                    title="Tapşırıq rədd edildi",
+                    body=f"{_anon_code(task.id)} · Sual #{task.question_number}: {task.review_notes}",
+                    exam_id=task.exam_id,
+                    task_id=task.id,
+                )
+            )
 
         # Pending qazancı sil; əgər artıq təsdiqlənmişdirsə audit üçün reversal yaz
         await db.execute(
@@ -2441,6 +2521,14 @@ async def create_marker_payout(
         created_by_id=actor.id,
     )
     db.add(tx)
+    db.add(
+        MarkerNotification(
+            marker_user_id=payload.marker_user_id,
+            kind="payout_completed",
+            title="Balans ödənişi edildi",
+            body=f"Hesabınızdan {amt:.2f} ₼ ödəniş qeydə alındı. Qeyd: {tx.note}",
+        )
+    )
     await db.commit()
     await db.refresh(tx)
 
@@ -2452,3 +2540,183 @@ async def create_marker_payout(
         remaining_payable_azn=remaining,
         message=f"{marker_user.full_name} üçün {amt:.2f} ₼ ödəniş qeydə alındı.",
     )
+
+
+async def mark_marker_notifications_read(
+    db: AsyncSession,
+    user: User,
+    payload: MarkNotificationsReadIn,
+) -> dict[str, int]:
+    q = select(MarkerNotification).where(
+        MarkerNotification.marker_user_id == user.id,
+        MarkerNotification.is_read.is_(False),
+    )
+    if payload.notification_id is not None:
+        q = q.where(MarkerNotification.id == payload.notification_id)
+    rows = list((await db.execute(q)).scalars().all())
+    for n in rows:
+        n.is_read = True
+    await db.commit()
+    return {"marked_read": len(rows)}
+
+
+async def list_exam_publish_readiness(
+    db: AsyncSession,
+    access: OpenQuestionAccessOut,
+) -> list[ExamPublishReadinessOut]:
+    q = select(EssayTaskAssignment)
+    if access.allowed_course_ids:
+        q = q.where(EssayTaskAssignment.course_id.in_(access.allowed_course_ids))
+    tasks = list((await db.execute(q)).scalars().all())
+    if not tasks:
+        return []
+
+    by_exam: dict[int, dict[str, int]] = {}
+    for t in tasks:
+        b = by_exam.setdefault(t.exam_id, {"total": 0, "approved": 0, "published": 0, "pending": 0})
+        b["total"] += 1
+        st = t.status or "pending"
+        if st == "published":
+            b["published"] += 1
+            b["approved"] += 1
+        elif st == "approved":
+            b["approved"] += 1
+        else:
+            b["pending"] += 1
+
+    exams = {
+        e.id: e
+        for e in (
+            await db.execute(select(Exam).where(Exam.id.in_(by_exam.keys())).order_by(Exam.id.desc()))
+        )
+        .scalars()
+        .all()
+    }
+    cids = {e.course_id for e in exams.values() if e.course_id}
+    courses: dict[int, str] = {}
+    if cids:
+        courses = {
+            int(cid): str(name)
+            for cid, name in (
+                await db.execute(select(Course.id, Course.name).where(Course.id.in_(cids)))
+            ).all()
+        }
+
+    out: list[ExamPublishReadinessOut] = []
+    for eid, ex in exams.items():
+        b = by_exam[eid]
+        st = ex.essay_grading_status or "in_review"
+        can_pub = b["total"] > 0 and b["pending"] == 0 and st != "submitted"
+        out.append(
+            ExamPublishReadinessOut(
+                exam_id=eid,
+                exam_title=ex.title,
+                course_name=courses.get(ex.course_id) if ex.course_id else None,
+                total_tasks=b["total"],
+                approved_tasks=b["approved"],
+                published_tasks=b["published"],
+                pending_tasks=b["pending"],
+                essay_grading_status=st,
+                essay_results_submitted_at=ex.essay_results_submitted_at,
+                can_publish=can_pub,
+            )
+        )
+    out.sort(key=lambda r: (0 if r.can_publish else (1 if r.essay_grading_status != "submitted" else 2), -r.exam_id))
+    return out
+
+
+async def publish_exam_open_results(
+    db: AsyncSession,
+    exam_id: int,
+    actor: User,
+    access: OpenQuestionAccessOut,
+) -> PublishExamResultsOut:
+    exam = await db.get(Exam, exam_id)
+    if exam is None:
+        raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+    if access.allowed_course_ids and exam.course_id not in access.allowed_course_ids:
+        raise HTTPException(status_code=403, detail="Bu imtahanın nəticələrini yayımlamaq icazəniz yoxdur")
+
+    tasks = list(
+        (await db.execute(select(EssayTaskAssignment).where(EssayTaskAssignment.exam_id == exam_id)))
+        .scalars()
+        .all()
+    )
+    unapproved = [t for t in tasks if (t.status or "pending") not in ("approved", "published")]
+    if unapproved:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Yayımlamaq üçün bütün tapşırıqlar təsdiqlənməlidir ({len(unapproved)} təsdiqlənməmiş cavab qalıb)",
+        )
+
+    res = await submit_essay_results(db, exam, actor.id)
+    pub_cnt = 0
+    for t in tasks:
+        if t.status != "published":
+            t.status = "published"
+            pub_cnt += 1
+    await db.commit()
+    return PublishExamResultsOut(
+        exam_id=exam.id,
+        published_tasks=pub_cnt,
+        essay_grading_status=str(res.get("essay_grading_status") or "submitted"),
+        message=f"«{exam.title}» imtahanının açıq sual nəticələri yayımlandı ({pub_cnt} tapşırıq).",
+    )
+
+
+async def export_finance_csv(
+    db: AsyncSession,
+    access: OpenQuestionAccessOut,
+    *,
+    kind: str = "markers",
+) -> tuple[str, bytes]:
+    overview = await build_finance_overview(db, access)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+
+    if kind == "courses":
+        filename = "aciq-suallar-kurs-xercleri.csv"
+        writer.writerow(["Kurs", "Cemi tapsiriq", "Tesdiqlenib", "Davam edir", "Tesdiqlenmis xerc (AZN)"])
+        for c in overview.by_course:
+            writer.writerow([c.course_name, c.total_tasks, c.approved_tasks, c.pending_tasks, f"{c.total_cost_azn:.2f}"])
+    elif kind == "transactions":
+        filename = "aciq-suallar-emeliyyatlar.csv"
+        writer.writerow(["Tarix", "Marker", "Nov", "Imtahan", "Fenn", "Mebleg (AZN)", "Qeyd"])
+        for tx in overview.recent_transactions:
+            writer.writerow([
+                tx.created_at.strftime("%Y-%m-%d %H:%M"),
+                tx.marker_name or f"#{tx.marker_user_id or ''}",
+                tx.tx_type,
+                tx.exam_title or "",
+                tx.subject_name or "",
+                f"{tx.amount_azn:.2f}",
+                tx.note or "",
+            ])
+    else:
+        filename = "aciq-suallar-marker-balanslari.csv"
+        writer.writerow([
+            "Marker",
+            "Email",
+            "Fennler",
+            "Yoxlanan",
+            "Tesdiqlenen",
+            "Gozleyen balans (AZN)",
+            "Tesdiqlenmis cemi (AZN)",
+            "Odenilmis (AZN)",
+            "Odenilecek qaliq (AZN)",
+        ])
+        for m in overview.markers:
+            writer.writerow([
+                m.full_name,
+                m.email,
+                ", ".join(m.subjects),
+                m.graded_count,
+                m.approved_count,
+                f"{m.pending_balance_azn:.2f}",
+                f"{m.approved_total_azn:.2f}",
+                f"{m.paid_out_azn:.2f}",
+                f"{m.payable_balance_azn:.2f}",
+            ])
+
+    # UTF-8 BOM ensures Excel renders Azerbaijani letters cleanly
+    return filename, ("\ufeff" + buf.getvalue()).encode("utf-8")

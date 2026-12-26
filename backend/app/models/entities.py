@@ -2114,3 +2114,25 @@ class MarkerWalletTransaction(Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
+class MarkerNotification(Base):
+    """Marker müəllimlər üçün daxili bildirişlər (yeni tapşırıq, düzəlişə qaytarma, ödəniş)."""
+
+    __tablename__ = "marker_notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    marker_user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(32), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(String(600))
+    exam_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exams.id", ondelete="SET NULL"), nullable=True
+    )
+    task_id: Mapped[int | None] = mapped_column(
+        ForeignKey("essay_task_assignments.id", ondelete="SET NULL"), nullable=True
+    )
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)

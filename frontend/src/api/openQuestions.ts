@@ -368,6 +368,17 @@ export type MarkerWalletTx = {
   created_at: string;
 };
 
+export type MarkerNotification = {
+  id: number;
+  kind: string;
+  title: string;
+  body: string;
+  exam_id: number | null;
+  task_id: number | null;
+  is_read: boolean;
+  created_at: string;
+};
+
 export type MarkerCabinetSummary = {
   user_id: number;
   full_name: string;
@@ -388,6 +399,8 @@ export type MarkerCabinetSummary = {
   pending_balance_azn: number;
   approved_balance_azn: number;
   paid_out_azn: number;
+  unread_notifications_count: number;
+  notifications: MarkerNotification[];
   recent_transactions: MarkerWalletTx[];
 };
 
@@ -611,5 +624,61 @@ export async function createMarkerPayout(payload: {
     "/api/open-questions/finance/payouts",
     payload
   );
+  return data;
+}
+
+export async function downloadFinanceCsv(kind: "markers" | "courses" | "transactions") {
+  const res = await api.get<Blob>("/api/open-questions/finance/export.csv", {
+    params: { kind },
+    responseType: "blob",
+  });
+  const url = URL.createObjectURL(res.data);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download =
+    kind === "courses"
+      ? "aciq-suallar-kurs-xercleri.csv"
+      : kind === "transactions"
+        ? "aciq-suallar-emeliyyatlar.csv"
+        : "aciq-suallar-marker-balanslari.csv";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export async function markMarkerNotificationsRead(notificationId?: number) {
+  const { data } = await api.post<{ marked_read: number }>(
+    "/api/open-questions/marker/notifications/read",
+    { notification_id: notificationId ?? null }
+  );
+  return data;
+}
+
+export type ExamPublishReadiness = {
+  exam_id: number;
+  exam_title: string;
+  course_name: string | null;
+  total_tasks: number;
+  approved_tasks: number;
+  published_tasks: number;
+  pending_tasks: number;
+  essay_grading_status: string;
+  essay_results_submitted_at: string | null;
+  can_publish: boolean;
+};
+
+export async function listExamPublishReadiness() {
+  const { data } = await api.get<ExamPublishReadiness[]>("/api/open-questions/approvals/exams-readiness");
+  return data;
+}
+
+export async function publishExamOpenResults(examId: number) {
+  const { data } = await api.post<{
+    exam_id: number;
+    published_tasks: number;
+    essay_grading_status: string;
+    message: string;
+  }>(`/api/open-questions/exams/${examId}/publish-results`);
   return data;
 }

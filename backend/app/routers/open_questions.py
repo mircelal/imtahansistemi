@@ -23,7 +23,9 @@ from app.schemas.open_questions import (
     EssayOperatorOut,
     EssayOperatorUpdateIn,
     EssayTaskItemOut,
+    ExamPublishReadinessOut,
     FinanceOverviewOut,
+    MarkNotificationsReadIn,
     MarkerCabinetSummaryOut,
     MarkerGradeTaskIn,
     MarkerGradeTaskOut,
@@ -36,6 +38,7 @@ from app.schemas.open_questions import (
     OpenQuestionCourseExamOut,
     OpenQuestionCourseOut,
     OpenQuestionDashboardOut,
+    PublishExamResultsOut,
     ReassignTaskIn,
     ReviewTaskActionIn,
     RunAiGradingIn,
@@ -51,6 +54,7 @@ from app.services.open_questions import (
     create_marker,
     create_marker_payout,
     distribute_tasks,
+    export_finance_csv,
     get_marker_cabinet,
     get_my_marker_task_crop,
     get_my_marker_task_detail,
@@ -60,9 +64,12 @@ from app.services.open_questions import (
     list_course_open_exams,
     list_courses_with_open_exams,
     list_essay_operators,
+    list_exam_publish_readiness,
     list_markers,
     list_my_marker_tasks,
     list_tasks,
+    mark_marker_notifications_read,
+    publish_exam_open_results,
     reassign_task,
     resolve_open_question_access,
     review_task_decision,
@@ -436,3 +443,53 @@ async def post_create_marker_payout(
     if not access.can_pay_markers:
         raise HTTPException(status_code=403, detail="Markerlərə ödəniş etmək icazəniz yoxdur")
     return await create_marker_payout(db, payload, user)
+
+
+@router.get("/finance/export.csv")
+async def get_finance_export_csv(
+    kind: str = "markers",
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not (access.can_view_finance or access.can_pay_markers):
+        raise HTTPException(status_code=403, detail="Maliyyə ixracına icazəniz yoxdur")
+    filename, content = await export_finance_csv(db, access, kind=kind)
+    return Response(
+        content=content,
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@router.post("/marker/notifications/read")
+async def post_mark_marker_notifications_read(
+    payload: MarkNotificationsReadIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _require_marker_access(db, user)
+    return await mark_marker_notifications_read(db, user, payload)
+
+
+@router.get("/approvals/exams-readiness", response_model=list[ExamPublishReadinessOut])
+async def get_approval_exams_readiness(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_approve_results:
+        raise HTTPException(status_code=403, detail="Mərkəzi təsdiq icazəniz yoxdur")
+    return await list_exam_publish_readiness(db, access)
+
+
+@router.post("/exams/{exam_id}/publish-results", response_model=PublishExamResultsOut)
+async def post_publish_exam_open_results(
+    exam_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_approve_results:
+        raise HTTPException(status_code=403, detail="Nəticələri yayımlamaq icazəniz yoxdur")
+    return await publish_exam_open_results(db, exam_id, user, access)

@@ -311,6 +311,17 @@ class MarkerWalletTxOut(BaseModel):
     created_at: datetime
 
 
+class MarkerNotificationOut(BaseModel):
+    id: int
+    kind: str
+    title: str
+    body: str
+    exam_id: int | None = None
+    task_id: int | None = None
+    is_read: bool = False
+    created_at: datetime
+
+
 class MarkerCabinetSummaryOut(BaseModel):
     user_id: int
     full_name: str
@@ -331,6 +342,8 @@ class MarkerCabinetSummaryOut(BaseModel):
     pending_balance_azn: float = 0.0
     approved_balance_azn: float = 0.0
     paid_out_azn: float = 0.0
+    unread_notifications_count: int = 0
+    notifications: list[MarkerNotificationOut] = Field(default_factory=list)
     recent_transactions: list[MarkerWalletTxOut] = Field(default_factory=list)
 
 
@@ -487,4 +500,28 @@ class CreateMarkerPayoutOut(BaseModel):
     marker_user_id: int
     amount_azn: float
     remaining_payable_azn: float
+    message: str = ""
+
+
+class MarkNotificationsReadIn(BaseModel):
+    notification_id: int | None = None
+
+
+class ExamPublishReadinessOut(BaseModel):
+    exam_id: int
+    exam_title: str
+    course_name: str | None = None
+    total_tasks: int = 0
+    approved_tasks: int = 0
+    published_tasks: int = 0
+    pending_tasks: int = 0
+    essay_grading_status: str = "in_review"
+    essay_results_submitted_at: datetime | None = None
+    can_publish: bool = False
+
+
+class PublishExamResultsOut(BaseModel):
+    exam_id: int
+    published_tasks: int = 0
+    essay_grading_status: str = "submitted"
     message: str = ""

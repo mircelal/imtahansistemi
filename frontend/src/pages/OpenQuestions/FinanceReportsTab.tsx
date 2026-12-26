@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import {
   createMarkerPayout,
+  downloadFinanceCsv,
   getFinanceOverview,
   type MarkerFinanceRow,
 } from "../../api/openQuestions";
@@ -40,6 +41,16 @@ export default function FinanceReportsTab({ canPay }: Props) {
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [banner, setBanner] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<string | null>(null);
+
+  const handleExport = async (kind: "markers" | "courses" | "transactions") => {
+    setExporting(kind);
+    try {
+      await downloadFinanceCsv(kind);
+    } finally {
+      setExporting(null);
+    }
+  };
 
   const finQ = useQuery({
     queryKey: ["open-q-finance"],
@@ -119,9 +130,37 @@ export default function FinanceReportsTab({ canPay }: Props) {
 
       {/* MARKER BALANSLARI VƏ ÖDƏNİŞ */}
       <Card className="space-y-3">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-900">Marker müəllim balansları və ödənişlər</h3>
-          <span className="text-xs text-slate-500">{data?.markers.length ?? 0} marker</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={exporting !== null}
+              onClick={() => handleExport("markers")}
+            >
+              {exporting === "markers" ? "Yüklənir…" : "⬇ CSV: Marker balansları"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={exporting !== null}
+              onClick={() => handleExport("courses")}
+            >
+              {exporting === "courses" ? "Yüklənir…" : "⬇ CSV: Kurs xərcləri"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={exporting !== null}
+              onClick={() => handleExport("transactions")}
+            >
+              {exporting === "transactions" ? "Yüklənir…" : "⬇ CSV: Əməliyyatlar"}
+            </Button>
+          </div>
         </div>
         {(data?.markers ?? []).length === 0 ? (
           <p className="text-sm text-slate-500">Hələ marker balans məlumatı yoxdur.</p>
