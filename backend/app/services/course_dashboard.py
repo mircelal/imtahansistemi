@@ -26,6 +26,7 @@ from app.schemas.courses import (
     CourseDashboardTicketBrief,
 )
 from app.services.course_menu import caps_from_menu, effective_operator_menu, normalize_menu_permissions
+from app.services.session_courses import course_list_price, course_may_sell_exam
 from app.services.ticket_helpers import enrich_tickets, exam_has_ended, platform_exam_confirmed_totals
 from app.services.course_wallet import (
     course_revenue_stats,
@@ -42,6 +43,7 @@ def _platform_exam_row(
     confirmed_total: int,
     course_ticket: ExamTicket | None,
     grant: CourseExamGrant | None,
+    list_price_amount: float | None = None,
 ) -> CourseDashboardPlatformExam:
     seat_remaining = None
     if pe.seat_quota is not None:
@@ -57,7 +59,9 @@ def _platform_exam_row(
         seat_remaining=seat_remaining,
         has_course_ticket=course_ticket is not None,
         course_ticket_id=course_ticket.id if course_ticket else None,
-        list_price_amount=float(pe.list_price_amount or 0),
+        list_price_amount=float(
+            list_price_amount if list_price_amount is not None else (pe.list_price_amount or 0)
+        ),
         list_price_currency=pe.list_price_currency or "AZN",
         resale_enabled=bool(pe.resale_enabled),
         can_check=bool(grant.can_check) if grant else False,
@@ -93,7 +97,25 @@ async def _load_platform_exams_for_course(
     ).all()
     grant_by_exam = {g.exam_id: g for g in grants}
 
-    need_seats = [pe.id for pe in live if pe.seat_quota is not None]
+    filtered: list[tuple[Exam, float]] = []
+    for pe in live:
+        list_p = await course_list_price(db, pe, course_id)
+        if open_only:
+            if not await course_may_sell_exam(db, pe, course_id):
+                continue
+            if list_p <= 0 and pe.id not in by_exam:
+                continue
+        else:
+            if (
+                (pe.title or "").strip().lower() == "cavab kartı"
+                and list_p <= 0
+                and pe.id not in by_exam
+                and pe.id not in grant_by_exam
+            ):
+                continue
+        filtered.append((pe, list_p))
+
+    need_seats = [pe.id for pe, _lp in filtered if pe.seat_quota is not None]
     confirmed_map = await platform_exam_confirmed_totals(db, need_seats)
     return [
         _platform_exam_row(
@@ -101,8 +123,9 @@ async def _load_platform_exams_for_course(
             confirmed_total=int(confirmed_map.get(pe.id, 0)),
             course_ticket=by_exam.get(pe.id),
             grant=grant_by_exam.get(pe.id),
+            list_price_amount=list_p,
         )
-        for pe in live
+        for pe, list_p in filtered
     ]
 
 

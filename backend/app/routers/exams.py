@@ -277,7 +277,8 @@ async def list_exams(
                 (Exam.course_id.is_(None)) & (Exam.created_by_id == user.id),
                 (Exam.course_id.is_(None))
                 & (Exam.resale_enabled.is_(True))
-                & (Exam.is_active.is_(True)),
+                & (Exam.is_active.is_(True))
+                & ((Exam.list_price_amount > 0) | (Exam.session_id.is_not(None))),
             )
         )
     elif user.role == UserRole.OPERATOR:
@@ -287,7 +288,8 @@ async def list_exams(
                 Exam.course_id.in_(assigned),
                 (Exam.course_id.is_(None))
                 & (Exam.resale_enabled.is_(True))
-                & (Exam.is_active.is_(True)),
+                & (Exam.is_active.is_(True))
+                & ((Exam.list_price_amount > 0) | (Exam.session_id.is_not(None))),
             )
         )
     elif user.role in (UserRole.STUDENT, UserRole.TEACHER):
