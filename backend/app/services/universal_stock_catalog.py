@@ -1232,20 +1232,23 @@ async def ensure_universal_stocks(db: AsyncSession, admin: User) -> list[AnswerS
     rows = list(
         (
             await db.scalars(
-                select(AnswerSheetStock).where(
-                    AnswerSheetStock.name.like(f"{UNIVERSAL_PREFIX}%"),
-                    AnswerSheetStock.is_active.is_(True),
-                )
+                select(AnswerSheetStock)
+                .where(AnswerSheetStock.name.like(f"{UNIVERSAL_PREFIX}%"))
+                .order_by(AnswerSheetStock.is_active.desc(), AnswerSheetStock.id.desc())
             )
         ).all()
     )
-    by_name = {r.name: r for r in rows}
+    by_name: dict[str, AnswerSheetStock] = {}
+    for r in rows:
+        by_name.setdefault(r.name, r)
     touched: list[AnswerSheetStock] = []
     settings = get_settings()
     storage = StorageService()
     for cap, name, desc in UNIVERSAL_CARDS:
         existing = by_name.get(name)
         if existing is not None:
+            if not existing.is_active:
+                continue
             old_cfg = dict(existing.template_config or {})
             fresh = prepare_stock_template_config(universal_card_config(cap), cap)
             layout_keys = ("identity_fields", "mcq_sections", "info_boxes", "mcq_beside_identity_from_x_mm")
@@ -1276,6 +1279,8 @@ async def ensure_universal_stocks(db: AsyncSession, admin: User) -> list[AnswerS
     for name, desc, params in TWO_FACE_CARDS:
         cfg = two_face_card_config(**params)
         existing = by_name.get(name)
+        if existing is not None and not existing.is_active:
+            continue
         if existing is None:
             row = await publish_answer_sheet_stock(
                 db=db,
