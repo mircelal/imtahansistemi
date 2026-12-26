@@ -16,13 +16,7 @@ import {
 import { listAnswerSheetPresets } from "../../api/sheetPresets";
 import { listExamSessions } from "../../api/examSessions";
 import { ensureUniversalStocks, listAnswerSheetStocks, stockConfigForKinds, stockPdfForKinds } from "../../api/sheetStocks";
-import { listBankSubjects } from "../../api/questionBank";
 import Button from "../../components/ui/Button";
-import ExamSubjectCodeSelect, {
-  slugSubjectCode,
-  type SubjectOption,
-} from "../Exams/components/ExamSubjectCodeSelect";
-import QuestionKindList from "../Exams/components/QuestionKindList";
 import ScoringProfileApplyBar from "../Exams/components/ScoringProfileApplyBar";
 import { collapseKindRuns, kindRunCoverageError, type KindRun } from "../Exams/kindRuns";
 import {
@@ -58,23 +52,6 @@ type SubjectRow = {
   /** Saxlanmamış əlavə açarlar */
   raw: Record<string, unknown>;
 };
-
-function emptySubject(priority: number, code = "", title = ""): SubjectRow {
-  return {
-    code,
-    title: title || code,
-    weight: 1,
-    priority,
-    formula: "raw_sum",
-    closed_coeff: 1,
-    open_coded_coeff: 1,
-    open_written_coeff: 1,
-    relative_max: 100,
-    round_step: 0.1,
-    guess_correction: false,
-    raw: {},
-  };
-}
 
 type BlockRow = {
   subject_code: string;
@@ -120,15 +97,6 @@ export function renumberBlocks(rows: BlockRow[]): BlockRow[] {
     cursor += length;
     return next;
   });
-}
-
-function moveBlocks(rows: BlockRow[], index: number, dir: -1 | 1): BlockRow[] {
-  const target = index + dir;
-  if (target < 0 || target >= rows.length) return rows;
-  const next = rows.slice();
-  const [moved] = next.splice(index, 1);
-  next.splice(target, 0, moved);
-  return renumberBlocks(next);
 }
 
 function readSubjects(gc: Record<string, unknown>): SubjectRow[] {
@@ -359,10 +327,6 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     queryFn: () => getExam(examId as number),
     enabled: hasExam,
   });
-  const bankQ = useQuery({
-    queryKey: ["bank-subjects", "exam-structure"],
-    queryFn: () => listBankSubjects(true),
-  });
   const rulesQ = useQuery({
     queryKey: ["exam-score-rules"],
     queryFn: listScoreRules,
@@ -503,21 +467,6 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   const courseId = examQ.data?.course_id ?? null;
   const visibleTitle = title.trim() || "CAVAB KARTI";
 
-  const subjectOptions = useMemo((): SubjectOption[] => {
-    const byCode = new Map<string, SubjectOption>();
-    for (const row of subjects) {
-      const code = row.code.trim();
-      if (!code) continue;
-      byCode.set(code, { code, title: row.title.trim() || code });
-    }
-    for (const subject of bankQ.data ?? []) {
-      const code = (subject.short_code || slugSubjectCode(subject.name)).trim();
-      if (!code || byCode.has(code)) continue;
-      byCode.set(code, { code, title: subject.name });
-    }
-    return [...byCode.values()];
-  }, [subjects, bankQ.data]);
-
   const identityPreview = useMemo(
     () => buildIdentityFieldsFromSelection(identityForExamCourse(identity, courseId)),
     [identity, courseId],
@@ -607,14 +556,6 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   function dirty() {
     setSavedOk(false);
     setUnsaved(true);
-  }
-
-  function addSubject(code = "", subjectTitle = "") {
-    dirty();
-    setSubjects((rows) => {
-      if (code && rows.some((row) => row.code.trim() === code)) return rows;
-      return [...rows, emptySubject(rows.length + 1, code, subjectTitle)];
-    });
   }
 
   const saveMut = useMutation({
@@ -1000,135 +941,6 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
             ? `Kartda ${identityPreview.length} şəxsiyyət bloku yığılır.`
             : "Heç bir sahə seçilməyib."}
         </p>
-      </Panel>
-
-      <Panel
-        title="Sual blokları (fənnə görə sual aralıqları)"
-        hint="Məsələn 1–20 Azərbaycan dili, 31–65 riyaziyyat. Oxlarla sıra dəyişəndə nömrələr yenidən yığılır; saxlayanda cavab kartı və yoxlama həmin sıra ilə uyğunlaşır. Artıq çap olunmuş kartı yenidən çıxarın."
-      >
-        <p className="mb-2 text-[12px] text-[#6e6e73]">Planlı sual sayı: {questionCount}</p>
-        <div className="space-y-2">
-          {blocks.length === 0 ? (
-            <p className="text-[13px] text-[#8e8e93]">Blok yoxdur — bütün suallar bir aralığa yığıla bilər.</p>
-          ) : null}
-          {blocks.map((row, idx) => (
-            <div key={`blk-${idx}`} className="flex flex-wrap items-end gap-2 rounded-[12px] bg-white p-3">
-              <div className="flex flex-col gap-1 pb-1">
-                <button
-                  type="button"
-                  className="h-8 w-8 rounded-[12px] bg-[#e8e8ed] text-[13px] font-semibold text-[#1d1d1f] disabled:opacity-30"
-                  disabled={idx === 0}
-                  aria-label="Bloku yuxarı"
-                  onClick={() => {
-                    dirty();
-                    setBlocks((rows) => moveBlocks(rows, idx, -1));
-                  }}
-                >
-                  ↑
-                </button>
-                <button
-                  type="button"
-                  className="h-8 w-8 rounded-[12px] bg-[#e8e8ed] text-[13px] font-semibold text-[#1d1d1f] disabled:opacity-30"
-                  disabled={idx === blocks.length - 1}
-                  aria-label="Bloku aşağı"
-                  onClick={() => {
-                    dirty();
-                    setBlocks((rows) => moveBlocks(rows, idx, 1));
-                  }}
-                >
-                  ↓
-                </button>
-              </div>
-              <ExamSubjectCodeSelect
-                className="min-w-[180px] flex-1"
-                labelClassName={labelClass}
-                inputClassName={inputClass}
-                label="Fənn"
-                value={row.subject_code}
-                options={subjectOptions}
-                onChange={(code) => {
-                  dirty();
-                  setBlocks((rows) => rows.map((item, i) => (i === idx ? { ...item, subject_code: code } : item)));
-                  if (code && !subjects.some((item) => item.code.trim() === code)) {
-                    const hit = subjectOptions.find((option) => option.code === code);
-                    addSubject(code, hit?.title || code);
-                  }
-                }}
-              />
-              <label className={`${labelClass} w-28`}>
-                Başlanğıc (from)
-                <input
-                  className={inputClass}
-                  type="number"
-                  min={1}
-                  value={row.from_q}
-                  onChange={(e) => {
-                    dirty();
-                    const value = Number(e.target.value);
-                    setBlocks((rows) =>
-                      rows.map((item, i) => (i === idx ? { ...item, from_q: Number.isFinite(value) ? value : 1 } : item)),
-                    );
-                  }}
-                />
-              </label>
-              <label className={`${labelClass} w-28`}>
-                Son (to)
-                <input
-                  className={inputClass}
-                  type="number"
-                  min={1}
-                  value={row.to_q}
-                  onChange={(e) => {
-                    dirty();
-                    const value = Number(e.target.value);
-                    setBlocks((rows) =>
-                      rows.map((item, i) => (i === idx ? { ...item, to_q: Number.isFinite(value) ? value : 1 } : item)),
-                    );
-                  }}
-                />
-              </label>
-              <button
-                type="button"
-                className="min-h-10 rounded-[12px] px-3 text-[13px] font-semibold text-[#ff3b30] hover:bg-[#ff3b30]/10"
-                onClick={() => {
-                  dirty();
-                  setBlocks((rows) => rows.filter((_, i) => i !== idx));
-                }}
-              >
-                Sil
-              </button>
-            </div>
-          ))}
-          <button
-            type="button"
-            className="rounded-[12px] bg-[#e8e8ed] px-3 py-2 text-[13px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde]"
-            onClick={() => {
-              dirty();
-              setBlocks((rows) => {
-                const code = subjects.find((item) => item.code.trim())?.code.trim() ?? "";
-                if (rows.length === 0 && questionCount > 0) {
-                  return [{ subject_code: code, from_q: 1, to_q: questionCount }];
-                }
-                const lastEnd = rows.reduce((max, item) => Math.max(max, Math.floor(Number(item.to_q)) || 0), 0);
-                const from = lastEnd + 1;
-                const to = questionCount > 0 ? Math.max(from, questionCount) : from;
-                return [...rows, { subject_code: code, from_q: from, to_q: to }];
-              });
-            }}
-          >
-            + Blok əlavə et
-          </button>
-        </div>
-        <div className="mt-4">
-          <QuestionKindList
-            runs={kindRuns}
-            questionCount={questionCount || kindRuns.reduce((max, row) => Math.max(max, row.to_q), 0)}
-            onChange={(runs) => {
-              dirty();
-              setKindRuns(runs);
-            }}
-          />
-        </div>
       </Panel>
 
       {issue ? <p className="text-[13px] text-[#d70015]">{issue}</p> : null}
