@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { listCourses } from "../../api/courses";
+import { getOpenQuestionAccess } from "../../api/openQuestions";
 import { useAuthStore } from "../../store/authStore";
 
 export type CourseMenuKey =
@@ -55,12 +56,20 @@ export function isCourseStaffRole(role: string | undefined) {
 
 /** Menecer/operatorun kurslarında açılmış menyular (birləşmə). Admin üçün null — məhdudiyyət yoxdur. */
 export function useCourseMenuPermissions(): { ready: boolean; allowed: Set<string> | null } {
-  const role = useAuthStore((s) => s.user?.role);
+  const user = useAuthStore((s) => s.user);
+  const role = user?.role;
   const scoped = isCourseStaffRole(role);
   const q = useQuery({ queryKey: ["courses"], queryFn: listCourses, enabled: scoped, staleTime: 30_000 });
+  const oq = useQuery({
+    queryKey: ["open-q-access", user?.id],
+    queryFn: getOpenQuestionAccess,
+    enabled: role === "operator",
+    staleTime: 60_000,
+  });
   if (!scoped) return { ready: true, allowed: null };
-  if (!q.data) return { ready: !q.isLoading, allowed: new Set() };
+  if (!q.data || (role === "operator" && oq.isLoading)) return { ready: false, allowed: new Set() };
   const allowed = new Set<string>();
   for (const course of q.data) for (const key of course.menu_permissions ?? []) allowed.add(key);
+  if (oq.data?.is_operator) allowed.add("essay_grading");
   return { ready: true, allowed };
 }

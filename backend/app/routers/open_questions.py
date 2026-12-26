@@ -1,0 +1,162 @@
+"""Açıq suallar modulu (M1) API router-i."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database import get_db
+from app.deps import get_current_user, require_roles
+from app.models.entities import User, UserRole
+from app.schemas.open_questions import (
+    ConfigureExamGradingIn,
+    ConfigureExamGradingOut,
+    EssayOperatorCreateIn,
+    EssayOperatorOut,
+    EssayOperatorUpdateIn,
+    MarkerProfileCreateIn,
+    MarkerProfileOut,
+    MarkerProfileUpdateIn,
+    OpenQuestionAccessOut,
+    OpenQuestionCourseExamOut,
+    OpenQuestionCourseOut,
+    OpenQuestionDashboardOut,
+)
+from app.services.open_questions import (
+    build_dashboard,
+    configure_exam_grading,
+    create_essay_operator,
+    create_marker,
+    list_course_open_exams,
+    list_courses_with_open_exams,
+    list_essay_operators,
+    list_markers,
+    resolve_open_question_access,
+    update_essay_operator,
+    update_marker,
+)
+
+router = APIRouter(prefix="/api/open-questions", tags=["open-questions"])
+
+
+async def _require_hub_access(db: AsyncSession, user: User) -> OpenQuestionAccessOut:
+    access = await resolve_open_question_access(db, user)
+    if not (access.is_admin or access.is_manager or access.is_operator):
+        raise HTTPException(status_code=403, detail="Açıq suallar idarəetmə panelinə giriş icazəniz yoxdur")
+    return access
+
+
+@router.get("/me/access", response_model=OpenQuestionAccessOut)
+async def get_my_open_question_access(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    return await resolve_open_question_access(db, user)
+
+
+@router.get("/dashboard", response_model=OpenQuestionDashboardOut)
+async def get_open_question_dashboard(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    return await build_dashboard(db, access)
+
+
+@router.get("/courses", response_model=list[OpenQuestionCourseOut])
+async def get_open_question_courses(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_view_courses:
+        raise HTTPException(status_code=403, detail="Kurslara baxış icazəniz yoxdur")
+    return await list_courses_with_open_exams(db, access)
+
+
+@router.get("/courses/{course_id}/exams", response_model=list[OpenQuestionCourseExamOut])
+async def get_open_question_course_exams(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_view_courses:
+        raise HTTPException(status_code=403, detail="Kurs imtahanlarına baxış icazəniz yoxdur")
+    return await list_course_open_exams(db, course_id, access)
+
+
+@router.post("/exams/{exam_id}/configure-grading", response_model=ConfigureExamGradingOut)
+async def post_configure_exam_grading(
+    exam_id: int,
+    payload: ConfigureExamGradingIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_assign_tasks:
+        raise HTTPException(status_code=403, detail="Yoxlama təyin etmək icazəniz yoxdur")
+    return await configure_exam_grading(db, exam_id, payload, user, access)
+
+
+@router.get("/markers", response_model=list[MarkerProfileOut])
+async def get_markers(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not (access.is_admin or access.is_manager or access.can_manage_markers or access.can_assign_tasks):
+        raise HTTPException(status_code=403, detail="Marker siyahısına baxış icazəniz yoxdur")
+    return await list_markers(db)
+
+
+@router.post("/markers", response_model=MarkerProfileOut)
+async def post_create_marker(
+    payload: MarkerProfileCreateIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not (access.is_admin or access.can_manage_markers):
+        raise HTTPException(status_code=403, detail="Marker profili yaratmaq icazəniz yoxdur")
+    return await create_marker(db, payload, user)
+
+
+@router.patch("/markers/{marker_id}", response_model=MarkerProfileOut)
+async def patch_update_marker(
+    marker_id: int,
+    payload: MarkerProfileUpdateIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not (access.is_admin or access.can_manage_markers):
+        raise HTTPException(status_code=403, detail="Marker profilini yeniləmək icazəniz yoxdur")
+    return await update_marker(db, marker_id, payload)
+
+
+@router.get("/operators", response_model=list[EssayOperatorOut])
+async def get_essay_operators(
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_roles(UserRole.ADMIN)),
+):
+    return await list_essay_operators(db)
+
+
+@router.post("/operators", response_model=EssayOperatorOut)
+async def post_create_essay_operator(
+    payload: EssayOperatorCreateIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles(UserRole.ADMIN)),
+):
+    return await create_essay_operator(db, payload, user)
+
+
+@router.patch("/operators/{operator_id}", response_model=EssayOperatorOut)
+async def patch_update_essay_operator(
+    operator_id: int,
+    payload: EssayOperatorUpdateIn,
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_roles(UserRole.ADMIN)),
+):
+    return await update_essay_operator(db, operator_id, payload)

@@ -41,6 +41,7 @@ from app.routers import (
     finance,
     online_booklet,
     online_exams,
+    open_questions,
     operator_tickets,
     payments,
     public_info,
@@ -107,6 +108,7 @@ app.include_router(admin_course_exam_sales.router)
 app.include_router(exams.router)
 app.include_router(essay_grading.admin_router)
 app.include_router(essay_grading.teacher_router)
+app.include_router(open_questions.router)
 app.include_router(exam_sessions.router)
 app.include_router(online_exams.router)
 app.include_router(online_exams.admin_router)

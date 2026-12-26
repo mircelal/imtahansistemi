@@ -1999,3 +1999,118 @@ class SystemBrainNote(Base):
     kind: Mapped[str] = mapped_column(String(16))
     content: Mapped[str] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class MarkerProfile(Base):
+    """Açıq sual yoxlayan marker müəllim profili, ixtisasları və sual başına ödəniş tarifi."""
+
+    __tablename__ = "marker_profiles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True)
+    subjects_json: Mapped[list] = mapped_column(JSON, default=list)
+    grades_json: Mapped[list] = mapped_column(JSON, default=list)
+    default_rate_azn: Mapped[float] = mapped_column(Float, default=0.03)
+    subject_rates_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    daily_limit: Mapped[int] = mapped_column(Integer, default=200)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    notes: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class EssayOperatorPermission(Base):
+    """Açıq sual yoxlama modulunun operator səlahiyyətləri."""
+
+    __tablename__ = "essay_operator_permissions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, index=True)
+    course_ids_json: Mapped[list] = mapped_column(JSON, default=list)
+    subjects_json: Mapped[list] = mapped_column(JSON, default=list)
+    can_view_courses: Mapped[bool] = mapped_column(Boolean, default=True)
+    can_assign_tasks: Mapped[bool] = mapped_column(Boolean, default=True)
+    can_manage_markers: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_approve_results: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_view_finance: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_pay_markers: Mapped[bool] = mapped_column(Boolean, default=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class EssayTaskAssignment(Base):
+    """Açıq sual tapşırığı: sual-səviyyəli bölgü, yoxlama üsulu və mərkəzi təsdiq statusu."""
+
+    __tablename__ = "essay_task_assignments"
+    __table_args__ = (UniqueConstraint("exam_id", "item_id", name="uq_essay_task_exam_item"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    course_id: Mapped[int | None] = mapped_column(
+        ForeignKey("courses.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    item_id: Mapped[str] = mapped_column(String(128), index=True)
+    subject_name: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    question_number: Mapped[int] = mapped_column(Integer, default=1)
+    grading_mode: Mapped[str] = mapped_column(String(24), default="marker", index=True)
+    distribution_mode: Mapped[str] = mapped_column(String(24), default="manual")
+    marker_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(32), default="pending", index=True)
+    rate_azn: Mapped[float] = mapped_column(Float, default=0.03)
+    marker_points: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ai_points: Mapped[float | None] = mapped_column(Float, nullable=True)
+    approved_points: Mapped[float | None] = mapped_column(Float, nullable=True)
+    review_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    assigned_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    graded_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    reviewed_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class MarkerWalletTransaction(Base):
+    """Marker müəllim balans əməliyyatları (gözləyən qazanc, təsdiqlənmiş qazanc, ödəniş)."""
+
+    __tablename__ = "marker_wallet_transactions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    marker_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    tx_type: Mapped[str] = mapped_column(String(24), index=True)
+    amount_azn: Mapped[float] = mapped_column(Float, default=0.0)
+    task_assignment_id: Mapped[int | None] = mapped_column(
+        ForeignKey("essay_task_assignments.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    exam_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exams.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    subject_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    question_count: Mapped[int] = mapped_column(Integer, default=1)
+    rate_azn: Mapped[float] = mapped_column(Float, default=0.0)
+    idempotency_key: Mapped[str | None] = mapped_column(String(160), unique=True, nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)

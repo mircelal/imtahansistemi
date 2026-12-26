@@ -47,6 +47,7 @@ import CertificatesPage from "../../pages/Certificates";
 import StudentCertificatesPage from "../../pages/Student/StudentCertificatesPage";
 import CertificateVerifyPage from "../../pages/CertificateVerify";
 import TeacherGradingQueuePage from "../../pages/TeacherGrading/QueuePage";
+import OpenQuestionsPage from "../../pages/OpenQuestions";
 import TeacherGradingExamPage from "../../pages/TeacherGrading/ExamPage";
 import TeacherGradingItemPage from "../../pages/TeacherGrading/ItemPage";
 import AdmitTicketPage from "../../pages/AdmitTicket";
@@ -214,7 +215,7 @@ export default function AppShell() {
             path="/yoxlama"
             element={
               <TeacherRoute>
-                <CourseMenuRoute menuKey="essay_grading"><TeacherGradingQueuePage /></CourseMenuRoute>
+                <CourseMenuRoute menuKey="essay_grading"><OpenQuestionsPage /></CourseMenuRoute>
               </TeacherRoute>
             }
           />

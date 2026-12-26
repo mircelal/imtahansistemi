@@ -1,0 +1,233 @@
+import { api } from "./client";
+
+export type OpenQuestionAccess = {
+  is_admin: boolean;
+  is_manager: boolean;
+  is_operator: boolean;
+  is_marker: boolean;
+  can_view_courses: boolean;
+  can_assign_tasks: boolean;
+  can_manage_markers: boolean;
+  can_approve_results: boolean;
+  can_view_finance: boolean;
+  can_pay_markers: boolean;
+  allowed_course_ids: number[];
+  allowed_subjects: string[];
+};
+
+export type OpenQuestionDashboardActivity = {
+  exam_id: number;
+  exam_title: string;
+  course_name: string;
+  total: number;
+  graded: number;
+  pending: number;
+  status: string;
+};
+
+export type OpenQuestionDashboard = {
+  total_questions: number;
+  in_progress_questions: number;
+  awaiting_approval_questions: number;
+  completed_questions: number;
+  ai_graded_count: number;
+  marker_graded_count: number;
+  active_markers_count: number;
+  active_operators_count: number;
+  exams_with_open_questions: number;
+  pending_wallet_azn: number;
+  approved_unpaid_azn: number;
+  paid_total_azn: number;
+  recent_exams: OpenQuestionDashboardActivity[];
+};
+
+export type OpenQuestionCourse = {
+  course_id: number;
+  course_name: string;
+  exams_count: number;
+  total_items: number;
+  graded_items: number;
+  pending_items: number;
+};
+
+export type OpenQuestionCourseExam = {
+  exam_id: number;
+  title: string;
+  grade_level: number | null;
+  open_question_count: number;
+  total_items: number;
+  graded_items: number;
+  pending_items: number;
+  doubtful_items: number;
+  grading_mode: string;
+  essay_grading_status: string;
+  assigned_markers: { user_id: number; full_name: string; subjects: string[] }[];
+};
+
+export type MarkerProfile = {
+  id: number;
+  user_id: number;
+  full_name: string;
+  email: string;
+  phone: string | null;
+  subjects: string[];
+  grades: number[];
+  default_rate_azn: number;
+  subject_rates: Record<string, number>;
+  daily_limit: number;
+  is_active: boolean;
+  notes: string | null;
+  graded_count: number;
+  pending_count: number;
+  pending_balance_azn: number;
+  approved_balance_azn: number;
+  paid_total_azn: number;
+  created_at: string | null;
+};
+
+export type MarkerProfileCreatePayload = {
+  full_name: string;
+  email: string;
+  phone?: string | null;
+  password: string;
+  subjects: string[];
+  grades: number[];
+  default_rate_azn: number;
+  subject_rates: Record<string, number>;
+  daily_limit: number;
+  is_active: boolean;
+  notes?: string | null;
+};
+
+export type MarkerProfileUpdatePayload = {
+  full_name?: string;
+  phone?: string | null;
+  password?: string;
+  subjects?: string[];
+  grades?: number[];
+  default_rate_azn?: number;
+  subject_rates?: Record<string, number>;
+  daily_limit?: number;
+  is_active?: boolean;
+  notes?: string | null;
+};
+
+export type EssayOperator = {
+  id: number;
+  user_id: number;
+  full_name: string;
+  email: string;
+  phone: string | null;
+  course_ids: number[];
+  subjects: string[];
+  can_view_courses: boolean;
+  can_assign_tasks: boolean;
+  can_manage_markers: boolean;
+  can_approve_results: boolean;
+  can_view_finance: boolean;
+  can_pay_markers: boolean;
+  is_active: boolean;
+  created_at: string | null;
+};
+
+export type EssayOperatorCreatePayload = {
+  full_name: string;
+  email: string;
+  phone?: string | null;
+  password: string;
+  course_ids: number[];
+  subjects: string[];
+  can_view_courses: boolean;
+  can_assign_tasks: boolean;
+  can_manage_markers: boolean;
+  can_approve_results: boolean;
+  can_view_finance: boolean;
+  can_pay_markers: boolean;
+  is_active: boolean;
+};
+
+export type EssayOperatorUpdatePayload = Partial<Omit<EssayOperatorCreatePayload, "email">>;
+
+export const COMMON_SUBJECTS = [
+  "Riyaziyyat",
+  "Azərbaycan dili",
+  "İngilis dili",
+  "Rus dili",
+  "Fizika",
+  "Kimya",
+  "Biologiya",
+  "Tarix",
+  "Coğrafiya",
+  "Ədəbiyyat",
+  "İnformatika",
+];
+
+export async function getOpenQuestionAccess() {
+  const { data } = await api.get<OpenQuestionAccess>("/api/open-questions/me/access");
+  return data;
+}
+
+export async function getOpenQuestionDashboard() {
+  const { data } = await api.get<OpenQuestionDashboard>("/api/open-questions/dashboard");
+  return data;
+}
+
+export async function listOpenQuestionCourses() {
+  const { data } = await api.get<OpenQuestionCourse[]>("/api/open-questions/courses");
+  return data;
+}
+
+export async function listOpenQuestionCourseExams(courseId: number) {
+  const { data } = await api.get<OpenQuestionCourseExam[]>(
+    `/api/open-questions/courses/${courseId}/exams`
+  );
+  return data;
+}
+
+export async function configureExamGrading(
+  examId: number,
+  payload: { mode: "ai" | "marker" | "mixed"; marker_user_ids: number[]; run_ai_now?: boolean }
+) {
+  const { data } = await api.post<{
+    exam_id: number;
+    mode: string;
+    assigned_markers_count: number;
+    tasks_synced: number;
+    ai_graded_count: number;
+    message: string;
+  }>(`/api/open-questions/exams/${examId}/configure-grading`, payload);
+  return data;
+}
+
+export async function listMarkers() {
+  const { data } = await api.get<MarkerProfile[]>("/api/open-questions/markers");
+  return data;
+}
+
+export async function createMarker(payload: MarkerProfileCreatePayload) {
+  const { data } = await api.post<MarkerProfile>("/api/open-questions/markers", payload);
+  return data;
+}
+
+export async function updateMarker(markerId: number, payload: MarkerProfileUpdatePayload) {
+  const { data } = await api.patch<MarkerProfile>(`/api/open-questions/markers/${markerId}`, payload);
+  return data;
+}
+
+export async function listEssayOperators() {
+  const { data } = await api.get<EssayOperator[]>("/api/open-questions/operators");
+  return data;
+}
+
+export async function createEssayOperator(payload: EssayOperatorCreatePayload) {
+  const { data } = await api.post<EssayOperator>("/api/open-questions/operators", payload);
+  return data;
+}
+
+export async function updateEssayOperator(operatorId: number, payload: EssayOperatorUpdatePayload) {
+  const { data } = await api.patch<EssayOperator>(
+    `/api/open-questions/operators/${operatorId}`,
+    payload
+  );
+  return data;
+}
