@@ -444,6 +444,7 @@ export type CourseOperatorMember = {
   user_id: number;
   email: string;
   full_name: string;
+  menu_permissions?: string[];
 };
 
 export type CourseStaffMember = {
@@ -453,6 +454,7 @@ export type CourseStaffMember = {
   phone?: string | null;
   role: string;
   kind: "manager" | "operator";
+  menu_permissions?: string[];
 };
 
 export async function listCourseOperators(courseId: number) {
@@ -468,7 +470,7 @@ export async function listCourseStaff(courseId: number) {
 export async function updateCourseStaff(
   courseId: number,
   staffUserId: number,
-  payload: { full_name?: string; email?: string; phone?: string | null }
+  payload: { full_name?: string; email?: string; phone?: string | null; menu_permissions?: string[] }
 ) {
   const { data } = await api.put<CourseStaffMember>(
     `/api/courses/${courseId}/staff/${staffUserId}`,
@@ -485,16 +487,21 @@ export async function resetCourseStaffPassword(
   await api.post(`/api/courses/${courseId}/staff/${staffUserId}/reset-password`, { password });
 }
 
-export async function attachCourseOperator(courseId: number, operator_user_id: number) {
+export async function attachCourseOperator(
+  courseId: number,
+  operator_user_id: number,
+  menu_permissions?: string[]
+) {
   const { data } = await api.post<CourseOperatorMember>(`/api/courses/${courseId}/operators`, {
-    operator_user_id
+    operator_user_id,
+    ...(menu_permissions !== undefined ? { menu_permissions } : {}),
   });
   return data;
 }
 
 export async function inviteCourseOperator(
   courseId: number,
-  payload: { email: string; full_name: string; password: string }
+  payload: { email: string; full_name: string; password: string; menu_permissions?: string[] }
 ) {
   const { data } = await api.post<CourseOperatorMember>(`/api/courses/${courseId}/operators/invite`, payload);
   return data;

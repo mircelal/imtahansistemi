@@ -25,7 +25,7 @@ from app.schemas.courses import (
     CourseDashboardStats,
     CourseDashboardTicketBrief,
 )
-from app.services.course_menu import normalize_menu_permissions
+from app.services.course_menu import caps_from_menu, effective_operator_menu, normalize_menu_permissions
 from app.services.ticket_helpers import enrich_tickets, exam_has_ended, platform_exam_confirmed_totals
 from app.services.course_wallet import (
     course_revenue_stats,
@@ -106,7 +106,9 @@ async def _load_platform_exams_for_course(
     ]
 
 
-async def build_course_dashboard(db: AsyncSession, course: Course) -> CourseDashboardOut:
+async def build_course_dashboard(
+    db: AsyncSession, course: Course, *, operator_menu_permissions: list[str] | None = None
+) -> CourseDashboardOut:
     cid = course.id
     students_count = int(
         await db.scalar(select(func.count()).select_from(Student).where(Student.course_id == cid)) or 0
@@ -206,6 +208,13 @@ async def build_course_dashboard(db: AsyncSession, course: Course) -> CourseDash
     price_cents = await resolve_scan_price_cents_for_course(db, course)
     balance_cents = amount_to_cents(float(rev["wallet_balance"]))
 
+    eff_menu = (
+        effective_operator_menu(getattr(course, "menu_permissions", None), operator_menu_permissions)
+        if operator_menu_permissions is not None
+        else normalize_menu_permissions(getattr(course, "menu_permissions", None))
+    )
+    eff_caps = caps_from_menu(eff_menu) if operator_menu_permissions is not None else None
+
     return CourseDashboardOut(
         course_id=course.id,
         course_name=course.name,
@@ -214,10 +223,19 @@ async def build_course_dashboard(db: AsyncSession, course: Course) -> CourseDash
         manager_id=course.manager_id,
         manager_name=manager_name,
         is_active=course.is_active,
-        can_create_own_exams=bool(getattr(course, "can_create_own_exams", True)),
-        can_check_answers=bool(getattr(course, "can_check_answers", True)),
-        can_design_sheets=bool(getattr(course, "can_design_sheets", True)),
-        menu_permissions=normalize_menu_permissions(getattr(course, "menu_permissions", None)),
+        can_create_own_exams=(
+            bool(getattr(course, "can_create_own_exams", True))
+            and (eff_caps["can_create_own_exams"] if eff_caps else True)
+        ),
+        can_check_answers=(
+            bool(getattr(course, "can_check_answers", True))
+            and (eff_caps["can_check_answers"] if eff_caps else True)
+        ),
+        can_design_sheets=(
+            bool(getattr(course, "can_design_sheets", True))
+            and (eff_caps["can_design_sheets"] if eff_caps else True)
+        ),
+        menu_permissions=eff_menu,
         scan_price_cents=getattr(course, "scan_price_cents", None),
         booklet_mode=getattr(course, "booklet_mode", None) or "anonymous",
         booklet_unit_price=float(getattr(course, "booklet_unit_price", 0) or 0),

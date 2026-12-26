@@ -241,7 +241,13 @@ export default function CoursePanelPage() {
           {activeTab === "sheets" && (
             <SheetsTab courseId={courseId} canDesignSheets={dashboard.can_design_sheets !== false} />
           )}
-          {activeTab === "operators" && <OperatorsTab courseId={courseId} canManage={canManageOperators} />}
+          {activeTab === "operators" && (
+            <OperatorsTab
+              courseId={courseId}
+              canManage={canManageOperators}
+              courseMenuPermissions={dashboard.menu_permissions ?? []}
+            />
+          )}
         </>
       ) : null}
     </div>

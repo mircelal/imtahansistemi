@@ -309,6 +309,7 @@ class CourseOperatorMemberOut(BaseModel):
     user_id: int
     email: str
     full_name: str
+    menu_permissions: list[str] = Field(default_factory=list)
 
 
 class CourseStaffMemberOut(BaseModel):
@@ -318,12 +319,14 @@ class CourseStaffMemberOut(BaseModel):
     phone: str | None = None
     role: str
     kind: Literal["manager", "operator"]
+    menu_permissions: list[str] = Field(default_factory=list)
 
 
 class CourseStaffUpdate(BaseModel):
     full_name: str | None = Field(default=None, min_length=1, max_length=255)
     email: EmailStr | None = None
     phone: str | None = Field(default=None, max_length=64)
+    menu_permissions: list[str] | None = None
 
 
 class CourseStaffPasswordReset(BaseModel):
@@ -332,12 +335,14 @@ class CourseStaffPasswordReset(BaseModel):
 
 class CourseOperatorAttachRequest(BaseModel):
     operator_user_id: int = Field(ge=1)
+    menu_permissions: list[str] | None = None
 
 
 class CourseOperatorInviteRequest(BaseModel):
     email: EmailStr
     full_name: str = Field(..., min_length=1, max_length=255)
     password: str = Field(..., min_length=6, max_length=128)
+    menu_permissions: list[str] | None = None
 
 
 class CourseDashboardStats(BaseModel):

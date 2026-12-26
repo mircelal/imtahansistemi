@@ -273,12 +273,13 @@ class Course(Base):
 
 
 class CourseOperator(Base):
-    """Kurs meneceri/administrator tərəfindən təyin olunan operator — yalnız bu kurs üzrə tam icazə."""
+    """Kurs meneceri/administrator tərəfindən təyin olunan operator — yalnız bu kurs üzrə icazələr."""
 
     __tablename__ = "course_operators"
 
     course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True)
     operator_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True)
+    menu_permissions: Mapped[list[str] | None] = mapped_column(JSON, nullable=True, default=None)
 
 
 class CourseExamGrant(Base):

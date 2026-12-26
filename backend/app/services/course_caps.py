@@ -7,6 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import Course, CourseExamGrant, CourseOperator, Exam, User, UserRole
+from app.services.course_menu import effective_operator_menu
 
 
 async def get_course_exam_grant(
@@ -71,6 +72,23 @@ async def resolve_billing_course_for_user_exam(
     return int(grants[0].course_id)
 
 
+async def _assert_operator_menu_allows(
+    db: AsyncSession, *, course: Course, user: User, key: str, detail: str
+) -> None:
+    if user.role != UserRole.OPERATOR:
+        return
+    link = await db.scalar(
+        select(CourseOperator).where(
+            CourseOperator.course_id == course.id,
+            CourseOperator.operator_user_id == user.id,
+        )
+    )
+    if link is None or link.menu_permissions is None:
+        return
+    if key not in effective_operator_menu(course.menu_permissions, link.menu_permissions):
+        raise HTTPException(status_code=403, detail=detail)
+
+
 async def assert_course_can_check_exam(db: AsyncSession, user: User, exam: Exam) -> None:
     """Skan / yoxlama yazısı — admin həmişə; kurs üçün bayraq və ya qrant."""
     if user.role == UserRole.ADMIN:
@@ -86,6 +104,9 @@ async def assert_course_can_check_exam(db: AsyncSession, user: User, exam: Exam)
                 status_code=403,
                 detail="Bu kursun cavab yoxlaması icazəsi yoxdur — administratorla əlaqə saxlayın",
             )
+        await _assert_operator_menu_allows(
+            db, course=course, user=user, key="scan", detail="Bu operator üçün skan icazəsi açılmayıb"
+        )
         return
     # Platform exam
     course_ids = await user_course_ids_for_staff(db, user)
@@ -107,6 +128,30 @@ async def assert_course_can_check_exam(db: AsyncSession, user: User, exam: Exam)
             status_code=403,
             detail="Bu ümumi imtahan üçün kursa yoxlama icazəsi verilməyib",
         )
+    if user.role == UserRole.OPERATOR:
+        grant_cids = list(
+            (
+                await db.scalars(
+                    select(CourseExamGrant.course_id).where(
+                        CourseExamGrant.exam_id == exam.id,
+                        CourseExamGrant.course_id.in_(course_ids),
+                        CourseExamGrant.can_check.is_(True),
+                    )
+                )
+            ).all()
+        )
+        rows = (
+            await db.execute(
+                select(Course, CourseOperator.menu_permissions)
+                .join(CourseOperator, CourseOperator.course_id == Course.id)
+                .where(Course.id.in_(grant_cids), CourseOperator.operator_user_id == user.id)
+            )
+        ).all()
+        if not any(
+            op_perms is None or "scan" in effective_operator_menu(c.menu_permissions, op_perms)
+            for c, op_perms in rows
+        ):
+            raise HTTPException(status_code=403, detail="Bu operator üçün skan icazəsi açılmayıb")
 
 
 async def assert_course_can_design(db: AsyncSession, course_id: int, user: User) -> None:
@@ -120,6 +165,13 @@ async def assert_course_can_design(db: AsyncSession, course_id: int, user: User)
             status_code=403,
             detail="Bu kursun cavab kartı dizaynı icazəsi yoxdur — administrator hazır kart təyin edə bilər",
         )
+    await _assert_operator_menu_allows(
+        db,
+        course=course,
+        user=user,
+        key="answer_sheet",
+        detail="Bu operator üçün cavab vərəqi icazəsi açılmayıb",
+    )
 
 
 async def user_may_access_platform_exam_for_check(

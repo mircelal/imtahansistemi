@@ -90,7 +90,7 @@ from app.services.course_booklet import (
     validate_and_build_entry,
 )
 from app.services.course_dashboard import build_course_dashboard, list_platform_exams_for_course
-from app.services.course_menu import caps_from_menu, normalize_menu_permissions
+from app.services.course_menu import caps_from_menu, effective_operator_menu, normalize_menu_permissions
 from app.services.course_wallet import (
     adjust_wallet_balance,
     amount_to_cents,
@@ -124,7 +124,13 @@ _ADMIN_ONLY_COURSE_CAPS = frozenset(
 )
 
 
-def _course_out(row: Course) -> CourseOut:
+def _course_out(row: Course, *, operator_menu_permissions: list[str] | None = None) -> CourseOut:
+    eff_menu = (
+        effective_operator_menu(getattr(row, "menu_permissions", None), operator_menu_permissions)
+        if operator_menu_permissions is not None
+        else normalize_menu_permissions(getattr(row, "menu_permissions", None))
+    )
+    eff_caps = caps_from_menu(eff_menu) if operator_menu_permissions is not None else None
     return CourseOut(
         id=row.id,
         name=row.name,
@@ -133,10 +139,19 @@ def _course_out(row: Course) -> CourseOut:
         has_logo=bool(row.logo_object_key),
         created_at=row.created_at,
         is_active=row.is_active,
-        can_create_own_exams=bool(getattr(row, "can_create_own_exams", True)),
-        can_check_answers=bool(getattr(row, "can_check_answers", True)),
-        can_design_sheets=bool(getattr(row, "can_design_sheets", True)),
-        menu_permissions=normalize_menu_permissions(getattr(row, "menu_permissions", None)),
+        can_create_own_exams=(
+            bool(getattr(row, "can_create_own_exams", True))
+            and (eff_caps["can_create_own_exams"] if eff_caps else True)
+        ),
+        can_check_answers=(
+            bool(getattr(row, "can_check_answers", True))
+            and (eff_caps["can_check_answers"] if eff_caps else True)
+        ),
+        can_design_sheets=(
+            bool(getattr(row, "can_design_sheets", True))
+            and (eff_caps["can_design_sheets"] if eff_caps else True)
+        ),
+        menu_permissions=eff_menu,
         scan_price_cents=getattr(row, "scan_price_cents", None),
         booklet_mode=getattr(row, "booklet_mode", None) or "anonymous",
         booklet_unit_price=float(getattr(row, "booklet_unit_price", 0) or 0),
@@ -149,16 +164,34 @@ def _course_out(row: Course) -> CourseOut:
     )
 
 
+async def _operator_menu_for(db: AsyncSession, course_id: int, user: User) -> list[str] | None:
+    if user.role != UserRole.OPERATOR:
+        return None
+    return await db.scalar(
+        select(CourseOperator.menu_permissions).where(
+            CourseOperator.course_id == course_id,
+            CourseOperator.operator_user_id == user.id,
+        )
+    )
+
+
 @router.get("/", response_model=list[CourseOut])
 async def list_courses(db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    if user.role == UserRole.STUDENT:
+        return []
+    if user.role == UserRole.OPERATOR:
+        rows = (
+            await db.execute(
+                select(Course, CourseOperator.menu_permissions)
+                .join(CourseOperator, CourseOperator.course_id == Course.id)
+                .where(CourseOperator.operator_user_id == user.id)
+                .order_by(Course.id.desc())
+            )
+        ).all()
+        return [_course_out(row, operator_menu_permissions=op_perms) for row, op_perms in rows]
     query = select(Course).order_by(Course.id.desc())
     if user.role == UserRole.MANAGER:
         query = query.where(Course.manager_id == user.id)
-    elif user.role == UserRole.OPERATOR:
-        assigned = select(CourseOperator.course_id).where(CourseOperator.operator_user_id == user.id)
-        query = query.where(Course.id.in_(assigned))
-    elif user.role == UserRole.STUDENT:
-        return []
     rows = (await db.scalars(query)).all()
     return [_course_out(row) for row in rows]
 
@@ -350,15 +383,23 @@ async def list_course_operators(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await ensure_course_manager_or_admin(course_id, user, db)
+    course = await ensure_course_manager_or_admin(course_id, user, db)
     stmt = (
-        select(User)
+        select(User, CourseOperator.menu_permissions)
         .join(CourseOperator, CourseOperator.operator_user_id == User.id)
         .where(CourseOperator.course_id == course_id)
         .order_by(User.full_name, User.id)
     )
-    rows = (await db.scalars(stmt)).all()
-    return [CourseOperatorMemberOut(user_id=u.id, email=u.email, full_name=u.full_name) for u in rows]
+    rows = (await db.execute(stmt)).all()
+    return [
+        CourseOperatorMemberOut(
+            user_id=u.id,
+            email=u.email,
+            full_name=u.full_name,
+            menu_permissions=effective_operator_menu(course.menu_permissions, op_perms),
+        )
+        for u, op_perms in rows
+    ]
 
 
 @router.post("/{course_id}/operators", response_model=CourseOperatorMemberOut)
@@ -368,7 +409,7 @@ async def attach_course_operator(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await ensure_course_manager_or_admin(course_id, user, db)
+    course = await ensure_course_manager_or_admin(course_id, user, db)
     op_user = await db.get(User, payload.operator_user_id)
     if op_user is None or op_user.role != UserRole.OPERATOR:
         raise HTTPException(status_code=400, detail="Yalnız operator rolundakı istifadəçi təyin oluna bilər")
@@ -380,9 +421,25 @@ async def attach_course_operator(
     )
     if exists is not None:
         raise HTTPException(status_code=400, detail="Bu operator artıq bu kursa təyin olunub")
-    db.add(CourseOperator(course_id=course_id, operator_user_id=payload.operator_user_id))
+    op_perms = (
+        effective_operator_menu(course.menu_permissions, payload.menu_permissions)
+        if payload.menu_permissions is not None
+        else None
+    )
+    db.add(
+        CourseOperator(
+            course_id=course_id,
+            operator_user_id=payload.operator_user_id,
+            menu_permissions=op_perms,
+        )
+    )
     await db.commit()
-    return CourseOperatorMemberOut(user_id=op_user.id, email=op_user.email, full_name=op_user.full_name)
+    return CourseOperatorMemberOut(
+        user_id=op_user.id,
+        email=op_user.email,
+        full_name=op_user.full_name,
+        menu_permissions=effective_operator_menu(course.menu_permissions, op_perms),
+    )
 
 
 @router.post("/{course_id}/operators/invite", response_model=CourseOperatorMemberOut)
@@ -392,7 +449,7 @@ async def invite_course_operator(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await ensure_course_manager_or_admin(course_id, user, db)
+    course = await ensure_course_manager_or_admin(course_id, user, db)
     dup = await db.scalar(select(User).where(User.email == payload.email))
     if dup is not None:
         raise HTTPException(status_code=400, detail="Bu e-poçt artıq sistemdə qeydiyyatdadır — mövcud operatoru təyin edin")
@@ -404,10 +461,26 @@ async def invite_course_operator(
     )
     db.add(op_user)
     await db.flush()
-    db.add(CourseOperator(course_id=course_id, operator_user_id=op_user.id))
+    op_perms = (
+        effective_operator_menu(course.menu_permissions, payload.menu_permissions)
+        if payload.menu_permissions is not None
+        else None
+    )
+    db.add(
+        CourseOperator(
+            course_id=course_id,
+            operator_user_id=op_user.id,
+            menu_permissions=op_perms,
+        )
+    )
     await db.commit()
     await db.refresh(op_user)
-    return CourseOperatorMemberOut(user_id=op_user.id, email=op_user.email, full_name=op_user.full_name)
+    return CourseOperatorMemberOut(
+        user_id=op_user.id,
+        email=op_user.email,
+        full_name=op_user.full_name,
+        menu_permissions=effective_operator_menu(course.menu_permissions, op_perms),
+    )
 
 
 async def _resolve_course_staff_user(
@@ -440,6 +513,7 @@ async def list_course_staff(
 ):
     """Kurs meneceri + operatorlar (admin/menecer)."""
     course = await ensure_course_manager_or_admin(course_id, user, db)
+    course_menus = normalize_menu_permissions(course.menu_permissions)
     out: list[CourseStaffMemberOut] = []
     mgr = await db.get(User, course.manager_id)
     if mgr is not None and mgr.deleted_at is None:
@@ -451,17 +525,18 @@ async def list_course_staff(
                 phone=mgr.phone,
                 role=str(mgr.role.value if hasattr(mgr.role, "value") else mgr.role),
                 kind="manager",
+                menu_permissions=course_menus,
             )
         )
     ops = (
-        await db.scalars(
-            select(User)
+        await db.execute(
+            select(User, CourseOperator.menu_permissions)
             .join(CourseOperator, CourseOperator.operator_user_id == User.id)
             .where(CourseOperator.course_id == course_id, User.deleted_at.is_(None))
             .order_by(User.full_name, User.id)
         )
     ).all()
-    for u in ops:
+    for u, op_perms in ops:
         out.append(
             CourseStaffMemberOut(
                 user_id=u.id,
@@ -470,6 +545,7 @@ async def list_course_staff(
                 phone=u.phone,
                 role=str(u.role.value if hasattr(u.role, "value") else u.role),
                 kind="operator",
+                menu_permissions=effective_operator_menu(course_menus, op_perms),
             )
         )
     return out
@@ -483,9 +559,11 @@ async def update_course_staff(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await ensure_course_manager_or_admin(course_id, user, db)
+    course = await ensure_course_manager_or_admin(course_id, user, db)
     target, kind = await _resolve_course_staff_user(db, course_id, staff_user_id)
     data = payload.model_dump(exclude_unset=True)
+    has_menu_update = "menu_permissions" in data
+    raw_menu_perms = data.pop("menu_permissions", None)
     if "email" in data and data["email"] is not None:
         new_email = str(data["email"]).strip().lower()
         if new_email != target.email.lower():
@@ -500,6 +578,22 @@ async def update_course_staff(
         data["phone"] = phone or None
     for key, value in data.items():
         setattr(target, key, value)
+    eff_menu = normalize_menu_permissions(course.menu_permissions)
+    if kind == "operator":
+        link = await db.scalar(
+            select(CourseOperator).where(
+                CourseOperator.course_id == course_id,
+                CourseOperator.operator_user_id == staff_user_id,
+            )
+        )
+        if link is not None:
+            if has_menu_update:
+                link.menu_permissions = (
+                    effective_operator_menu(course.menu_permissions, raw_menu_perms)
+                    if raw_menu_perms is not None
+                    else None
+                )
+            eff_menu = effective_operator_menu(course.menu_permissions, link.menu_permissions)
     await db.commit()
     await db.refresh(target)
     return CourseStaffMemberOut(
@@ -509,6 +603,7 @@ async def update_course_staff(
         phone=target.phone,
         role=str(target.role.value if hasattr(target.role, "value") else target.role),
         kind=kind,  # type: ignore[arg-type]
+        menu_permissions=eff_menu,
     )
 
 
@@ -625,7 +720,8 @@ async def get_course_dashboard(
     user: User = Depends(get_current_user),
 ):
     row = await ensure_course_access(course_id, user, db)
-    return await build_course_dashboard(db, row)
+    op_perms = await _operator_menu_for(db, course_id, user)
+    return await build_course_dashboard(db, row, operator_menu_permissions=op_perms)
 
 
 @router.get("/{course_id}/wallet", response_model=CourseWalletOut)
@@ -933,7 +1029,8 @@ async def get_course(
     course_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
 ):
     row = await ensure_course_access(course_id, user, db)
-    return _course_out(row)
+    op_perms = await _operator_menu_for(db, course_id, user)
+    return _course_out(row, operator_menu_permissions=op_perms)
 
 
 @router.put("/{course_id}", response_model=CourseOut)

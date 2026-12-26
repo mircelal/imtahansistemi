@@ -18,7 +18,7 @@ from app.limiter import limiter
 from app.models.entities import Certificate, CertificateProgram, Course, Student, SystemSetting, User, UserRole
 from app.services import certificates as svc
 from app.services.certificate_pdf import CertificateView, render_certificate_pdf
-from app.services.course_menu import course_allows, staff_course_ids, staff_menu_course
+from app.services.course_menu import staff_allowed_courses, staff_menu_course
 from app.services.storage import StorageService
 
 _settings = get_settings()
@@ -259,9 +259,9 @@ async def scopes(user: User = Depends(require_cert_staff), db: AsyncSession = De
         return [ScopeOut(course_id=None, name="Sistem sertifikatları")] + [
             ScopeOut(course_id=c.id, name=c.name) for c in courses
         ]
-    ids = await staff_course_ids(db, user)
-    courses = (await db.scalars(select(Course).where(Course.id.in_(ids)).order_by(Course.name))).all() if ids else []
-    return [ScopeOut(course_id=c.id, name=c.name) for c in courses if course_allows(c, MENU_KEY)]
+    courses = await staff_allowed_courses(db, user, MENU_KEY)
+    courses.sort(key=lambda c: (c.name or "").lower())
+    return [ScopeOut(course_id=c.id, name=c.name) for c in courses]
 
 
 @router.get("/programs", response_model=list[ProgramOut])

@@ -14,6 +14,7 @@ import {
 import EmptyState from "../../../components/ui/EmptyState";
 import { hig } from "../../../design/tokens";
 import { useAuthStore } from "../../../store/authStore";
+import CourseMenuPermissionsField from "../CourseMenuPermissionsField";
 
 type InviteOperatorForm = {
   email: string;
@@ -24,6 +25,7 @@ type InviteOperatorForm = {
 type Props = {
   courseId: number;
   canManage: boolean;
+  courseMenuPermissions: string[];
 };
 
 const fieldClass =
@@ -220,11 +222,113 @@ function StaffEditSheet({
   );
 }
 
-export default function OperatorsTab({ courseId, canManage }: Props) {
+function OperatorMenusSheet({
+  courseId,
+  member,
+  courseMenuPermissions,
+  onClose,
+}: {
+  courseId: number;
+  member: CourseStaffMember;
+  courseMenuPermissions: string[];
+  onClose: () => void;
+}) {
+  const qc = useQueryClient();
+  const [menus, setMenus] = useState<string[]>(member.menu_permissions ?? []);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setMenus(member.menu_permissions ?? []);
+    setError(null);
+  }, [member]);
+
+  const saveMut = useMutation({
+    mutationFn: () =>
+      updateCourseStaff(courseId, member.user_id, {
+        menu_permissions: menus,
+      }),
+    onSuccess: async () => {
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["course-staff", courseId] }),
+        qc.invalidateQueries({ queryKey: ["course-operators", courseId] }),
+      ]);
+      onClose();
+    },
+    onError: (e) => setError(errMsg(e)),
+  });
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="max-h-[92vh] w-full overflow-y-auto rounded-t-[20px] bg-white p-5 shadow-xl sm:max-w-xl sm:rounded-[20px] sm:p-6"
+        onClick={(ev) => ev.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="operator-menus-title"
+      >
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <p className={hig.kicker}>Operator menyuları</p>
+            <h2 id="operator-menus-title" className="text-[22px] font-semibold text-[#1d1d1f]">
+              {member.full_name}
+            </h2>
+          </div>
+          <button type="button" className="min-h-11 min-w-11 text-[#6e6e73]" onClick={onClose} aria-label="Bağla">
+            ✕
+          </button>
+        </div>
+
+        <CourseMenuPermissionsField
+          value={menus}
+          onChange={setMenus}
+          allowedKeys={courseMenuPermissions}
+          disabled={saveMut.isPending}
+          description="Operator yalnız sizin ona açdığınız menyuları görür. İdarə paneli həmişə açıqdır."
+        />
+
+        {error ? <p className="mt-4 text-[14px] text-[#ff3b30]">{error}</p> : null}
+
+        <div className="mt-5 flex gap-2">
+          <button
+            type="button"
+            className="inline-flex min-h-11 flex-1 items-center justify-center rounded-[12px] bg-[#f2f2f7] px-4 text-[15px] font-semibold text-[#1d1d1f]"
+            onClick={onClose}
+          >
+            Ləğv et
+          </button>
+          <button
+            type="button"
+            disabled={saveMut.isPending}
+            className="inline-flex min-h-11 flex-1 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white disabled:opacity-50"
+            onClick={() => saveMut.mutate()}
+          >
+            {saveMut.isPending ? "Saxlanır…" : "Yadda saxla"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default function OperatorsTab({ courseId, canManage, courseMenuPermissions }: Props) {
   const qc = useQueryClient();
   const isAdmin = useAuthStore((s) => s.user?.role === "admin");
   const [attachUserId, setAttachUserId] = useState("");
   const [editing, setEditing] = useState<CourseStaffMember | null>(null);
+  const [editingMenus, setEditingMenus] = useState<CourseStaffMember | null>(null);
+  const [inviteMenus, setInviteMenus] = useState<string[]>(courseMenuPermissions);
+  const [inviteMenusTouched, setInviteMenusTouched] = useState(false);
+
+  const courseMenusKey = courseMenuPermissions.join(",");
+  useEffect(() => {
+    if (!inviteMenusTouched) {
+      setInviteMenus(courseMenuPermissions);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [courseMenusKey, inviteMenusTouched]);
 
   const inviteForm = useForm<InviteOperatorForm>({
     defaultValues: { email: "", full_name: "", password: "" },
@@ -259,9 +363,12 @@ export default function OperatorsTab({ courseId, canManage }: Props) {
   });
 
   const inviteMut = useMutation({
-    mutationFn: (payload: InviteOperatorForm) => inviteCourseOperator(courseId, payload),
+    mutationFn: (payload: InviteOperatorForm) =>
+      inviteCourseOperator(courseId, { ...payload, menu_permissions: inviteMenus }),
     onSuccess: async () => {
       inviteForm.reset();
+      setInviteMenus(courseMenuPermissions);
+      setInviteMenusTouched(false);
       await qc.invalidateQueries({ queryKey: ["course-staff", courseId] });
       await qc.invalidateQueries({ queryKey: ["course-operators", courseId] });
       await qc.invalidateQueries({ queryKey: ["auth-operators-pool"] });
@@ -291,6 +398,14 @@ export default function OperatorsTab({ courseId, canManage }: Props) {
     <div className="space-y-6">
       {editing ? (
         <StaffEditSheet courseId={courseId} member={editing} onClose={() => setEditing(null)} />
+      ) : null}
+      {editingMenus ? (
+        <OperatorMenusSheet
+          courseId={courseId}
+          member={editingMenus}
+          courseMenuPermissions={courseMenuPermissions}
+          onClose={() => setEditingMenus(null)}
+        />
       ) : null}
 
       <section className={`${hig.card} p-5`}>
@@ -346,8 +461,18 @@ export default function OperatorsTab({ courseId, canManage }: Props) {
                     {op.email}
                     {op.phone ? ` · ${op.phone}` : ""}
                   </p>
+                  <p className="mt-0.5 text-[12px] text-[#6e6e73]">
+                    Menyular: {(op.menu_permissions ?? []).length} / {courseMenuPermissions.length}
+                  </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="inline-flex min-h-11 items-center rounded-[12px] bg-[#007aff]/10 px-4 text-[15px] font-semibold text-[#007aff]"
+                    onClick={() => setEditingMenus(op)}
+                  >
+                    Menyular
+                  </button>
                   <button
                     type="button"
                     className="inline-flex min-h-11 items-center rounded-[12px] bg-white px-4 text-[15px] font-semibold text-[#007aff]"
@@ -427,6 +552,22 @@ export default function OperatorsTab({ courseId, canManage }: Props) {
             autoComplete="new-password"
             {...inviteForm.register("password", { required: true, minLength: 6 })}
           />
+          <div className="sm:col-span-3">
+            <p className="mb-2 text-[13px] font-semibold text-[#1d1d1f]">Operator üçün açıq menyular</p>
+            <CourseMenuPermissionsField
+              value={inviteMenus}
+              onChange={(next) => {
+                setInviteMenusTouched(true);
+                setInviteMenus(next);
+              }}
+              allowedKeys={courseMenuPermissions}
+              disabled={inviteMut.isPending}
+              description="Yalnız kursunuzda açıq olan menyulardan seçim edə bilərsiniz."
+            />
+          </div>
+          {inviteMut.isError ? (
+            <p className="text-[14px] text-[#ff3b30] sm:col-span-3">{errMsg(inviteMut.error)}</p>
+          ) : null}
           <button
             type="submit"
             disabled={inviteMut.isPending}
