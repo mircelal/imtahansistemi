@@ -17,7 +17,7 @@ $ComposeArgs = @(
 function Write-DeployLog {
     param([string]$Message)
     $line = "{0} {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message
-    Write-Output $line
+    Write-Host $line
     Add-Content -Path $LogFile -Value $line -Encoding UTF8
 }
 
