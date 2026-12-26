@@ -41,9 +41,15 @@ from app.schemas.open_questions import (
     EssayTaskItemOut,
     ExamAssignedMarkerBrief,
     MarkerAllocationRow,
+    MarkerCabinetSummaryOut,
+    MarkerGradeTaskIn,
+    MarkerGradeTaskOut,
     MarkerProfileCreateIn,
     MarkerProfileOut,
     MarkerProfileUpdateIn,
+    MarkerTaskDetailOut,
+    MarkerTaskListItemOut,
+    MarkerWalletTxOut,
     OpenQuestionAccessOut,
     OpenQuestionCourseExamOut,
     OpenQuestionCourseOut,
@@ -64,8 +70,12 @@ from app.services.essay_grading import (
     grading_progress,
     list_active_graders,
     list_grading_items,
+    parse_item_id,
     replace_graders,
+    save_item_grade,
 )
+from app.services.storage import StorageService
+from app.config import get_settings
 
 
 def _clean_str_list(items: list[str] | None) -> list[str]:
@@ -1393,4 +1403,407 @@ async def run_exam_ai_grading(
         exam_id=exam.id,
         graded_count=graded,
         message=f"AI yoxlaması tamamlandı: {graded} cavab işləndi.",
+    )
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# M3: Marker şəxsi kabineti və anonim sürətli yoxlama
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+def _anon_code(task_id: int) -> str:
+    return f"KOD-{task_id:05d}"
+
+
+async def get_marker_cabinet(db: AsyncSession, user: User) -> MarkerCabinetSummaryOut:
+    profile = (
+        await db.execute(select(MarkerProfile).where(MarkerProfile.user_id == user.id))
+    ).scalar_one_or_none()
+
+    task_rows = (
+        await db.execute(
+            select(EssayTaskAssignment).where(EssayTaskAssignment.marker_user_id == user.id)
+        )
+    ).scalars().all()
+
+    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    assigned_count = len(task_rows)
+    pending_count = 0
+    revision_count = 0
+    graded_count = 0
+    approved_count = 0
+    today_graded_count = 0
+
+    for t in task_rows:
+        st = t.status or "assigned"
+        if st in ("pending", "assigned", "in_progress"):
+            pending_count += 1
+        elif st == "revision_requested":
+            revision_count += 1
+        elif st == "graded":
+            graded_count += 1
+        elif st in ("approved", "published"):
+            approved_count += 1
+        if t.graded_at and t.graded_at >= today_start:
+            today_graded_count += 1
+
+    wallet_map = await _marker_wallet_summary_map(db)
+    w = wallet_map.get(user.id, {"pending": 0.0, "approved": 0.0, "paid": 0.0})
+    pending_bal = round(max(0.0, float(w.get("pending", 0.0))), 2)
+    approved_total = float(w.get("approved", 0.0))
+    paid_out = round(max(0.0, float(w.get("paid", 0.0))), 2)
+    approved_bal = round(max(0.0, approved_total - paid_out), 2)
+
+    tx_rows = (
+        await db.execute(
+            select(MarkerWalletTransaction)
+            .where(MarkerWalletTransaction.marker_user_id == user.id)
+            .order_by(MarkerWalletTransaction.created_at.desc(), MarkerWalletTransaction.id.desc())
+            .limit(80)
+        )
+    ).scalars().all()
+
+    exam_ids = {t.exam_id for t in tx_rows if t.exam_id}
+    exam_titles: dict[int, str] = {}
+    if exam_ids:
+        for eid, title in (
+            await db.execute(select(Exam.id, Exam.title).where(Exam.id.in_(exam_ids)))
+        ).all():
+            exam_titles[int(eid)] = str(title or "")
+
+    recent_tx = [
+        MarkerWalletTxOut(
+            id=tx.id,
+            tx_type=tx.tx_type,
+            amount_azn=round(float(tx.amount_azn or 0.0), 4),
+            exam_id=tx.exam_id,
+            exam_title=exam_titles.get(tx.exam_id) if tx.exam_id else None,
+            subject_name=tx.subject_name,
+            question_count=int(tx.question_count or 1),
+            rate_azn=round(float(tx.rate_azn or 0.0), 4),
+            note=tx.note,
+            created_at=tx.created_at,
+        )
+        for tx in tx_rows
+    ]
+
+    return MarkerCabinetSummaryOut(
+        user_id=user.id,
+        full_name=user.full_name,
+        email=user.email,
+        is_active=bool(profile.is_active) if profile else True,
+        has_profile=profile is not None,
+        subjects=list(profile.subjects_json or []) if profile else [],
+        grades=[int(g) for g in (profile.grades_json or [])] if profile else [],
+        default_rate_azn=float(profile.default_rate_azn or 0.03) if profile else 0.03,
+        subject_rates=dict(profile.subject_rates_json or {}) if profile else {},
+        daily_limit=int(profile.daily_limit or 200) if profile else 200,
+        assigned_count=assigned_count,
+        pending_count=pending_count,
+        revision_count=revision_count,
+        graded_count=graded_count,
+        approved_count=approved_count,
+        today_graded_count=today_graded_count,
+        pending_balance_azn=pending_bal,
+        approved_balance_azn=approved_bal,
+        paid_out_azn=paid_out,
+        recent_transactions=recent_tx,
+    )
+
+
+def _marker_task_sort_key(t: EssayTaskAssignment) -> tuple[int, int, int, int]:
+    st = t.status or "assigned"
+    if st == "revision_requested":
+        prio = 0
+    elif st in ("assigned", "pending", "in_progress"):
+        prio = 1
+    elif st == "graded":
+        prio = 2
+    else:
+        prio = 3
+    return (prio, int(t.exam_id), int(t.question_number), int(t.id))
+
+
+async def list_my_marker_tasks(
+    db: AsyncSession,
+    user: User,
+    *,
+    status: str | None = None,
+    subject_name: str | None = None,
+    exam_id: int | None = None,
+    limit: int = 300,
+) -> list[MarkerTaskListItemOut]:
+    q = select(EssayTaskAssignment).where(EssayTaskAssignment.marker_user_id == user.id)
+    if exam_id:
+        q = q.where(EssayTaskAssignment.exam_id == exam_id)
+    if subject_name:
+        q = q.where(func.lower(EssayTaskAssignment.subject_name) == subject_name.strip().lower())
+    if status and status != "all":
+        if status == "pending":
+            q = q.where(EssayTaskAssignment.status.in_(("pending", "assigned", "in_progress")))
+        elif status == "approved":
+            q = q.where(EssayTaskAssignment.status.in_(("approved", "published")))
+        else:
+            q = q.where(EssayTaskAssignment.status == status)
+
+    tasks = list((await db.execute(q)).scalars().all())
+    tasks.sort(key=_marker_task_sort_key)
+    tasks = tasks[: max(1, min(limit, 500))]
+    if not tasks:
+        return []
+
+    exam_ids = {t.exam_id for t in tasks}
+    exams = {
+        e.id: e
+        for e in (await db.execute(select(Exam).where(Exam.id.in_(exam_ids)))).scalars().all()
+    }
+    course_ids = {e.course_id for e in exams.values() if e.course_id}
+    courses = {}
+    if course_ids:
+        courses = {
+            cid: name
+            for cid, name in (
+                await db.execute(select(Course.id, Course.name).where(Course.id.in_(course_ids)))
+            ).all()
+        }
+
+    # Build item metadata per exam (max_points, scale, has_crop, source)
+    item_meta_by_exam: dict[int, dict[str, dict[str, Any]]] = {}
+    for eid, ex in exams.items():
+        raw_items = await list_grading_items(db, ex)
+        item_meta_by_exam[eid] = {str(it["item_id"]): it for it in raw_items}
+
+    out: list[MarkerTaskListItemOut] = []
+    for t in tasks:
+        ex = exams.get(t.exam_id)
+        raw = item_meta_by_exam.get(t.exam_id, {}).get(t.item_id, {})
+        source = str(raw.get("source") or ("online" if t.item_id.startswith("online:") else "paper"))
+        out.append(
+            MarkerTaskListItemOut(
+                task_id=t.id,
+                anonymous_code=_anon_code(t.id),
+                exam_id=t.exam_id,
+                exam_title=ex.title if ex else f"İmtahan #{t.exam_id}",
+                course_name=courses.get(ex.course_id) if ex and ex.course_id else None,
+                item_id=t.item_id,
+                source=source,
+                question_number=int(t.question_number),
+                subject_name=t.subject_name,
+                grade_level=t.grade_level,
+                status=t.status or "assigned",
+                rate_azn=round(float(t.rate_azn or 0.0), 4),
+                max_points=float(raw.get("max_points") or 1.0),
+                scale=raw.get("scale"),
+                marker_points=t.marker_points if t.marker_points is not None else raw.get("awarded_points"),
+                approved_points=t.approved_points,
+                has_crop=bool(raw.get("has_crop")),
+                assigned_at=t.assigned_at,
+                graded_at=t.graded_at,
+                review_notes=t.review_notes,
+            )
+        )
+    return out
+
+
+async def get_my_marker_task_detail(
+    db: AsyncSession,
+    user: User,
+    task_id: int,
+) -> MarkerTaskDetailOut:
+    task = await db.get(EssayTaskAssignment, task_id)
+    if task is None or task.marker_user_id != user.id:
+        raise HTTPException(status_code=404, detail="Sizə təyin olunmuş tapşırıq tapılmadı")
+
+    exam = await db.get(Exam, task.exam_id)
+    if exam is None:
+        raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+
+    course_name = None
+    if exam.course_id:
+        course = await db.get(Course, exam.course_id)
+        if course:
+            course_name = course.name
+
+    raw_items = await list_grading_items(db, exam)
+    raw = next((it for it in raw_items if str(it["item_id"]) == task.item_id), None)
+    if raw is None:
+        raise HTTPException(status_code=404, detail="Cavab məlumatı tapılmadı")
+
+    # Neighbor navigation strictly within marker's own tasks
+    my_tasks = list(
+        (
+            await db.execute(
+                select(EssayTaskAssignment).where(EssayTaskAssignment.marker_user_id == user.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    my_tasks.sort(key=_marker_task_sort_key)
+    ids = [t.id for t in my_tasks]
+    try:
+        idx = ids.index(task.id)
+    except ValueError:
+        idx = -1
+    prev_id = ids[idx - 1] if idx > 0 else None
+    next_id = ids[idx + 1] if idx >= 0 and idx + 1 < len(ids) else None
+
+    pending_statuses = ("revision_requested", "assigned", "pending", "in_progress")
+    next_pending = None
+    if idx >= 0:
+        for cand in my_tasks[idx + 1 :] + my_tasks[:idx]:
+            if (cand.status or "assigned") in pending_statuses and cand.id != task.id:
+                next_pending = cand.id
+                break
+
+    has_crop = bool(raw.get("has_crop"))
+    return MarkerTaskDetailOut(
+        task_id=task.id,
+        anonymous_code=_anon_code(task.id),
+        exam_id=task.exam_id,
+        exam_title=exam.title,
+        course_name=course_name,
+        item_id=task.item_id,
+        source=str(raw.get("source") or "paper"),
+        question_number=int(task.question_number),
+        subject_name=task.subject_name,
+        grade_level=task.grade_level,
+        status=task.status or "assigned",
+        rate_azn=round(float(task.rate_azn or 0.0), 4),
+        max_points=float(raw.get("max_points") or 1.0),
+        scale=raw.get("scale"),
+        marker_points=task.marker_points if task.marker_points is not None else raw.get("awarded_points"),
+        approved_points=task.approved_points,
+        has_crop=has_crop,
+        assigned_at=task.assigned_at,
+        graded_at=task.graded_at,
+        review_notes=task.review_notes,
+        stem=str(raw.get("stem") or ""),
+        rubric=raw.get("rubric"),
+        model_answer=raw.get("model_answer"),
+        student_answer=raw.get("student_answer"),
+        notes=raw.get("notes"),
+        crop_url=f"/api/open-questions/marker/tasks/{task.id}/crop" if has_crop else None,
+        prev_task_id=prev_id,
+        next_task_id=next_id,
+        next_pending_task_id=next_pending,
+    )
+
+
+async def get_my_marker_task_crop(
+    db: AsyncSession,
+    user: User,
+    task_id: int,
+) -> bytes:
+    task = await db.get(EssayTaskAssignment, task_id)
+    if task is None or task.marker_user_id != user.id:
+        raise HTTPException(status_code=404, detail="Tapşırıq tapılmadı")
+
+    source, source_pk, question_ref = parse_item_id(task.item_id)
+    if source != "paper":
+        raise HTTPException(status_code=404, detail="Bu cavab üçün şəkil yoxdur")
+    row = await db.get(ScanResult, source_pk)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Skan nəticəsi tapılmadı")
+    session = await db.get(ScanSession, row.session_id)
+    if session is None or session.exam_id != task.exam_id:
+        raise HTTPException(status_code=404, detail="Skan nəticəsi tapılmadı")
+    crops = row.essay_crops if isinstance(row.essay_crops, dict) else {}
+    path = crops.get(str(question_ref))
+    if not path:
+        raise HTTPException(status_code=404, detail="Əlyazma şəkli tapılmadı")
+    settings = get_settings()
+    storage = StorageService()
+    data = storage.get_bytes(settings.minio_bucket_uploads, path)
+    if not data:
+        raise HTTPException(status_code=404, detail="Əlyazma faylı tapılmadı")
+    return data
+
+
+async def grade_my_marker_task(
+    db: AsyncSession,
+    user: User,
+    task_id: int,
+    payload: MarkerGradeTaskIn,
+) -> MarkerGradeTaskOut:
+    task = await db.get(EssayTaskAssignment, task_id)
+    if task is None or task.marker_user_id != user.id:
+        raise HTTPException(status_code=404, detail="Sizə təyin olunmuş tapşırıq tapılmadı")
+    if (task.status or "") in ("approved", "published"):
+        raise HTTPException(status_code=409, detail="Bu tapşırıq artıq mərkəzi olaraq təsdiqlənib və dəyişdirilə bilməz")
+
+    exam = await db.get(Exam, task.exam_id)
+    if exam is None:
+        raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+
+    saved = await save_item_grade(
+        db,
+        exam,
+        task.item_id,
+        awarded_points=float(payload.awarded_points),
+        notes=(payload.notes or "").strip() or None,
+        graded_by=user.id,
+    )
+    snapped_pts = float(saved.get("awarded_points") or 0.0)
+    now = datetime.utcnow()
+    task.marker_points = snapped_pts
+    task.status = "graded"
+    task.graded_at = now
+
+    # Idempotent pending wallet credit (converted to approved in M4 central approval)
+    pending_key = f"pending:{task.id}"
+    approved_key = f"approved:{task.id}"
+    existing_tx = (
+        await db.execute(
+            select(MarkerWalletTransaction.id).where(
+                MarkerWalletTransaction.idempotency_key.in_((pending_key, approved_key))
+            )
+        )
+    ).scalar_one_or_none()
+    rate_val = round(max(0.0, float(task.rate_azn or 0.0)), 4)
+    if existing_tx is None and rate_val > 0:
+        db.add(
+            MarkerWalletTransaction(
+                marker_user_id=user.id,
+                tx_type="earning_pending",
+                amount_azn=rate_val,
+                task_assignment_id=task.id,
+                exam_id=task.exam_id,
+                subject_name=task.subject_name,
+                question_count=1,
+                rate_azn=rate_val,
+                idempotency_key=pending_key,
+                note=f"{_anon_code(task.id)} · Sual #{task.question_number} yoxlandı (təsdiq gözləyir)",
+                created_by_id=user.id,
+            )
+        )
+
+    await db.commit()
+
+    # Recompute pending balance & find next pending task
+    wallet_map = await _marker_wallet_summary_map(db)
+    pending_bal = round(max(0.0, float(wallet_map.get(user.id, {}).get("pending", 0.0))), 2)
+
+    my_tasks = list(
+        (
+            await db.execute(
+                select(EssayTaskAssignment).where(
+                    EssayTaskAssignment.marker_user_id == user.id,
+                    EssayTaskAssignment.status.in_(("revision_requested", "assigned", "pending", "in_progress")),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    my_tasks.sort(key=_marker_task_sort_key)
+    next_pending = next((t.id for t in my_tasks if t.id != task.id), None)
+
+    return MarkerGradeTaskOut(
+        task_id=task.id,
+        status=task.status,
+        awarded_points=snapped_pts,
+        rate_azn=rate_val,
+        pending_balance_azn=pending_bal,
+        next_pending_task_id=next_pending,
     )

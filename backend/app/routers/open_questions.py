@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -18,9 +18,14 @@ from app.schemas.open_questions import (
     EssayOperatorOut,
     EssayOperatorUpdateIn,
     EssayTaskItemOut,
+    MarkerCabinetSummaryOut,
+    MarkerGradeTaskIn,
+    MarkerGradeTaskOut,
     MarkerProfileCreateIn,
     MarkerProfileOut,
     MarkerProfileUpdateIn,
+    MarkerTaskDetailOut,
+    MarkerTaskListItemOut,
     OpenQuestionAccessOut,
     OpenQuestionCourseExamOut,
     OpenQuestionCourseOut,
@@ -36,10 +41,15 @@ from app.services.open_questions import (
     create_essay_operator,
     create_marker,
     distribute_tasks,
+    get_marker_cabinet,
+    get_my_marker_task_crop,
+    get_my_marker_task_detail,
+    grade_my_marker_task,
     list_course_open_exams,
     list_courses_with_open_exams,
     list_essay_operators,
     list_markers,
+    list_my_marker_tasks,
     list_tasks,
     reassign_task,
     resolve_open_question_access,
@@ -243,3 +253,81 @@ async def post_run_ai_grading(
     if not access.can_assign_tasks:
         raise HTTPException(status_code=403, detail="AI yoxlamasını başlatmaq icazəniz yoxdur")
     return await run_exam_ai_grading(db, exam_id, payload, access)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# M3: Marker şəxsi kabineti və anonim yoxlama endpoint-ləri
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+async def _require_marker_access(db: AsyncSession, user: User) -> OpenQuestionAccessOut:
+    access = await resolve_open_question_access(db, user)
+    if not (
+        access.is_marker
+        or access.is_admin
+        or access.is_manager
+        or user.role == UserRole.TEACHER
+    ):
+        raise HTTPException(status_code=403, detail="Marker kabinetinə giriş icazəniz yoxdur")
+    return access
+
+
+@router.get("/marker/cabinet", response_model=MarkerCabinetSummaryOut)
+async def get_my_marker_cabinet(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _require_marker_access(db, user)
+    return await get_marker_cabinet(db, user)
+
+
+@router.get("/marker/tasks", response_model=list[MarkerTaskListItemOut])
+async def get_my_marker_tasks_endpoint(
+    status: str | None = None,
+    subject_name: str | None = None,
+    exam_id: int | None = None,
+    limit: int = 300,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _require_marker_access(db, user)
+    return await list_my_marker_tasks(
+        db,
+        user,
+        status=status,
+        subject_name=subject_name,
+        exam_id=exam_id,
+        limit=limit,
+    )
+
+
+@router.get("/marker/tasks/{task_id}", response_model=MarkerTaskDetailOut)
+async def get_my_marker_task_detail_endpoint(
+    task_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _require_marker_access(db, user)
+    return await get_my_marker_task_detail(db, user, task_id)
+
+
+@router.get("/marker/tasks/{task_id}/crop")
+async def get_my_marker_task_crop_endpoint(
+    task_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _require_marker_access(db, user)
+    data = await get_my_marker_task_crop(db, user, task_id)
+    return Response(content=data, media_type="image/jpeg")
+
+
+@router.post("/marker/tasks/{task_id}/grade", response_model=MarkerGradeTaskOut)
+async def post_grade_my_marker_task(
+    task_id: int,
+    payload: MarkerGradeTaskIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _require_marker_access(db, user)
+    return await grade_my_marker_task(db, user, task_id, payload)

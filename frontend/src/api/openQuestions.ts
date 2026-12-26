@@ -348,3 +348,122 @@ export async function runExamAiGrading(examId: number, retryErrors = false) {
   );
   return data;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// M3: Marker şəxsi kabineti və anonim sürətli yoxlama
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type MarkerWalletTx = {
+  id: number;
+  tx_type: string;
+  amount_azn: number;
+  exam_id: number | null;
+  exam_title: string | null;
+  subject_name: string | null;
+  question_count: number;
+  rate_azn: number;
+  note: string | null;
+  created_at: string;
+};
+
+export type MarkerCabinetSummary = {
+  user_id: number;
+  full_name: string;
+  email: string;
+  is_active: boolean;
+  has_profile: boolean;
+  subjects: string[];
+  grades: number[];
+  default_rate_azn: number;
+  subject_rates: Record<string, number>;
+  daily_limit: number;
+  assigned_count: number;
+  pending_count: number;
+  revision_count: number;
+  graded_count: number;
+  approved_count: number;
+  today_graded_count: number;
+  pending_balance_azn: number;
+  approved_balance_azn: number;
+  paid_out_azn: number;
+  recent_transactions: MarkerWalletTx[];
+};
+
+export type MarkerTaskListItem = {
+  task_id: number;
+  anonymous_code: string;
+  exam_id: number;
+  exam_title: string;
+  course_name: string | null;
+  item_id: string;
+  source: string;
+  question_number: number;
+  subject_name: string | null;
+  grade_level: number | null;
+  status: string;
+  rate_azn: number;
+  max_points: number;
+  scale: number | null;
+  marker_points: number | null;
+  approved_points: number | null;
+  has_crop: boolean;
+  assigned_at: string | null;
+  graded_at: string | null;
+  review_notes: string | null;
+};
+
+export type MarkerTaskDetail = MarkerTaskListItem & {
+  stem: string;
+  rubric: string | null;
+  model_answer: string | null;
+  student_answer: string | null;
+  notes: string | null;
+  crop_url: string | null;
+  prev_task_id: number | null;
+  next_task_id: number | null;
+  next_pending_task_id: number | null;
+};
+
+export type MarkerGradeTaskResult = {
+  task_id: number;
+  status: string;
+  awarded_points: number;
+  rate_azn: number;
+  pending_balance_azn: number;
+  next_pending_task_id: number | null;
+};
+
+export async function getMarkerCabinet() {
+  const { data } = await api.get<MarkerCabinetSummary>("/api/open-questions/marker/cabinet");
+  return data;
+}
+
+export async function listMyMarkerTasks(params?: {
+  status?: string;
+  subject_name?: string;
+  exam_id?: number;
+  limit?: number;
+}) {
+  const { data } = await api.get<MarkerTaskListItem[]>("/api/open-questions/marker/tasks", { params });
+  return data;
+}
+
+export async function getMyMarkerTaskDetail(taskId: number) {
+  const { data } = await api.get<MarkerTaskDetail>(`/api/open-questions/marker/tasks/${taskId}`);
+  return data;
+}
+
+export function markerTaskCropPath(taskId: number) {
+  return `/api/open-questions/marker/tasks/${taskId}/crop`;
+}
+
+export async function gradeMyMarkerTask(
+  taskId: number,
+  payload: { awarded_points: number; notes?: string | null }
+) {
+  const { data } = await api.post<MarkerGradeTaskResult>(
+    `/api/open-questions/marker/tasks/${taskId}/grade`,
+    payload
+  );
+  return data;
+}

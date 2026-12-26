@@ -20,11 +20,12 @@ import { useAuthStore } from "../../store/authStore";
 import TeacherGradingQueuePage from "../TeacherGrading/QueuePage";
 import AiEvaluationTab from "./AiEvaluationTab";
 import AssignGradingModal from "./AssignGradingModal";
+import MarkerCabinetPage from "./MarkerCabinetPage";
 import MarkerModal from "./MarkerModal";
 import OperatorModal from "./OperatorModal";
 import TasksDistributionTab from "./TasksDistributionTab";
 
-type TabId = "dashboard" | "courses" | "tasks" | "ai" | "markers" | "operators" | "queue";
+type TabId = "dashboard" | "courses" | "tasks" | "ai" | "markers" | "operators" | "cabinet" | "queue";
 
 function modeLabel(mode: string) {
   if (mode === "ai") return { text: "Süni intellekt", variant: "success" as const };
@@ -66,6 +67,9 @@ export default function OpenQuestionsPage() {
       ? [{ id: "markers" as const, label: "Marker müəllimlər" }]
       : []),
     ...(access?.is_admin ? [{ id: "operators" as const, label: "Operatorlar" }] : []),
+    ...(access?.is_marker || access?.is_admin
+      ? [{ id: "cabinet" as const, label: "Marker kabineti" }]
+      : []),
     { id: "queue", label: "Yoxlama növbəsi" },
   ];
 
@@ -74,6 +78,7 @@ export default function OpenQuestionsPage() {
 
   const setTab = (next: TabId) => {
     const p = new URLSearchParams(params);
+    p.delete("taskId");
     if (next === "dashboard") p.delete("tab");
     else p.set("tab", next);
     setParams(p, { replace: true });
@@ -122,9 +127,9 @@ export default function OpenQuestionsPage() {
     return <p className="page-container-wide text-sm text-slate-500">Yüklənir…</p>;
   }
 
-  // Müəllimlər (markerlər) öz şəxsi yoxlama növbəsini görür
+  // Müəllimlər (markerlər) öz şəxsi kabinetini və anonim yoxlama ekranını görür
   if (!isHubUser) {
-    return <TeacherGradingQueuePage />;
+    return <MarkerCabinetPage />;
   }
 
   const dash = dashQ.data;
@@ -636,6 +641,9 @@ export default function OpenQuestionsPage() {
           )}
         </Card>
       ) : null}
+
+      {/* TAB 4B: MARKER KABİNETİ */}
+      {activeTab === "cabinet" ? <MarkerCabinetPage embedded /> : null}
 
       {/* TAB 5: YOXLAMA NÖVBƏSİ */}
       {activeTab === "queue" ? <TeacherGradingQueuePage /> : null}

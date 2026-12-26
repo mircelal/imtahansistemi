@@ -289,3 +289,93 @@ class RunAiGradingOut(BaseModel):
     exam_id: int
     graded_count: int = 0
     message: str = ""
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# M3: Marker şəxsi kabineti və anonim sürətli yoxlama
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class MarkerWalletTxOut(BaseModel):
+    id: int
+    tx_type: str
+    amount_azn: float = 0.0
+    exam_id: int | None = None
+    exam_title: str | None = None
+    subject_name: str | None = None
+    question_count: int = 1
+    rate_azn: float = 0.0
+    note: str | None = None
+    created_at: datetime
+
+
+class MarkerCabinetSummaryOut(BaseModel):
+    user_id: int
+    full_name: str
+    email: str
+    is_active: bool = True
+    has_profile: bool = False
+    subjects: list[str] = Field(default_factory=list)
+    grades: list[int] = Field(default_factory=list)
+    default_rate_azn: float = 0.03
+    subject_rates: dict[str, float] = Field(default_factory=dict)
+    daily_limit: int = 200
+    assigned_count: int = 0
+    pending_count: int = 0
+    revision_count: int = 0
+    graded_count: int = 0
+    approved_count: int = 0
+    today_graded_count: int = 0
+    pending_balance_azn: float = 0.0
+    approved_balance_azn: float = 0.0
+    paid_out_azn: float = 0.0
+    recent_transactions: list[MarkerWalletTxOut] = Field(default_factory=list)
+
+
+class MarkerTaskListItemOut(BaseModel):
+    task_id: int
+    anonymous_code: str
+    exam_id: int
+    exam_title: str
+    course_name: str | None = None
+    item_id: str
+    source: str
+    question_number: int
+    subject_name: str | None = None
+    grade_level: int | None = None
+    status: str
+    rate_azn: float = 0.03
+    max_points: float = 1.0
+    scale: int | None = None
+    marker_points: float | None = None
+    approved_points: float | None = None
+    has_crop: bool = False
+    assigned_at: datetime | None = None
+    graded_at: datetime | None = None
+    review_notes: str | None = None
+
+
+class MarkerTaskDetailOut(MarkerTaskListItemOut):
+    stem: str = ""
+    rubric: str | None = None
+    model_answer: str | None = None
+    student_answer: str | None = None
+    notes: str | None = None
+    crop_url: str | None = None
+    prev_task_id: int | None = None
+    next_task_id: int | None = None
+    next_pending_task_id: int | None = None
+
+
+class MarkerGradeTaskIn(BaseModel):
+    awarded_points: float = Field(ge=0.0)
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class MarkerGradeTaskOut(BaseModel):
+    task_id: int
+    status: str
+    awarded_points: float
+    rate_azn: float
+    pending_balance_azn: float
+    next_pending_task_id: int | None = None
