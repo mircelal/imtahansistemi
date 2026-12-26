@@ -29,7 +29,6 @@ import {
 import { createAnswerSheetPreset, getAnswerSheetPreset, updateAnswerSheetPreset } from "../../api/sheetPresets";
 import {
   buildAnswerSheetRequestPayload,
-  buildIdentityFieldsFromSelection,
   defaultAnswerCardIdentity,
   identityForExamCourse,
   type AnswerCardIdentitySelection,
@@ -57,20 +56,6 @@ type BlockRow = {
   from_q: number;
   to_q: number;
 };
-
-const IDENTITY_FIELDS = [
-  ["student_code", "Şagird nömrəsi (6 rəqəm)"],
-  ["school", "Məktəb nömrəsi"],
-  ["class_num", "Sinif"],
-  ["phone", "Əlaqə nömrəsi"],
-  ["first_name", "Ad"],
-  ["last_name", "Soyad"],
-  ["father_name", "Ata adı"],
-  ["foreign_lang", "Xarici dil"],
-  ["group", "Qrup (1–5)"],
-  ["variant", "Variant (A/B)"],
-  ["section", "Bölmə (Az/RU/GÜ)"],
-] as const satisfies ReadonlyArray<readonly [keyof AnswerCardIdentitySelection, string]>;
 
 const labelClass = "block text-[12px] font-medium text-[#6e6e73]";
 const inputClass =
@@ -466,11 +451,6 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   const courseId = examQ.data?.course_id ?? null;
   const visibleTitle = title.trim() || "CAVAB KARTI";
 
-  const identityPreview = useMemo(
-    () => buildIdentityFieldsFromSelection(identityForExamCourse(identity, courseId)),
-    [identity, courseId],
-  );
-
   const codes = useMemo(
     () => new Set(subjects.map((row) => row.code.trim()).filter(Boolean)),
     [subjects],
@@ -864,69 +844,6 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
             }}
           />
         </label>
-      </Panel>
-
-      <Panel
-        title="Cavab kartı — şəxsiyyət sahələri"
-        hint="Ad, soyad və ata adı şaquli A–Z kodu ilə yan-yana durur. İşarələnən sahələr saxlananda kartın şəxsiyyət blokuna düşür."
-      >
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            className="rounded-[12px] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#1d1d1f]"
-            onClick={() => {
-              dirty();
-              setIdentity(identityForExamCourse(defaultAnswerCardIdentity(), courseId));
-            }}
-          >
-            Standart seçimlər
-          </button>
-          <button
-            type="button"
-            className="rounded-[12px] bg-white px-3 py-1.5 text-[12px] font-semibold text-[#1d1d1f]"
-            onClick={() => {
-              dirty();
-              setIdentity(
-                identityForExamCourse(
-                  {
-                    ...defaultAnswerCardIdentity(),
-                    first_name: false,
-                    last_name: false,
-                    father_name: false,
-                    phone: false,
-                    foreign_lang: false,
-                  },
-                  courseId,
-                ),
-              );
-            }}
-          >
-            Yalnız rəqəm və işarələr
-          </button>
-        </div>
-        <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-          {IDENTITY_FIELDS.filter(([key]) => courseId != null || key !== "student_code").map(([key, lab]) => (
-            <li key={key}>
-              <label className="flex min-h-10 cursor-pointer items-center gap-2 rounded-[12px] bg-white px-3 py-2 text-[14px] text-[#1d1d1f]">
-                <input
-                  type="checkbox"
-                  className="h-4 w-4 rounded accent-[#007aff]"
-                  checked={identity[key]}
-                  onChange={(e) => {
-                    dirty();
-                    setIdentity((prev) => ({ ...prev, [key]: e.target.checked }));
-                  }}
-                />
-                <span>{lab}</span>
-              </label>
-            </li>
-          ))}
-        </ul>
-        <p className="mt-2 text-[12px] text-[#6e6e73]">
-          {identityPreview.length > 0
-            ? `Kartda ${identityPreview.length} şəxsiyyət bloku yığılır.`
-            : "Heç bir sahə seçilməyib."}
-        </p>
       </Panel>
 
       {issue ? <p className="text-[13px] text-[#d70015]">{issue}</p> : null}
