@@ -148,11 +148,12 @@ def resolve_student_id_from_scan(
     template_config: dict[str, Any] | None,
     *,
     billing_course_id: int | None = None,
+    target_course_ids: list[int] | None = None,
 ) -> tuple[int | None, str | None]:
     """
     Sinxron SQLAlchemy sessiyası ilə şagird ID və ya (None, səbəb_kodu).
-    Platform imtahanda: billing_course_id (skanı edən kurs) daxilində axtarılır;
-    unikal uyğunluq yoxdursa MANUAL_REVIEW.
+    Platform imtahanda: billing_course_id və ya partiyanın hədəf kursları daxilində axtarılır;
+    sonra qlobal iş nömrəsi ilə unikal uyğunluq yoxlanır.
     """
     from app.models.entities import Student
 
@@ -181,6 +182,19 @@ def resolve_student_id_from_scan(
             return None, "student_not_found"
         return int(st.id), None
 
+    if target_course_ids:
+        scoped = list(
+            db.scalars(
+                select(Student)
+                .where(Student.course_id.in_(target_course_ids), Student.student_number == code)
+                .limit(5)
+            ).all()
+        )
+        if len(scoped) == 1:
+            return int(scoped[0].id), None
+        if len(scoped) > 1:
+            return None, "student_ambiguous_courses"
+
     matches = list(
         db.scalars(select(Student).where(Student.student_number == code).limit(5)).all()
     )
@@ -198,6 +212,7 @@ async def async_resolve_student_id_from_scan(
     template_config: dict[str, Any] | None,
     *,
     billing_course_id: int | None = None,
+    target_course_ids: list[int] | None = None,
 ) -> tuple[int | None, str | None]:
     from app.models.entities import Student
 
@@ -224,6 +239,21 @@ async def async_resolve_student_id_from_scan(
         if st is None:
             return None, "student_not_found"
         return int(st.id), None
+
+    if target_course_ids:
+        scoped = list(
+            (
+                await db.scalars(
+                    select(Student)
+                    .where(Student.course_id.in_(target_course_ids), Student.student_number == code)
+                    .limit(5)
+                )
+            ).all()
+        )
+        if len(scoped) == 1:
+            return int(scoped[0].id), None
+        if len(scoped) > 1:
+            return None, "student_ambiguous_courses"
 
     matches = list(
         (await db.scalars(select(Student).where(Student.student_number == code).limit(5))).all()

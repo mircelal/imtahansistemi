@@ -25,6 +25,7 @@ from app.models.entities import (
     ResultStatus,
     ScanResult,
     ScanSession,
+    ScanSessionCourse,
     SessionStatus,
 )
 from app.services.a3_fold_imposition import is_a3_duplex_fold, split_scan_face_to_panels
@@ -921,8 +922,14 @@ def _reapply_session_corrections(session_id: int, snapshot: dict[str, list[dict[
 
             sess_bill = db.get(ScanSession, row.session_id)
             bill_cid = _billing_course_for_session(db, exam, sess_bill)
+            target_cids = [
+                int(x)
+                for x in db.scalars(
+                    select(ScanSessionCourse.course_id).where(ScanSessionCourse.scan_session_id == row.session_id)
+                ).all()
+            ]
             new_sid, st_reason = resolve_student_id_from_scan(
-                db, exam, merged, tpl_cfg, billing_course_id=bill_cid
+                db, exam, merged, tpl_cfg, billing_course_id=bill_cid, target_course_ids=target_cids or None
             )
             row.detected_answers = merged
             row.score = score_v
@@ -1491,8 +1498,14 @@ def _persist_result(
             )
             sess_bill = db.get(ScanSession, session_id)
             bill_cid = _billing_course_for_session(db, exam, sess_bill)
+            target_cids = [
+                int(x)
+                for x in db.scalars(
+                    select(ScanSessionCourse.course_id).where(ScanSessionCourse.scan_session_id == session_id)
+                ).all()
+            ]
             student_id, st_reason = resolve_student_id_from_scan(
-                db, exam, answers, tpl_cfg, billing_course_id=bill_cid
+                db, exam, answers, tpl_cfg, billing_course_id=bill_cid, target_course_ids=target_cids or None
             )
             conf = float(omr.get("confidence") or 0.0)
             st = ResultStatus.OK

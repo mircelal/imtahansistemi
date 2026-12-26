@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import Response
-from sqlalchemy import or_, select, func
+from sqlalchemy import delete, or_, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.celery_worker import celery_app
@@ -34,6 +34,7 @@ from app.models.entities import (
     ResultStatus,
     ScanResult,
     ScanSession,
+    ScanSessionCourse,
     SessionStatus,
     Student,
     User,
@@ -48,6 +49,7 @@ from app.schemas.scans import (
     ScanQuickUploadOut,
     ScanReadingOut,
     ScanResultOut,
+    ScanSessionCoursesUpdate,
     ScanSessionCreate,
     ScanSessionEnsure,
     ScanSessionOut,
@@ -135,7 +137,13 @@ def _session_status_str(sess: ScanSession) -> str:
     return st.value if hasattr(st, "value") else str(st)
 
 
-def _session_out(sess: ScanSession, exam: Exam | None, operator: User | None) -> ScanSessionOut:
+def _session_out(
+    sess: ScanSession,
+    exam: Exam | None,
+    operator: User | None,
+    *,
+    target_course_ids: list[int] | None = None,
+) -> ScanSessionOut:
     return ScanSessionOut(
         id=sess.id,
         exam_id=sess.exam_id,
@@ -147,7 +155,88 @@ def _session_out(sess: ScanSession, exam: Exam | None, operator: User | None) ->
         processed_images=sess.processed_images or 0,
         created_at=sess.created_at,
         finished_at=sess.finished_at,
+        target_course_ids=list(target_course_ids or []),
     )
+
+
+async def _session_target_course_ids_map(
+    db: AsyncSession, session_ids: list[int]
+) -> dict[int, list[int]]:
+    if not session_ids:
+        return {}
+    rows = (
+        await db.execute(
+            select(ScanSessionCourse.scan_session_id, ScanSessionCourse.course_id)
+            .where(ScanSessionCourse.scan_session_id.in_(session_ids))
+            .order_by(ScanSessionCourse.course_id.asc())
+        )
+    ).all()
+    out: dict[int, list[int]] = {}
+    for sid, cid in rows:
+        out.setdefault(int(sid), []).append(int(cid))
+    return out
+
+
+async def _set_session_target_courses(
+    db: AsyncSession, session_id: int, course_ids: list[int]
+) -> list[int]:
+    clean = sorted({int(c) for c in course_ids if int(c) > 0})
+    if clean:
+        existing = set(
+            (await db.scalars(select(Course.id).where(Course.id.in_(clean)))).all()
+        )
+        missing = [c for c in clean if c not in existing]
+        if missing:
+            raise HTTPException(status_code=400, detail=f"Kurs tapılmadı: {missing}")
+    await db.execute(
+        delete(ScanSessionCourse).where(ScanSessionCourse.scan_session_id == session_id)
+    )
+    for cid in clean:
+        db.add(ScanSessionCourse(scan_session_id=session_id, course_id=cid))
+    await db.flush()
+    return clean
+
+
+async def _rebind_unlinked_students_for_session(
+    db: AsyncSession, session_id: int, exam: Exam, target_course_ids: list[int]
+) -> None:
+    """Kurs seçiləndən sonra şagird kodu oxunub, amma şagirdə bağlanmamış sətirləri yenidən yoxla."""
+    if not target_course_ids or exam.course_id is not None:
+        return
+    unlinked = list(
+        (
+            await db.scalars(
+                select(ScanResult).where(
+                    ScanResult.session_id == session_id,
+                    ScanResult.student_id.is_(None),
+                )
+            )
+        ).all()
+    )
+    if not unlinked:
+        return
+    for res in unlinked:
+        card = compose_card_identity(
+            res.detected_answers if isinstance(res.detected_answers, dict) else {}
+        )
+        code = (card.get("student_code") or "").strip()
+        if not code:
+            continue
+        matches = list(
+            (
+                await db.scalars(
+                    select(Student)
+                    .where(
+                        Student.course_id.in_(target_course_ids),
+                        Student.student_number == code,
+                    )
+                    .limit(2)
+                )
+            ).all()
+        )
+        if len(matches) == 1:
+            res.student_id = int(matches[0].id)
+            db.add(res)
 
 
 async def _ensure_session_for_exam(
@@ -426,9 +515,13 @@ async def create_session(
         status=SessionStatus.PENDING,
     )
     db.add(row)
+    await db.flush()
+    target_cids: list[int] = []
+    if payload.target_course_ids and user.role == UserRole.ADMIN:
+        target_cids = await _set_session_target_courses(db, row.id, payload.target_course_ids)
     await db.commit()
     await db.refresh(row)
-    return _session_out(row, exam, operator)
+    return _session_out(row, exam, operator, target_course_ids=target_cids)
 
 
 @router.post("/sessions/ensure", response_model=ScanSessionOut)
@@ -447,7 +540,13 @@ async def ensure_session(
         for_upload=False,
         force_new=bool(payload.force_new),
     )
-    return _session_out(row, exam, user)
+    if payload.target_course_ids is not None and user.role == UserRole.ADMIN:
+        target_cids = await _set_session_target_courses(db, row.id, payload.target_course_ids)
+        await _rebind_unlinked_students_for_session(db, row.id, exam, target_cids)
+        await db.commit()
+    else:
+        target_cids = (await _session_target_course_ids_map(db, [row.id])).get(row.id, [])
+    return _session_out(row, exam, user, target_course_ids=target_cids)
 
 
 @router.post("/detect-qr", response_model=ScanQrDetectOut)
@@ -526,8 +625,9 @@ async def quick_upload_scans(
         db, sess_row, file_bodies, auto_process=auto_process, billing_user=user
     )
 
+    target_cids = (await _session_target_course_ids_map(db, [sess_row.id])).get(sess_row.id, [])
     return ScanQuickUploadOut(
-        session=_session_out(sess_row, exam, user),
+        session=_session_out(sess_row, exam, user, target_course_ids=target_cids),
         uploaded=uploaded,
         queued=auto_process,
         qr=ScanQrDetectOut(
@@ -558,6 +658,9 @@ async def list_sessions(
             CourseExamGrant.course_id.in_(managed_course_ids),
             CourseExamGrant.can_check.is_(True),
         )
+        shared_sessions = select(ScanSessionCourse.scan_session_id).where(
+            ScanSessionCourse.course_id.in_(managed_course_ids)
+        )
         exam_ids = select(Exam.id).where(
             or_(
                 Exam.course_id.in_(managed_course_ids),
@@ -565,24 +668,32 @@ async def list_sessions(
                 Exam.id.in_(granted),
             )
         )
-        query = query.where(ScanSession.exam_id.in_(exam_ids))
+        query = query.where(
+            or_(ScanSession.exam_id.in_(exam_ids), ScanSession.id.in_(shared_sessions))
+        )
     elif user.role == UserRole.OPERATOR:
         assigned_courses = select(CourseOperator.course_id).where(CourseOperator.operator_user_id == user.id)
         granted = select(CourseExamGrant.exam_id).where(
             CourseExamGrant.course_id.in_(assigned_courses),
             CourseExamGrant.can_check.is_(True),
         )
+        shared_sessions = select(ScanSessionCourse.scan_session_id).where(
+            ScanSessionCourse.course_id.in_(assigned_courses)
+        )
         exam_ids_for_course = select(Exam.id).where(
             or_(Exam.course_id.in_(assigned_courses), Exam.id.in_(granted))
         )
-        query = query.where(ScanSession.exam_id.in_(exam_ids_for_course))
+        query = query.where(
+            or_(ScanSession.exam_id.in_(exam_ids_for_course), ScanSession.id.in_(shared_sessions))
+        )
     elif user.role == UserRole.STUDENT:
         return []
     if exam_id is not None:
         await ensure_exam_access(exam_id, user, db)
         query = query.where(ScanSession.exam_id == exam_id)
-    result = await db.execute(query)
-    return [_session_out(s, e, o) for s, e, o in result.all()]
+    rows = (await db.execute(query)).all()
+    cids_map = await _session_target_course_ids_map(db, [s.id for s, _e, _o in rows])
+    return [_session_out(s, e, o, target_course_ids=cids_map.get(s.id, [])) for s, e, o in rows]
 
 
 @router.get("/sessions/{session_id}", response_model=ScanSessionOut)
@@ -592,7 +703,29 @@ async def get_session(
     row = await ensure_scan_session_access(session_id, user, db)
     exam = await db.get(Exam, row.exam_id)
     operator = await db.get(User, row.operator_id)
-    return _session_out(row, exam, operator)
+    target_cids = (await _session_target_course_ids_map(db, [row.id])).get(row.id, [])
+    return _session_out(row, exam, operator, target_course_ids=target_cids)
+
+
+@router.put("/sessions/{session_id}/courses", response_model=ScanSessionOut)
+async def set_session_courses(
+    session_id: int,
+    payload: ScanSessionCoursesUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Yoxlanılan skan partiyasının nəticələri hansı kurs(lar)ın menecer profilinə getsin."""
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Kurs seçimini yalnız administrator dəyişə bilər")
+    row = await ensure_scan_session_access(session_id, user, db)
+    exam = await db.get(Exam, row.exam_id)
+    if exam is None:
+        raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+    target_cids = await _set_session_target_courses(db, row.id, payload.course_ids)
+    await _rebind_unlinked_students_for_session(db, row.id, exam, target_cids)
+    await db.commit()
+    operator = await db.get(User, row.operator_id)
+    return _session_out(row, exam, operator, target_course_ids=target_cids)
 
 
 @router.post("/sessions/{session_id}/upload")

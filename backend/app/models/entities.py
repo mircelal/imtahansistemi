@@ -1207,6 +1207,19 @@ class ScanSession(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
+class ScanSessionCourse(Base):
+    """Skan partiyasının nəticələri hansı kurs(lar)ın menecer profilinə göndərilir."""
+
+    __tablename__ = "scan_session_courses"
+    scan_session_id: Mapped[int] = mapped_column(
+        ForeignKey("scan_sessions.id", ondelete="CASCADE"), primary_key=True
+    )
+    course_id: Mapped[int] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class ScanResult(Base):
     __tablename__ = "scan_results"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)

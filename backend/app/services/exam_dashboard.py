@@ -5,19 +5,25 @@ from __future__ import annotations
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Exam, ResultStatus, ScanResult, ScanSession, Student
+from app.models.entities import Exam, ResultStatus, ScanResult, ScanSession, Student, User
 from app.services.exam_lifecycle import lifecycle_payload
-from app.services.report_analytics import build_exam_report_detail
+from app.services.report_analytics import build_exam_report_detail, visible_scan_session_ids_for_exam
 from app.services.scan_scoring import tie_break_key_from_breakdown
 from app.services.student_helpers import percent_for_result
 
 
-async def build_exam_dashboard(db: AsyncSession, exam: Exam) -> dict:
-    detail = await build_exam_report_detail(db, exam)
+async def build_exam_dashboard(
+    db: AsyncSession, exam: Exam, *, user: User | None = None
+) -> dict:
+    sids = await visible_scan_session_ids_for_exam(db, user, exam) if user is not None else None
+    detail = await build_exam_report_detail(db, exam, session_ids=sids)
     life = lifecycle_payload(exam)
 
-    sessions = list((await db.scalars(select(ScanSession).where(ScanSession.exam_id == exam.id))).all())
-    session_ids = [s.id for s in sessions]
+    if sids is None:
+        sessions = list((await db.scalars(select(ScanSession).where(ScanSession.exam_id == exam.id))).all())
+        session_ids = [s.id for s in sessions]
+    else:
+        session_ids = list(sids)
     results: list[ScanResult] = []
     if session_ids:
         results = list((await db.scalars(select(ScanResult).where(ScanResult.session_id.in_(session_ids)))).all())

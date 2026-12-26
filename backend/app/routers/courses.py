@@ -5,7 +5,7 @@ from io import StringIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -36,6 +36,7 @@ from app.models.entities import (
     PaymentIntent,
     ScanResult,
     ScanSession,
+    ScanSessionCourse,
     Student,
     TicketOrder,
     User,
@@ -837,36 +838,55 @@ async def list_course_student_results(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Kursun öz şagirdlərinin skan nəticələri — imtahan platform olsa da."""
+    """Kursun öz şagirdlərinin və kursa göndərilmiş skan partiyalarının nəticələri."""
+    from app.services.scan_reading_payload import compose_card_identity
+
     await ensure_course_access(course_id, user, db)
+    shared_session_ids = select(ScanSessionCourse.scan_session_id).where(
+        ScanSessionCourse.course_id == course_id
+    )
     q = (
         select(ScanResult, ScanSession, Exam, Student)
         .join(ScanSession, ScanResult.session_id == ScanSession.id)
         .join(Exam, ScanSession.exam_id == Exam.id)
-        .join(Student, ScanResult.student_id == Student.id)
-        .where(Student.course_id == course_id)
+        .outerjoin(Student, ScanResult.student_id == Student.id)
+        .where(
+            or_(
+                Student.course_id == course_id,
+                ScanSession.id.in_(shared_session_ids),
+            )
+        )
         .order_by(ScanResult.id.desc())
         .limit(limit)
     )
     if exam_id is not None:
         q = q.where(Exam.id == exam_id)
     rows = (await db.execute(q)).all()
-    return [
-        CourseStudentResultOut(
-            result_id=result.id,
-            session_id=session.id,
-            exam_id=exam.id,
-            exam_title=exam.title,
-            exam_is_platform=exam.course_id is None,
-            student_id=student.id,
-            student_number=student.student_number,
-            student_name=student.full_name,
-            score=result.score,
-            status=str(result.status.value if hasattr(result.status, "value") else result.status),
-            created_at=result.processed_at,
+    out: list[CourseStudentResultOut] = []
+    for result, session, exam, student in rows:
+        card = (
+            compose_card_identity(
+                result.detected_answers if isinstance(result.detected_answers, dict) else {}
+            )
+            if student is None
+            else {}
         )
-        for result, session, exam, student in rows
-    ]
+        out.append(
+            CourseStudentResultOut(
+                result_id=result.id,
+                session_id=session.id,
+                exam_id=exam.id,
+                exam_title=exam.title,
+                exam_is_platform=exam.course_id is None,
+                student_id=student.id if student is not None else None,
+                student_number=student.student_number if student is not None else (card.get("student_code") or None),
+                student_name=student.full_name if student is not None else (card.get("full_name") or None),
+                score=result.score,
+                status=str(result.status.value if hasattr(result.status, "value") else result.status),
+                created_at=result.processed_at,
+            )
+        )
+    return out
 
 
 async def _sheet_assignment_outs(

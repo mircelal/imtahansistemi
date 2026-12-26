@@ -13,7 +13,11 @@ from app.database import get_db
 from app.deps import ensure_exam_access, ensure_course_access, get_current_user
 from app.models.entities import AnswerKey, Exam, ResultStatus, ScanResult, ScanSession, Student, User, UserRole
 from app.schemas.reports import ReportExamDetailOut, ReportOverviewOut
-from app.services.report_analytics import build_exam_report_detail, build_reports_overview
+from app.services.report_analytics import (
+    build_exam_report_detail,
+    build_reports_overview,
+    visible_scan_session_ids_for_exam,
+)
 from app.services.report_pdf import build_exam_report_pdf
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
@@ -36,11 +40,17 @@ async def exam_report_detail(
 ):
     """Seçilmiş imtahan üçün tam analitika paneli."""
     exam = await ensure_exam_access(exam_id, user, db)
-    return await build_exam_report_detail(db, exam)
+    sids = await visible_scan_session_ids_for_exam(db, user, exam)
+    return await build_exam_report_detail(db, exam, session_ids=sids)
 
 
-async def _build_summary(db: AsyncSession, exam_id: int) -> dict:
-    sessions = (await db.scalars(select(ScanSession.id).where(ScanSession.exam_id == exam_id))).all()
+async def _build_summary(
+    db: AsyncSession, exam_id: int, *, session_ids: list[int] | None = None
+) -> dict:
+    if session_ids is None:
+        sessions = (await db.scalars(select(ScanSession.id).where(ScanSession.exam_id == exam_id))).all()
+    else:
+        sessions = list(session_ids)
     if not sessions:
         return {
             "average": 0,
@@ -84,7 +94,11 @@ async def _build_summary(db: AsyncSession, exam_id: int) -> dict:
 
 
 async def _build_item_analysis(
-    db: AsyncSession, exam_id: int, *, include_correct_answer: bool = True
+    db: AsyncSession,
+    exam_id: int,
+    *,
+    include_correct_answer: bool = True,
+    session_ids: list[int] | None = None,
 ) -> dict:
     keys = (
         await db.scalars(
@@ -93,7 +107,10 @@ async def _build_item_analysis(
             .order_by(AnswerKey.question_number)
         )
     ).all()
-    sessions = (await db.scalars(select(ScanSession.id).where(ScanSession.exam_id == exam_id))).all()
+    if session_ids is None:
+        sessions = (await db.scalars(select(ScanSession.id).where(ScanSession.exam_id == exam_id))).all()
+    else:
+        sessions = list(session_ids)
     results: list[ScanResult] = []
     if sessions:
         results = (
@@ -143,18 +160,20 @@ def _score_histogram(values: list[float], bins: int = 10) -> list[dict]:
 async def exam_summary(
     exam_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
 ):
-    await ensure_exam_access(exam_id, user, db)
-    return await _build_summary(db, exam_id)
+    exam = await ensure_exam_access(exam_id, user, db)
+    sids = await visible_scan_session_ids_for_exam(db, user, exam)
+    return await _build_summary(db, exam_id, session_ids=sids)
 
 
 @router.get("/exams/{exam_id}/item-analysis")
 async def item_analysis(
     exam_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
 ):
-    await ensure_exam_access(exam_id, user, db)
+    exam = await ensure_exam_access(exam_id, user, db)
+    sids = await visible_scan_session_ids_for_exam(db, user, exam)
     # Operator cavab açarını görməməli (GET /answer-key ilə eyni siyasət)
     return await _build_item_analysis(
-        db, exam_id, include_correct_answer=user.role != UserRole.OPERATOR
+        db, exam_id, include_correct_answer=user.role != UserRole.OPERATOR, session_ids=sids
     )
 
 
@@ -197,11 +216,12 @@ async def student_history(
 async def export_excel(
     exam_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
 ):
-    await ensure_exam_access(exam_id, user, db)
-    exam = await db.get(Exam, exam_id)
-    if exam is None:
-        raise HTTPException(status_code=404, detail="Exam not found")
-    sessions = (await db.scalars(select(ScanSession.id).where(ScanSession.exam_id == exam_id))).all()
+    exam = await ensure_exam_access(exam_id, user, db)
+    sids = await visible_scan_session_ids_for_exam(db, user, exam)
+    if sids is None:
+        sessions = (await db.scalars(select(ScanSession.id).where(ScanSession.exam_id == exam_id))).all()
+    else:
+        sessions = list(sids)
     results: list[ScanResult] = []
     if sessions:
         results = (
@@ -244,7 +264,8 @@ async def export_pdf(
     exam_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
 ):
     exam = await ensure_exam_access(exam_id, user, db)
-    detail = await build_exam_report_detail(db, exam)
+    sids = await visible_scan_session_ids_for_exam(db, user, exam)
+    detail = await build_exam_report_detail(db, exam, session_ids=sids)
     include_key = user.role != UserRole.OPERATOR
     if not include_key:
         items = (detail.get("item_analysis") or {}).get("items") or []

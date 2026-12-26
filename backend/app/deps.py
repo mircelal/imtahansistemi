@@ -142,17 +142,31 @@ async def _course_staff_may_view_resale(db: AsyncSession, user: User, exam: Exam
 
 
 async def ensure_exam_access(exam_id: int, user: User, db: AsyncSession) -> Exam:
-    """Oxuma: kurs imtahanı, admin platform, satışa açıq kataloq və ya yoxlama qrantı."""
+    """Oxuma: kurs imtahanı, admin platform, satışa açıq kataloq, göndərilmiş skan nəticəsi və ya qrant."""
     exam = await get_exam_or_404(exam_id, db)
     if exam.course_id is None:
         if user.role == UserRole.ADMIN:
             return exam
         if await _course_staff_may_view_resale(db, user, exam):
             return exam
-        from app.services.course_caps import user_may_access_platform_exam_for_check
+        from app.models.entities import ScanSessionCourse
+        from app.services.course_caps import user_course_ids_for_staff, user_may_access_platform_exam_for_check
 
         if await user_may_access_platform_exam_for_check(db, user, exam):
             return exam
+        staff_cids = await user_course_ids_for_staff(db, user)
+        if staff_cids:
+            shared = await db.scalar(
+                select(ScanSessionCourse.scan_session_id)
+                .join(ScanSession, ScanSession.id == ScanSessionCourse.scan_session_id)
+                .where(
+                    ScanSession.exam_id == exam.id,
+                    ScanSessionCourse.course_id.in_(staff_cids),
+                )
+                .limit(1)
+            )
+            if shared is not None:
+                return exam
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Ümumi imtahan — yalnız administrator və ya satış/yoxlama icazəsi olan kurs",
@@ -221,8 +235,21 @@ async def ensure_scan_session_access(session_id: int, user: User, db: AsyncSessi
             return session
         if user.role == UserRole.OPERATOR and session.operator_id == user.id:
             return session
-        from app.services.course_caps import user_may_access_platform_exam_for_check
+        from app.models.entities import ScanSessionCourse
+        from app.services.course_caps import user_course_ids_for_staff, user_may_access_platform_exam_for_check
 
+        staff_cids = await user_course_ids_for_staff(db, user)
+        if staff_cids:
+            shared = await db.scalar(
+                select(ScanSessionCourse.scan_session_id)
+                .where(
+                    ScanSessionCourse.scan_session_id == session.id,
+                    ScanSessionCourse.course_id.in_(staff_cids),
+                )
+                .limit(1)
+            )
+            if shared is not None:
+                return session
         if await user_may_access_platform_exam_for_check(db, user, exam):
             return session
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")

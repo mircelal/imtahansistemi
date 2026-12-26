@@ -836,7 +836,7 @@ async def get_exam_dashboard(
 ):
     """Dövlət imtahanı səviyyəsində iştirak / nəticə paneli."""
     exam = await ensure_exam_access(exam_id, user, db)
-    return await build_exam_dashboard(db, exam)
+    return await build_exam_dashboard(db, exam, user=user)
 
 
 @router.get("/{exam_id}", response_model=ExamOut)

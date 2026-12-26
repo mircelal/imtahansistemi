@@ -9,6 +9,7 @@ export type ScanSession = {
   status: string;
   total_images: number;
   processed_images: number;
+  target_course_ids?: number[];
   created_at: string;
   finished_at: string | null;
 };
@@ -70,16 +71,29 @@ export async function getScanSession(sessionId: number) {
   return data;
 }
 
-export async function createScanSession(payload: { exam_id: number; operator_id: number }) {
+export async function createScanSession(payload: {
+  exam_id: number;
+  operator_id: number;
+  target_course_ids?: number[];
+}) {
   const { data } = await api.post<ScanSession>("/api/scans/sessions", payload);
   return data;
 }
 
 /** İmtahan üçün aktiv skan partiyasını tap və ya avtomatik yarat (manual oturum seçimi lazım deyil). */
-export async function ensureScanSession(examId: number, forceNew = false) {
+export async function ensureScanSession(examId: number, forceNew = false, targetCourseIds?: number[]) {
   const { data } = await api.post<ScanSession>("/api/scans/sessions/ensure", {
     exam_id: examId,
     force_new: forceNew,
+    ...(targetCourseIds !== undefined ? { target_course_ids: targetCourseIds } : {}),
+  });
+  return data;
+}
+
+/** Skan partiyasının nəticələrinin gedəcəyi kursları yeniləyir. */
+export async function updateScanSessionCourses(sessionId: number, courseIds: number[]) {
+  const { data } = await api.put<ScanSession>(`/api/scans/sessions/${sessionId}/courses`, {
+    course_ids: courseIds,
   });
   return data;
 }

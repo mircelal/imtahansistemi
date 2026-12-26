@@ -5,7 +5,6 @@ import type { Exam } from "../../../api/exams";
 import { updateExam } from "../../../api/exams";
 import Badge from "../../../components/ui/Badge";
 import { bakuDatetimeLocalToIso, formatDateTime, toBakuDatetimeLocal } from "../../../utils/dateFormat";
-import ExamCoursePricesPanel from "./ExamCoursePricesPanel";
 import ToggleSwitch from "./ToggleSwitch";
 import {
   examFieldGrid,
@@ -41,7 +40,7 @@ type Props = {
   courseId?: number | null;
 };
 
-export default function ExamSettingsEditor({ examId, exam, isAdmin, linkedTicketsCount = 0, courseId }: Props) {
+export default function ExamSettingsEditor({ examId, exam }: Props) {
   const qc = useQueryClient();
   const isPlatform = exam.course_id == null;
   const locked = Boolean(exam.is_locked);
@@ -56,10 +55,8 @@ export default function ExamSettingsEditor({ examId, exam, isAdmin, linkedTicket
   const [quota, setQuota] = useState("");
   const [city, setCity] = useState("");
   const [venue, setVenue] = useState("");
-  const [resaleEnabled, setResaleEnabled] = useState(Boolean(exam.resale_enabled));
   const [negativeMarking, setNegativeMarking] = useState(Boolean(exam.negative_marking));
   const [negativeRatio, setNegativeRatio] = useState(exam.negative_ratio ?? 0.25);
-  const [listPrice, setListPrice] = useState(exam.list_price_amount ?? 0);
   const [maxLeaveCount, setMaxLeaveCount] = useState(
     exam.max_leave_count != null ? String(exam.max_leave_count) : "3",
   );
@@ -93,10 +90,8 @@ export default function ExamSettingsEditor({ examId, exam, isAdmin, linkedTicket
     setQuota(exam.seat_quota != null ? String(exam.seat_quota) : "");
     setCity(exam.city ?? "");
     setVenue(exam.venue ?? "");
-    setResaleEnabled(Boolean(exam.resale_enabled));
     setNegativeMarking(Boolean(exam.negative_marking));
     setNegativeRatio(exam.negative_ratio ?? 0.25);
-    setListPrice(exam.list_price_amount ?? 0);
     setMaxLeaveCount(exam.max_leave_count != null ? String(exam.max_leave_count) : "3");
     setDurationMinutes(exam.duration_minutes != null ? String(exam.duration_minutes) : "90");
     const anytime =
@@ -195,8 +190,6 @@ export default function ExamSettingsEditor({ examId, exam, isAdmin, linkedTicket
         venue: venue.trim() || null,
         negative_marking: negativeMarking,
         negative_ratio: negativeMarking ? negativeRatio : 0,
-        ...(isAdmin ? { list_price_amount: listPrice, list_price_currency: "AZN" } : {}),
-        ...(isPlatform && isAdmin ? { resale_enabled: resaleEnabled } : {}),
         ...(isOnline
           ? {
               max_leave_count,
@@ -360,63 +353,6 @@ export default function ExamSettingsEditor({ examId, exam, isAdmin, linkedTicket
           {renderSave()}
         </div>
       </div>
-
-      <div className={examSection}>
-        <div className={examSectionHeader}>
-          <p className={examSectionTitle}>Məhsul</p>
-          <p className={examSectionHint}>
-            Rəsmi qiymət platformaya düşür; kurslar bu məbləğdən aşağı sata bilməz.
-          </p>
-        </div>
-        <div className={`${examSectionBody} space-y-3`}>
-          {isAdmin ? (
-            <label className={examLabel}>
-              Rəsmi qiymət (AZN)
-              <input
-                type="number"
-                step="0.01"
-                min={0}
-                className={examInput}
-                value={listPrice}
-                disabled={locked}
-                onChange={(e) => setListPrice(Number(e.target.value))}
-              />
-            </label>
-          ) : listPrice > 0 ? (
-            <p className="text-[15px] text-[#1d1d1f]">
-              {listPrice} AZN
-              <span className="ml-2 text-[13px] text-[#6e6e73]">rəsmi qiymət</span>
-            </p>
-          ) : null}
-
-          {courseId != null ? (
-            <p className="text-[13px] text-[#6e6e73]">Əlaqəli bilet: {linkedTicketsCount}.</p>
-          ) : isPlatform && isAdmin && !locked ? (
-            <div className="flex items-center justify-between gap-3 rounded-[12px] bg-[#f2f2f7] px-3 py-2.5">
-              <p className="text-[15px] font-medium text-[#1d1d1f]">Kurs satışına açıq</p>
-              <ToggleSwitch
-                checked={resaleEnabled}
-                onChange={(v) => {
-                  setResaleEnabled(v);
-                  updateExam(examId, { resale_enabled: v }).then(() => {
-                    qc.invalidateQueries({ queryKey: ["exam", examId] });
-                  });
-                }}
-              />
-            </div>
-          ) : (
-            <p className="text-[13px] text-[#6e6e73]">
-              {resaleEnabled ? "Satışda" : "Bağlı"} — bilet satışı platform səviyyəsindədir.
-            </p>
-          )}
-
-          {isAdmin ? renderSave() : null}
-        </div>
-      </div>
-
-      {isPlatform && isAdmin && resaleEnabled ? (
-        <ExamCoursePricesPanel examId={examId} listPrice={listPrice} enabled />
-      ) : null}
 
       <details className="group overflow-hidden rounded-2xl bg-white shadow-sm ring-1 ring-slate-200/70">
         <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-[15px] font-medium text-[#1d1d1f] sm:px-5 [&::-webkit-details-marker]:hidden">

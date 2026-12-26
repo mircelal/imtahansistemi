@@ -9,7 +9,18 @@ from statistics import mean, median, pstdev
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Course, CourseOperator, Exam, ResultStatus, ScanResult, ScanSession, Student, User, UserRole
+from app.models.entities import (
+    Course,
+    CourseOperator,
+    Exam,
+    ResultStatus,
+    ScanResult,
+    ScanSession,
+    ScanSessionCourse,
+    Student,
+    User,
+    UserRole,
+)
 from app.services.student_helpers import percent_for_result
 
 _PASS_PERCENT_DEFAULT = 50.0
@@ -54,19 +65,73 @@ def _quartile(sorted_vals: list[float], q: float) -> float:
     return sorted_vals[lo] * (1 - frac) + sorted_vals[hi] * frac
 
 
+async def _staff_course_ids(db: AsyncSession, user: User) -> list[int]:
+    if user.role == UserRole.MANAGER:
+        rows = (await db.scalars(select(Course.id).where(Course.manager_id == user.id))).all()
+        return [int(x) for x in rows]
+    if user.role == UserRole.OPERATOR:
+        rows = (
+            await db.scalars(
+                select(CourseOperator.course_id).where(CourseOperator.operator_user_id == user.id)
+            )
+        ).all()
+        return [int(x) for x in rows]
+    return []
+
+
+async def visible_scan_session_ids_for_exam(
+    db: AsyncSession, user: User | None, exam: Exam
+) -> list[int] | None:
+    """None = imtahanın bütün skan partiyaları; list[int] = yalnız kursa göndərilən partiyalar."""
+    if user is None or user.role == UserRole.ADMIN:
+        return None
+    if exam.course_id is not None:
+        return None
+    if user.role == UserRole.MANAGER and exam.created_by_id == user.id:
+        return None
+    cids = await _staff_course_ids(db, user)
+    if not cids:
+        return []
+    rows = (
+        await db.scalars(
+            select(ScanSession.id)
+            .outerjoin(ScanSessionCourse, ScanSessionCourse.scan_session_id == ScanSession.id)
+            .where(
+                ScanSession.exam_id == exam.id,
+                or_(
+                    ScanSessionCourse.course_id.in_(cids),
+                    ScanSession.operator_id == user.id,
+                ),
+            )
+        )
+    ).all()
+    return sorted({int(x) for x in rows})
+
+
 async def _accessible_exams(db: AsyncSession, user: User) -> list[Exam]:
     query = select(Exam)
     if user.role == UserRole.MANAGER:
         managed = select(Course.id).where(Course.manager_id == user.id)
+        shared_exams = (
+            select(ScanSession.exam_id)
+            .join(ScanSessionCourse, ScanSessionCourse.scan_session_id == ScanSession.id)
+            .where(ScanSessionCourse.course_id.in_(managed))
+        )
         query = query.where(
             or_(
                 Exam.course_id.in_(managed),
                 (Exam.course_id.is_(None)) & (Exam.created_by_id == user.id),
+                Exam.id.in_(shared_exams),
             )
         )
     elif user.role == UserRole.OPERATOR:
         assigned = select(CourseOperator.course_id).where(CourseOperator.operator_user_id == user.id)
-        query = query.where(Exam.course_id.in_(assigned))
+        shared_exams = (
+            select(ScanSession.exam_id)
+            .join(ScanSessionCourse, ScanSessionCourse.scan_session_id == ScanSession.id)
+            .where(ScanSessionCourse.course_id.in_(assigned))
+        )
+        query = query.where(or_(Exam.course_id.in_(assigned), Exam.id.in_(shared_exams)))
     elif user.role == UserRole.STUDENT:
         return []
     return list((await db.scalars(query.order_by(Exam.id.desc()))).all())
@@ -96,24 +161,40 @@ async def build_reports_overview(db: AsyncSession, user: User) -> dict:
     exam_ids = [e.id for e in exams]
     course_names = await _course_name_map(db, {e.course_id for e in exams if e.course_id})
 
-    agg_rows = (
-        await db.execute(
-            select(
-                ScanSession.exam_id,
-                func.count(ScanResult.id),
-                func.count(func.distinct(ScanResult.student_id)),
-                func.avg(ScanResult.score),
-                func.max(ScanResult.processed_at),
-            )
-            .join(ScanResult, ScanResult.session_id == ScanSession.id)
-            .where(
-                ScanSession.exam_id.in_(exam_ids),
-                ScanResult.score.isnot(None),
-                ScanResult.status != ResultStatus.ERROR,
-            )
-            .group_by(ScanSession.exam_id)
+    agg_stmt = (
+        select(
+            ScanSession.exam_id,
+            func.count(ScanResult.id),
+            func.count(func.distinct(ScanResult.student_id)),
+            func.avg(ScanResult.score),
+            func.max(ScanResult.processed_at),
         )
-    ).all()
+        .join(ScanResult, ScanResult.session_id == ScanSession.id)
+        .where(
+            ScanSession.exam_id.in_(exam_ids),
+            ScanResult.score.isnot(None),
+            ScanResult.status != ResultStatus.ERROR,
+        )
+    )
+    if user.role in (UserRole.MANAGER, UserRole.OPERATOR):
+        cids = await _staff_course_ids(db, user)
+        own_exam_ids = [
+            e.id
+            for e in exams
+            if e.course_id is not None or (user.role == UserRole.MANAGER and e.created_by_id == user.id)
+        ]
+        shared_sids = (
+            select(ScanSessionCourse.scan_session_id).where(ScanSessionCourse.course_id.in_(cids))
+            if cids
+            else None
+        )
+        conds = [ScanSession.operator_id == user.id]
+        if own_exam_ids:
+            conds.append(ScanSession.exam_id.in_(own_exam_ids))
+        if shared_sids is not None:
+            conds.append(ScanSession.id.in_(shared_sids))
+        agg_stmt = agg_stmt.where(or_(*conds))
+    agg_rows = (await db.execute(agg_stmt.group_by(ScanSession.exam_id))).all()
     agg_map = {
         int(exam_id): {
             "scan_rows": int(scan_rows or 0),
@@ -267,10 +348,15 @@ def _build_insights(
     return insights[:6]
 
 
-async def build_exam_report_detail(db: AsyncSession, exam: Exam) -> dict:
+async def build_exam_report_detail(
+    db: AsyncSession, exam: Exam, *, session_ids: list[int] | None = None
+) -> dict:
     from app.models.entities import AnswerKey
 
-    sessions = (await db.scalars(select(ScanSession.id).where(ScanSession.exam_id == exam.id))).all()
+    if session_ids is None:
+        sessions = (await db.scalars(select(ScanSession.id).where(ScanSession.exam_id == exam.id))).all()
+    else:
+        sessions = list(session_ids)
     results: list[ScanResult] = []
     if sessions:
         results = list(

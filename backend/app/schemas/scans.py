@@ -1,12 +1,13 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ScanSessionCreate(BaseModel):
     exam_id: int
     operator_id: int
+    target_course_ids: list[int] = Field(default_factory=list)
 
 
 class ScanSessionEnsure(BaseModel):
@@ -15,6 +16,11 @@ class ScanSessionEnsure(BaseModel):
     exam_id: int
     # True: həmişə yeni boş partiya (köhnə nəticələr saxlanır).
     force_new: bool = False
+    target_course_ids: list[int] | None = None
+
+
+class ScanSessionCoursesUpdate(BaseModel):
+    course_ids: list[int] = Field(default_factory=list)
 
 
 class ScanQrDetectOut(BaseModel):
@@ -36,6 +42,7 @@ class ScanSessionOut(BaseModel):
     processed_images: int
     created_at: datetime
     finished_at: datetime | None
+    target_course_ids: list[int] = Field(default_factory=list)
 
 
 class ScanQuickUploadOut(BaseModel):

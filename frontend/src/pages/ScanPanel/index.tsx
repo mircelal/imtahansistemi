@@ -10,8 +10,11 @@ import ManualCorrection from "./ManualCorrection";
 import ProcessingStatus from "./ProcessingStatus";
 import ResultsTable from "./ResultsTable";
 import ScanBillingStrip from "./ScanBillingStrip";
+import ScanExamPickerBar from "./ScanExamPickerBar";
 import ScanSessionControls from "./ScanSessionControls";
+import ScanTargetCoursesBar from "./ScanTargetCoursesBar";
 import PageHeader from "../../components/ui/PageHeader";
+import { useAuthStore } from "../../store/authStore";
 
 /** İmtahan seçilibsə oturum avtomatikdir — yalnız 3 addım göstərilir. */
 const SCAN_STEPS = ["Yükləmə", "Emal", "Yoxlama"] as const;
@@ -32,6 +35,8 @@ function parseDisplayStep(raw: string | null): number {
 }
 
 export default function ScanPanelPage() {
+  const user = useAuthStore((s) => s.user);
+  const isAdmin = user?.role === "admin";
   const [searchParams, setSearchParams] = useSearchParams();
   const examFilter = parseExamFromSearch(searchParams.toString());
   const sessionFromUrl = Number(searchParams.get("session") || "0");
@@ -70,6 +75,21 @@ export default function ScanPanelPage() {
       });
     },
     [examFilter, sessionId, syncUrl],
+  );
+
+  const handlePickExam = useCallback(
+    (nextExamId: number) => {
+      ensureAttemptedRef.current = null;
+      setSessionId(null);
+      setSelectedResultId(null);
+      syncUrl({
+        exam: nextExamId,
+        session: null,
+        step: 1,
+        sessions: false,
+      });
+    },
+    [syncUrl],
   );
 
   const handleQuickUpload = useCallback(
@@ -218,7 +238,7 @@ export default function ScanPanelPage() {
     ? `${examTitle}${sessionId != null ? ` · partiya №${sessionId}` : ""}${
         sessionQ.data?.status ? ` · ${sessionStatusAz(sessionQ.data.status)}` : ""
       }`
-    : "Cavab kartı şəkillərini yükləyin — QR kod imtahanı tanıyır.";
+    : "Sessiya və imtahanı seçib cavab kartlarını yükləyin.";
 
   const sessionClosed = sessionStatus === "done" || sessionStatus === "error";
   const canNewBatch = examFilter != null && sessionReady && sessionClosed;
@@ -244,6 +264,8 @@ export default function ScanPanelPage() {
       {newBatchMut.isError && (
         <p className="text-[13px] text-[#ff3b30]">Yeni partiya açıla bilmədi.</p>
       )}
+
+      <ScanExamPickerBar examId={examId} onPickExam={handlePickExam} />
 
       {examQ.data?.stock_sheet_id != null && (
         <div className="rounded-[20px] border border-violet-200 bg-violet-50 px-5 py-4 text-[15px] text-violet-950 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
@@ -291,19 +313,6 @@ export default function ScanPanelPage() {
             }}
           >
             Yenidən cəhd et
-          </button>
-        </div>
-      )}
-
-      {!examFilter && !sessionReady && !bootstrapping && (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[13px] text-[#6e6e73]">
-          <span>İmtahan seçməyə ehtiyac yoxdur — kartın QR kodu kifayətdir.</span>
-          <button
-            type="button"
-            className="font-medium text-[#007aff]"
-            onClick={() => syncUrl({ sessions: !showManualSessions })}
-          >
-            {showManualSessions ? "Əl ilə seçimi gizlət" : "Əl ilə imtahan seç"}
           </button>
         </div>
       )}
@@ -388,6 +397,13 @@ export default function ScanPanelPage() {
       )}
 
       {examQ.data?.course_id != null ? <ScanBillingStrip courseId={examQ.data.course_id} /> : null}
+
+      {(step === 1 || step === 3) && sessionReady && isAdmin && examQ.data?.course_id == null ? (
+        <ScanTargetCoursesBar
+          sessionId={sessionId}
+          targetCourseIds={sessionQ.data?.target_course_ids ?? []}
+        />
+      ) : null}
 
       {sessionId != null && coverage.totalScans > 0 && (
         <p className="px-1 text-[13px] text-[#6e6e73]">
