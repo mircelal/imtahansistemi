@@ -23,6 +23,7 @@ import {
   createAnswerSheetStock,
   downloadAnswerSheetStockPdf,
   listAnswerSheetStocks,
+  updateAnswerSheetStock,
   type AnswerSheetStockOut,
 } from "../../api/sheetStocks";
 import { IconCopy, IconEye, IconLayout, IconPencil, IconPlus, IconTrash } from "../../components/icons";
@@ -79,6 +80,7 @@ export default function AnswerSheetDesignerHub() {
   const [stockName, setStockName] = useState("");
   const [stockCourseId, setStockCourseId] = useState<number | "">("");
   const [cloningStockId, setCloningStockId] = useState<number | null>(null);
+  const [deletingStockId, setDeletingStockId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
   const highlightId = Number(params.get("highlight") || "");
   const [toast, setToast] = useState<string | null>(params.get("created") === "1" ? "Cavab kağızı yaradıldı" : null);
@@ -268,6 +270,16 @@ export default function AnswerSheetDesignerHub() {
     if (ids.length === 0) return;
     if (window.confirm(`${ids.length} şablon silinsin?`)) bulkDelMut.mutate(ids);
   };
+
+  const deleteStockMut = useMutation({
+    mutationFn: (id: number) => updateAnswerSheetStock(id, { is_active: false }),
+    onMutate: (id) => setDeletingStockId(id),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ["sheet-stocks"] });
+    },
+    onError: (e) => window.alert(getApiErrorMessage(e)),
+    onSettled: () => setDeletingStockId(null),
+  });
 
   const publishStockMut = useMutation({
     mutationFn: async () => {
@@ -757,6 +769,21 @@ export default function AnswerSheetDesignerHub() {
                 >
                   {cloningStockId === s.id ? "Açılır…" : "Redaktə (yeni kart)"}
                 </button>
+                {(user?.role === "admin" ||
+                  (s.course_id != null && (user?.role === "manager" || user?.role === "operator"))) && (
+                  <button
+                    type="button"
+                    className="text-sm font-medium text-red-600 hover:text-red-800 disabled:opacity-50"
+                    disabled={deletingStockId === s.id}
+                    onClick={() => {
+                      if (window.confirm(`«${s.name}» stok kartı silinsin?`)) {
+                        deleteStockMut.mutate(s.id);
+                      }
+                    }}
+                  >
+                    {deletingStockId === s.id ? "Silinir…" : "Sil"}
+                  </button>
+                )}
               </div>
             </li>
           ))}
