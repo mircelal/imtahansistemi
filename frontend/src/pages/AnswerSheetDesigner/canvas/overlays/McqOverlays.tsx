@@ -171,7 +171,8 @@ export function McqGridWysiwyg({
         const gridTopMm = b.fby - bdUse / 2 - gtp;
         const gridBotMm = b.fby + Math.max(0, nQ - 1) * vgUse + bdUse / 2 + 1.0;
         const colH = Math.max(4, gridBotMm - gridTopMm) * PX_MM;
-        const hdrHMm = 5.5;
+        const showColHdr = !b.section_title;
+        const hdrHMm = showColHdr ? 5.5 : 0;
         const hdrLabel = `Sual ${b.qs[0]}–${b.qs[b.qs.length - 1]}`;
         const bubbleSpan =
           opts.length > 0 ? qnw + 2 + (opts.length - 1) * hgUse + bdUse : b.col_w * 0.5;
@@ -188,23 +189,25 @@ export function McqGridWysiwyg({
               boxSizing: "border-box",
             }}
           >
-            {/* PDF: magenta başlıq şəbəkənin ÜSTÜNDƏ */}
-            <div
-              className="flex items-center justify-center font-bold uppercase"
-              style={{
-                width: px(hdrWmm),
-                maxWidth: "100%",
-                margin: "0 auto",
-                height: px(hdrHMm),
-                background: C_MAG,
-                color: "#fff",
-                fontSize: Math.max(5, px(2.4)),
-                letterSpacing: 0.3,
-                borderRadius: "2px 2px 0 0",
-              }}
-            >
-              {hdrLabel}
-            </div>
+            {/* PDF: magenta başlıq şəbəkənin ÜSTÜNDƏ (bölmə başlığı varsa təkrar çəkmə) */}
+            {showColHdr ? (
+              <div
+                className="flex items-center justify-center font-bold uppercase"
+                style={{
+                  width: px(hdrWmm),
+                  maxWidth: "100%",
+                  margin: "0 auto",
+                  height: px(hdrHMm),
+                  background: C_MAG,
+                  color: "#fff",
+                  fontSize: Math.max(5, px(2.4)),
+                  letterSpacing: 0.3,
+                  borderRadius: "2px 2px 0 0",
+                }}
+              >
+                {hdrLabel}
+              </div>
+            ) : null}
             <div
               className="relative overflow-hidden"
               style={{

@@ -4,7 +4,7 @@ import { computeSnap, type Guide, type Rect } from "./snapGuides";
 import type { McqSection, SheetConfig } from "./hooks/useSheetConfig";
 import type { LayoutField } from "./layoutBlockModel";
 import { FIELD_HEADER_BAR_MM, MCQ_GRID_DRAG_ID, mcqSectionDragId, parseMcqSectionDragIndex, applyIdentityMcqBubbleSync, clampFieldPositionAvoidingOverlap, resolveFieldOverlapsMm, estimateBlockHeightMm, estimateBlockWidthMm, minMcqGridTopAnchorMm, type McqGridPos, type McqMatchInfo } from "./layoutBlockModel";
-import { type McqRegionBounds, type McqSectionTitleBlock, computeMcqRegionForFreeform, computeMcqRegionSecondPage, contentLeftMm, contentRightMaxMm, identityZoneTopMm, isSectionTitleBlock, mcqSectionsUseStacked, paperDimensionsMm, resolveMcqSections, shouldShowMcqGridLabel } from "./mcqLayout";
+import { type McqRegionBounds, type McqSectionTitleBlock, computeMcqRegionForFreeform, computeMcqRegionSecondPage, contentLeftMm, contentRightMaxMm, identityZoneTopMm, isSectionTitleBlock, mcqSectionsHaveExplicitPages, mcqSectionsUseStacked, paperDimensionsMm, resolveMcqSections, shouldShowMcqGridLabel } from "./mcqLayout";
 import { FACE_PANEL_MAP, PANEL_META, foldPanelRange, isA3DuplexFold, panelHasIdentity, panelViewConfig } from "./a3FoldLayout";
 import type { InfoBox, OpenBlock } from "./hooks/useSheetConfig";
 import { infoBoxDragId, infoBoxSizeMm, openBlockDragId, openBlockSizeMm, parseInfoBoxDragIndex, parseOpenBlockDragIndex } from "./openBlockGeometry";
@@ -157,10 +157,19 @@ export default function FreeformCanvas({
   const p2Region = React.useMemo(() => computeMcqRegionSecondPage(viewConfig), [viewConfig]);
 
   const activeMcqRegion = useSecondPage ? p2Region : mcqRegion;
+  const hasExplicitSectionPages = useSecondPage && mcqSectionsHaveExplicitPages(viewConfig);
 
-  const sectionTitleBlocks = mcqSectionsUseStacked(viewConfig)
-    ? activeMcqRegion.blocks.filter(isSectionTitleBlock)
+  const p1SectionTitleBlocks = mcqSectionsUseStacked(viewConfig)
+    ? mcqRegion.blocks.filter(isSectionTitleBlock)
     : [];
+  const p2SectionTitleBlocks = mcqSectionsUseStacked(viewConfig)
+    ? p2Region.blocks.filter(isSectionTitleBlock)
+    : [];
+  const sectionTitleBlocks = hasExplicitSectionPages
+    ? [...p1SectionTitleBlocks, ...p2SectionTitleBlocks]
+    : useSecondPage
+      ? p2SectionTitleBlocks
+      : p1SectionTitleBlocks;
   const hideSectionTitles = sectionTitleBlocks.length > 0 && !readOnly;
 
   const minMcqTopMm = React.useMemo(() => {
@@ -788,10 +797,10 @@ export default function FreeformCanvas({
                 scale={scale}
                 onMarqueeEnd={readOnly ? undefined : handleMarqueeEnd}
               >
-                {!useSecondPage ? (
+                {!useSecondPage || (hasExplicitSectionPages && mcqRegion.blocks.length > 0) ? (
                   <>
                     <McqGridWysiwyg region={mcqRegion} hideSectionTitles={hideSectionTitles} />
-                    {showMcqGridLabel ? (
+                    {showMcqGridLabel && !hasExplicitSectionPages ? (
                       <DraggableMcqGridHandle
                         mcq={mcq}
                         region={mcqRegion}
@@ -804,12 +813,12 @@ export default function FreeformCanvas({
                         onSelect={() => onSelectField(MCQ_GRID_DRAG_ID)}
                       />
                     ) : (
-                      sectionTitleBlocks.map((block) => (
+                      p1SectionTitleBlocks.map((block) => (
                         <DraggableMcqSectionHandle
                           key={mcqSectionDragId(block.section_index)}
                           block={block}
                           region={mcqRegion}
-                          minTopMm={minMcqTopMm}
+                          minTopMm={hasExplicitSectionPages ? identityZoneTopMm() + 2 : minMcqTopMm}
                           selected={selectedFieldId === mcqSectionDragId(block.section_index)}
                           readOnly={readOnly}
                           scale={scale}
@@ -882,33 +891,37 @@ export default function FreeformCanvas({
                   sheetConfig={viewConfig}
                   sheetUuidPreview={sheetUuidPreview}
                 >
-                  <McqGridWysiwyg region={p2Region} hideSectionTitles={hideSectionTitles} />
-                  {showMcqGridLabel ? (
-                    <DraggableMcqGridHandle
-                      mcq={mcq}
-                      region={p2Region}
-                      minTopMm={identityZoneTopMm() + 8}
-                      sheetConfig={viewConfig}
-                      pwMm={PAGE_W_MM}
-                      selected={selectedFieldId === MCQ_GRID_DRAG_ID}
-                      readOnly={readOnly}
-                      scale={scale}
-                      onSelect={() => onSelectField(MCQ_GRID_DRAG_ID)}
-                    />
-                  ) : (
-                    sectionTitleBlocks.map((block) => (
-                      <DraggableMcqSectionHandle
-                        key={`p2-${mcqSectionDragId(block.section_index)}`}
-                        block={block}
-                        region={p2Region}
-                        minTopMm={identityZoneTopMm() + 8}
-                        selected={selectedFieldId === mcqSectionDragId(block.section_index)}
-                        readOnly={readOnly}
-                        scale={scale}
-                        onSelect={() => onSelectField(mcqSectionDragId(block.section_index))}
-                      />
-                    ))
-                  )}
+                  {!hasExplicitSectionPages || p2Region.blocks.length > 0 ? (
+                    <>
+                      <McqGridWysiwyg region={p2Region} hideSectionTitles={hideSectionTitles} />
+                      {showMcqGridLabel && !hasExplicitSectionPages ? (
+                        <DraggableMcqGridHandle
+                          mcq={mcq}
+                          region={p2Region}
+                          minTopMm={identityZoneTopMm() + 8}
+                          sheetConfig={viewConfig}
+                          pwMm={PAGE_W_MM}
+                          selected={selectedFieldId === MCQ_GRID_DRAG_ID}
+                          readOnly={readOnly}
+                          scale={scale}
+                          onSelect={() => onSelectField(MCQ_GRID_DRAG_ID)}
+                        />
+                      ) : (
+                        p2SectionTitleBlocks.map((block) => (
+                          <DraggableMcqSectionHandle
+                            key={`p2-${mcqSectionDragId(block.section_index)}`}
+                            block={block}
+                            region={p2Region}
+                            minTopMm={identityZoneTopMm() + 2}
+                            selected={selectedFieldId === mcqSectionDragId(block.section_index)}
+                            readOnly={readOnly}
+                            scale={scale}
+                            onSelect={() => onSelectField(mcqSectionDragId(block.section_index))}
+                          />
+                        ))
+                      )}
+                    </>
+                  ) : null}
                   {blocksForPage(2).map(({ b, index }) => (
                     <OpenBlockOverlay
                       key={openBlockDragId(b, index)}

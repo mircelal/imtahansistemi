@@ -107,6 +107,10 @@ export type SheetConfig = {
   two_page_hide_hint?: boolean;
   /** Dar fənn zolaqları (hgap 0.3 mm-ə qədər) */
   mcq_tight_strips?: boolean;
+  /** true → fənn bölmələri olsa belə üfüqi A–E sətir düzülüşü (backend mcq_options_horizontal ilə eyni) */
+  mcq_force_horizontal?: boolean;
+  /** Üfüqi sətirdə sual nömrəsi sütununun eni (mm) */
+  mcq_q_num_w_mm?: number;
   /** Əlyazma məlumat qutusu (Ad, Soyad…) + qaralama nümunələri — yalnız çap */
   info_boxes?: InfoBox[];
 };
@@ -124,10 +128,14 @@ export type McqSection = {
   from_q: number;
   to_q: number;
   columns_count?: SheetConfig["columns_count"];
+  /** 1 və ya 2 — iki üzlü kartda bölmənin səhifəsi */
+  page?: number;
   /** Stacked rejimdə fənn blokunun yuxarı kənarı (mm); boşdursa avtomatik yığılır */
   top_mm?: number;
   /** Stacked rejimdə fənn blokunun sol kənarı (mm); boşdursa mcq_grid.left_mm */
   left_mm?: number;
+  /** Bölmənin məcburi eni (mm); boşdursa səhifənin sağ kənarına qədər */
+  width_mm?: number;
 };
 
 export const DEFAULT_SHEET_CONFIG: SheetConfig = {

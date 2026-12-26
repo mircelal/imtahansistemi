@@ -509,7 +509,7 @@ async def preview_answer_sheet(
     png = pdf_page_png(pdf_bytes, max(0, int(payload.page_index)))
     headers = {
         "X-Publishable": "true" if len(issues) == 0 else "false",
-        "X-Layout-Warnings": json.dumps(list(audit.get("layout_warnings") or []), ensure_ascii=False),
+        "X-Layout-Warnings": json.dumps(list(audit.get("layout_warnings") or []), ensure_ascii=True),
     }
     return Response(content=png, media_type="image/png", headers=headers)
 

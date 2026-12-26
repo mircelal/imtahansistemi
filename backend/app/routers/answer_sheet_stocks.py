@@ -290,23 +290,23 @@ async def catalog_card_pdf(
     from app.services.pdf_generator import generate_answer_sheet_pdf
     from app.services.universal_stock_catalog import catalog_template_config_by_name
 
-    # Əvvəl DB-də aktiv/qeyri-aktiv eyni adlı kartı axtar (QR stabil qalsın)
+    # QR sabit qalsın deyə mövcud stok varsa onun UUID-sini saxla, amma geometriya həmişə təzə kataloqdan gəlsin.
     stock_row = await db.scalar(
         select(AnswerSheetStock)
         .where(AnswerSheetStock.name == body.card_name.strip(), AnswerSheetStock.course_id.is_(None))
         .order_by(AnswerSheetStock.is_active.desc(), AnswerSheetStock.id.desc())
         .limit(1)
     )
-    if stock_row is not None:
+    built = catalog_template_config_by_name(body.card_name)
+    if built is not None:
+        cfg, max_q = built
+        sheet_uuid = str(stock_row.stock_uuid) if stock_row is not None else str(uuid4())
+    elif stock_row is not None:
         cfg = dict(stock_row.template_config or {})
         max_q = int(stock_row.max_question_count or 0)
         sheet_uuid = str(stock_row.stock_uuid)
     else:
-        built = catalog_template_config_by_name(body.card_name)
-        if built is None:
-            raise HTTPException(status_code=404, detail="Hazır kart tapılmadı")
-        cfg, max_q = built
-        sheet_uuid = str(uuid4())
+        raise HTTPException(status_code=404, detail="Hazır kart tapılmadı")
 
     qc = int(body.question_count or cfg.get("question_count") or max_q or 0)
     gc = {"kind_runs": body.kind_runs, "question_count": qc}

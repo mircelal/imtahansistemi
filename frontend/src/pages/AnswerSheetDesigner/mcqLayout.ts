@@ -95,6 +95,7 @@ export function paperDimensionsMm(paper: SheetConfig["paper_size"]): { w: number
 }
 
 export function mcqOptionsHorizontal(cfg: SheetConfig): boolean {
+  if (cfg.mcq_force_horizontal) return true;
   // Fənn bölmələri həmişə DİM tipli şaquli zolaqdır (backend mcq_options_horizontal ilə eyni)
   if ((cfg.mcq_sections?.length ?? 0) > 0) return false;
   return String(cfg.mcq_options_layout ?? "vertical").toLowerCase() === "horizontal";
@@ -420,7 +421,7 @@ export function resolveMcqSpacing(
     }
     let hg = horizontalOptionPitchMm(cfg, bd);
     const colW = availW / Math.max(1, cols);
-    hg = fitHorizontalRowPitch(colW, options, bd, hg);
+    hg = fitHorizontalRowPitch(colW, options, bd, hg, cfg.mcq_q_num_w_mm ?? L.q_num_w);
     return [bd, vg, hg, 0];
   }
 
@@ -445,6 +446,7 @@ export type McqColumnBlock = {
   _bd?: number;
   _vg?: number;
   _hg?: number;
+  section_title?: string;
 };
 
 export type McqTowerRowBlock = {
@@ -591,6 +593,11 @@ export function mcqGridHandleWidthMm(
   return Math.min(pageW, Math.max(18, textW, span + 2, Math.min(region.widthMm + 1.5, pageW)));
 }
 
+/** Bölmələrdən ən azı birində açıq `page` (1 və ya 2) verilibsə, hər səhifə öz bölmələrini göstərir. */
+export function mcqSectionsHaveExplicitPages(cfg: SheetConfig): boolean {
+  return (cfg.mcq_sections ?? []).some((s) => s.page === 1 || s.page === 2);
+}
+
 function computeStackedMcqBlocks(
   cfg: SheetConfig,
   pwMm: number,
@@ -598,6 +605,7 @@ function computeStackedMcqBlocks(
   gtAnchor: number,
   leftAnchor: number,
   minTopMm?: number,
+  pageFilter?: 1 | 2,
 ): { blocks: McqBlock[]; gt: number; gb: number; bd: number; vg: number; hg: number; nc: number } {
   const sections = resolveMcqSections(cfg);
   const optN = cfg.options_per_question;
@@ -612,6 +620,10 @@ function computeStackedMcqBlocks(
 
   for (let si = 0; si < sections.length; si++) {
     const sec = sections[si];
+    if (pageFilter != null) {
+      const secPage = sec.page === 2 ? 2 : 1;
+      if (secPage !== pageFilter) continue;
+    }
     const fq = sec.from_q;
     const tq = sec.to_q;
     const n = Math.max(0, tq - fq + 1);
@@ -621,6 +633,7 @@ function computeStackedMcqBlocks(
     const { topMm: secTop, leftMm: secLeft } = sectionAnchorMm(
       sec, si, gtAnchor, leftAnchor, gtCursor, minTopMm,
     );
+    const secW = sec.width_mm != null && Number.isFinite(sec.width_mm) ? Number(sec.width_mm) : undefined;
     let blockGt = secTop;
 
     if (title) {
@@ -628,7 +641,8 @@ function computeStackedMcqBlocks(
       blockGt = secTop + titleH;
     }
 
-    const [bdSec, vgSec, hgSec, ncSec] = resolveMcqSpacing(phMm, cols, n, blockGt, cfg, pwMm, secLeft);
+    const spacePw = secW != null ? secLeft + secW + L.margin : pwMm;
+    const [bdSec, vgSec, hgSec, ncSec] = resolveMcqSpacing(phMm, cols, n, blockGt, cfg, spacePw, secLeft);
     bd = bdSec;
     vg = vgSec;
     hg = hgSec;
@@ -642,9 +656,13 @@ function computeStackedMcqBlocks(
       sectionBlocks = blocks.map((b) => ({ ...b, qs: b.qs.map((q) => fq + q - 1) }));
     } else {
       const { blocks } = computeMcquestionBlocksWithGt(
-        pwMm, phMm, cols, n, blockGt, secLeft, bdSec, vgSec, hgSec,
+        pwMm, phMm, cols, n, blockGt, secLeft, bdSec, vgSec, hgSec, secW, cfg.mcq_q_num_w_mm,
       );
-      sectionBlocks = blocks.map((b) => ({ ...b, qs: b.qs.map((q) => fq + q - 1) }));
+      sectionBlocks = blocks.map((b) => ({
+        ...b,
+        qs: b.qs.map((q) => fq + q - 1),
+        ...(title ? { section_title: title } : {}),
+      }));
     }
 
     if (title) {
@@ -723,13 +741,16 @@ export function computeMcquestionBlocksWithGt(
   bubbleD: number,
   vgap: number,
   hgap: number,
+  widthMm?: number,
+  qNumWMm?: number,
 ): { blocks: McqColumnBlock[]; gt: number; gb: number } {
   let left = leftMm;
-  let availW = pwMm - left - L.margin;
+  let availW = widthMm != null && Number.isFinite(widthMm) && widthMm > 10 ? widthMm : pwMm - left - L.margin;
   if (availW <= 10) {
     availW = Math.max(10, pwMm - 2 * L.margin);
     left = L.margin;
   }
+  const qnw = qNumWMm != null && Number.isFinite(qNumWMm) ? qNumWMm : L.q_num_w;
   const colW = availW / cols;
   const perCol = Math.ceil(qCount / cols);
   const gb = phMm - L.margin - L.footer_h;
@@ -740,7 +761,7 @@ export function computeMcquestionBlocksWithGt(
     const qTo = Math.min(qFrom + perCol - 1, qCount);
     if (qFrom > qCount) break;
     const colLeft = left + ci * colW;
-    const firstBx = colLeft + L.q_num_w + bubbleD / 2.0;
+    const firstBx = colLeft + qnw + bubbleD / 2.0;
     blocks.push({
       qs: Array.from({ length: qTo - qFrom + 1 }, (_, i) => qFrom + i),
       col_x: colLeft,
@@ -872,9 +893,11 @@ function computeMcqRegionForFreeformPass(
   const useStacked = mcqSectionsUseStacked(cfg);
 
   if (useStacked) {
+    const explicitPages = mcqSectionsHaveExplicitPages(cfg);
     const { blocks, gt, gb, bd, vg, hg, nc } = computeStackedMcqBlocks(
       cfg, pwMm, phMm, gtAnchor, leftAnchor,
-      minMcqGridTopAnchorMm(fields, cfg, mcqMatch),
+      explicitPages ? undefined : minMcqGridTopAnchorMm(fields, cfg, mcqMatch),
+      explicitPages ? 1 : undefined,
     );
     if (nc > 0) {
       const region = boundsFromTowerRows(
@@ -1123,8 +1146,9 @@ export function computeMcqRegionSecondPage(cfg: SheetConfig): McqRegionBounds {
   const optN = cfg.options_per_question;
 
   if (mcqSectionsUseStacked(cfg)) {
+    const explicitPages = mcqSectionsHaveExplicitPages(cfg);
     const { blocks, gt, gb, bd, vg, hg, nc } = computeStackedMcqBlocks(
-      cfg, pwMm, phMm, gtAnchor, leftAnchor,
+      cfg, pwMm, phMm, gtAnchor, leftAnchor, undefined, explicitPages ? 2 : undefined,
     );
     if (nc > 0) {
       const region = boundsFromTowerRows(
