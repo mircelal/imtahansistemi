@@ -5,13 +5,14 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
   auditAnswerSheetLayout,
   downloadAnswerSheetPdf,
+  downloadPreviewAnswerSheetPdf,
   generateAnswerSheet,
   getAnswerSheetByUuid,
   getApiErrorMessage,
 } from "../../api/answerSheets";
 import { getAnswerSheetPreset, updateAnswerSheetPreset } from "../../api/sheetPresets";
 import { createAnswerSheetStock, getAnswerSheetStock } from "../../api/sheetStocks";
-import { getExam, listExams, updateExam } from "../../api/exams";
+import { getExam, updateExam } from "../../api/exams";
 import AnswerKeyPanel, { AnswerKeyWorkspace, KEY_PART_BLANK } from "./AnswerKeyPanel";
 import ConfigPanel from "./ConfigPanel";
 import FieldPropertiesPanel from "./FieldPropertiesPanel";
@@ -138,7 +139,7 @@ const VL_PRESETS = ["ADINIZ", "SOYADINIZ", "ATA ADI", "ƏLAVƏ"];
 // ─── Main component ──────────────────────────────────────────────────────────
 
 export default function AnswerSheetDesignerPage() {
-  const [params, setSearchParams] = useSearchParams();
+  const [params] = useSearchParams();
   const examIdFromUrl = useMemo(() => {
     const n = Number(params.get("examId") || params.get("exam_id") || "");
     return Number.isFinite(n) && n > 0 ? n : null;
@@ -149,15 +150,6 @@ export default function AnswerSheetDesignerPage() {
   useEffect(() => {
     if (examIdFromUrl != null) setExamId(examIdFromUrl);
   }, [examIdFromUrl]);
-
-  const selectExam = (id: number | null) => {
-    setExamId(id);
-    const next = new URLSearchParams(params);
-    if (id != null && id > 0) next.set("examId", String(id));
-    else next.delete("examId");
-    next.delete("exam_id");
-    setSearchParams(next, { replace: true });
-  };
 
   const presetId = useMemo(() => {
     const raw = params.get("presetId") || params.get("preset_id");
@@ -291,12 +283,6 @@ export default function AnswerSheetDesignerPage() {
   })();
 
   const examReady = examId != null && examId > 0;
-
-  const examsPickerQuery = useQuery({
-    queryKey: ["exams-picker"],
-    queryFn: () => listExams(),
-    enabled: presetId != null && !examReady,
-  });
 
   const examQuery = useQuery({
     queryKey: ["exam", examId],
@@ -436,10 +422,10 @@ export default function AnswerSheetDesignerPage() {
   const twoPageLayoutLocal = shouldUseTwoPages(config, layoutFields, mcqGrid.left_mm, mcqGrid.top_mm);
 
   const auditQuery = useQuery({
-    queryKey: ["answer-sheet-audit", examId, previewDepsKey, presetId],
-    queryFn: () => auditAnswerSheetLayout(examId!, apiPayload),
+    queryKey: ["answer-sheet-audit", examId ?? 0, previewDepsKey, presetId],
+    queryFn: () => auditAnswerSheetLayout(examId ?? 0, apiPayload),
     staleTime: 400,
-    enabled: examReady && !viewOnly,
+    enabled: !viewOnly,
     // Hər dəyişiklikdə açar dəyişir; əvvəlki cavabı saxla — yoxsa audit gələnə qədər 1/2 səhifə
     // yerli hesabla «qırpışır», kanvas hündürlüyü dəyişir və görünüş yuxarı atılır.
     placeholderData: keepPreviousData,
@@ -1382,17 +1368,22 @@ export default function AnswerSheetDesignerPage() {
   };
 
   const generatePdf = async () => {
-    if (viewOnly || !examReady) return;
+    if (viewOnly) return;
     setLoading(true);
     setError(null);
     setResult(null);
     try {
-      if (linkToExam && examId != null && examId > 0 && presetId != null) {
-        await updateExam(examId, { answer_sheet_preset_id: presetId });
+      if (examReady) {
+        if (linkToExam && examId != null && examId > 0 && presetId != null) {
+          await updateExam(examId, { answer_sheet_preset_id: presetId });
+        }
+        const res = await generateAnswerSheet(examId!, apiPayload);
+        setResult(res);
+        await downloadAnswerSheetPdf(examId!, res.sheet_uuid);
+      } else {
+        const fn = presetId != null ? `sablon-${presetId}.pdf` : "cavab-karti.pdf";
+        await downloadPreviewAnswerSheetPdf(0, apiPayload, fn);
       }
-      const res = await generateAnswerSheet(examId!, apiPayload);
-      setResult(res);
-      await downloadAnswerSheetPdf(examId!, res.sheet_uuid);
     } catch (e: unknown) {
       setError(getApiErrorMessage(e));
     } finally {
@@ -1482,15 +1473,11 @@ export default function AnswerSheetDesignerPage() {
           <div className="min-w-0">
             <h1 className="truncate text-[15px] font-semibold text-slate-900">Cavab Kartı Dizayneri</h1>
             <p className="truncate text-[11px] text-slate-500">
-              {examReady ? (
-                <>İmtahan № {examId}</>
-              ) : (
-                <span className="text-amber-700">İmtahan seçilməyib</span>
-              )}
+              {examReady ? <>İmtahan № {examId}</> : null}
               {presetId != null ? (
                 <>
-                  {" "}
-                  · Şablon №{presetId}
+                  {examReady ? " · " : ""}
+                  Şablon №{presetId}
                   {presetLabel ? ` (${presetLabel})` : ""}
                 </>
               ) : null}
@@ -1562,9 +1549,9 @@ export default function AnswerSheetDesignerPage() {
             <>
               <button
                 type="button"
-                disabled={loading || !examReady || !layoutPublishable}
+                disabled={loading || !layoutPublishable}
                 onClick={generatePdf}
-                title={!examReady ? "PDF üçün imtahan seçin" : !layoutPublishable ? "Layout xətalarını düzəldin" : "PDF yarat və yüklə"}
+                title={!layoutPublishable ? "Layout xətalarını düzəldin" : "PDF yarat və yüklə"}
                 className="rounded-full border border-slate-300 bg-white px-4 py-2 text-[13px] font-medium text-slate-800 shadow-sm hover:bg-slate-50 disabled:opacity-50"
               >
                 {loading ? "Hazırlanır…" : "PDF"}
@@ -1857,29 +1844,6 @@ export default function AnswerSheetDesignerPage() {
               viewport.panning ? "cursor-grabbing select-none" : viewport.spaceDown ? "cursor-grab" : ""
             }`}
           >
-            {!examReady && (
-              <div className="mx-auto mb-4 max-w-xl rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[12px] text-amber-950">
-                <p className="font-semibold">İmtahan (önizləmə / PDF üçün)</p>
-                <p className="mt-1 text-amber-900">
-                  Dizaynı indi redaktə edə bilərsiniz. Canlı önizləmə, audit və PDF üçün imtahan seçin — sual sayı həmin imtahandan götürülür.
-                </p>
-                <select
-                  className="mt-2 w-full rounded-lg border border-amber-200 bg-white px-3 py-2 text-[13px]"
-                  value={examId ?? ""}
-                  onChange={(e) => {
-                    const n = Number(e.target.value);
-                    selectExam(Number.isFinite(n) && n > 0 ? n : null);
-                  }}
-                >
-                  <option value="">— İmtahan seçin —</option>
-                  {(examsPickerQuery.data ?? []).map((ex) => (
-                    <option key={ex.id} value={ex.id}>
-                      №{ex.id} — {ex.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
             <FreeformCanvas
               sheetConfig={config}
               sheetUuidPreview={result?.sheet_uuid}

@@ -209,6 +209,20 @@ export async function designAnswerSheetWithAi(body: {
   return data;
 }
 
+export async function downloadPreviewAnswerSheetPdf(
+  examId: number,
+  payload: { template_config?: Record<string, unknown>; layout_preset_id?: number },
+  filename = "cavab-karti.pdf",
+) {
+  const { data } = await api.post<Blob>(
+    "/api/answer-sheets/preview-pdf",
+    { exam_id: examId, page_index: 0, ...payload },
+    { responseType: "blob" },
+  );
+  const blob = await assertPdfBlob(data, "Cavab kartı PDF yüklənmədi");
+  triggerPdfDownload(blob, filename);
+}
+
 export async function auditAnswerSheetLayout(
   examId: number,
   payload: { template_config?: Record<string, unknown>; layout_preset_id?: number; page_index?: number },

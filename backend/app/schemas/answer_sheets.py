@@ -26,7 +26,7 @@ class AnswerSheetDraftSaved(BaseModel):
 
 
 class AnswerSheetPreviewRequest(BaseModel):
-    exam_id: int
+    exam_id: int = 0
     template_config: dict[str, Any] | None = None
     layout_preset_id: int | None = None
     page_index: int = 0

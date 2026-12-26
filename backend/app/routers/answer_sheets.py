@@ -501,13 +501,54 @@ async def preview_answer_sheet(
     )
     audit = audit_answer_sheet_layout(cfg_prev)
     issues = layout_publishability_issues(audit)
-    pdf_bytes, _ = generate_answer_sheet_pdf(cfg_prev, payload.exam_id)
+    pdf_bytes, _ = generate_answer_sheet_pdf(
+        cfg_prev,
+        payload.exam_id if exam_row else 0,
+        stock_mode=(exam_row is None),
+    )
     png = pdf_page_png(pdf_bytes, max(0, int(payload.page_index)))
     headers = {
         "X-Publishable": "true" if len(issues) == 0 else "false",
         "X-Layout-Warnings": json.dumps(list(audit.get("layout_warnings") or []), ensure_ascii=False),
     }
     return Response(content=png, media_type="image/png", headers=headers)
+
+
+@router.post("/preview-pdf")
+async def preview_answer_sheet_pdf(
+    payload: AnswerSheetPreviewRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Dizaynerin cari konfiqindən (imtahansız da) PDF çıxarır."""
+    merged, exam_row, _ = await build_merged_answer_sheet_config(
+        db=db,
+        user=user,
+        exam_id=payload.exam_id,
+        template_config=payload.template_config,
+        layout_preset_id=payload.layout_preset_id,
+        require_write=False,
+    )
+    cfg_prev = merge_student_identity_into_config(dict(merged))
+    if exam_row:
+        lb, _ = await load_header_logo_bytes_for_exam(db, exam_row)
+        if lb:
+            cfg_prev["header_logo_bytes"] = lb
+    cfg_prev = _prepare_answer_sheet_config(
+        cfg_prev,
+        dict(exam_row.grading_config or {}) if exam_row else None,
+    )
+    pdf_bytes, _ = generate_answer_sheet_pdf(
+        cfg_prev,
+        payload.exam_id if exam_row else 0,
+        stock_mode=(exam_row is None),
+    )
+    fn = f"sablon-{payload.layout_preset_id}.pdf" if payload.layout_preset_id else "cavab-karti.pdf"
+    return StreamingResponse(
+        BytesIO(pdf_bytes),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{fn}"'},
+    )
 
 
 def _normalize_answer_key_for_grading(raw: dict) -> dict[int, str]:

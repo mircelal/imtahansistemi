@@ -47,8 +47,28 @@ async def build_merged_answer_sheet_config(
     template_config: dict[str, Any] | None,
     layout_preset_id: int | None,
     require_write: bool,
-) -> tuple[dict[str, Any], Exam, int | None]:
+) -> tuple[dict[str, Any], Exam | None, int | None]:
     """effective_preset_id — yaradılmış PDF sırasında audit üçün saxlanılır."""
+    if exam_id <= 0 and not require_write:
+        if user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR):
+            raise HTTPException(status_code=403, detail="Bu əməliyyat üçün menecer və ya administrator lazımdır")
+        base: dict[str, Any] = {}
+        if layout_preset_id is not None:
+            preset = await db.get(AnswerSheetLayoutPreset, layout_preset_id)
+            if preset is None:
+                raise HTTPException(status_code=404, detail="Cavab kartı şablonu tapılmadı")
+            if preset.course_id is not None:
+                await ensure_course_access(preset.course_id, user, db)
+            base = dict(preset.template_config or {})
+        if template_config:
+            if layout_preset_id is not None:
+                base.update(dict(template_config))
+            else:
+                base = dict(template_config)
+        elif layout_preset_id is None:
+            raise HTTPException(status_code=400, detail="template_config və ya layout_preset_id lazımdır")
+        return base, None, layout_preset_id
+
     if require_write:
         exam_row = await ensure_exam_write(exam_id, user, db)
     else:

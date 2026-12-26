@@ -37,7 +37,6 @@ export default function LiveSheetPreview({
   }, [publishable]);
 
   useEffect(() => {
-    if (examId <= 0) return;
     let cancelled = false;
     const t = window.setTimeout(() => {
       setLoading(true);
