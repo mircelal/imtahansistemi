@@ -560,3 +560,20 @@ export async function listCourseOperatorSales(
   );
   return data;
 }
+
+export async function listCourseOperatorActivity(
+  courseId: number,
+  operatorUserId: number,
+  params?: {
+    category?: string;
+    date_from?: string;
+    date_to?: string;
+    limit?: number;
+  }
+) {
+  const { data } = await api.get<import("./users").UserActivityItem[]>(
+    `/api/courses/${courseId}/operators/${operatorUserId}/activity`,
+    { params }
+  );
+  return data;
+}

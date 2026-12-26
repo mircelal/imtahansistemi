@@ -82,6 +82,7 @@ from app.schemas.courses import (
     StudentUpdate,
 )
 from app.schemas.student_portal import StudentProfileOut
+from app.schemas.users_admin import UserActivityItemOut
 from app.security import hash_password
 from app.services.course_booklet import (
     booklet_entries_query,
@@ -108,6 +109,7 @@ from app.services.student_codes import allocate_course_student_number
 from app.services.student_profile import build_student_profile
 from app.services.students_list import StudentListParams, query_students_page, query_students_summary
 from app.services.ticket_split import snapshot_or_live
+from app.services.user_activity import build_user_activity_feed
 
 router = APIRouter(prefix="/api/courses", tags=["courses"])
 _settings = get_settings()
@@ -587,6 +589,36 @@ async def list_course_operator_sales(
         if len(out) >= 200:
             break
     return out
+
+
+@router.get(
+    "/{course_id}/operators/{operator_user_id}/activity",
+    response_model=list[UserActivityItemOut],
+)
+async def list_course_operator_activity(
+    course_id: int,
+    operator_user_id: int,
+    category: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    limit: int = Query(default=150, ge=1, le=300),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Menecer və admin üçün seçilmiş operatorun fəaliyyət tarixçəsi."""
+    await ensure_course_manager_or_admin(course_id, user, db)
+    target, kind = await _resolve_course_staff_user(db, course_id, operator_user_id)
+    if kind != "operator":
+        raise HTTPException(status_code=404, detail="Operator tapılmadı")
+    return await build_user_activity_feed(
+        db,
+        user_id=int(target.id),
+        course_id=course_id,
+        category=category,
+        date_from=date_from,
+        date_to=date_to,
+        limit=limit,
+    )
 
 
 @router.post("/{course_id}/operators", response_model=CourseOperatorMemberOut)

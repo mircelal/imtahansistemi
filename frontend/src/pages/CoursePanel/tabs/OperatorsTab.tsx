@@ -6,12 +6,15 @@ import {
   attachCourseOperator,
   detachCourseOperator,
   inviteCourseOperator,
+  listCourseOperatorActivity,
   listCourseOperatorSales,
   listCourseOperatorsSalesOverview,
   resetCourseStaffPassword,
   updateCourseStaff,
   type CourseOperatorSalesOverviewItem,
 } from "../../../api/courses";
+import type { UserActivityCategory } from "../../../api/users";
+import UserActivityTimeline from "../../../components/UserActivityTimeline";
 import SalesPeriodPicker from "../../../components/sales/SalesPeriodPicker";
 import {
   applyPeriodToSearchParams,
@@ -26,7 +29,7 @@ import CourseMenuPermissionsField from "../CourseMenuPermissionsField";
 
 const VIEW_KEY = "operators_view_mode";
 type ViewMode = "cards" | "table";
-type DetailTab = "sales" | "menus" | "profile";
+type DetailTab = "sales" | "activity" | "menus" | "profile";
 
 type Props = {
   courseId: number;
@@ -418,6 +421,7 @@ function OperatorDetailModal({
 }) {
   const qc = useQueryClient();
   const [tab, setTab] = useState<DetailTab>("sales");
+  const [activityCategory, setActivityCategory] = useState<UserActivityCategory | "all">("all");
   const [menus, setMenus] = useState<string[]>(operator.menu_permissions);
   const [fullName, setFullName] = useState(operator.full_name);
   const [email, setEmail] = useState(operator.email);
@@ -442,6 +446,17 @@ function OperatorDetailModal({
     queryKey: ["course-operator-sales", courseId, operator.user_id, apiDates],
     queryFn: () => listCourseOperatorSales(courseId, operator.user_id, apiDates),
     enabled: tab === "sales",
+  });
+
+  const activityQ = useQuery({
+    queryKey: ["course-operator-activity", courseId, operator.user_id, activityCategory, apiDates],
+    queryFn: () =>
+      listCourseOperatorActivity(courseId, operator.user_id, {
+        category: activityCategory === "all" ? undefined : activityCategory,
+        ...apiDates,
+        limit: 150,
+      }),
+    enabled: tab === "activity",
   });
 
   const invalidate = async () => {
@@ -549,10 +564,11 @@ function OperatorDetailModal({
           </div>
         </div>
 
-        <div className="mb-5 inline-flex w-full rounded-[12px] bg-[#e8e8ed] p-1 text-[14px] font-semibold">
+        <div className="mb-5 inline-flex w-full rounded-[12px] bg-[#e8e8ed] p-1 text-[13px] font-semibold sm:text-[14px]">
           {(
             [
               ["sales", "Satışlar"],
+              ["activity", "Fəaliyyət"],
               ["menus", "Menyular"],
               ["profile", "Profil və şifrə"],
             ] as const
@@ -615,6 +631,15 @@ function OperatorDetailModal({
               </table>
             </div>
           )
+        ) : null}
+
+        {tab === "activity" ? (
+          <UserActivityTimeline
+            items={activityQ.data ?? []}
+            isLoading={activityQ.isLoading}
+            category={activityCategory}
+            onCategoryChange={setActivityCategory}
+          />
         ) : null}
 
         {tab === "menus" ? (

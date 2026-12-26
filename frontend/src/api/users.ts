@@ -34,3 +34,29 @@ export async function uploadUserAvatar(userId: number, file: File) {
   form.append("file", file);
   await api.post(`/api/users/${userId}/avatar`, form);
 }
+
+export type UserActivityCategory = "auth" | "sale" | "checkin" | "scan" | "booklet" | "exam";
+
+export type UserActivityItem = {
+  id: string;
+  created_at: string;
+  category: UserActivityCategory;
+  title: string;
+  detail: string;
+  user_id?: number | null;
+  user_name?: string | null;
+  user_role?: string | null;
+  course_name?: string | null;
+  ip_address?: string | null;
+};
+
+export async function listUsersActivity(params?: {
+  user_id?: number;
+  category?: UserActivityCategory;
+  date_from?: string;
+  date_to?: string;
+  limit?: number;
+}) {
+  const { data } = await api.get<UserActivityItem[]>("/api/users/activity", { params });
+  return data;
+}

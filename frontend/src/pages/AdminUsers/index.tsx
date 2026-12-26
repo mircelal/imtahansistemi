@@ -3,7 +3,17 @@ import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link } from "react-router-dom";
 import axios from "axios";
-import { createAdminUser, deleteUser, listUsers, type AdminUser } from "../../api/users";
+import {
+  createAdminUser,
+  deleteUser,
+  listUsers,
+  listUsersActivity,
+  type AdminUser,
+  type UserActivityCategory,
+} from "../../api/users";
+import SalesPeriodPicker from "../../components/sales/SalesPeriodPicker";
+import { periodToApiParams, type SalesPeriodRange } from "../../components/sales/salesPeriod";
+import UserActivityTimeline from "../../components/UserActivityTimeline";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
@@ -34,12 +44,34 @@ function toUserRole(role: string): UserRole {
 export default function AdminUsersPage() {
   const queryClient = useQueryClient();
   const currentUserId = useAuthStore((s) => s.user?.id);
+  const [viewTab, setViewTab] = useState<"users" | "activity">("users");
+  const [activityUserId, setActivityUserId] = useState<string>("");
+  const [activityCategory, setActivityCategory] = useState<UserActivityCategory | "all">("all");
+  const [activityPeriod, setActivityPeriod] = useState<SalesPeriodRange>({ key: "7d" });
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const { register, handleSubmit, reset } = useForm<FormValues>({
     defaultValues: { role: "operator" }
   });
 
   const usersQuery = useQuery({ queryKey: ["admin-users"], queryFn: listUsers });
+  const activityDates = periodToApiParams(activityPeriod);
+  const activityQuery = useQuery({
+    queryKey: ["admin-users-activity", activityUserId, activityCategory, activityDates],
+    queryFn: () =>
+      listUsersActivity({
+        user_id: activityUserId ? Number(activityUserId) : undefined,
+        category: activityCategory === "all" ? undefined : activityCategory,
+        ...activityDates,
+        limit: 200,
+      }),
+    enabled: viewTab === "activity",
+  });
+
+  const openUserActivity = (userId: number) => {
+    setActivityUserId(String(userId));
+    setActivityCategory("all");
+    setViewTab("activity");
+  };
 
   const createMut = useMutation({
     mutationFn: createAdminUser,
@@ -127,8 +159,66 @@ export default function AdminUsersPage() {
     <div className="page-container">
       <PageHeader
         title="İstifadəçilər"
-        subtitle="İşçi hesabları. Şagird kabinetləri «Şagirdlər»də yaradılır."
+        subtitle="İşçi hesabları və sistemdəki bütün istifadəçilərin fəaliyyət jurnalı."
       />
+
+      <div className="inline-flex rounded-[12px] bg-[#e8e8ed] p-1 text-[14px] font-semibold">
+        <button
+          type="button"
+          onClick={() => setViewTab("users")}
+          className={`min-h-10 rounded-[9px] px-4 transition ${
+            viewTab === "users" ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
+          }`}
+        >
+          İstifadəçilər
+        </button>
+        <button
+          type="button"
+          onClick={() => setViewTab("activity")}
+          className={`min-h-10 rounded-[9px] px-4 transition ${
+            viewTab === "activity" ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
+          }`}
+        >
+          Fəaliyyət jurnalı
+        </button>
+      </div>
+
+      {viewTab === "activity" ? (
+        <div className="space-y-4">
+          <SalesPeriodPicker value={activityPeriod} onChange={setActivityPeriod} />
+          <div className="flex flex-wrap items-center gap-3">
+            <select
+              className="min-h-11 rounded-[12px] bg-[#e8e8ed] px-3.5 text-[15px] text-[#1d1d1f]"
+              value={activityUserId}
+              onChange={(e) => setActivityUserId(e.target.value)}
+            >
+              <option value="">Bütün istifadəçilər</option>
+              {(usersQuery.data ?? []).map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.full_name} ({getRoleLabel(u.role)}) — {u.email}
+                </option>
+              ))}
+            </select>
+            {activityUserId ? (
+              <button
+                type="button"
+                onClick={() => setActivityUserId("")}
+                className="text-[14px] font-medium text-[#007aff]"
+              >
+                Hamısını göstər
+              </button>
+            ) : null}
+          </div>
+          <UserActivityTimeline
+            items={activityQuery.data ?? []}
+            isLoading={activityQuery.isLoading}
+            category={activityCategory}
+            onCategoryChange={setActivityCategory}
+            showUser={!activityUserId}
+          />
+        </div>
+      ) : (
+        <>
 
       <details className="group overflow-hidden rounded-[20px] bg-white shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
         <summary className="cursor-pointer list-none px-5 py-4 text-[17px] font-semibold text-[#1d1d1f] marker:content-none [&::-webkit-details-marker]:hidden">
@@ -247,7 +337,16 @@ export default function AdminUsersPage() {
                     <td className="whitespace-nowrap px-5 py-3 text-[#6e6e73]">
                       {formatDate(u.created_at)}
                     </td>
-                    <td className="px-5 py-3 text-right">
+                    <td className="whitespace-nowrap px-5 py-3 text-right">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="mr-1 text-[#007aff] hover:bg-[#007aff]/10"
+                        onClick={() => openUserActivity(u.id)}
+                      >
+                        Hərəkətlər
+                      </Button>
                       <Button
                         type="button"
                         variant="ghost"
@@ -318,7 +417,16 @@ export default function AdminUsersPage() {
                     <td className="px-5 py-3 font-mono text-[13px] text-[#6e6e73]">
                       {u.linked_student_id != null ? `#${u.linked_student_id}` : "—"}
                     </td>
-                    <td className="px-5 py-3 text-right">
+                    <td className="whitespace-nowrap px-5 py-3 text-right">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="mr-1 text-[#007aff] hover:bg-[#007aff]/10"
+                        onClick={() => openUserActivity(u.id)}
+                      >
+                        Hərəkətlər
+                      </Button>
                       {u.linked_student_id != null ? (
                         <Link
                           to={`/students?student=${u.linked_student_id}`}
@@ -356,6 +464,8 @@ export default function AdminUsersPage() {
           {bulkDeleteMut.error instanceof Error ? bulkDeleteMut.error.message : "Hesablar silinmədi"}
         </p>
       ) : null}
+        </>
+      )}
     </div>
   );
 }

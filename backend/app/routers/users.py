@@ -1,7 +1,8 @@
 import uuid
+from datetime import datetime
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,9 +13,10 @@ from app.deps import get_current_user, require_admin, require_roles
 from app.models.entities import Student, User, UserRole
 from app.schemas.auth import UserOut
 from app.schemas.common import MessageResponse
-from app.schemas.users_admin import AdminUserCreate
+from app.schemas.users_admin import AdminUserCreate, UserActivityItemOut
 from app.security import hash_password
 from app.services.storage import StorageService
+from app.services.user_activity import build_user_activity_feed
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 _settings = get_settings()
@@ -27,6 +29,27 @@ _AVATAR_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 async def list_users(_: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     rows = (await db.scalars(select(User).where(User.deleted_at.is_(None)).order_by(User.id.desc()))).all()
     return [UserOut.model_validate(u) for u in rows]
+
+
+@router.get("/activity", response_model=list[UserActivityItemOut])
+async def list_users_activity(
+    user_id: int | None = None,
+    category: str | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    limit: int = Query(default=150, ge=1, le=300),
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Administrator üçün bütün istifadəçilərin (və ya seçilmiş istifadəçinin) fəaliyyət jurnalı."""
+    return await build_user_activity_feed(
+        db,
+        user_id=user_id,
+        category=category,
+        date_from=date_from,
+        date_to=date_to,
+        limit=limit,
+    )
 
 
 @router.get("/teachers", response_model=list[UserOut])

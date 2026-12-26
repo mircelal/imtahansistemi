@@ -1,6 +1,20 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, model_validator
+
+
+class UserActivityItemOut(BaseModel):
+    id: str
+    created_at: datetime
+    category: Literal["auth", "sale", "checkin", "scan", "booklet", "exam"]
+    title: str
+    detail: str
+    user_id: int | None = None
+    user_name: str | None = None
+    user_role: str | None = None
+    course_name: str | None = None
+    ip_address: str | None = None
 
 
 class AdminUserCreate(BaseModel):
