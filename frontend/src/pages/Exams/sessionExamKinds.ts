@@ -109,3 +109,31 @@ export function childPillLabel(ch: Exam): string {
   const lang = ch.language_section === "rus" ? "Rus" : "Az";
   return g != null ? `${g}-${lang}` : `#${ch.id}`;
 }
+
+export function nextSessionExamInOrder(
+  children: Exam[],
+  currentExamId: number,
+): { exam: Exam; currentLabel: string; nextLabel: string } | null {
+  const groups = groupChildrenByKind(children);
+  const flat: { exam: Exam; kind: SessionExamKind; groupSize: number }[] = [];
+  for (const g of groups) {
+    for (const item of g.items) {
+      flat.push({ exam: item, kind: g.kind, groupSize: g.items.length });
+    }
+  }
+  const idx = flat.findIndex((x) => x.exam.id === currentExamId);
+  if (idx < 0 || idx >= flat.length - 1) return null;
+  const cur = flat[idx]!;
+  const next = flat[idx + 1]!;
+  const currentLabel =
+    cur.groupSize > 1
+      ? `${SESSION_EXAM_KIND_LABEL[cur.kind]} · ${childPillLabel(cur.exam)}`
+      : SESSION_EXAM_KIND_LABEL[cur.kind];
+  const nextLabel =
+    cur.kind === next.kind
+      ? childPillLabel(next.exam)
+      : next.groupSize > 1
+        ? `${SESSION_EXAM_KIND_LABEL[next.kind]} · ${childPillLabel(next.exam)}`
+        : SESSION_EXAM_KIND_LABEL[next.kind];
+  return { exam: next.exam, currentLabel, nextLabel };
+}

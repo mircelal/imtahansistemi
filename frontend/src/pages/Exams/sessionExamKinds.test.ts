@@ -5,6 +5,7 @@ import {
   groupChildrenByKind,
   kindForExam,
   kindIsStructured,
+  nextSessionExamInOrder,
 } from "./sessionExamKinds";
 
 function exam(partial: Partial<Exam> & Pick<Exam, "title">): Exam {
@@ -56,5 +57,33 @@ describe("sessionExamKinds serbest_1..4", () => {
       "serbest_4",
     ]);
     expect(grouped.every((g) => g.items.length === 1)).toBe(true);
+  });
+
+  it("advances across sectors and then across exam kinds in order", () => {
+    const children = [
+      exam({ id: 10, title: "9-buraxılış Az", grade_level: 9, language_section: "az" }),
+      exam({ id: 11, title: "9-buraxılış Rus", grade_level: 9, language_section: "rus" }),
+      exam({ id: 20, title: "10-buraxılış Az", grade_level: 10, language_section: "az" }),
+      exam({ id: 21, title: "10-buraxılış Rus", grade_level: 10, language_section: "rus" }),
+      exam({ id: 30, title: "Sərbəst-1", grade_level: 7, exam_category: "serbest" }),
+    ];
+
+    const step1 = nextSessionExamInOrder(children, 10);
+    expect(step1?.exam.id).toBe(11);
+    expect(step1?.nextLabel).toBe("9-Rus");
+
+    const step2 = nextSessionExamInOrder(children, 11);
+    expect(step2?.exam.id).toBe(20);
+    expect(step2?.nextLabel).toBe("10-11 buraxılış · 10-Az");
+
+    const step3 = nextSessionExamInOrder(children, 20);
+    expect(step3?.exam.id).toBe(21);
+    expect(step3?.nextLabel).toBe("10-Rus");
+
+    const step4 = nextSessionExamInOrder(children, 21);
+    expect(step4?.exam.id).toBe(30);
+    expect(step4?.nextLabel).toBe("Sərbəst-1");
+
+    expect(nextSessionExamInOrder(children, 30)).toBeNull();
   });
 });

@@ -82,6 +82,7 @@ import {
   groupChildrenByKind,
   kindForExam,
   kindIsStructured,
+  nextSessionExamInOrder,
 } from "./sessionExamKinds";
 import { listExamScoringProfiles } from "../../api/examScoringProfiles";
 import ExamListPage from "./components/ExamListPage";
@@ -1637,6 +1638,35 @@ function ExamsWizardPage() {
     },
   });
 
+  const nextSessionExamInfo = useMemo(() => {
+    if (sessionIdForBanner == null || examId == null) return null;
+    const children = sessionQuery.data?.children ?? [];
+    if (children.length < 2) return null;
+    return nextSessionExamInOrder(children, examId);
+  }, [sessionIdForBanner, sessionQuery.data?.children, examId]);
+
+  const nextAnswerVariant = useMemo(() => {
+    if (!answerKeyOnlyMode) return null;
+    const idx = answerKeyVariants.indexOf(answerKeyVariant);
+    return idx >= 0 && idx < answerKeyVariants.length - 1 ? answerKeyVariants[idx + 1] : null;
+  }, [answerKeyOnlyMode, answerKeyVariants, answerKeyVariant]);
+
+  const nextBlokScope = useMemo(() => {
+    if (!blokAnswerScope) return undefined;
+    const scopeIdx = BLOK_ANSWER_SCOPES.findIndex((s) => s.id === answerKeyScope);
+    return scopeIdx >= 0 ? BLOK_ANSWER_SCOPES[scopeIdx + 1] : undefined;
+  }, [blokAnswerScope, answerKeyScope]);
+
+  const saveKeyBtnLabel = isOnlineExam
+    ? "Saxla"
+    : nextAnswerVariant
+      ? `Saxla → ${nextAnswerVariant}`
+      : nextBlokScope
+        ? `Saxla → ${nextBlokScope.label}`
+        : nextSessionExamInfo
+          ? `Saxla → ${nextSessionExamInfo.nextLabel}`
+          : "Saxla";
+
   const saveKeyMut = useMutation({
     mutationFn: async () => {
       // Hazır PDF kitabça (AKO): sual yaratmadan yazılı zona ölçüsü dəyişilir — tip/sətirləri də saxla.
@@ -1652,26 +1682,41 @@ function ExamsWizardPage() {
         navigate(`/exams/${examId}/online`);
         return;
       }
-      const idx = answerKeyVariants.indexOf(answerKeyVariant);
-      const nextVariant =
-        answerKeyOnlyMode && idx >= 0 && idx < answerKeyVariants.length - 1
-          ? answerKeyVariants[idx + 1]
-          : null;
-      if (nextVariant) {
-        setImportMsg(`Variant ${answerKeyVariant} saxlanıldı — növbəti: ${nextVariant}`);
-        setAnswerKeyVariant(nextVariant);
+      if (nextAnswerVariant) {
+        setImportMsg(`Variant ${answerKeyVariant} saxlanıldı — növbəti: ${nextAnswerVariant}`);
+        setAnswerKeyVariant(nextAnswerVariant);
+        return;
+      }
+      if (blokAnswerScope && nextBlokScope) {
+        const curScope = BLOK_ANSWER_SCOPES.find((s) => s.id === answerKeyScope);
+        setImportMsg(`${curScope?.label ?? answerKeyScope} saxlanıldı — növbəti: ${nextBlokScope.label}`);
+        setAnswerKeyVariant(answerKeyVariants[0] ?? "A");
+        setAnswerKeyScope(nextBlokScope.id);
+        return;
+      }
+      if (nextSessionExamInfo && sessionIdForBanner != null) {
+        setImportMsg(
+          `${nextSessionExamInfo.currentLabel} saxlanıldı — növbəti: ${nextSessionExamInfo.nextLabel}`,
+        );
+        setGradingLoadedForExamId(null);
+        setAnswerKeyVariant("A");
+        setAnswerKeyScope(BLOK_ANSWER_SCOPES[0].id);
+        setSearchParams({
+          exam: String(nextSessionExamInfo.exam.id),
+          wizardStep: "2",
+          session: String(sessionIdForBanner),
+        });
+        window.scrollTo({ top: 0, behavior: "smooth" });
         return;
       }
       const keyOk = Boolean(ready.data?.steps.find((s) => s.id === "answer_key")?.complete);
-      if (blokAnswerScope) {
-        const scopeIdx = BLOK_ANSWER_SCOPES.findIndex((s) => s.id === answerKeyScope);
-        const nextScope = scopeIdx >= 0 ? BLOK_ANSWER_SCOPES[scopeIdx + 1] : undefined;
-        if (nextScope) {
-          setImportMsg(`${BLOK_ANSWER_SCOPES[scopeIdx].label} saxlanıldı — növbəti: ${nextScope.label}`);
-          setAnswerKeyVariant(answerKeyVariants[0] ?? "A");
-          setAnswerKeyScope(nextScope.id);
-          return;
-        }
+      if (sessionIdForBanner != null && examQuery.data?.session_id != null) {
+        setImportMsg(
+          keyOk
+            ? "Sessiyadakı son imtahanın cavab açarı saxlanıldı."
+            : "Son imtahan saxlanıldı.",
+        );
+        return;
       }
       if (keyOk) {
         goToWizardStep(3, ready.data);
@@ -4017,13 +4062,7 @@ function ExamsWizardPage() {
                         >
                           {saveKeyMut.isPending || saveGradingMut.isPending
                             ? "Saxlanır…"
-                            : isOnlineExam
-                              ? "Saxla"
-                              : answerKeyOnlyMode &&
-                                  answerKeyVariants.indexOf(answerKeyVariant) <
-                                    answerKeyVariants.length - 1
-                                ? `Saxla → ${answerKeyVariants[answerKeyVariants.indexOf(answerKeyVariant) + 1]}`
-                                : "Saxla"}
+                            : saveKeyBtnLabel}
                         </button>
                       </div>
                     </div>
