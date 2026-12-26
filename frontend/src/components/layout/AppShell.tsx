@@ -16,6 +16,7 @@ import DashboardPage from "../../pages/Dashboard";
 import CoursesPage from "../../pages/Courses";
 import CourseCreatePage from "../../pages/Courses/CourseCreatePage";
 import CoursePanelPage from "../../pages/CoursePanel";
+import ManagerOperatorsPage from "../../pages/CoursePanel/ManagerOperatorsPage";
 import ExamsPage from "../../pages/Exams";
 import ExamDashboardPage from "../../pages/ExamDashboard";
 import OnlineExamAttemptsPage from "../../pages/OnlineExamAttempts";
@@ -305,6 +306,14 @@ export default function AppShell() {
             element={
               <CourseStaffRoute>
                 <CourseMenuRoute menuKey="courses"><CoursePanelPage /></CourseMenuRoute>
+              </CourseStaffRoute>
+            }
+          />
+          <Route
+            path="/operators"
+            element={
+              <CourseStaffRoute>
+                <ManagerOperatorsPage />
               </CourseStaffRoute>
             }
           />

@@ -15,6 +15,7 @@ export const COURSE_PANEL_TABS = [
   { id: "sales", label: "Satışlar" },
   { id: "exams", label: "İmtahanlar" },
   { id: "students", label: "Şagirdlər" },
+  { id: "operators", label: "Operatorlar" },
 ] as const;
 
 export const COURSE_PANEL_MORE_TABS = [
@@ -24,7 +25,6 @@ export const COURSE_PANEL_MORE_TABS = [
   { id: "sheets", label: "Kartlar" },
   { id: "results", label: "Nəticələr" },
   { id: "finance", label: "Maliyyə" },
-  { id: "operators", label: "İstifadəçilər" },
 ] as const;
 
 export type CoursePanelTabId =

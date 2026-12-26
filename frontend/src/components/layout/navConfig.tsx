@@ -156,13 +156,23 @@ export type StaffNavOptions = {
   menuPermissions?: Set<string> | null;
 };
 
+export const managerOperatorsItem: NavItem = {
+  to: "/operators",
+  label: "Operatorlar",
+  icon: <IconUsers className="shrink-0" />,
+};
+
 function courseStaffNavGroups(role: string, allowed: Set<string>): NavGroup[] {
   const visible = (item: NavItem) => !item.adminOnly && (!item.menuKey || allowed.has(item.menuKey));
   const tools = staffToolsNavItems.map((item) =>
     role === "operator" && item.to === "/reports" ? { ...item, to: "/courses" } : item,
   );
+  const mainItems = staffMainNavItems.filter(visible);
+  if (role === "manager") {
+    mainItems.push(managerOperatorsItem);
+  }
   return [
-    { id: "main", label: "Ana Bölmələr", items: staffMainNavItems.filter(visible) },
+    { id: "main", label: "Ana Bölmələr", items: mainItems },
     {
       id: "tools",
       label: "Alətlər",
@@ -227,6 +237,10 @@ export function getStaffNavGroups(
     }
     groups.push({ id: "admin", label: "Admin Paneli", items: adminItems });
   } else if (role === "manager") {
+    groups[0] = {
+      ...groups[0]!,
+      items: [...groups[0]!.items, managerOperatorsItem],
+    };
     groups[1] = {
       ...groups[1]!,
       items: [...groups[1]!.items, staffEssayGradingItem],

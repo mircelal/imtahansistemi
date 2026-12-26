@@ -137,7 +137,7 @@ export default function CoursePanelPage() {
 
       <div className="relative">
         <nav aria-label="Kurs paneli" className="flex gap-1 overflow-x-auto rounded-[12px] bg-[#e8e8ed] p-1">
-          {COURSE_PANEL_TABS.map((t) => {
+          {COURSE_PANEL_TABS.filter((t) => t.id !== "operators" || canManageOperators).map((t) => {
             const active = activeTab === t.id;
             return (
               <button
@@ -164,9 +164,7 @@ export default function CoursePanelPage() {
         </nav>
         {moreOpen ? (
           <div className="absolute right-0 z-20 mt-2 min-w-[12rem] overflow-hidden rounded-[14px] bg-white py-1 shadow-[0_8px_30px_rgb(0_0_0/0.12)] ring-1 ring-black/5">
-            {moreTabs.map((t) => {
-              if (t.id === "operators" && !canManageOperators) return null;
-              return (
+            {moreTabs.map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -175,8 +173,7 @@ export default function CoursePanelPage() {
                 >
                   {t.label}
                 </button>
-              );
-            })}
+              ))}
           </div>
         ) : null}
       </div>
