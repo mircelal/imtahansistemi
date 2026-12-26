@@ -1,3 +1,4 @@
+import { assertPdfBlob } from "../utils/pdfBlob";
 import { api } from "./client";
 
 export type AnswerSheetPresetOut = {
@@ -59,4 +60,11 @@ export async function duplicateAnswerSheetPreset(id: number, nameSuffix = "surə
     params: { name_suffix: nameSuffix },
   });
   return data;
+}
+
+export async function fetchAnswerSheetPresetPdf(id: number) {
+  const { data } = await api.get<Blob>(`/api/answer-sheet-presets/${id}/pdf`, {
+    responseType: "blob",
+  });
+  return assertPdfBlob(data, "Şablon PDF yüklənmədi");
 }

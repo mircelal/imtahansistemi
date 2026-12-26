@@ -7,6 +7,7 @@ import {
   createAnswerSheetPreset,
   deleteAnswerSheetPreset,
   duplicateAnswerSheetPreset,
+  fetchAnswerSheetPresetPdf,
   listAnswerSheetPresets,
   updateAnswerSheetPreset,
   type AnswerSheetPresetOut,
@@ -85,6 +86,66 @@ export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?
   const highlightId = Number(params.get("highlight") || "");
   const [toast, setToast] = useState<string | null>(params.get("created") === "1" ? "Cavab kağızı yaradıldı" : null);
   const [refreshingId, setRefreshingId] = useState<number | null>(null);
+  const [pdfModal, setPdfModal] = useState<{
+    preset: AnswerSheetPresetOut;
+    url: string | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
+
+  const closePdfModal = () => {
+    setPdfModal((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  };
+
+  useEffect(() => {
+    if (!pdfModal) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closePdfModal();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pdfModal]);
+
+  const openPresetPdf = async (preset: AnswerSheetPresetOut) => {
+    setPdfModal((prev) => {
+      if (prev?.url) URL.revokeObjectURL(prev.url);
+      return { preset, url: null, loading: true, error: null };
+    });
+    try {
+      const blob = await fetchAnswerSheetPresetPdf(preset.id);
+      const url = URL.createObjectURL(blob);
+      setPdfModal((prev) => {
+        if (!prev || prev.preset.id !== preset.id) {
+          URL.revokeObjectURL(url);
+          return prev;
+        }
+        return { preset, url, loading: false, error: null };
+      });
+    } catch (err) {
+      setPdfModal((prev) =>
+        prev && prev.preset.id === preset.id
+          ? { preset, url: null, loading: false, error: getApiErrorMessage(err) }
+          : prev,
+      );
+    }
+  };
+
+  const downloadPresetPdf = async (preset: AnswerSheetPresetOut) => {
+    try {
+      const blob = await fetchAnswerSheetPresetPdf(preset.id);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `sablon-${preset.id}.pdf`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      window.alert(getApiErrorMessage(err));
+    }
+  };
 
   const stocksQuery = useQuery({
     queryKey: ["sheet-stocks", courseFilter],
@@ -310,8 +371,21 @@ export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?
     const viewTo = designerHref(p.id, true);
     const editTo = designerHref(p.id, false);
     return [
-      { type: "link" as const, label: "Bax", icon: <IconEye />, to: viewTo },
-      { type: "link" as const, label: "Redaktə et", icon: <IconPencil />, to: editTo },
+      {
+        type: "action" as const,
+        label: "Tam bax (PDF)",
+        icon: <IconEye />,
+        onClick: () => void openPresetPdf(p),
+      },
+      {
+        type: "action" as const,
+        label: "PDF endir",
+        icon: <IconLayout />,
+        onClick: () => void downloadPresetPdf(p),
+      },
+      { type: "divider" as const },
+      { type: "link" as const, label: "Dizaynerdə bax", icon: <IconEye />, to: viewTo },
+      { type: "link" as const, label: "Dizaynerdə redaktə et", icon: <IconPencil />, to: editTo },
       { type: "divider" as const },
       {
         type: "action" as const,
@@ -579,7 +653,7 @@ export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?
                   <th className="hidden px-5 py-3.5 font-semibold md:table-cell">Format</th>
                   <th className="hidden px-5 py-3.5 font-semibold lg:table-cell">Yaradılıb</th>
                   <th className="hidden px-5 py-3.5 font-semibold sm:table-cell">Status</th>
-                  <th className="w-14 px-3 py-3.5" aria-label="Əməliyyatlar" />
+                  <th className="w-36 px-3 py-3.5 text-right" aria-label="Əməliyyatlar" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -661,7 +735,18 @@ export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?
                       </Badge>
                     </td>
                     <td className="px-3 py-4 text-right">
-                      <DropdownMenu items={menuItems(p)} ariaLabel={`${p.name} əməliyyatları`} />
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void openPresetPdf(p)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 transition hover:border-[#007aff] hover:text-[#007aff]"
+                          title="Dizaynerə keçmədən cavab kağızının tam PDF formasına bax"
+                        >
+                          <IconEye size={14} />
+                          Tam bax
+                        </button>
+                        <DropdownMenu items={menuItems(p)} ariaLabel={`${p.name} əməliyyatları`} />
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -804,6 +889,79 @@ export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?
           )}
         </ul>
       </Card>
+
+      {pdfModal ? (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 sm:p-5"
+          role="dialog"
+          aria-modal="true"
+          aria-label={pdfModal.preset.name}
+          onClick={closePdfModal}
+        >
+          <div
+            className="flex h-[92vh] w-[96vw] max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-slate-900">{pdfModal.preset.name}</p>
+                <p className="text-xs text-slate-500">
+                  #{pdfModal.preset.id} ·{" "}
+                  {paperLabel(
+                    pdfModal.preset.template_config?.answer_sheet_format ??
+                      pdfModal.preset.template_config?.paper_size,
+                  )}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {pdfModal.url ? (
+                  <>
+                    <a
+                      href={pdfModal.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Yeni tabda aç
+                    </a>
+                    <a
+                      href={pdfModal.url}
+                      download={`sablon-${pdfModal.preset.id}.pdf`}
+                      className="rounded-lg bg-[#007aff] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0066d6]"
+                    >
+                      PDF endir
+                    </a>
+                  </>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={closePdfModal}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                >
+                  Bağla
+                </button>
+              </div>
+            </div>
+            <div className="relative flex-1 bg-slate-100">
+              {pdfModal.loading ? (
+                <div className="flex h-full items-center justify-center text-sm text-slate-500">
+                  Cavab kağızı hazırlanır…
+                </div>
+              ) : pdfModal.error ? (
+                <div className="flex h-full items-center justify-center p-6 text-center text-sm text-red-600">
+                  {pdfModal.error}
+                </div>
+              ) : pdfModal.url ? (
+                <iframe
+                  src={`${pdfModal.url}#view=FitH`}
+                  title={pdfModal.preset.name}
+                  className="h-full w-full border-0 bg-white"
+                />
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }

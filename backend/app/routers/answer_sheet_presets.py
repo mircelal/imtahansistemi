@@ -202,6 +202,34 @@ async def get_answer_sheet_preset(
     )
 
 
+@router.get("/{preset_id}/pdf")
+async def preview_answer_sheet_preset_pdf(
+    preset_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Şablonun dizaynerə keçmədən tam açılmış PDF formasını qaytarır."""
+    from io import BytesIO
+    from uuid import uuid4
+
+    from fastapi.responses import StreamingResponse
+
+    from app.services.pdf_generator import generate_answer_sheet_pdf
+
+    _require_staff(user)
+    row = await db.get(AnswerSheetLayoutPreset, preset_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Şablon tapılmadı")
+    await _ensure_preset_readable(row, user, db)
+    cfg = dict(row.template_config or {})
+    data, _ = generate_answer_sheet_pdf(cfg, exam_id=0, sheet_uuid=str(uuid4()), stock_mode=True)
+    return StreamingResponse(
+        BytesIO(data),
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="sablon-{row.id}.pdf"'},
+    )
+
+
 @router.put("/{preset_id}", response_model=AnswerSheetPresetOut)
 async def update_answer_sheet_preset(
     preset_id: int,
