@@ -298,6 +298,8 @@ class RunAiGradingOut(BaseModel):
 
 class MarkerWalletTxOut(BaseModel):
     id: int
+    marker_user_id: int | None = None
+    marker_name: str | None = None
     tx_type: str
     amount_azn: float = 0.0
     exam_id: int | None = None
@@ -379,3 +381,110 @@ class MarkerGradeTaskOut(BaseModel):
     rate_azn: float
     pending_balance_azn: float
     next_pending_task_id: int | None = None
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# M4: Mərkəzi təsdiq, ödənişlər və maliyyə hesabatları
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+class ApprovalQueueItemOut(BaseModel):
+    task_id: int
+    anonymous_code: str
+    exam_id: int
+    exam_title: str
+    course_id: int | None = None
+    course_name: str | None = None
+    item_id: str
+    source: str
+    question_number: int
+    subject_name: str | None = None
+    grade_level: int | None = None
+    student_name: str = ""
+    marker_user_id: int | None = None
+    marker_name: str | None = None
+    grading_mode: str = "marker"
+    status: str = "graded"
+    max_points: float = 1.0
+    scale: int | None = None
+    marker_points: float | None = None
+    ai_points: float | None = None
+    approved_points: float | None = None
+    points_diff: float | None = None
+    ai_status: str | None = None
+    ai_confidence: float | None = None
+    ai_reason: str | None = None
+    student_answer: str | None = None
+    marker_notes: str | None = None
+    review_notes: str | None = None
+    rate_azn: float = 0.03
+    has_crop: bool = False
+    graded_at: datetime | None = None
+    reviewed_at: datetime | None = None
+    reviewed_by_name: str | None = None
+
+
+class ReviewTaskActionIn(BaseModel):
+    action: Literal["approve", "edit_approve", "return_revision", "reject"]
+    approved_points: float | None = Field(default=None, ge=0.0)
+    review_notes: str | None = Field(default=None, max_length=1000)
+
+
+class BulkApproveTasksIn(BaseModel):
+    task_ids: list[int] = Field(min_length=1, max_length=500)
+    review_notes: str | None = Field(default=None, max_length=500)
+
+
+class BulkApproveTasksOut(BaseModel):
+    approved_count: int = 0
+    skipped_count: int = 0
+    total_credited_azn: float = 0.0
+    message: str = ""
+
+
+class MarkerFinanceRowOut(BaseModel):
+    marker_user_id: int
+    full_name: str
+    email: str
+    subjects: list[str] = Field(default_factory=list)
+    default_rate_azn: float = 0.03
+    graded_count: int = 0
+    approved_count: int = 0
+    pending_approval_count: int = 0
+    pending_balance_azn: float = 0.0
+    approved_total_azn: float = 0.0
+    paid_out_azn: float = 0.0
+    payable_balance_azn: float = 0.0
+
+
+class FinanceCourseSummaryOut(BaseModel):
+    course_id: int | None = None
+    course_name: str
+    total_tasks: int = 0
+    approved_tasks: int = 0
+    pending_tasks: int = 0
+    total_cost_azn: float = 0.0
+
+
+class FinanceOverviewOut(BaseModel):
+    total_pending_azn: float = 0.0
+    total_approved_azn: float = 0.0
+    total_paid_azn: float = 0.0
+    total_payable_azn: float = 0.0
+    markers: list[MarkerFinanceRowOut] = Field(default_factory=list)
+    by_course: list[FinanceCourseSummaryOut] = Field(default_factory=list)
+    recent_transactions: list[MarkerWalletTxOut] = Field(default_factory=list)
+
+
+class CreateMarkerPayoutIn(BaseModel):
+    marker_user_id: int
+    amount_azn: float = Field(gt=0.0)
+    note: str | None = Field(default=None, max_length=500)
+
+
+class CreateMarkerPayoutOut(BaseModel):
+    tx_id: int
+    marker_user_id: int
+    amount_azn: float
+    remaining_payable_azn: float
+    message: str = ""

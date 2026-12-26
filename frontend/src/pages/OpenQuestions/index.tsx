@@ -20,12 +20,24 @@ import { useAuthStore } from "../../store/authStore";
 import TeacherGradingQueuePage from "../TeacherGrading/QueuePage";
 import AiEvaluationTab from "./AiEvaluationTab";
 import AssignGradingModal from "./AssignGradingModal";
+import CentralApprovalTab from "./CentralApprovalTab";
+import FinanceReportsTab from "./FinanceReportsTab";
 import MarkerCabinetPage from "./MarkerCabinetPage";
 import MarkerModal from "./MarkerModal";
 import OperatorModal from "./OperatorModal";
 import TasksDistributionTab from "./TasksDistributionTab";
 
-type TabId = "dashboard" | "courses" | "tasks" | "ai" | "markers" | "operators" | "cabinet" | "queue";
+type TabId =
+  | "dashboard"
+  | "courses"
+  | "tasks"
+  | "ai"
+  | "approvals"
+  | "finance"
+  | "markers"
+  | "operators"
+  | "cabinet"
+  | "queue";
 
 function modeLabel(mode: string) {
   if (mode === "ai") return { text: "Süni intellekt", variant: "success" as const };
@@ -63,6 +75,10 @@ export default function OpenQuestionsPage() {
     ...(access?.can_view_courses ? [{ id: "courses" as const, label: "Kurslar və imtahanlar" }] : []),
     ...(access?.can_assign_tasks ? [{ id: "tasks" as const, label: "İş bölgüsü" }] : []),
     { id: "ai", label: "Süni intellekt" },
+    ...(access?.can_approve_results ? [{ id: "approvals" as const, label: "Mərkəzi təsdiq" }] : []),
+    ...(access?.can_view_finance || access?.can_pay_markers
+      ? [{ id: "finance" as const, label: "Maliyyə və ödənişlər" }]
+      : []),
     ...(access?.is_admin || access?.is_manager || access?.can_manage_markers || access?.can_assign_tasks
       ? [{ id: "markers" as const, label: "Marker müəllimlər" }]
       : []),
@@ -114,7 +130,7 @@ export default function OpenQuestionsPage() {
     enabled:
       isHubUser &&
       Boolean(access?.is_admin || access?.is_manager || access?.can_manage_markers || access?.can_assign_tasks) &&
-      (activeTab === "markers" || activeTab === "courses" || activeTab === "tasks"),
+      (activeTab === "markers" || activeTab === "courses" || activeTab === "tasks" || activeTab === "approvals"),
   });
 
   const operatorsQ = useQuery({
@@ -449,6 +465,16 @@ export default function OpenQuestionsPage() {
       {/* TAB 2C: SÜNİ İNTELLEKT */}
       {activeTab === "ai" ? (
         <AiEvaluationTab canRunAi={Boolean(access?.can_assign_tasks)} />
+      ) : null}
+
+      {/* TAB 2D: MƏRKƏZİ TƏSDİQ */}
+      {activeTab === "approvals" ? (
+        <CentralApprovalTab markers={markersQ.data ?? []} />
+      ) : null}
+
+      {/* TAB 2E: MALİYYƏ VƏ ÖDƏNİŞLƏR */}
+      {activeTab === "finance" ? (
+        <FinanceReportsTab canPay={Boolean(access?.can_pay_markers)} />
       ) : null}
 
       {/* TAB 3: MARKER MÜƏLLİMLƏR */}

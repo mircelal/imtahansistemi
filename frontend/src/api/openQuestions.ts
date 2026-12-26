@@ -355,6 +355,8 @@ export async function runExamAiGrading(examId: number, retryErrors = false) {
 
 export type MarkerWalletTx = {
   id: number;
+  marker_user_id?: number | null;
+  marker_name?: string | null;
   tx_type: string;
   amount_azn: number;
   exam_id: number | null;
@@ -463,6 +465,150 @@ export async function gradeMyMarkerTask(
 ) {
   const { data } = await api.post<MarkerGradeTaskResult>(
     `/api/open-questions/marker/tasks/${taskId}/grade`,
+    payload
+  );
+  return data;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// M4: Mərkəzi təsdiq, ödənişlər və maliyyə hesabatları
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type ApprovalQueueItem = {
+  task_id: number;
+  anonymous_code: string;
+  exam_id: number;
+  exam_title: string;
+  course_id: number | null;
+  course_name: string | null;
+  item_id: string;
+  source: string;
+  question_number: number;
+  subject_name: string | null;
+  grade_level: number | null;
+  student_name: string;
+  marker_user_id: number | null;
+  marker_name: string | null;
+  grading_mode: string;
+  status: string;
+  max_points: number;
+  scale: number | null;
+  marker_points: number | null;
+  ai_points: number | null;
+  approved_points: number | null;
+  points_diff: number | null;
+  ai_status: string | null;
+  ai_confidence: number | null;
+  ai_reason: string | null;
+  student_answer: string | null;
+  marker_notes: string | null;
+  review_notes: string | null;
+  rate_azn: number;
+  has_crop: boolean;
+  graded_at: string | null;
+  reviewed_at: string | null;
+  reviewed_by_name: string | null;
+};
+
+export type ReviewTaskActionPayload = {
+  action: "approve" | "edit_approve" | "return_revision" | "reject";
+  approved_points?: number | null;
+  review_notes?: string | null;
+};
+
+export type BulkApproveResult = {
+  approved_count: number;
+  skipped_count: number;
+  total_credited_azn: number;
+  message: string;
+};
+
+export type MarkerFinanceRow = {
+  marker_user_id: number;
+  full_name: string;
+  email: string;
+  subjects: string[];
+  default_rate_azn: number;
+  graded_count: number;
+  approved_count: number;
+  pending_approval_count: number;
+  pending_balance_azn: number;
+  approved_total_azn: number;
+  paid_out_azn: number;
+  payable_balance_azn: number;
+};
+
+export type FinanceCourseSummary = {
+  course_id: number | null;
+  course_name: string;
+  total_tasks: number;
+  approved_tasks: number;
+  pending_tasks: number;
+  total_cost_azn: number;
+};
+
+export type FinanceOverview = {
+  total_pending_azn: number;
+  total_approved_azn: number;
+  total_paid_azn: number;
+  total_payable_azn: number;
+  markers: MarkerFinanceRow[];
+  by_course: FinanceCourseSummary[];
+  recent_transactions: MarkerWalletTx[];
+};
+
+export type CreateMarkerPayoutResult = {
+  tx_id: number;
+  marker_user_id: number;
+  amount_azn: number;
+  remaining_payable_azn: number;
+  message: string;
+};
+
+export async function listApprovalQueue(params?: {
+  exam_id?: number;
+  course_id?: number;
+  marker_user_id?: number;
+  status?: string;
+  discrepancy_only?: boolean;
+  limit?: number;
+}) {
+  const { data } = await api.get<ApprovalQueueItem[]>("/api/open-questions/approvals", { params });
+  return data;
+}
+
+export function approvalTaskCropPath(taskId: number) {
+  return `/api/open-questions/approvals/${taskId}/crop`;
+}
+
+export async function reviewApprovalTask(taskId: number, payload: ReviewTaskActionPayload) {
+  const { data } = await api.post<ApprovalQueueItem>(
+    `/api/open-questions/approvals/${taskId}/decision`,
+    payload
+  );
+  return data;
+}
+
+export async function bulkApproveOpenQuestionTasks(taskIds: number[], reviewNotes?: string) {
+  const { data } = await api.post<BulkApproveResult>("/api/open-questions/approvals/bulk-approve", {
+    task_ids: taskIds,
+    review_notes: reviewNotes || null,
+  });
+  return data;
+}
+
+export async function getFinanceOverview() {
+  const { data } = await api.get<FinanceOverview>("/api/open-questions/finance/overview");
+  return data;
+}
+
+export async function createMarkerPayout(payload: {
+  marker_user_id: number;
+  amount_azn: number;
+  note?: string | null;
+}) {
+  const { data } = await api.post<CreateMarkerPayoutResult>(
+    "/api/open-questions/finance/payouts",
     payload
   );
   return data;

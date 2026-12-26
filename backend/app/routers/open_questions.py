@@ -10,14 +10,20 @@ from app.deps import get_current_user, require_roles
 from app.models.entities import User, UserRole
 from app.schemas.open_questions import (
     AiOverviewOut,
+    ApprovalQueueItemOut,
+    BulkApproveTasksIn,
+    BulkApproveTasksOut,
     ConfigureExamGradingIn,
     ConfigureExamGradingOut,
+    CreateMarkerPayoutIn,
+    CreateMarkerPayoutOut,
     DistributeTasksIn,
     DistributeTasksOut,
     EssayOperatorCreateIn,
     EssayOperatorOut,
     EssayOperatorUpdateIn,
     EssayTaskItemOut,
+    FinanceOverviewOut,
     MarkerCabinetSummaryOut,
     MarkerGradeTaskIn,
     MarkerGradeTaskOut,
@@ -31,20 +37,26 @@ from app.schemas.open_questions import (
     OpenQuestionCourseOut,
     OpenQuestionDashboardOut,
     ReassignTaskIn,
+    ReviewTaskActionIn,
     RunAiGradingIn,
     RunAiGradingOut,
 )
 from app.services.open_questions import (
     build_ai_overview,
     build_dashboard,
+    build_finance_overview,
+    bulk_approve_tasks,
     configure_exam_grading,
     create_essay_operator,
     create_marker,
+    create_marker_payout,
     distribute_tasks,
     get_marker_cabinet,
     get_my_marker_task_crop,
     get_my_marker_task_detail,
+    get_review_task_crop,
     grade_my_marker_task,
+    list_approval_queue,
     list_course_open_exams,
     list_courses_with_open_exams,
     list_essay_operators,
@@ -53,6 +65,7 @@ from app.services.open_questions import (
     list_tasks,
     reassign_task,
     resolve_open_question_access,
+    review_task_decision,
     run_exam_ai_grading,
     update_essay_operator,
     update_marker,
@@ -331,3 +344,95 @@ async def post_grade_my_marker_task(
 ):
     await _require_marker_access(db, user)
     return await grade_my_marker_task(db, user, task_id, payload)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# M4: Mərkəzi təsdiq, ödənişlər və maliyyə hesabatları endpoint-ləri
+# ─────────────────────────────────────────────────────────────────────────────
+
+
+@router.get("/approvals", response_model=list[ApprovalQueueItemOut])
+async def get_approval_queue_endpoint(
+    exam_id: int | None = None,
+    course_id: int | None = None,
+    marker_user_id: int | None = None,
+    status: str | None = "graded",
+    discrepancy_only: bool = False,
+    limit: int = 300,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_approve_results:
+        raise HTTPException(status_code=403, detail="Mərkəzi təsdiq icazəniz yoxdur")
+    return await list_approval_queue(
+        db,
+        access,
+        exam_id=exam_id,
+        course_id=course_id,
+        marker_user_id=marker_user_id,
+        status=status,
+        discrepancy_only=discrepancy_only,
+        limit=limit,
+    )
+
+
+@router.get("/approvals/{task_id}/crop")
+async def get_approval_task_crop_endpoint(
+    task_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_approve_results:
+        raise HTTPException(status_code=403, detail="Mərkəzi təsdiq icazəniz yoxdur")
+    data = await get_review_task_crop(db, access, task_id)
+    return Response(content=data, media_type="image/jpeg")
+
+
+@router.post("/approvals/{task_id}/decision", response_model=ApprovalQueueItemOut)
+async def post_approval_task_decision(
+    task_id: int,
+    payload: ReviewTaskActionIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_approve_results:
+        raise HTTPException(status_code=403, detail="Mərkəzi təsdiq icazəniz yoxdur")
+    return await review_task_decision(db, task_id, payload, user, access)
+
+
+@router.post("/approvals/bulk-approve", response_model=BulkApproveTasksOut)
+async def post_bulk_approve_tasks(
+    payload: BulkApproveTasksIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_approve_results:
+        raise HTTPException(status_code=403, detail="Mərkəzi təsdiq icazəniz yoxdur")
+    return await bulk_approve_tasks(db, payload, user, access)
+
+
+@router.get("/finance/overview", response_model=FinanceOverviewOut)
+async def get_finance_overview_endpoint(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not (access.can_view_finance or access.can_pay_markers):
+        raise HTTPException(status_code=403, detail="Maliyyə hesabatlarına giriş icazəniz yoxdur")
+    return await build_finance_overview(db, access)
+
+
+@router.post("/finance/payouts", response_model=CreateMarkerPayoutOut)
+async def post_create_marker_payout(
+    payload: CreateMarkerPayoutIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_pay_markers:
+        raise HTTPException(status_code=403, detail="Markerlərə ödəniş etmək icazəniz yoxdur")
+    return await create_marker_payout(db, payload, user)
