@@ -60,7 +60,7 @@ function StatCard({ label, value, hint, accent = "from-slate-50 to-white" }: Sta
 /**
  * /designer — şablon seçilməyəndə: cavab kartı şablonlarının idarə paneli.
  */
-export default function AnswerSheetDesignerHub() {
+export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?: boolean } = {}) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [params] = useSearchParams();
@@ -364,20 +364,32 @@ export default function AnswerSheetDesignerHub() {
   }
 
   return (
-    <div className="page-container-wide">
+    <div className={embedded ? "space-y-5" : "page-container-wide"}>
       {toast ? (
         <p className="rounded-[12px] bg-[#248a3d]/10 px-4 py-3 text-[14px] font-semibold text-[#248a3d]">{toast}</p>
       ) : null}
-      <PageHeader
-        title="Cavab vərəqi"
-        subtitle="Şablonu birbaşa redaktə edin. Önizləmə və PDF üçün imtahanı burada və ya dizaynerdə seçə bilərsiniz."
-        action={
+      {embedded ? (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-[14px] text-[#6e6e73]">
+            Şablonları redaktə edin, PDF çıxarın və universal (stok) kartları idarə edin.
+          </p>
           <Button type="button" onClick={() => setShowCreate((v) => !v)}>
             <IconPlus size={16} />
             Yeni şablon
           </Button>
-        }
-      />
+        </div>
+      ) : (
+        <PageHeader
+          title="Cavab vərəqi"
+          subtitle="Şablonu birbaşa redaktə edin. Önizləmə və PDF üçün imtahanı burada və ya dizaynerdə seçə bilərsiniz."
+          action={
+            <Button type="button" onClick={() => setShowCreate((v) => !v)}>
+              <IconPlus size={16} />
+              Yeni şablon
+            </Button>
+          }
+        />
+      )}
 
       {/* Statistika */}
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Şablon statistikası">

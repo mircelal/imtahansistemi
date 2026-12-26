@@ -1369,7 +1369,7 @@ export default function AnswerSheetDesignerPage() {
         max_question_count: Math.max(1, Number(config.question_count) || src.max_question_count),
       });
       setToast({ kind: "ok", text: "Yeni universal kart nəşr olundu (orijinal dəyişmədi)." });
-      window.setTimeout(() => navigate("/designer"), 900);
+      window.setTimeout(() => navigate("/exam-structure?tab=designer"), 900);
     } catch (e: unknown) {
       const msg = (e as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
       setToast({
@@ -1459,7 +1459,7 @@ export default function AnswerSheetDesignerPage() {
       <header className="z-30 flex shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-white/80 px-5 py-3 backdrop-blur-xl">
         <div className="flex min-w-0 items-center gap-3">
           <Link
-            to="/designer"
+            to="/exam-structure?tab=designer"
             onClick={(e) => {
               if (dirty && !window.confirm("Saxlanmamış dəyişikliklər var. Yenə də çıxılsın?")) e.preventDefault();
             }}

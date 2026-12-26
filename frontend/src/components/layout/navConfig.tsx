@@ -168,7 +168,6 @@ function courseStaffNavGroups(role: string, allowed: Set<string>): NavGroup[] {
       label: "Alətlər",
       items: [
         ...tools,
-        staffAnswerSheetItem,
         staffQuestionBankItem,
         staffScoringProfilesItem,
         staffEssayGradingItem,
@@ -210,7 +209,6 @@ export function getStaffNavGroups(
       ...groups[1]!,
       items: [
         ...groups[1]!.items,
-        staffAnswerSheetItem,
         staffQuestionBankItem,
         staffScoringProfilesItem,
         staffEssayGradingItem,
