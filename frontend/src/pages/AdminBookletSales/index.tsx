@@ -27,13 +27,12 @@ import {
   groupCatalogHierarchy,
   orderStatusAz,
 } from "../bookletSales/hierarchy";
-import ExamSalePublishPanel from "./ExamSalePublishPanel";
 
-type TabId = "exam-sale" | "catalog" | "offers" | "orders" | "entitlements";
+type TabId = "catalog" | "offers" | "orders" | "entitlements";
 
-export default function AdminBookletSalesPage() {
+export default function AdminBookletSalesPage({ embedded = false }: { embedded?: boolean } = {}) {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<TabId>("exam-sale");
+  const [tab, setTab] = useState<TabId>("catalog");
   const [sessionFilter, setSessionFilter] = useState<number | "">("");
   const [typeFilter, setTypeFilter] = useState("");
   const [gradeFilter, setGradeFilter] = useState<number | "">("");
@@ -165,36 +164,32 @@ export default function AdminBookletSalesPage() {
   }, [catalogQ.data]);
 
   if (flagQ.isLoading) {
-    return <p className="page-container-wide text-[15px] text-[#6e6e73]">Yüklənir…</p>;
+    return <p className={embedded ? "text-[15px] text-[#6e6e73]" : "page-container-wide text-[15px] text-[#6e6e73]"}>Yüklənir…</p>;
   }
   const bookletOn = Boolean(flagQ.data?.booklet_course_sales_enabled);
-  const b2cOn = Boolean(flagQ.data?.course_exam_b2c_sales_enabled);
-  if (!bookletOn && !b2cOn) {
-    return <Navigate to="/" replace />;
+  if (!bookletOn) {
+    return embedded ? null : <Navigate to="/" replace />;
   }
-  if (bookletOn && catalogQ.isError && isModuleDisabledError(catalogQ.error) && !b2cOn) {
-    return <Navigate to="/" replace />;
+  if (catalogQ.isError && isModuleDisabledError(catalogQ.error)) {
+    return embedded ? null : <Navigate to="/" replace />;
   }
 
   const tabs: { id: TabId; label: string }[] = [
-    ...(b2cOn ? [{ id: "exam-sale" as const, label: "İmtahan satışı" }] : []),
-    ...(bookletOn
-      ? ([
-          { id: "catalog" as const, label: "Kataloq" },
-          { id: "offers" as const, label: "Təkliflər" },
-          { id: "orders" as const, label: "Sifarişlər" },
-          { id: "entitlements" as const, label: "Əldə edilənlər" },
-        ] as { id: TabId; label: string }[])
-      : []),
+    { id: "catalog", label: "Kataloq" },
+    { id: "offers", label: "Təkliflər" },
+    { id: "orders", label: "Sifarişlər" },
+    { id: "entitlements", label: "Əldə edilənlər" },
   ];
-  const activeTab = tabs.some((t) => t.id === tab) ? tab : (tabs[0]?.id ?? "catalog");
+  const activeTab = tabs.some((t) => t.id === tab) ? tab : "catalog";
 
   return (
-    <div className="page-container-wide space-y-5">
-      <PageHeader
-        title="PDF kitabça satışı"
-        subtitle="Sessiya → imtahan növü → sinif → PDF. Kurslara fərdi qiymət təyin edin."
-      />
+    <div className={embedded ? "space-y-5" : "page-container-wide space-y-5"}>
+      {!embedded ? (
+        <PageHeader
+          title="PDF kitabça satışı"
+          subtitle="Sessiya → imtahan növü → sinif → PDF. Kurslara fərdi qiymət təyin edin."
+        />
+      ) : null}
 
       <nav className="flex gap-1 overflow-x-auto rounded-[12px] bg-[#e8e8ed] p-1">
         {tabs.map((t) => (
@@ -217,8 +212,6 @@ export default function AdminBookletSalesPage() {
       {err ? (
         <div className="rounded-[14px] bg-[#ff3b30]/10 px-4 py-3 text-[14px] text-[#1d1d1f]">{err}</div>
       ) : null}
-
-      {activeTab === "exam-sale" ? <ExamSalePublishPanel /> : null}
 
       {(activeTab === "orders" || activeTab === "entitlements" || activeTab === "offers") && (
         <label className="flex flex-col gap-1 text-[13px] text-[#6e6e73] sm:max-w-xs">

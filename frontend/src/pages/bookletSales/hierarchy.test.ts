@@ -68,23 +68,23 @@ describe("booklet sales hierarchy", () => {
   });
 });
 
-describe("navConfig booklet sales item", () => {
-  it("admin nav includes booklet sales only when flag on", async () => {
+describe("navConfig unified exam sales item", () => {
+  it("admin nav includes unified exam sales when booklet flag on", async () => {
     const { getStaffNavGroups } = await import("../../components/layout/navConfig");
     const off = getStaffNavGroups("admin", { bookletCourseSalesEnabled: false });
     const adminOff = off.find((g) => g.id === "admin")!;
-    expect(adminOff.items.some((i) => i.to === "/admin/booklet-sales")).toBe(false);
+    expect(adminOff.items.some((i) => i.to === "/admin/exam-sales")).toBe(false);
 
     const on = getStaffNavGroups("admin", { bookletCourseSalesEnabled: true });
     const adminOn = on.find((g) => g.id === "admin")!;
-    expect(adminOn.items.some((i) => i.to === "/admin/booklet-sales")).toBe(true);
+    expect(adminOn.items.some((i) => i.to === "/admin/exam-sales")).toBe(true);
   });
 
-  it("manager/operator do not get admin booklet sales route", async () => {
+  it("manager/operator do not get admin exam sales route", async () => {
     const { getStaffNavGroups } = await import("../../components/layout/navConfig");
     const mgr = getStaffNavGroups("manager", { bookletCourseSalesEnabled: true });
-    expect(mgr.some((g) => g.items.some((i) => i.to === "/admin/booklet-sales"))).toBe(false);
+    expect(mgr.some((g) => g.items.some((i) => i.to === "/admin/exam-sales"))).toBe(false);
     const op = getStaffNavGroups("operator", { bookletCourseSalesEnabled: true });
-    expect(op.some((g) => g.items.some((i) => i.to === "/admin/booklet-sales"))).toBe(false);
+    expect(op.some((g) => g.items.some((i) => i.to === "/admin/exam-sales"))).toBe(false);
   });
 });

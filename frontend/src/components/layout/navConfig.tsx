@@ -127,16 +127,10 @@ export const staffEssayGradingItem: NavItem = {
   menuKey: "essay_grading",
 };
 
-export const adminBookletSalesNavItem: NavItem = {
-  to: "/admin/booklet-sales",
-  label: "PDF kitabça satışı",
-  icon: <IconBook className="shrink-0" />,
-};
-
 export const adminExamSalesNavItem: NavItem = {
   to: "/admin/exam-sales",
-  label: "B2C İmtahan Satışları",
-  icon: <IconDoc className="shrink-0" />,
+  label: "İmtahan satışları",
+  icon: <IconBook className="shrink-0" />,
 };
 
 export const adminNavItems: NavItem[] = [
@@ -234,12 +228,7 @@ export function getStaffNavGroups(
     if (options.bookletCourseSalesEnabled || options.courseExamB2cSalesEnabled) {
       const beforeSettings = adminNavItems.slice(0, -1);
       const settings = adminNavItems[adminNavItems.length - 1]!;
-      adminItems = [
-        ...beforeSettings,
-        ...(options.bookletCourseSalesEnabled ? [adminBookletSalesNavItem] : []),
-        ...(options.courseExamB2cSalesEnabled ? [adminExamSalesNavItem] : []),
-        settings,
-      ];
+      adminItems = [...beforeSettings, adminExamSalesNavItem, settings];
     }
     groups.push({ id: "admin", label: "Admin Paneli", items: adminItems });
   } else if (role === "manager") {

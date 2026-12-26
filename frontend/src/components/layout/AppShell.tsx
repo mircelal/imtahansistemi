@@ -33,7 +33,6 @@ import QuestionFormPage from "../../pages/QuestionBank/QuestionFormPage";
 import ExamScoringProfilesPage from "../../pages/ExamScoringProfiles";
 import AdminUsersPage from "../../pages/AdminUsers";
 import AdminSettingsPage from "../../pages/AdminSettings";
-import AdminBookletSalesPage from "../../pages/AdminBookletSales";
 import AdminExamSalesPage from "../../pages/AdminExamSales";
 import AdminTicketSalesPage from "../../pages/AdminTicketSales";
 import AdminFinancePage from "../../pages/AdminFinance";
@@ -506,7 +505,7 @@ export default function AppShell() {
             path="/admin/booklet-sales"
             element={
               <AdminRoute>
-                <AdminBookletSalesPage />
+                <Navigate to="/admin/exam-sales?section=pdf" replace />
               </AdminRoute>
             }
           />
