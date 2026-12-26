@@ -152,18 +152,136 @@ function Set-EnvFlag {
     return [string[]]$next
 }
 
-function Enable-LiveSalesFlags {
+function Ensure-LiveSalesFlags {
     $envPath = Join-Path $RepoRoot ".env"
     if (-not (Test-Path $envPath)) { throw ".env tapilmadi" }
     $lines = [System.IO.File]::ReadAllLines($envPath)
-    $lines = Set-EnvFlag $lines "COURSE_EXAM_B2C_SALES_ENABLED"
-    $lines = Set-EnvFlag $lines "BOOKLET_COURSE_SALES_ENABLED"
-    $utf8 = New-Object System.Text.UTF8Encoding $false
-    [System.IO.File]::WriteAllLines($envPath, $lines, $utf8)
-    Write-DeployLog "FLAGS_WRITTEN=COURSE_EXAM_B2C_SALES_ENABLED,BOOKLET_COURSE_SALES_ENABLED"
+    $updated = Set-EnvFlag $lines "COURSE_EXAM_B2C_SALES_ENABLED"
+    $updated = Set-EnvFlag $updated "BOOKLET_COURSE_SALES_ENABLED"
+    $changed = ($lines.Count -ne $updated.Count)
+    if (-not $changed) {
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            if ($lines[$i] -cne $updated[$i]) { $changed = $true; break }
+        }
+    }
+    if ($changed) {
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllLines($envPath, $updated, $utf8)
+        Write-DeployLog "FLAGS_WRITTEN=COURSE_EXAM_B2C_SALES_ENABLED,BOOKLET_COURSE_SALES_ENABLED"
+    } else {
+        Write-DeployLog "FLAGS_UNCHANGED=ok"
+    }
+    return $changed
+}
 
-    Invoke-Checked $Docker ($ComposeArgs + @("up", "-d", "--force-recreate", "--no-deps", "backend"))
-    Invoke-Checked $Docker ($ComposeArgs + @("up", "-d", "--force-recreate", "--no-deps", "worker", "celery-beat"))
+function Invoke-DockerQuiet {
+    param([string[]]$ArgumentList)
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = & $Docker @ArgumentList 2>&1
+        return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = ($out | Out-String).Trim() }
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
+function Reload-NginxService {
+    param([string]$Service)
+    $ids = @((& $Docker @ComposeArgs ps -q $Service) | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($ids.Count -eq 0) {
+        Invoke-Checked $Docker ($ComposeArgs + @("up", "-d", "--no-deps", $Service))
+        Write-DeployLog "NGINX_STARTED=$Service"
+        return
+    }
+    foreach ($cid in $ids) {
+        $chk = Invoke-DockerQuiet @("exec", $cid, "nginx", "-t")
+        if ($chk.ExitCode -ne 0) { throw "$Service nginx -t failed: $($chk.Output)" }
+        Invoke-Checked $Docker @("exec", $cid, "nginx", "-s", "reload")
+    }
+    Write-DeployLog "NGINX_RELOADED=$Service"
+}
+
+function Invoke-RollingSwap {
+    param(
+        [string]$Service,
+        [string]$ReadyShellCmd,
+        [int]$ReadyTimeoutSec = 180,
+        [int]$DrainSec = 15,
+        [bool]$ForceSwap = $false
+    )
+    $oldIds = @((& $Docker @ComposeArgs ps -q $Service) | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($oldIds.Count -eq 0) {
+        Invoke-Checked $Docker ($ComposeArgs + @("up", "-d", "--no-deps", $Service))
+        Write-DeployLog "ROLLING_COLD_START=$Service"
+        return $true
+    }
+
+    $needsSwap = $ForceSwap -or ($oldIds.Count -ne 1)
+    if (-not $needsSwap) {
+        $oldId = $oldIds[0]
+        $oldImageId = (Invoke-DockerQuiet @("inspect", "--format", "{{.Image}}", $oldId)).Output
+        $imageTag = (Invoke-DockerQuiet @("inspect", "--format", "{{.Config.Image}}", $oldId)).Output
+        $targetImageId = ""
+        if ($imageTag) {
+            $imgRes = Invoke-DockerQuiet @("image", "inspect", "--format", "{{.Id}}", $imageTag)
+            if ($imgRes.ExitCode -eq 0) { $targetImageId = $imgRes.Output }
+        }
+        if (-not $targetImageId -or $oldImageId -ne $targetImageId) {
+            $needsSwap = $true
+        }
+    }
+
+    if (-not $needsSwap) {
+        Write-DeployLog "ROLLING_SKIP=$Service (image unchanged)"
+        return $false
+    }
+
+    $targetScale = $oldIds.Count + 1
+    Write-DeployLog "ROLLING_START=$Service old=$($oldIds.Count) scale=$targetScale"
+    Invoke-Checked $Docker ($ComposeArgs + @("up", "-d", "--no-deps", "--scale", "${Service}=${targetScale}", "--no-recreate", $Service))
+
+    $allIds = @((& $Docker @ComposeArgs ps -q $Service) | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $newIds = @($allIds | Where-Object { $oldIds -notcontains $_ })
+    if ($newIds.Count -eq 0) {
+        throw "Rolling swap ucun yeni $Service konteyneri yaranmadi"
+    }
+    $newId = $newIds[0]
+
+    $ready = $false
+    $deadline = (Get-Date).AddSeconds($ReadyTimeoutSec)
+    while ((Get-Date) -lt $deadline) {
+        $runRes = Invoke-DockerQuiet @("inspect", "--format", "{{.State.Running}}", $newId)
+        if ($runRes.Output -ne "true") {
+            break
+        }
+        $probe = Invoke-DockerQuiet @("exec", $newId, "sh", "-c", $ReadyShellCmd)
+        if ($probe.ExitCode -eq 0) {
+            $ready = $true
+            break
+        }
+        Start-Sleep -Seconds 2
+    }
+
+    if (-not $ready) {
+        Write-DeployLog "ROLLING_ROLLBACK=$Service new=$newId failed readiness; keeping old live"
+        Invoke-DockerQuiet @("stop", "-t", "5", $newId) | Out-Null
+        Invoke-DockerQuiet @("rm", "-f", $newId) | Out-Null
+        throw "Yeni $Service konteyneri hazir olmadi (kohne canli saxlanildi)"
+    }
+
+    # Gateway/tunnel-bridge nginx DNS (valid=1s) yeni konteyner IP-ni gotursun.
+    Start-Sleep -Seconds 3
+
+    foreach ($oid in $oldIds) {
+        Write-DeployLog "ROLLING_DRAIN=$Service old=$oid"
+        Invoke-DockerQuiet @("stop", "-t", "$DrainSec", $oid) | Out-Null
+        Invoke-DockerQuiet @("rm", "-f", $oid) | Out-Null
+    }
+
+    Start-Sleep -Seconds 2
+    Write-DeployLog "ROLLING_DONE=$Service active=$newId"
+    return $true
 }
 
 if (-not (Test-Path $RepoRoot)) {
@@ -219,8 +337,30 @@ try {
     $head = (& $Git rev-parse --short HEAD).Trim()
     Write-DeployLog "git ready $head"
 
-    Invoke-Checked $Docker ($ComposeArgs + @("up", "--build", "-d"))
-    Write-DeployLog "compose up --build -d done"
+    $flagsChanged = Ensure-LiveSalesFlags
+
+    # 1. Evvel yalniz build et — kohne konteynerler fasile olmadan isleyir.
+    Invoke-Checked $Docker ($ComposeArgs + @("build", "backend", "frontend", "omr-service", "worker", "celery-beat"))
+    Write-DeployLog "compose build done"
+
+    # 2. Altyapi + nginx reload (gateway ve tunnel-bridge kesilmeden konfiqi yenileyir).
+    Invoke-Checked $Docker ($ComposeArgs + @("up", "-d", "--no-deps", "--no-recreate", "postgres", "redis", "minio", "cloudflared"))
+    Reload-NginxService -Service "gateway"
+    Reload-NginxService -Service "tunnel-bridge"
+
+    # 3. OMR ve arxa fon servisleri (yalniz deyisibse yenilenir).
+    Invoke-Checked $Docker ($ComposeArgs + @("up", "-d", "--no-deps", "omr-service"))
+
+    # 4. Sifir-fasileli rolling swap: backend, sonra frontend.
+    $backendSwapped = Invoke-RollingSwap -Service "backend" -ReadyShellCmd "curl -sf http://127.0.0.1:8000/health >/dev/null" -ReadyTimeoutSec 180 -DrainSec 20 -ForceSwap $flagsChanged
+    $frontendSwapped = Invoke-RollingSwap -Service "frontend" -ReadyShellCmd "wget -qO- http://127.0.0.1:80/ >/dev/null 2>&1 || curl -sf http://127.0.0.1:80/ >/dev/null 2>&1" -ReadyTimeoutSec 60 -DrainSec 10 -ForceSwap $false
+
+    if ($flagsChanged) {
+        Invoke-Checked $Docker ($ComposeArgs + @("up", "-d", "--force-recreate", "--no-deps", "worker", "celery-beat"))
+    } else {
+        Invoke-Checked $Docker ($ComposeArgs + @("up", "-d", "--no-deps", "worker", "celery-beat"))
+    }
+    Write-DeployLog "rolling deploy done backend_swapped=$backendSwapped frontend_swapped=$frontendSwapped"
 
     $healthy = $false
     for ($i = 1; $i -le 36; $i++) {
@@ -231,29 +371,11 @@ try {
                 break
             }
         } catch {
-            Start-Sleep -Seconds 5
+            Start-Sleep -Seconds 2
         }
     }
     if (-not $healthy) {
         throw "Lokal health ugursuz: http://127.0.0.1:3003/health"
-    }
-
-    Enable-LiveSalesFlags
-
-    $healthy = $false
-    for ($i = 1; $i -le 36; $i++) {
-        try {
-            $local = Invoke-WebRequest -Uri "http://127.0.0.1:3003/health" -UseBasicParsing -TimeoutSec 10
-            if ($local.StatusCode -eq 200) {
-                $healthy = $true
-                break
-            }
-        } catch {
-            Start-Sleep -Seconds 5
-        }
-    }
-    if (-not $healthy) {
-        throw "Flag sonrasi lokal health ugursuz"
     }
 
     $publicOk = $false

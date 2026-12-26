@@ -58,9 +58,16 @@ services:
     ports: !reset []
     environment: !reset []
     volumes: !reset []
+    stop_grace_period: 15s
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/ >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
 
   backend:
     ports: !reset []
+    stop_grace_period: 25s
 
   omr-service:
     ports: !reset []
