@@ -180,6 +180,13 @@ export default function ExamSettingsEditor({ examId, exam }: Props) {
           question_pool_size = Math.floor(pn);
         }
       }
+      if (!isOnline) {
+        return updateExam(examId, {
+          title: title.trim(),
+          negative_marking: negativeMarking,
+          negative_ratio: negativeMarking ? negativeRatio : 0,
+        });
+      }
       return updateExam(examId, {
         title: title.trim(),
         description: description.trim() || undefined,
@@ -190,19 +197,15 @@ export default function ExamSettingsEditor({ examId, exam }: Props) {
         venue: venue.trim() || null,
         negative_marking: negativeMarking,
         negative_ratio: negativeMarking ? negativeRatio : 0,
-        ...(isOnline
-          ? {
-              max_leave_count,
-              duration_minutes,
-              timing_mode: anytime ? "flexible" : timingMode,
-              max_attempts,
-              shuffle_questions: shuffleQuestions,
-              shuffle_options: shuffleOptions,
-              navigation_mode: navigationMode,
-              results_policy: resultsPolicy,
-              question_pool_size,
-            }
-          : {}),
+        max_leave_count,
+        duration_minutes,
+        timing_mode: anytime ? "flexible" : timingMode,
+        max_attempts,
+        shuffle_questions: shuffleQuestions,
+        shuffle_options: shuffleOptions,
+        navigation_mode: navigationMode,
+        results_policy: resultsPolicy,
+        question_pool_size,
       });
     },
     onSuccess: async () => {
@@ -230,6 +233,60 @@ export default function ExamSettingsEditor({ examId, exam }: Props) {
         {saveMut.isSuccess ? <span className="self-center text-[13px] text-emerald-600">Saxlandı</span> : null}
       </div>
     ) : null;
+
+  if (!isOnline) {
+    return (
+      <div className={examSection}>
+        <div className={`${examSectionHeader} flex flex-wrap items-center justify-between gap-2`}>
+          <div>
+            <p className={examSectionTitle}>Parametrlər</p>
+            <p className="text-[13px] text-[#6e6e73]">№{examId}</p>
+          </div>
+          {!exam.is_active ? <Badge variant="warning">Deaktiv</Badge> : null}
+        </div>
+        <div className={`${examSectionBody} space-y-3`}>
+          {locked ? (
+            <div className="rounded-[12px] bg-amber-50 px-3 py-2.5 text-[13px] text-amber-950">
+              İmtahan parametrləri kilidlidir.
+            </div>
+          ) : null}
+          <label className={examLabel}>
+            Başlıq
+            <input
+              className={examInput}
+              value={title}
+              disabled={locked}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+          </label>
+          {!locked ? (
+            <>
+              <div className="flex items-center justify-between gap-3 rounded-[12px] bg-[#f2f2f7] px-3 py-2.5">
+                <p className="text-[15px] font-medium text-[#1d1d1f]">Səhv cavab üçün mənfi bal</p>
+                <ToggleSwitch checked={negativeMarking} onChange={setNegativeMarking} />
+              </div>
+              {negativeMarking ? (
+                <label className={examLabel}>
+                  Mənfi nisbət
+                  <input
+                    type="number"
+                    step="0.05"
+                    min={0}
+                    max={1}
+                    className={examInput}
+                    value={negativeRatio}
+                    disabled={locked}
+                    onChange={(e) => setNegativeRatio(Number(e.target.value))}
+                  />
+                </label>
+              ) : null}
+            </>
+          ) : null}
+          {renderSave()}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">

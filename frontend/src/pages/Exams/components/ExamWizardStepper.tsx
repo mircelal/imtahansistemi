@@ -24,11 +24,12 @@ type Props = {
 
 type Item = { real: number; label: string; description: string };
 
-function buildItems(ako: boolean, hideSheet: boolean, cavablar: boolean): Item[] {
+function buildItems(ako: boolean, hideSheet: boolean, cavablar: boolean, hasExam: boolean): Item[] {
   if (cavablar) {
     return examWizardStepMetaCavablar.map((x, i) => ({
       real: cavablarVisibleToRealStep[i]!,
       ...x,
+      ...(hasExam && i === 0 ? { label: "Parametrlər", description: "Başlıq və mənfi bal" } : {}),
     }));
   }
   if (ako && !hideSheet) {
@@ -60,7 +61,7 @@ export default function ExamWizardStepper({
   }
 
   const ako = answerKeyOnlyMode && !hideSheetStep && !cavablarMode;
-  const items = buildItems(ako, hideSheetStep, cavablarMode);
+  const items = buildItems(ako, hideSheetStep, cavablarMode, examId != null);
 
   let activeIdx = items.findIndex((it) => it.real === step);
   if (activeIdx < 0) activeIdx = 0;

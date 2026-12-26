@@ -600,8 +600,8 @@ function ExamsWizardPage() {
         return;
       }
     }
-    setStep(1);
-  }, [examParam, wizardStepParam]);
+    setStep(cavablarMode ? 2 : 1);
+  }, [examParam, wizardStepParam, cavablarMode]);
 
   const coursesQuery = useQuery({ queryKey: ["courses"], queryFn: listCourses });
 
@@ -1297,10 +1297,14 @@ function ExamsWizardPage() {
     if (step >= 2 && !readinessQuery.data) return;
     if (!wizardStepAllowed(step, readinessQuery.data)) {
       let clamp = 0;
-      for (let i = Math.min(step, 3); i >= 0; i--) {
-        if (wizardStepAllowed(i, readinessQuery.data)) {
-          clamp = i;
-          break;
+      if (cavablarStepsOnly && step === 1 && wizardStepAllowed(2, readinessQuery.data)) {
+        clamp = 2;
+      } else {
+        for (let i = Math.min(step, 3); i >= 0; i--) {
+          if (wizardStepAllowed(i, readinessQuery.data)) {
+            clamp = i;
+            break;
+          }
         }
       }
       if (clamp !== step) {
