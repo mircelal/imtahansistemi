@@ -17,7 +17,6 @@ import { listAnswerSheetPresets } from "../../api/sheetPresets";
 import { listExamSessions } from "../../api/examSessions";
 import { ensureUniversalStocks, listAnswerSheetStocks, stockConfigForKinds, stockPdfForKinds } from "../../api/sheetStocks";
 import { listBankSubjects } from "../../api/questionBank";
-import { listScoringFormulaPresets } from "../../api/scoringFormulaPresets";
 import Button from "../../components/ui/Button";
 import ExamSubjectCodeSelect, {
   slugSubjectCode,
@@ -364,10 +363,6 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     queryKey: ["bank-subjects", "exam-structure"],
     queryFn: () => listBankSubjects(true),
   });
-  const presetsQ = useQuery({
-    queryKey: ["scoring-formula-presets", "exam-structure"],
-    queryFn: () => listScoringFormulaPresets({ active_only: true }),
-  });
   const rulesQ = useQuery({
     queryKey: ["exam-score-rules"],
     queryFn: listScoreRules,
@@ -522,14 +517,6 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     }
     return [...byCode.values()];
   }, [subjects, bankQ.data]);
-
-  const blockSubjectOptions = useMemo(
-    () =>
-      subjects
-        .map((row) => ({ code: row.code.trim(), title: row.title.trim() || row.code.trim() }))
-        .filter((row) => row.code.length > 0),
-    [subjects],
-  );
 
   const identityPreview = useMemo(
     () => buildIdentityFieldsFromSelection(identityForExamCourse(identity, courseId)),
@@ -1016,249 +1003,6 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       </Panel>
 
       <Panel
-        title="Fənnlər (çəki, üstünlük, formula)"
-        hint="İmtahandakı fənnləri siyahıdan seçin və ya özünüz yazın. Kod (məs. riyaz) bloklarda və balda istifadə olunur."
-      >
-        {(bankQ.data ?? []).length > 0 ? (
-          <div className="mb-3">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-[#6e6e73]">Siyahıdan əlavə et</p>
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {(bankQ.data ?? []).map((subject) => {
-                const code = (subject.short_code || slugSubjectCode(subject.name)).trim();
-                const on = subjects.some((row) => row.code.trim() === code);
-                return (
-                  <button
-                    key={subject.id}
-                    type="button"
-                    disabled={on || !code}
-                    className={`rounded-[10px] px-2.5 py-1 text-[12px] font-semibold ring-1 ${
-                      on
-                        ? "bg-white text-[#248a3d] ring-[#248a3d]/30"
-                        : "bg-white text-[#1d1d1f] ring-[#d2d2d7] hover:bg-[#f5f5f7]"
-                    } disabled:opacity-50`}
-                    onClick={() => addSubject(code, subject.name)}
-                  >
-                    {on ? "✓ " : "+ "}
-                    {subject.name}
-                    {subject.short_code ? (
-                      <span className="ml-1 font-mono text-[10px] text-[#6e6e73]">{subject.short_code}</span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        ) : null}
-        <div className="space-y-2">
-          {subjects.length === 0 ? (
-            <p className="text-[13px] text-[#8e8e93]">Hələ fənn yoxdur — aşağıdan əlavə edin.</p>
-          ) : null}
-          {subjects.map((row, idx) => (
-            <div key={`sub-${idx}`} className="space-y-2 rounded-[12px] bg-white p-3">
-            <div className="flex flex-wrap items-end gap-2">
-              <ExamSubjectCodeSelect
-                className="min-w-[180px] flex-1"
-                labelClassName={labelClass}
-                inputClassName={inputClass}
-                label="Fənn (siyahı / özün)"
-                value={row.code}
-                options={subjectOptions}
-                allowEmpty={false}
-                onChange={(code) => {
-                  dirty();
-                  const hit = subjectOptions.find((option) => option.code === code);
-                  setSubjects((rows) =>
-                    rows.map((item, i) =>
-                      i === idx
-                        ? {
-                            ...item,
-                            code,
-                            title:
-                              hit?.title && (!item.title.trim() || item.title === item.code)
-                                ? hit.title
-                                : item.title || hit?.title || code,
-                          }
-                        : item,
-                    ),
-                  );
-                }}
-              />
-              <label className={`${labelClass} min-w-[140px] flex-[2]`}>
-                Ad
-                {row.is_extra ? (
-                  <span className="ml-1 text-[11px] font-semibold text-[#b25000]">əlavə altqrup</span>
-                ) : null}
-                <input
-                  className={inputClass}
-                  value={row.title}
-                  placeholder="Riyaziyyat"
-                  onChange={(e) => {
-                    dirty();
-                    const value = e.target.value;
-                    setSubjects((rows) => rows.map((item, i) => (i === idx ? { ...item, title: value } : item)));
-                  }}
-                />
-              </label>
-              <label className={`${labelClass} w-24`}>
-                Çəki
-                <input
-                  className={inputClass}
-                  type="number"
-                  step={0.1}
-                  min={0.1}
-                  value={row.weight}
-                  onChange={(e) => {
-                    dirty();
-                    const value = Number(e.target.value);
-                    setSubjects((rows) =>
-                      rows.map((item, i) => (i === idx ? { ...item, weight: Number.isFinite(value) ? value : 1 } : item)),
-                    );
-                  }}
-                />
-              </label>
-              <label className={`${labelClass} w-24`}>
-                Üstünlük
-                <input
-                  className={inputClass}
-                  type="number"
-                  min={0}
-                  value={row.priority}
-                  onChange={(e) => {
-                    dirty();
-                    const value = Number(e.target.value);
-                    setSubjects((rows) =>
-                      rows.map((item, i) =>
-                        i === idx ? { ...item, priority: Number.isFinite(value) ? value : 0 } : item,
-                      ),
-                    );
-                  }}
-                />
-              </label>
-              <label className={`${labelClass} min-w-[140px]`}>
-                Formula
-                <select
-                  className={inputClass}
-                  value={row.formula}
-                  onChange={(e) => {
-                    dirty();
-                    const formula = e.target.value === "weighted_linear" ? "weighted_linear" : "raw_sum";
-                    setSubjects((rows) => rows.map((item, i) => (i === idx ? { ...item, formula } : item)));
-                  }}
-                >
-                  <option value="raw_sum">Sadə cəm</option>
-                  <option value="weighted_linear">Çəkili (DİM)</option>
-                </select>
-              </label>
-              <label className={`${labelClass} min-w-[180px]`}>
-                Şablondan doldur
-                <select
-                  className={inputClass}
-                  defaultValue=""
-                  onChange={(e) => {
-                    const id = e.target.value;
-                    e.target.value = "";
-                    if (!id) return;
-                    const preset = presetsQ.data?.find((item) => String(item.id) === id);
-                    if (!preset) return;
-                    dirty();
-                    const engine = preset.engine === "weighted_linear" ? "weighted_linear" : "raw_sum";
-                    const fp = preset.default_params || {};
-                    setSubjects((rows) =>
-                      rows.map((item, i) =>
-                        i === idx
-                          ? {
-                              ...item,
-                              formula: engine,
-                              closed_coeff: Number(fp.closed_coeff ?? item.closed_coeff),
-                              open_coded_coeff: Number(fp.open_coded_coeff ?? item.open_coded_coeff),
-                              open_written_coeff: Number(fp.open_written_coeff ?? item.open_written_coeff),
-                              relative_max: Number(fp.relative_max ?? item.relative_max),
-                              round_step: Number(fp.round_step ?? item.round_step),
-                              guess_correction: Boolean(fp.guess_correction ?? item.guess_correction),
-                            }
-                          : item,
-                      ),
-                    );
-                  }}
-                >
-                  <option value="">— seçin —</option>
-                  {(presetsQ.data ?? []).map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="min-h-10 rounded-[12px] px-3 text-[13px] font-semibold text-[#ff3b30] hover:bg-[#ff3b30]/10"
-                onClick={() => {
-                  dirty();
-                  setSubjects((rows) => rows.filter((_, i) => i !== idx));
-                }}
-              >
-                Sil
-              </button>
-            </div>
-              {row.formula === "weighted_linear" ? (
-                <div className="grid grid-cols-2 gap-2 rounded-[12px] bg-[#f5f5f7] p-2 sm:grid-cols-3 lg:grid-cols-6">
-                  {(
-                    [
-                      ["closed_coeff", "Qapalı əmsal"],
-                      ["open_coded_coeff", "Kod əmsalı"],
-                      ["open_written_coeff", "Yazılı əmsal"],
-                      ["relative_max", "Maks nisbi"],
-                      ["round_step", "Yuvarlaq"],
-                    ] as const
-                  ).map(([key, lab]) => (
-                    <label key={key} className={labelClass}>
-                      {lab}
-                      <input
-                        className={inputClass}
-                        type="number"
-                        step={0.01}
-                        value={row[key]}
-                        onChange={(e) => {
-                          dirty();
-                          const value = Number(e.target.value);
-                          setSubjects((rows) =>
-                            rows.map((item, i) =>
-                              i === idx ? { ...item, [key]: Number.isFinite(value) ? value : item[key] } : item,
-                            ),
-                          );
-                        }}
-                      />
-                    </label>
-                  ))}
-                  <label className="flex items-center gap-2 pt-5 text-[12px] text-[#1d1d1f]">
-                    <input
-                      type="checkbox"
-                      checked={row.guess_correction}
-                      onChange={(e) => {
-                        dirty();
-                        const value = e.target.checked;
-                        setSubjects((rows) =>
-                          rows.map((item, i) => (i === idx ? { ...item, guess_correction: value } : item)),
-                        );
-                      }}
-                    />
-                    Təxmin korreksiyası (−Y/4)
-                  </label>
-                </div>
-              ) : null}
-            </div>
-          ))}
-          <button
-            type="button"
-            className="rounded-[12px] bg-[#e8e8ed] px-3 py-2 text-[13px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde]"
-            onClick={() => addSubject()}
-          >
-            + Fənn əlavə et
-          </button>
-        </div>
-      </Panel>
-
-      <Panel
         title="Sual blokları (fənnə görə sual aralıqları)"
         hint="Məsələn 1–20 Azərbaycan dili, 31–65 riyaziyyat. Oxlarla sıra dəyişəndə nömrələr yenidən yığılır; saxlayanda cavab kartı və yoxlama həmin sıra ilə uyğunlaşır. Artıq çap olunmuş kartı yenidən çıxarın."
       >
@@ -1301,7 +1045,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
                 inputClassName={inputClass}
                 label="Fənn"
                 value={row.subject_code}
-                options={blockSubjectOptions.length > 0 ? blockSubjectOptions : subjectOptions}
+                options={subjectOptions}
                 onChange={(code) => {
                   dirty();
                   setBlocks((rows) => rows.map((item, i) => (i === idx ? { ...item, subject_code: code } : item)));
