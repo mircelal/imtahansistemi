@@ -275,10 +275,11 @@ def _config_for_kinds(row: AnswerSheetStock, body: StockKindsBody) -> dict:
 @router.post("/catalog-pdf")
 async def catalog_card_pdf(
     body: CatalogCardPdfBody,
+    output: str = Query("pdf", description="pdf və ya config"),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    """Katalogdakı universal kartın PDF önizləməsini (silinmiş stokları bərpa etmədən) qaytarır."""
+    """Katalogdakı universal kartın PDF önizləməsini və ya konfiqini (silinmiş stokları bərpa etmədən) qaytarır."""
     from uuid import uuid4
     from app.services.answer_sheet_stock import (
         adapt_stock_config_to_exam,
@@ -329,6 +330,9 @@ async def catalog_card_pdf(
             raise HTTPException(status_code=404, detail="Sessiya tapılmadı")
         await _ensure_session_access(sess, user, db)
         cfg = {**cfg, "header_subtitle": sess.title[:120], "qr_session_id": sess.id}
+
+    if output == "config":
+        return _strip_volatile(cfg)
 
     data, _ = generate_answer_sheet_pdf(cfg, exam_id=0, sheet_uuid=sheet_uuid, stock_mode=True)
     return StreamingResponse(BytesIO(data), media_type="application/pdf")

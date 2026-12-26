@@ -15,7 +15,7 @@ import {
 } from "../../api/answerSheets";
 import { listAnswerSheetPresets } from "../../api/sheetPresets";
 import { listExamSessions } from "../../api/examSessions";
-import { catalogCardPdf, ensureUniversalStocks, listAnswerSheetStocks, stockConfigForKinds } from "../../api/sheetStocks";
+import { catalogCardConfig, catalogCardPdf } from "../../api/sheetStocks";
 import Button from "../../components/ui/Button";
 import { collapseKindRuns, kindRunCoverageError, type KindRun } from "../Exams/kindRuns";
 import {
@@ -291,6 +291,8 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   const [unsaved, setUnsaved] = useState(false);
   const [paperFormat, setPaperFormat] = useState<SheetPaper>("A4");
   const [paperBusy, setPaperBusy] = useState(false);
+  const [savingToPresets, setSavingToPresets] = useState(false);
+  const [presetSavedName, setPresetSavedName] = useState<string | null>(null);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [cardSheet, setCardSheet] = useState<string | null>(null);
   const [cardPdfUrl, setCardPdfUrl] = useState<string | null>(null);
@@ -629,44 +631,58 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     }
   }
 
-  async function createPaper() {
+  async function saveCardToPresets(openDesignerAfter: boolean) {
     setError(null);
-    if (!hasExam || unsaved || !examQ.data) {
-      setError("Əvvəl strukturu saxlayın");
-      return;
-    }
+    setPresetSavedName(null);
     const exam = examQ.data;
-    const existingId = BIND_ANSWER_SHEET_TO_EXAM ? exam.answer_sheet_preset_id ?? null : null;
-    if (existingId) {
-      const ok = window.confirm("Bu imtahanın cavab kağızı yenilənsin? Yeni kağız yaradılmayacaq.");
-      if (!ok) return;
+    const gc = exam && isRecord(exam.grading_config) ? exam.grading_config : {};
+    const slug = (exam ? formatSlugForExam(exam) : "") || chosenFormat;
+    const cardName =
+      String(gc.answer_card ?? "").trim() ||
+      (rulesQ.data ?? []).find((rule) => rule.slug === slug)?.answer_card?.trim() ||
+      readyCardName;
+
+    if (!cardName) {
+      if (!hasExam || unsaved || !exam) {
+        setError("Əvvəl bir format seçin və ya strukturu saxlayın.");
+        return;
+      }
     }
-    setPaperBusy(true);
+
+    if (openDesignerAfter) setPaperBusy(true);
+    else setSavingToPresets(true);
+
     try {
-      const gc = isRecord(exam.grading_config) ? exam.grading_config : {};
-      const slug = formatSlugForExam(exam) || chosenFormat;
-      const cardName =
-        String(gc.answer_card ?? "").trim() ||
-        (rulesQ.data ?? []).find((rule) => rule.slug === slug)?.answer_card?.trim() ||
-        "";
       if (cardName) {
-        try {
-          await ensureUniversalStocks();
-        } catch {
-          /* menecer siyahıdan istifadə edir */
-        }
-        const stocks = await listAnswerSheetStocks({ scope: "global_only", active_only: true });
-        const hit = stocks.find((stock) => stock.name === cardName);
-        if (!hit) throw new Error(`Hazır kart tapılmadı: ${cardName}`);
-        const template = await stockConfigForKinds(hit.id, { kind_runs: kindRuns, question_count: questionCount });
+        const template = await catalogCardConfig({
+          card_name: cardName,
+          kind_runs: kindRuns,
+          question_count: questionCount,
+          session_id: cardSessionId,
+          header_title: title.trim() || undefined,
+          header_subtitle: subtitle.trim() || undefined,
+        });
+        const presetName = (title.trim() || cardName).slice(0, 120);
         const created = await createAnswerSheetPreset({
-          course_id: exam.course_id ?? null,
-          name: hit.name.slice(0, 120),
-          description: null,
+          course_id: exam?.course_id ?? null,
+          name: presetName,
+          description: subtitle.trim() || null,
           template_config: template,
         });
-        navigate(`/designer?presetId=${created.id}&examId=${exam.id}`);
+        await queryClient.invalidateQueries({ queryKey: ["sheet-presets"] });
+        if (openDesignerAfter) {
+          navigate(exam ? `/designer?presetId=${created.id}&examId=${exam.id}` : `/designer?presetId=${created.id}`);
+        } else {
+          setPresetSavedName(created.name);
+        }
         return;
+      }
+
+      if (!exam) return;
+      const existingId = BIND_ANSWER_SHEET_TO_EXAM ? exam.answer_sheet_preset_id ?? null : null;
+      if (existingId && openDesignerAfter) {
+        const ok = window.confirm("Bu imtahanın cavab kağızı yenilənsin? Yeni kağız yaradılmayacaq.");
+        if (!ok) return;
       }
       const freshConfig = freshTemplateFromExam(exam);
       const name = (String(exam.grading_config?.answer_card_title ?? "").trim() || exam.title || "Cavab kağızı").slice(0, 120);
@@ -690,12 +706,31 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           await updateExam(exam.id, { answer_sheet_preset_id: created.id });
         }
       }
-      navigate(`/designer?presetId=${presetId}&examId=${exam.id}`);
+      await queryClient.invalidateQueries({ queryKey: ["sheet-presets"] });
+      if (openDesignerAfter) {
+        navigate(`/designer?presetId=${presetId}&examId=${exam.id}`);
+      } else {
+        setPresetSavedName(name);
+      }
     } catch (err) {
       setError(getApiErrorMessage(err));
     } finally {
       setPaperBusy(false);
+      setSavingToPresets(false);
     }
+  }
+
+  async function createPaper() {
+    await saveCardToPresets(true);
+  }
+
+  function downloadCurrentPdf() {
+    if (!cardPdfUrl) return;
+    const base = (title.trim() || readyCardName || "cavab-karti").replace(/[\\/:*?"<>|]+/g, "-");
+    const a = document.createElement("a");
+    a.href = cardPdfUrl;
+    a.download = `${base}.pdf`;
+    a.click();
   }
 
   if (hasExam && examQ.isError) {
@@ -871,12 +906,37 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           <span className="text-[#6e6e73]">Seçilsə, sessiyanın adı kartda çap olunur və QR-ə yazılır.</span>
         </label>
       ) : null}
+      {presetSavedName ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] bg-[#248a3d]/10 px-4 py-2.5 text-[13px] font-medium text-[#248a3d]">
+          <span>«{presetSavedName}» yaddaşa vuruldu (Cavab vərəqi → Şablonlar).</span>
+          {onOpenDesigner ? (
+            <button type="button" className="font-semibold underline" onClick={onOpenDesigner}>
+              Cavab vərəqinə bax →
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {cardPdfUrl ? (
-        <iframe
-          title="Cavab kartı PDF"
-          src={cardPdfUrl}
-          className="h-[720px] w-full rounded-[12px] border border-[#d2d2d7] bg-white"
-        />
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={savingToPresets}
+              onClick={() => void saveCardToPresets(false)}
+            >
+              {savingToPresets ? "Saxlanılır…" : "Yaddaşa vur (Şablonlara əlavə et)"}
+            </Button>
+            <Button type="button" onClick={downloadCurrentPdf}>
+              PDF endir
+            </Button>
+          </div>
+          <iframe
+            title="Cavab kartı PDF"
+            src={cardPdfUrl}
+            className="h-[720px] w-full rounded-[12px] border border-[#d2d2d7] bg-white"
+          />
+        </div>
       ) : null}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {paperControls}

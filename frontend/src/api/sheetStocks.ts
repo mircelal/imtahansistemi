@@ -84,9 +84,24 @@ export async function catalogCardPdf(body: {
   header_subtitle?: string;
 }) {
   const { data } = await api.post<Blob>("/api/answer-sheet-stocks/catalog-pdf", body, {
+    params: { output: "pdf" },
     responseType: "blob",
   });
   return assertPdfBlob(data, "Hazır kart PDF yüklənmədi");
+}
+
+export async function catalogCardConfig(body: {
+  card_name: string;
+  kind_runs?: unknown[];
+  question_count?: number;
+  session_id?: number | null;
+  header_title?: string;
+  header_subtitle?: string;
+}) {
+  const { data } = await api.post<Record<string, unknown>>("/api/answer-sheet-stocks/catalog-pdf", body, {
+    params: { output: "config" },
+  });
+  return data;
 }
 
 export async function downloadAnswerSheetStockPdf(stockId: number, examId?: number) {
