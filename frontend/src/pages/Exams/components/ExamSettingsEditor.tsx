@@ -5,6 +5,7 @@ import type { Exam } from "../../../api/exams";
 import { updateExam } from "../../../api/exams";
 import Badge from "../../../components/ui/Badge";
 import { bakuDatetimeLocalToIso, formatDateTime, toBakuDatetimeLocal } from "../../../utils/dateFormat";
+import { kindForExam, kindIsStructured } from "../sessionExamKinds";
 import ToggleSwitch from "./ToggleSwitch";
 import {
   examFieldGrid,
@@ -47,6 +48,7 @@ export default function ExamSettingsEditor({ examId, exam }: Props) {
   const isOnline =
     (exam.delivery_mode || "").toLowerCase() === "online" ||
     (exam.delivery_mode || "").toLowerCase() === "hybrid";
+  const isSerbest = !kindIsStructured(kindForExam(exam));
 
   const [title, setTitle] = useState(exam.title);
   const [description, setDescription] = useState(exam.description ?? "");
@@ -183,8 +185,12 @@ export default function ExamSettingsEditor({ examId, exam }: Props) {
       if (!isOnline) {
         return updateExam(examId, {
           title: title.trim(),
-          negative_marking: negativeMarking,
-          negative_ratio: negativeMarking ? negativeRatio : 0,
+          ...(isSerbest
+            ? {
+                negative_marking: negativeMarking,
+                negative_ratio: negativeMarking ? negativeRatio : 0,
+              }
+            : {}),
         });
       }
       return updateExam(examId, {
@@ -195,8 +201,12 @@ export default function ExamSettingsEditor({ examId, exam }: Props) {
         seat_quota,
         city: city.trim() || null,
         venue: venue.trim() || null,
-        negative_marking: negativeMarking,
-        negative_ratio: negativeMarking ? negativeRatio : 0,
+        ...(isSerbest
+          ? {
+              negative_marking: negativeMarking,
+              negative_ratio: negativeMarking ? negativeRatio : 0,
+            }
+          : {}),
         max_leave_count,
         duration_minutes,
         timing_mode: anytime ? "flexible" : timingMode,
@@ -259,15 +269,23 @@ export default function ExamSettingsEditor({ examId, exam }: Props) {
               onChange={(e) => setTitle(e.target.value)}
             />
           </label>
-          {!locked ? (
+          {!locked && isSerbest ? (
             <>
               <div className="flex items-center justify-between gap-3 rounded-[12px] bg-[#f2f2f7] px-3 py-2.5">
                 <p className="text-[15px] font-medium text-[#1d1d1f]">Səhv cavab üçün mənfi bal</p>
-                <ToggleSwitch checked={negativeMarking} onChange={setNegativeMarking} />
+                <ToggleSwitch
+                  checked={negativeMarking}
+                  onChange={(on) => {
+                    setNegativeMarking(on);
+                    if (on && (!negativeRatio || negativeRatio <= 0)) {
+                      setNegativeRatio(0.25);
+                    }
+                  }}
+                />
               </div>
               {negativeMarking ? (
                 <label className={examLabel}>
-                  Mənfi nisbət
+                  Mənfi nisbət (məs. 0.25 = 4 səhv 1 düzü aparır)
                   <input
                     type="number"
                     step="0.05"
@@ -549,15 +567,23 @@ export default function ExamSettingsEditor({ examId, exam }: Props) {
             </div>
           ) : null}
 
-          {!locked ? (
+          {!locked && isSerbest ? (
             <>
               <div className="flex items-center justify-between gap-3 rounded-[12px] bg-[#f2f2f7] px-3 py-2.5">
                 <p className="text-[15px] font-medium text-[#1d1d1f]">Səhv cavab üçün mənfi bal</p>
-                <ToggleSwitch checked={negativeMarking} onChange={setNegativeMarking} />
+                <ToggleSwitch
+                  checked={negativeMarking}
+                  onChange={(on) => {
+                    setNegativeMarking(on);
+                    if (on && (!negativeRatio || negativeRatio <= 0)) {
+                      setNegativeRatio(0.25);
+                    }
+                  }}
+                />
               </div>
               {negativeMarking ? (
                 <label className={examLabel}>
-                  Mənfi nisbət
+                  Mənfi nisbət (məs. 0.25 = 4 səhv 1 düzü aparır)
                   <input
                     type="number"
                     step="0.05"
