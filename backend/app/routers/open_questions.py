@@ -9,11 +9,15 @@ from app.database import get_db
 from app.deps import get_current_user, require_roles
 from app.models.entities import User, UserRole
 from app.schemas.open_questions import (
+    AiOverviewOut,
     ConfigureExamGradingIn,
     ConfigureExamGradingOut,
+    DistributeTasksIn,
+    DistributeTasksOut,
     EssayOperatorCreateIn,
     EssayOperatorOut,
     EssayOperatorUpdateIn,
+    EssayTaskItemOut,
     MarkerProfileCreateIn,
     MarkerProfileOut,
     MarkerProfileUpdateIn,
@@ -21,17 +25,25 @@ from app.schemas.open_questions import (
     OpenQuestionCourseExamOut,
     OpenQuestionCourseOut,
     OpenQuestionDashboardOut,
+    ReassignTaskIn,
+    RunAiGradingIn,
+    RunAiGradingOut,
 )
 from app.services.open_questions import (
+    build_ai_overview,
     build_dashboard,
     configure_exam_grading,
     create_essay_operator,
     create_marker,
+    distribute_tasks,
     list_course_open_exams,
     list_courses_with_open_exams,
     list_essay_operators,
     list_markers,
+    list_tasks,
+    reassign_task,
     resolve_open_question_access,
+    run_exam_ai_grading,
     update_essay_operator,
     update_marker,
 )
@@ -160,3 +172,74 @@ async def patch_update_essay_operator(
     _user: User = Depends(require_roles(UserRole.ADMIN)),
 ):
     return await update_essay_operator(db, operator_id, payload)
+
+
+@router.get("/tasks", response_model=list[EssayTaskItemOut])
+async def get_open_question_tasks(
+    exam_id: int | None = None,
+    course_id: int | None = None,
+    subject_name: str | None = None,
+    marker_user_id: int | None = None,
+    status: str | None = None,
+    limit: int = 200,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    return await list_tasks(
+        db,
+        access,
+        exam_id=exam_id,
+        course_id=course_id,
+        subject_name=subject_name,
+        marker_user_id=marker_user_id,
+        status=status,
+        limit=limit,
+    )
+
+
+@router.post("/tasks/distribute", response_model=DistributeTasksOut)
+async def post_distribute_tasks(
+    payload: DistributeTasksIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_assign_tasks:
+        raise HTTPException(status_code=403, detail="İş bölgüsü aparmaq icazəniz yoxdur")
+    return await distribute_tasks(db, payload, user, access)
+
+
+@router.patch("/tasks/{task_id}/reassign", response_model=EssayTaskItemOut)
+async def patch_reassign_task(
+    task_id: int,
+    payload: ReassignTaskIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_assign_tasks:
+        raise HTTPException(status_code=403, detail="Tapşırığı dəyişmək icazəniz yoxdur")
+    return await reassign_task(db, task_id, payload, user, access)
+
+
+@router.get("/ai/overview", response_model=AiOverviewOut)
+async def get_ai_overview(
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    return await build_ai_overview(db, access)
+
+
+@router.post("/ai/run/{exam_id}", response_model=RunAiGradingOut)
+async def post_run_ai_grading(
+    exam_id: int,
+    payload: RunAiGradingIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    access = await _require_hub_access(db, user)
+    if not access.can_assign_tasks:
+        raise HTTPException(status_code=403, detail="AI yoxlamasını başlatmaq icazəniz yoxdur")
+    return await run_exam_ai_grading(db, exam_id, payload, access)

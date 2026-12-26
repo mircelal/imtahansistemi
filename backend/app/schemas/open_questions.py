@@ -188,3 +188,104 @@ class EssayOperatorUpdateIn(BaseModel):
     can_view_finance: bool | None = None
     can_pay_markers: bool | None = None
     is_active: bool | None = None
+
+
+class EssayTaskItemOut(BaseModel):
+    id: int
+    exam_id: int
+    exam_title: str
+    course_id: int | None = None
+    course_name: str = "Platforma"
+    item_id: str
+    subject_name: str | None = None
+    grade_level: int | None = None
+    question_number: int
+    grading_mode: str
+    distribution_mode: str
+    marker_user_id: int | None = None
+    marker_name: str | None = None
+    status: str
+    rate_azn: float = 0.03
+    marker_points: float | None = None
+    ai_points: float | None = None
+    approved_points: float | None = None
+    assigned_at: datetime | None = None
+    graded_at: datetime | None = None
+
+
+class DistributeTasksIn(BaseModel):
+    exam_id: int
+    distribution_mode: Literal["manual", "auto", "mixed"] = "auto"
+    grading_mode: Literal["marker", "mixed", "ai"] = "marker"
+    subject_name: str | None = None
+    marker_user_ids: list[int] = Field(default_factory=list)
+    quantity: int | None = Field(default=None, ge=1, le=50000)
+
+
+class MarkerAllocationRow(BaseModel):
+    marker_user_id: int
+    marker_name: str
+    assigned_count: int
+    rate_azn: float
+
+
+class DistributeTasksOut(BaseModel):
+    exam_id: int
+    total_synced: int = 0
+    assigned_count: int = 0
+    remaining_unassigned: int = 0
+    allocations: list[MarkerAllocationRow] = Field(default_factory=list)
+    message: str = ""
+
+
+class ReassignTaskIn(BaseModel):
+    marker_user_id: int | None = None
+    status: Literal["pending", "assigned", "revision_requested"] | None = None
+
+
+class AiExamSummaryRow(BaseModel):
+    exam_id: int
+    exam_title: str
+    course_name: str
+    total: int = 0
+    pending: int = 0
+    confirmed: int = 0
+    doubtful: int = 0
+    mismatch: int = 0
+    error: int = 0
+    skipped: int = 0
+
+
+class AiReviewAlertRow(BaseModel):
+    exam_id: int
+    exam_title: str
+    item_id: str
+    question_number: int
+    student_name: str
+    ai_status: str
+    ai_confidence: float | None = None
+    ai_suggested_points: float | None = None
+    max_points: float = 0.0
+    ai_reason: str | None = None
+
+
+class AiOverviewOut(BaseModel):
+    total_items: int = 0
+    pending: int = 0
+    confirmed: int = 0
+    doubtful: int = 0
+    mismatch: int = 0
+    error: int = 0
+    skipped: int = 0
+    exams: list[AiExamSummaryRow] = Field(default_factory=list)
+    alerts: list[AiReviewAlertRow] = Field(default_factory=list)
+
+
+class RunAiGradingIn(BaseModel):
+    retry_errors: bool = False
+
+
+class RunAiGradingOut(BaseModel):
+    exam_id: int
+    graded_count: int = 0
+    message: str = ""

@@ -231,3 +231,120 @@ export async function updateEssayOperator(operatorId: number, payload: EssayOper
   );
   return data;
 }
+
+export type EssayTaskItem = {
+  id: number;
+  exam_id: number;
+  exam_title: string;
+  course_id: number | null;
+  course_name: string;
+  item_id: string;
+  subject_name: string | null;
+  grade_level: number | null;
+  question_number: number;
+  grading_mode: string;
+  distribution_mode: string;
+  marker_user_id: number | null;
+  marker_name: string | null;
+  status: string;
+  rate_azn: number;
+  marker_points: number | null;
+  ai_points: number | null;
+  approved_points: number | null;
+  assigned_at: string | null;
+  graded_at: string | null;
+};
+
+export type DistributeTasksPayload = {
+  exam_id: number;
+  distribution_mode: "manual" | "auto" | "mixed";
+  grading_mode: "marker" | "mixed" | "ai";
+  subject_name?: string | null;
+  marker_user_ids: number[];
+  quantity?: number | null;
+};
+
+export type DistributeTasksResult = {
+  exam_id: number;
+  total_synced: number;
+  assigned_count: number;
+  remaining_unassigned: number;
+  allocations: { marker_user_id: number; marker_name: string; assigned_count: number; rate_azn: number }[];
+  message: string;
+};
+
+export type AiExamSummary = {
+  exam_id: number;
+  exam_title: string;
+  course_name: string;
+  total: number;
+  pending: number;
+  confirmed: number;
+  doubtful: number;
+  mismatch: number;
+  error: number;
+  skipped: number;
+};
+
+export type AiReviewAlert = {
+  exam_id: number;
+  exam_title: string;
+  item_id: string;
+  question_number: number;
+  student_name: string;
+  ai_status: string;
+  ai_confidence: number | null;
+  ai_suggested_points: number | null;
+  max_points: number;
+  ai_reason: string | null;
+};
+
+export type AiOverview = {
+  total_items: number;
+  pending: number;
+  confirmed: number;
+  doubtful: number;
+  mismatch: number;
+  error: number;
+  skipped: number;
+  exams: AiExamSummary[];
+  alerts: AiReviewAlert[];
+};
+
+export async function listOpenQuestionTasks(params?: {
+  exam_id?: number;
+  course_id?: number;
+  subject_name?: string;
+  marker_user_id?: number;
+  status?: string;
+  limit?: number;
+}) {
+  const { data } = await api.get<EssayTaskItem[]>("/api/open-questions/tasks", { params });
+  return data;
+}
+
+export async function distributeOpenQuestionTasks(payload: DistributeTasksPayload) {
+  const { data } = await api.post<DistributeTasksResult>("/api/open-questions/tasks/distribute", payload);
+  return data;
+}
+
+export async function reassignOpenQuestionTask(
+  taskId: number,
+  payload: { marker_user_id: number | null; status?: "pending" | "assigned" | "revision_requested" }
+) {
+  const { data } = await api.patch<EssayTaskItem>(`/api/open-questions/tasks/${taskId}/reassign`, payload);
+  return data;
+}
+
+export async function getAiOverview() {
+  const { data } = await api.get<AiOverview>("/api/open-questions/ai/overview");
+  return data;
+}
+
+export async function runExamAiGrading(examId: number, retryErrors = false) {
+  const { data } = await api.post<{ exam_id: number; graded_count: number; message: string }>(
+    `/api/open-questions/ai/run/${examId}`,
+    { retry_errors: retryErrors }
+  );
+  return data;
+}

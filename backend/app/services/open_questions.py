@@ -28,12 +28,19 @@ from app.models.entities import (
     UserRole,
 )
 from app.schemas.open_questions import (
+    AiExamSummaryRow,
+    AiOverviewOut,
+    AiReviewAlertRow,
     ConfigureExamGradingIn,
     ConfigureExamGradingOut,
+    DistributeTasksIn,
+    DistributeTasksOut,
     EssayOperatorCreateIn,
     EssayOperatorOut,
     EssayOperatorUpdateIn,
+    EssayTaskItemOut,
     ExamAssignedMarkerBrief,
+    MarkerAllocationRow,
     MarkerProfileCreateIn,
     MarkerProfileOut,
     MarkerProfileUpdateIn,
@@ -42,6 +49,9 @@ from app.schemas.open_questions import (
     OpenQuestionCourseOut,
     OpenQuestionDashboardActivity,
     OpenQuestionDashboardOut,
+    ReassignTaskIn,
+    RunAiGradingIn,
+    RunAiGradingOut,
 )
 from app.security import hash_password
 from app.services.essay_ai_grading import (
@@ -839,3 +849,548 @@ async def update_essay_operator(
     await db.refresh(perm)
     await db.refresh(user)
     return _serialize_operator(perm, user)
+
+
+def _subject_for_question(exam: Exam, question_number: int) -> str | None:
+    cfg = exam.grading_config if isinstance(exam.grading_config, dict) else {}
+    blocks = cfg.get("blocks") or cfg.get("sections") or []
+    if isinstance(blocks, list):
+        for b in blocks:
+            if not isinstance(b, dict):
+                continue
+            try:
+                lo = int(b.get("from_q") or b.get("start_q") or 0)
+                hi = int(b.get("to_q") or b.get("end_q") or 0)
+            except (TypeError, ValueError):
+                continue
+            if lo <= question_number <= hi:
+                name = str(b.get("subject") or b.get("name") or b.get("label") or "").strip()
+                if name:
+                    return name
+    return None
+
+
+def _rate_for_marker(profile: MarkerProfile, subject_name: str | None) -> float:
+    rates = profile.subject_rates_json if isinstance(profile.subject_rates_json, dict) else {}
+    if subject_name:
+        key_low = subject_name.strip().lower()
+        for k, v in rates.items():
+            if str(k).strip().lower() == key_low:
+                return round(float(v), 4)
+    return round(float(profile.default_rate_azn or 0.03), 4)
+
+
+async def _ensure_exam_grader_link(db: AsyncSession, exam_id: int, teacher_id: int, assigned_by: int) -> None:
+    existing = (
+        await db.execute(
+            select(ExamGradingAssignment).where(
+                ExamGradingAssignment.exam_id == exam_id,
+                ExamGradingAssignment.teacher_id == teacher_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is None:
+        db.add(
+            ExamGradingAssignment(
+                exam_id=exam_id,
+                teacher_id=teacher_id,
+                assigned_by=assigned_by,
+                assigned_at=datetime.utcnow(),
+                unassigned_at=None,
+            )
+        )
+    elif existing.unassigned_at is not None:
+        existing.unassigned_at = None
+        existing.assigned_by = assigned_by
+        existing.assigned_at = datetime.utcnow()
+
+
+async def sync_exam_tasks(
+    db: AsyncSession, exam: Exam, *, grading_mode: str | None = None
+) -> list[EssayTaskAssignment]:
+    items = await list_grading_items(db, exam)
+    existing = {
+        t.item_id: t
+        for t in (
+            await db.execute(select(EssayTaskAssignment).where(EssayTaskAssignment.exam_id == exam.id))
+        ).scalars().all()
+    }
+    gp = exam.grading_policy if isinstance(exam.grading_policy, dict) else {}
+    default_mode = grading_mode or str(gp.get("open_question_mode") or "marker")
+
+    result: list[EssayTaskAssignment] = []
+    for it in items:
+        item_id = str(it["item_id"])
+        qnum = int(it.get("question_number") or 1)
+        subj = _subject_for_question(exam, qnum)
+        ai_pts = it.get("ai_suggested_points")
+        awarded = it.get("awarded_points")
+        is_graded = bool(it.get("is_graded"))
+        task = existing.get(item_id)
+        if task is None:
+            task = EssayTaskAssignment(
+                exam_id=exam.id,
+                course_id=exam.course_id,
+                item_id=item_id,
+                subject_name=subj,
+                grade_level=exam.grade_level,
+                question_number=qnum,
+                grading_mode=default_mode,
+                distribution_mode="manual",
+                marker_user_id=it.get("graded_by"),
+                status="published"
+                if exam.essay_grading_status == "submitted"
+                else ("graded" if is_graded else "pending"),
+                rate_azn=0.03,
+                marker_points=float(awarded) if awarded is not None else None,
+                ai_points=float(ai_pts) if ai_pts is not None else None,
+            )
+            db.add(task)
+            existing[item_id] = task
+        else:
+            if not task.subject_name and subj:
+                task.subject_name = subj
+            if ai_pts is not None:
+                task.ai_points = float(ai_pts)
+            if awarded is not None and task.marker_points is None:
+                task.marker_points = float(awarded)
+        result.append(task)
+    await db.flush()
+    return result
+
+
+async def list_tasks(
+    db: AsyncSession,
+    access: OpenQuestionAccessOut,
+    *,
+    exam_id: int | None = None,
+    course_id: int | None = None,
+    subject_name: str | None = None,
+    marker_user_id: int | None = None,
+    status: str | None = None,
+    limit: int = 200,
+) -> list[EssayTaskItemOut]:
+    if exam_id is not None:
+        ex = (await db.execute(select(Exam).where(Exam.id == exam_id))).scalar_one_or_none()
+        if ex is not None:
+            if access.allowed_course_ids and ex.course_id not in access.allowed_course_ids:
+                raise HTTPException(status_code=403, detail="Bu imtahana giriş icazəniz yoxdur")
+            await sync_exam_tasks(db, ex)
+            await db.commit()
+
+    stmt = select(EssayTaskAssignment).order_by(EssayTaskAssignment.id.desc()).limit(min(max(limit, 1), 500))
+    if exam_id is not None:
+        stmt = stmt.where(EssayTaskAssignment.exam_id == exam_id)
+    if course_id is not None:
+        stmt = stmt.where(
+            EssayTaskAssignment.course_id.is_(None)
+            if course_id == 0
+            else EssayTaskAssignment.course_id == course_id
+        )
+    if access.allowed_course_ids:
+        stmt = stmt.where(EssayTaskAssignment.course_id.in_(access.allowed_course_ids))
+    if subject_name:
+        stmt = stmt.where(func.lower(EssayTaskAssignment.subject_name) == subject_name.strip().lower())
+    if marker_user_id is not None:
+        stmt = stmt.where(EssayTaskAssignment.marker_user_id == marker_user_id)
+    if status:
+        stmt = stmt.where(EssayTaskAssignment.status == status)
+
+    rows = (await db.execute(stmt)).scalars().all()
+    if not rows:
+        return []
+
+    ex_ids = {r.exam_id for r in rows}
+    c_ids = {r.course_id for r in rows if r.course_id is not None}
+    u_ids = {r.marker_user_id for r in rows if r.marker_user_id is not None}
+
+    exams_map = {
+        int(eid): str(t)
+        for eid, t in (await db.execute(select(Exam.id, Exam.title).where(Exam.id.in_(ex_ids)))).all()
+    }
+    courses_map = (
+        {
+            int(cid): str(n)
+            for cid, n in (await db.execute(select(Course.id, Course.name).where(Course.id.in_(c_ids)))).all()
+        }
+        if c_ids
+        else {}
+    )
+    users_map = (
+        {
+            int(uid): str(n)
+            for uid, n in (await db.execute(select(User.id, User.full_name).where(User.id.in_(u_ids)))).all()
+        }
+        if u_ids
+        else {}
+    )
+
+    return [
+        EssayTaskItemOut(
+            id=r.id,
+            exam_id=r.exam_id,
+            exam_title=exams_map.get(r.exam_id, f"İmtahan #{r.exam_id}"),
+            course_id=r.course_id,
+            course_name=courses_map.get(r.course_id, "Platforma") if r.course_id else "Platforma",
+            item_id=r.item_id,
+            subject_name=r.subject_name,
+            grade_level=r.grade_level,
+            question_number=r.question_number,
+            grading_mode=r.grading_mode,
+            distribution_mode=r.distribution_mode,
+            marker_user_id=r.marker_user_id,
+            marker_name=users_map.get(r.marker_user_id) if r.marker_user_id else None,
+            status=r.status,
+            rate_azn=round(float(r.rate_azn or 0.0), 4),
+            marker_points=r.marker_points,
+            ai_points=r.ai_points,
+            approved_points=r.approved_points,
+            assigned_at=r.assigned_at,
+            graded_at=r.graded_at,
+        )
+        for r in rows
+    ]
+
+
+async def distribute_tasks(
+    db: AsyncSession,
+    payload: DistributeTasksIn,
+    actor: User,
+    access: OpenQuestionAccessOut,
+) -> DistributeTasksOut:
+    exam = (await db.execute(select(Exam).where(Exam.id == payload.exam_id))).scalar_one_or_none()
+    if exam is None:
+        raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+    if access.allowed_course_ids and exam.course_id not in access.allowed_course_ids:
+        raise HTTPException(status_code=403, detail="Bu imtahana giriş icazəniz yoxdur")
+
+    all_tasks = await sync_exam_tasks(db, exam, grading_mode=payload.grading_mode)
+
+    pool = [t for t in all_tasks if t.status == "pending" and t.marker_user_id is None]
+    subj_filter = (payload.subject_name or "").strip().lower()
+    if subj_filter:
+        pool = [t for t in pool if (t.subject_name or "").strip().lower() == subj_filter]
+
+    if payload.quantity is not None:
+        pool = pool[: int(payload.quantity)]
+
+    if not pool:
+        await db.commit()
+        return DistributeTasksOut(
+            exam_id=exam.id,
+            total_synced=len(all_tasks),
+            assigned_count=0,
+            remaining_unassigned=0,
+            allocations=[],
+            message="Bölüşdürülməli gözləyən sual tapılmadı.",
+        )
+
+    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    today_rows = (
+        await db.execute(
+            select(EssayTaskAssignment.marker_user_id, func.count(EssayTaskAssignment.id))
+            .where(
+                EssayTaskAssignment.marker_user_id.is_not(None),
+                EssayTaskAssignment.assigned_at >= today_start,
+            )
+            .group_by(EssayTaskAssignment.marker_user_id)
+        )
+    ).all()
+    assigned_today = {int(uid): int(cnt or 0) for uid, cnt in today_rows}
+
+    active_open_rows = (
+        await db.execute(
+            select(EssayTaskAssignment.marker_user_id, func.count(EssayTaskAssignment.id))
+            .where(
+                EssayTaskAssignment.marker_user_id.is_not(None),
+                EssayTaskAssignment.status.in_(("assigned", "in_progress", "revision_requested")),
+            )
+            .group_by(EssayTaskAssignment.marker_user_id)
+        )
+    ).all()
+    active_load = {int(uid): int(cnt or 0) for uid, cnt in active_open_rows}
+
+    marker_rows = (
+        await db.execute(
+            select(MarkerProfile, User)
+            .join(User, MarkerProfile.user_id == User.id)
+            .where(MarkerProfile.is_active.is_(True), User.deleted_at.is_(None))
+        )
+    ).all()
+
+    picked_ids = {int(x) for x in payload.marker_user_ids if int(x) > 0}
+    candidates: list[tuple[MarkerProfile, User]] = []
+
+    if payload.distribution_mode == "manual":
+        if not picked_ids:
+            raise HTTPException(status_code=400, detail="Əl ilə bölgü üçün ən azı bir marker seçin")
+        candidates = [(mp, u) for mp, u in marker_rows if u.id in picked_ids]
+    else:
+        for mp, u in marker_rows:
+            if payload.distribution_mode == "mixed" and picked_ids and u.id in picked_ids:
+                candidates.append((mp, u))
+                continue
+            subs = [str(s).strip().lower() for s in (mp.subjects_json or [])]
+            grades = [int(g) for g in (mp.grades_json or [])]
+            if subj_filter and subs and subj_filter not in subs:
+                continue
+            if exam.grade_level is not None and grades and int(exam.grade_level) not in grades:
+                continue
+            candidates.append((mp, u))
+        if not candidates:
+            candidates = [(mp, u) for mp, u in marker_rows if (not picked_ids or u.id in picked_ids)]
+
+    if not candidates:
+        raise HTTPException(status_code=400, detail="Uyğun aktiv marker tapılmadı")
+
+    cap_left: dict[int, int] = {}
+    for mp, u in candidates:
+        limit_val = max(1, int(mp.daily_limit or 200))
+        left = max(0, limit_val - assigned_today.get(u.id, 0))
+        cap_left[u.id] = max(left, len(pool)) if payload.distribution_mode == "manual" else left
+
+    eligible = [(mp, u) for mp, u in candidates if cap_left.get(u.id, 0) > 0]
+    if not eligible:
+        raise HTTPException(
+            status_code=400,
+            detail="Uyğun markerlərin gündəlik limiti dolub. Limiti artırın və ya əl ilə bölgü seçin.",
+        )
+
+    now = datetime.utcnow()
+    alloc_counts: dict[int, int] = {}
+    alloc_rates: dict[int, float] = {}
+    user_names = {u.id: u.full_name for _, u in eligible}
+    assigned_now = 0
+
+    for task in pool:
+        avail = [(mp, u) for mp, u in eligible if cap_left.get(u.id, 0) > 0]
+        if not avail:
+            break
+        avail.sort(key=lambda pair: (active_load.get(pair[1].id, 0), -cap_left.get(pair[1].id, 0), pair[1].id))
+        mp, u = avail[0]
+        rate = _rate_for_marker(mp, task.subject_name or payload.subject_name)
+        task.marker_user_id = u.id
+        task.grading_mode = payload.grading_mode
+        task.distribution_mode = payload.distribution_mode
+        task.rate_azn = rate
+        task.status = "assigned"
+        task.assigned_by_id = actor.id
+        task.assigned_at = now
+        if payload.subject_name and not task.subject_name:
+            task.subject_name = payload.subject_name.strip()
+
+        cap_left[u.id] = cap_left.get(u.id, 0) - 1
+        active_load[u.id] = active_load.get(u.id, 0) + 1
+        alloc_counts[u.id] = alloc_counts.get(u.id, 0) + 1
+        alloc_rates[u.id] = rate
+        assigned_now += 1
+
+    for uid in alloc_counts:
+        await _ensure_exam_grader_link(db, exam.id, uid, actor.id)
+
+    gp = dict(exam.grading_policy) if isinstance(exam.grading_policy, dict) else {}
+    gp["open_question_mode"] = payload.grading_mode
+    exam.grading_policy = gp
+
+    await db.commit()
+
+    remaining = sum(1 for t in all_tasks if t.status == "pending" and t.marker_user_id is None)
+    allocations = [
+        MarkerAllocationRow(
+            marker_user_id=uid,
+            marker_name=user_names.get(uid, f"Marker #{uid}"),
+            assigned_count=cnt,
+            rate_azn=alloc_rates.get(uid, 0.03),
+        )
+        for uid, cnt in alloc_counts.items()
+    ]
+    return DistributeTasksOut(
+        exam_id=exam.id,
+        total_synced=len(all_tasks),
+        assigned_count=assigned_now,
+        remaining_unassigned=remaining,
+        allocations=allocations,
+        message=f"{assigned_now} sual {len(allocations)} markerə bölüşdürüldü.",
+    )
+
+
+async def reassign_task(
+    db: AsyncSession,
+    task_id: int,
+    payload: ReassignTaskIn,
+    actor: User,
+    access: OpenQuestionAccessOut,
+) -> EssayTaskItemOut:
+    task = (await db.execute(select(EssayTaskAssignment).where(EssayTaskAssignment.id == task_id))).scalar_one_or_none()
+    if task is None:
+        raise HTTPException(status_code=404, detail="Tapşırıq tapılmadı")
+    if access.allowed_course_ids and task.course_id not in access.allowed_course_ids:
+        raise HTTPException(status_code=403, detail="Bu tapşırığa giriş icazəniz yoxdur")
+    if task.status in ("approved", "published"):
+        raise HTTPException(status_code=400, detail="Təsdiqlənmiş tapşırıq yenidən bölüşdürülə bilməz")
+
+    if payload.marker_user_id is None:
+        task.marker_user_id = None
+        task.status = payload.status or "pending"
+    else:
+        mp = (
+            await db.execute(select(MarkerProfile).where(MarkerProfile.user_id == payload.marker_user_id))
+        ).scalar_one_or_none()
+        if mp is None:
+            raise HTTPException(status_code=404, detail="Seçilən marker profili tapılmadı")
+        task.marker_user_id = payload.marker_user_id
+        task.rate_azn = _rate_for_marker(mp, task.subject_name)
+        task.assigned_by_id = actor.id
+        task.assigned_at = datetime.utcnow()
+        task.status = payload.status or "assigned"
+        await _ensure_exam_grader_link(db, task.exam_id, payload.marker_user_id, actor.id)
+
+    await db.commit()
+    rows = await list_tasks(db, access, exam_id=task.exam_id, limit=500)
+    for r in rows:
+        if r.id == task.id:
+            return r
+    raise HTTPException(status_code=404, detail="Tapşırıq yenilənmədi")
+
+
+async def build_ai_overview(db: AsyncSession, access: OpenQuestionAccessOut) -> AiOverviewOut:
+    exam_ids = await _essay_exam_ids(db)
+    if not exam_ids:
+        return AiOverviewOut()
+
+    all_ex = (await db.execute(select(Exam).where(Exam.id.in_(exam_ids)).order_by(Exam.id.desc()))).scalars().all()
+    if access.allowed_course_ids:
+        allowed = set(access.allowed_course_ids)
+        exams = [e for e in all_ex if e.course_id in allowed]
+    else:
+        exams = list(all_ex)
+
+    c_ids = {e.course_id for e in exams if e.course_id is not None}
+    c_names = (
+        {
+            int(cid): str(n)
+            for cid, n in (await db.execute(select(Course.id, Course.name).where(Course.id.in_(c_ids)))).all()
+        }
+        if c_ids
+        else {}
+    )
+
+    out = AiOverviewOut()
+    for ex in exams[:40]:
+        items = await list_grading_items(db, ex)
+        if not items:
+            continue
+        row = AiExamSummaryRow(
+            exam_id=ex.id,
+            exam_title=ex.title,
+            course_name=c_names.get(ex.course_id, "Platforma") if ex.course_id else "Platforma",
+            total=len(items),
+        )
+        for it in items:
+            st = str(it.get("ai_status") or "pending").lower()
+            if st == "confirmed":
+                row.confirmed += 1
+                out.confirmed += 1
+            elif st == "doubtful":
+                row.doubtful += 1
+                out.doubtful += 1
+            elif st == "mismatch":
+                row.mismatch += 1
+                out.mismatch += 1
+            elif st == "error":
+                row.error += 1
+                out.error += 1
+            elif st == "skipped":
+                row.skipped += 1
+                out.skipped += 1
+            else:
+                row.pending += 1
+                out.pending += 1
+            out.total_items += 1
+
+            if st in ("doubtful", "mismatch", "error") and len(out.alerts) < 40:
+                out.alerts.append(
+                    AiReviewAlertRow(
+                        exam_id=ex.id,
+                        exam_title=ex.title,
+                        item_id=str(it["item_id"]),
+                        question_number=int(it.get("question_number") or 1),
+                        student_name=str(it.get("student_name") or ""),
+                        ai_status=st,
+                        ai_confidence=it.get("ai_confidence"),
+                        ai_suggested_points=it.get("ai_suggested_points"),
+                        max_points=float(it.get("max_points") or 0.0),
+                        ai_reason=it.get("ai_reason"),
+                    )
+                )
+        out.exams.append(row)
+    return out
+
+
+async def run_exam_ai_grading(
+    db: AsyncSession,
+    exam_id: int,
+    payload: RunAiGradingIn,
+    access: OpenQuestionAccessOut,
+) -> RunAiGradingOut:
+    exam = (await db.execute(select(Exam).where(Exam.id == exam_id))).scalar_one_or_none()
+    if exam is None:
+        raise HTTPException(status_code=404, detail="İmtahan tapılmadı")
+    if access.allowed_course_ids and exam.course_id not in access.allowed_course_ids:
+        raise HTTPException(status_code=403, detail="Bu imtahana giriş icazəniz yoxdur")
+
+    if payload.retry_errors:
+        err_online = (
+            await db.execute(
+                select(OnlineEssayGrade)
+                .join(ExamAttempt, OnlineEssayGrade.attempt_id == ExamAttempt.id)
+                .where(ExamAttempt.exam_id == exam.id, OnlineEssayGrade.ai_status == "error")
+            )
+        ).scalars().all()
+        for g in err_online:
+            g.ai_status = None
+
+        err_paper = (
+            await db.execute(
+                select(EssayGrade)
+                .join(ScanResult, EssayGrade.scan_result_id == ScanResult.id)
+                .join(ScanSession, ScanResult.session_id == ScanSession.id)
+                .where(ScanSession.exam_id == exam.id, EssayGrade.ai_status == "error")
+            )
+        ).scalars().all()
+        for g in err_paper:
+            g.ai_status = None
+        await db.flush()
+
+    graded = 0
+    attempts = (
+        await db.execute(
+            select(ExamAttempt).where(
+                ExamAttempt.exam_id == exam.id,
+                ExamAttempt.submitted_at.is_not(None),
+            )
+        )
+    ).scalars().all()
+    for att in attempts:
+        graded += int(await grade_online_attempt_essays(db, att) or 0)
+
+    scan_results = (
+        await db.execute(
+            select(ScanResult)
+            .join(ScanSession, ScanResult.session_id == ScanSession.id)
+            .where(ScanSession.exam_id == exam.id)
+        )
+    ).scalars().all()
+    for sr in scan_results:
+        n = int(await grade_paper_result_essays(db, sr, exam.id) or 0)
+        if n > 0:
+            graded += n
+            await refresh_scan_score_after_essay_ai(db, sr, exam.id)
+
+    await sync_exam_tasks(db, exam)
+    await db.commit()
+    return RunAiGradingOut(
+        exam_id=exam.id,
+        graded_count=graded,
+        message=f"AI yoxlaması tamamlandı: {graded} cavab işləndi.",
+    )

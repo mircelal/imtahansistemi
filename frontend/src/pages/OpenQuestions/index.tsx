@@ -18,11 +18,13 @@ import Card from "../../components/ui/Card";
 import PageHeader from "../../components/ui/PageHeader";
 import { useAuthStore } from "../../store/authStore";
 import TeacherGradingQueuePage from "../TeacherGrading/QueuePage";
+import AiEvaluationTab from "./AiEvaluationTab";
 import AssignGradingModal from "./AssignGradingModal";
 import MarkerModal from "./MarkerModal";
 import OperatorModal from "./OperatorModal";
+import TasksDistributionTab from "./TasksDistributionTab";
 
-type TabId = "dashboard" | "courses" | "markers" | "operators" | "queue";
+type TabId = "dashboard" | "courses" | "tasks" | "ai" | "markers" | "operators" | "queue";
 
 function modeLabel(mode: string) {
   if (mode === "ai") return { text: "Süni intellekt", variant: "success" as const };
@@ -58,6 +60,8 @@ export default function OpenQuestionsPage() {
   const tabs: { id: TabId; label: string }[] = [
     { id: "dashboard", label: "İdarəetmə paneli" },
     ...(access?.can_view_courses ? [{ id: "courses" as const, label: "Kurslar və imtahanlar" }] : []),
+    ...(access?.can_assign_tasks ? [{ id: "tasks" as const, label: "İş bölgüsü" }] : []),
+    { id: "ai", label: "Süni intellekt" },
     ...(access?.is_admin || access?.is_manager || access?.can_manage_markers || access?.can_assign_tasks
       ? [{ id: "markers" as const, label: "Marker müəllimlər" }]
       : []),
@@ -105,7 +109,7 @@ export default function OpenQuestionsPage() {
     enabled:
       isHubUser &&
       Boolean(access?.is_admin || access?.is_manager || access?.can_manage_markers || access?.can_assign_tasks) &&
-      (activeTab === "markers" || activeTab === "courses"),
+      (activeTab === "markers" || activeTab === "courses" || activeTab === "tasks"),
   });
 
   const operatorsQ = useQuery({
@@ -427,6 +431,19 @@ export default function OpenQuestionsPage() {
             )}
           </Card>
         </div>
+      ) : null}
+
+      {/* TAB 2B: İŞ BÖLGÜSÜ (TAPŞIRIQLAR) */}
+      {activeTab === "tasks" ? (
+        <TasksDistributionTab
+          markers={markersQ.data ?? []}
+          canAssign={Boolean(access?.can_assign_tasks)}
+        />
+      ) : null}
+
+      {/* TAB 2C: SÜNİ İNTELLEKT */}
+      {activeTab === "ai" ? (
+        <AiEvaluationTab canRunAi={Boolean(access?.can_assign_tasks)} />
       ) : null}
 
       {/* TAB 3: MARKER MÜƏLLİMLƏR */}
