@@ -55,9 +55,19 @@ async def validate_and_build_entry(
     *,
     created_by_id: int | None,
 ) -> CourseBookletEntry:
-    mode = (getattr(course, "booklet_mode", None) or "anonymous").strip().lower()
-    if mode not in ("named", "anonymous"):
-        mode = "anonymous"
+    course_mode = (getattr(course, "booklet_mode", None) or "anonymous").strip().lower()
+    if course_mode not in ("named", "anonymous", "both"):
+        course_mode = "anonymous"
+
+    if course_mode == "both":
+        if payload.mode in ("named", "anonymous"):
+            mode = payload.mode
+        elif any([payload.first_name, payload.last_name, payload.father_name, payload.fin_code]):
+            mode = "named"
+        else:
+            mode = "anonymous"
+    else:
+        mode = course_mode
 
     et = await get_exam_type_by_slug(db, payload.exam_type_slug)
     if et is None or not et.is_active:

@@ -222,7 +222,13 @@ export default function CoursePanelPage() {
           {activeTab === "booklet" && (
             <BookletTab
               courseId={courseId}
-              bookletMode={dashboard.booklet_mode === "named" ? "named" : "anonymous"}
+              bookletMode={
+                dashboard.booklet_mode === "both"
+                  ? "both"
+                  : dashboard.booklet_mode === "named"
+                    ? "named"
+                    : "anonymous"
+              }
               bookletUnitPrice={Number(dashboard.booklet_unit_price ?? 0)}
               canWrite={canWriteBooklet}
             />

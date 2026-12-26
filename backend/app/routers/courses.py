@@ -237,7 +237,11 @@ async def setup_course(
     scan_price = payload.scan_price_cents
     is_active = bool(payload.is_active)
     initial_wallet = payload.initial_wallet_amount
-    booklet_mode = payload.booklet_mode if payload.booklet_mode in ("named", "anonymous") else "anonymous"
+    booklet_mode = (
+        payload.booklet_mode
+        if payload.booklet_mode in ("named", "anonymous", "both")
+        else "anonymous"
+    )
     booklet_unit_price = float(payload.booklet_unit_price or 0)
     entity = Course(
         name=payload.name.strip(),

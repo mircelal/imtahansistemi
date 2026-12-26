@@ -27,7 +27,7 @@ type FormValues = {
   can_create_own_exams: boolean;
   can_check_answers: boolean;
   can_design_sheets: boolean;
-  booklet_mode: "named" | "anonymous";
+  booklet_mode: "named" | "anonymous" | "both";
   manager_mode: ManagerMode;
   manager_user_id: number | "";
   manager_full_name: string;
@@ -531,8 +531,8 @@ export default function CourseCreatePage() {
                 Rejim
               </h2>
               <p className="mt-2 text-[14px] leading-snug text-[#6e6e73]">
-                Eyni anda yalnız bir rejim aktivdir. Sonradan dəyişə bilərsiniz; köhnə
-                qeydiyyatlar silinmir.
+                Birini və ya hər iki rejimi eyni anda seçə bilərsiniz. Sonradan dəyişə bilərsiniz;
+                köhnə qeydiyyatlar silinmir.
               </p>
               <div className="mt-5 grid gap-2 sm:grid-cols-2">
                 {(
@@ -549,19 +549,40 @@ export default function CourseCreatePage() {
                     },
                   ] as const
                 ).map((opt) => {
-                  const selected = watched.booklet_mode === opt.id;
+                  const hasAnon = watched.booklet_mode === "anonymous" || watched.booklet_mode === "both";
+                  const hasNamed = watched.booklet_mode === "named" || watched.booklet_mode === "both";
+                  const selected = opt.id === "anonymous" ? hasAnon : hasNamed;
+                  const toggleOpt = () => {
+                    const nextAnon = opt.id === "anonymous" ? !hasAnon : hasAnon;
+                    const nextNamed = opt.id === "named" ? !hasNamed : hasNamed;
+                    if (!nextAnon && !nextNamed) return;
+                    setValue(
+                      "booklet_mode",
+                      nextAnon && nextNamed ? "both" : nextNamed ? "named" : "anonymous",
+                    );
+                  };
                   return (
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => setValue("booklet_mode", opt.id)}
+                      aria-pressed={selected}
+                      onClick={toggleOpt}
                       className={`rounded-[16px] border px-4 py-3 text-left transition ${
                         selected
                           ? "border-[#007aff] bg-[#007aff]/08 ring-2 ring-[#007aff]/25"
                           : "border-transparent bg-[#f2f2f7] hover:bg-[#e8e8ed]"
                       }`}
                     >
-                      <p className="text-[15px] font-semibold text-[#1d1d1f]">{opt.title}</p>
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[15px] font-semibold text-[#1d1d1f]">{opt.title}</p>
+                        <span
+                          className={`inline-flex h-5 w-5 items-center justify-center rounded-md text-[12px] font-bold ${
+                            selected ? "bg-[#007aff] text-white" : "border border-[#c7c7cc] bg-white"
+                          }`}
+                        >
+                          {selected ? "✓" : ""}
+                        </span>
+                      </div>
                       <p className="mt-1 text-[13px] leading-snug text-[#6e6e73]">{opt.blurb}</p>
                     </button>
                   );
@@ -636,7 +657,11 @@ export default function CourseCreatePage() {
                   <div className="flex justify-between gap-3">
                     <dt className="text-[#6e6e73]">Kitabça</dt>
                     <dd className="text-right font-semibold text-[#1d1d1f]">
-                      {watched.booklet_mode === "named" ? "Adlı" : "Adsız"}
+                      {watched.booklet_mode === "both"
+                        ? "Adsız + Adlı"
+                        : watched.booklet_mode === "named"
+                          ? "Adlı"
+                          : "Adsız"}
                     </dd>
                   </div>
                 </>

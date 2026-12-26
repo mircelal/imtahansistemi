@@ -1,6 +1,7 @@
 import { api } from "./client";
 
-export type BookletMode = "named" | "anonymous";
+export type BookletMode = "named" | "anonymous" | "both";
+export type BookletEntryMode = "named" | "anonymous";
 export type BookletSection = "az" | "rus";
 
 export type Course = {
@@ -235,6 +236,7 @@ export type CourseBookletEntry = {
 };
 
 export type CourseBookletEntryCreate = {
+  mode?: BookletEntryMode;
   grade_level: number;
   language_section: BookletSection;
   exam_type_slug: string;

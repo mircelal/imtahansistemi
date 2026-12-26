@@ -10,7 +10,8 @@ from app.schemas.common import ORMModel
 _STUDENT_CODE_RE = re.compile(r"^\d{6}$")
 
 
-BookletMode = Literal["named", "anonymous"]
+BookletMode = Literal["named", "anonymous", "both"]
+BookletEntryMode = Literal["named", "anonymous"]
 BookletSection = Literal["az", "rus"]
 
 
@@ -519,6 +520,7 @@ class CourseDashboardOut(BaseModel):
 
 
 class CourseBookletEntryCreate(BaseModel):
+    mode: BookletEntryMode | None = None
     grade_level: int = Field(ge=1, le=11)
     language_section: BookletSection
     exam_type_slug: str = Field(min_length=1, max_length=32)

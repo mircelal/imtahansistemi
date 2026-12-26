@@ -39,6 +39,7 @@ function errDetail(e: unknown, fallback: string): string {
 }
 
 function modeLabel(mode: BookletMode) {
+  if (mode === "both") return "Adsız + Adlı";
   return mode === "named" ? "Adlı" : "Adsız";
 }
 
@@ -78,6 +79,7 @@ export default function BookletTab({ courseId, bookletMode, bookletUnitPrice, ca
 
   const [grade, setGrade] = useState(1);
   const [section, setSection] = useState<BookletSection>("az");
+  const [entryModeChoice, setEntryModeChoice] = useState<"named" | "anonymous">("anonymous");
   const [examTypeSlug, setExamTypeSlug] = useState("");
   const [blockCode, setBlockCode] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -112,21 +114,26 @@ export default function BookletTab({ courseId, bookletMode, bookletUnitPrice, ca
       }),
   });
 
+  const activeMode = summaryQ.data?.booklet_mode ?? bookletMode;
+  const effectiveEntryMode: "named" | "anonymous" =
+    activeMode === "both" ? entryModeChoice : activeMode;
+
   const selectedType = (typesQ.data ?? []).find((t) => t.slug === examTypeSlug);
   const needsBlock = selectedType?.slug === "blok";
 
   const createMut = useMutation({
     mutationFn: () =>
       createBookletEntry(courseId, {
+        mode: effectiveEntryMode,
         grade_level: grade,
         language_section: section,
         exam_type_slug: examTypeSlug,
         block_code: needsBlock ? blockCode.trim() || null : null,
-        display_name: bookletMode === "anonymous" ? displayName.trim() || null : null,
-        first_name: bookletMode === "named" ? firstName.trim() || null : null,
-        last_name: bookletMode === "named" ? lastName.trim() || null : null,
-        father_name: bookletMode === "named" ? fatherName.trim() || null : null,
-        fin_code: bookletMode === "named" ? finCode.trim().toUpperCase() || null : null,
+        display_name: effectiveEntryMode === "anonymous" ? displayName.trim() || null : null,
+        first_name: effectiveEntryMode === "named" ? firstName.trim() || null : null,
+        last_name: effectiveEntryMode === "named" ? lastName.trim() || null : null,
+        father_name: effectiveEntryMode === "named" ? fatherName.trim() || null : null,
+        fin_code: effectiveEntryMode === "named" ? finCode.trim().toUpperCase() || null : null,
       }),
     onSuccess: async () => {
       setFormError(null);
@@ -158,7 +165,7 @@ export default function BookletTab({ courseId, bookletMode, bookletUnitPrice, ca
       setFormError("Blok üçün alt-blok yazın");
       return;
     }
-    if (bookletMode === "named") {
+    if (effectiveEntryMode === "named") {
       if (!firstName.trim() || !lastName.trim() || !fatherName.trim()) {
         setFormError("Ad, soyad və ata adı məcburidir");
         return;
@@ -186,7 +193,6 @@ export default function BookletTab({ courseId, bookletMode, bookletUnitPrice, ca
   };
 
   const grouped = useMemo(() => groupCells(summaryQ.data?.cells ?? []), [summaryQ.data]);
-  const activeMode = summaryQ.data?.booklet_mode ?? bookletMode;
   const activePrice = summaryQ.data?.booklet_unit_price ?? bookletUnitPrice;
 
   return (
@@ -210,9 +216,27 @@ export default function BookletTab({ courseId, bookletMode, bookletUnitPrice, ca
 
       {canWrite ? (
         <section className={`${hig.card} p-5`}>
-          <h3 className="text-[17px] font-semibold text-[#1d1d1f]">Yeni qeydiyyat</h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-[17px] font-semibold text-[#1d1d1f]">Yeni qeydiyyat</h3>
+            {activeMode === "both" ? (
+              <div className="inline-flex rounded-[10px] bg-[#e8e8ed] p-0.5 text-[13px] font-semibold">
+                {(["anonymous", "named"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setEntryModeChoice(m)}
+                    className={`rounded-[8px] px-3 py-1 transition ${
+                      entryModeChoice === m ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
+                    }`}
+                  >
+                    {m === "named" ? "Adlı" : "Adsız"}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
           <form className="mt-4 grid gap-3 sm:grid-cols-2" onSubmit={onSubmit}>
-            {bookletMode === "named" ? (
+            {effectiveEntryMode === "named" ? (
               <>
                 <div>
                   <label className="hig-label">Soyad</label>

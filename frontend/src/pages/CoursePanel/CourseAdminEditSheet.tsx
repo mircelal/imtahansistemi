@@ -52,7 +52,8 @@ function fromDashboard(d: CourseDashboard): FormState {
     can_design_sheets: d.can_design_sheets !== false,
     scan_price_azn:
       cents == null || cents === undefined ? "" : (Number(cents) / 100).toFixed(2).replace(/\.00$/, ""),
-    booklet_mode: d.booklet_mode === "named" ? "named" : "anonymous",
+    booklet_mode:
+      d.booklet_mode === "both" ? "both" : d.booklet_mode === "named" ? "named" : "anonymous",
     booklet_unit_price: String(Number(d.booklet_unit_price ?? 0)),
     address: d.address ?? "",
     phone: d.phone ?? "",
@@ -367,6 +368,7 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
               >
                 <option value="anonymous">Adsız</option>
                 <option value="named">Adlı</option>
+                <option value="both">Hər ikisi (Adsız + Adlı)</option>
               </select>
             </label>
             <label className="block sm:col-span-2">
