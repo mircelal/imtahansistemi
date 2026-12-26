@@ -591,6 +591,7 @@ async def create_in_person_order(
         student_id=student.id,
         payment_method=IN_PERSON_PAYMENT_METHOD,
         cashier_name=cashier.full_name,
+        cashier_user_id=cashier.id,
         created_at=now,
         language_section=language_section,
         foreign_language=foreign_language,

@@ -39,6 +39,7 @@ from app.models.entities import (
     ScanSessionCourse,
     Student,
     TicketOrder,
+    TicketOrderStatus,
     User,
     UserRole,
     WalletTransaction,
@@ -57,6 +58,8 @@ from app.schemas.courses import (
     CourseOperatorAttachRequest,
     CourseOperatorInviteRequest,
     CourseOperatorMemberOut,
+    CourseOperatorSaleOrderItem,
+    CourseOperatorSalesOverviewItem,
     CourseOut,
     CourseStaffMemberOut,
     CourseStaffPasswordReset,
@@ -104,6 +107,7 @@ from app.services.storage import StorageService
 from app.services.student_codes import allocate_course_student_number
 from app.services.student_profile import build_student_profile
 from app.services.students_list import StudentListParams, query_students_page, query_students_summary
+from app.services.ticket_split import snapshot_or_live
 
 router = APIRouter(prefix="/api/courses", tags=["courses"])
 _settings = get_settings()
@@ -400,6 +404,189 @@ async def list_course_operators(
         )
         for u, op_perms in rows
     ]
+
+
+async def _load_course_operator_order_rows(
+    db: AsyncSession,
+    *,
+    course_id: int,
+    date_from: datetime | None,
+    date_to: datetime | None,
+):
+    q = (
+        select(TicketOrder, ExamTicket, Exam)
+        .join(ExamTicket, ExamTicket.id == TicketOrder.ticket_id)
+        .outerjoin(Exam, Exam.id == ExamTicket.exam_id)
+        .where(
+            ExamTicket.course_id == course_id,
+            TicketOrder.status == TicketOrderStatus.CONFIRMED,
+            TicketOrder.payment_method != "course_exam_b2c",
+        )
+    )
+    if date_from is not None:
+        q = q.where(TicketOrder.created_at >= date_from.replace(tzinfo=None))
+    if date_to is not None:
+        q = q.where(TicketOrder.created_at <= date_to.replace(tzinfo=None))
+    order_rows = (await db.execute(q.order_by(TicketOrder.created_at.desc(), TicketOrder.id.desc()))).all()
+    order_ids = [int(o.id) for o, _t, _e in order_rows]
+    tx_by_order: dict[int, int] = {}
+    if order_ids:
+        tx_rows = (
+            await db.execute(
+                select(WalletTransaction.ref_id, WalletTransaction.created_by).where(
+                    WalletTransaction.course_id == course_id,
+                    WalletTransaction.ref_type == "ticket_order",
+                    WalletTransaction.ref_id.in_(order_ids),
+                    WalletTransaction.created_by.is_not(None),
+                )
+            )
+        ).all()
+        for ref_id, created_by in tx_rows:
+            if ref_id is not None and created_by is not None:
+                tx_by_order[int(ref_id)] = int(created_by)
+    return order_rows, tx_by_order
+
+
+def _resolve_order_operator_id(
+    order: TicketOrder,
+    *,
+    tx_by_order: dict[int, int],
+    op_ids: set[int],
+    op_by_name: dict[str, int],
+) -> int | None:
+    if order.cashier_user_id is not None and int(order.cashier_user_id) in op_ids:
+        return int(order.cashier_user_id)
+    tx_uid = tx_by_order.get(int(order.id))
+    if tx_uid is not None and tx_uid in op_ids:
+        return tx_uid
+    cname = (order.cashier_name or "").strip().lower()
+    if cname and cname in op_by_name:
+        return op_by_name[cname]
+    return None
+
+
+@router.get("/{course_id}/operators/sales-overview", response_model=list[CourseOperatorSalesOverviewItem])
+async def list_course_operators_sales_overview(
+    course_id: int,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Kurs operatorlarının dövr üzrə bilet satışı, şagird və gəlir icmalı."""
+    course = await ensure_course_manager_or_admin(course_id, user, db)
+    course_menus = normalize_menu_permissions(course.menu_permissions)
+    ops = (
+        await db.execute(
+            select(User, CourseOperator.menu_permissions)
+            .join(CourseOperator, CourseOperator.operator_user_id == User.id)
+            .where(CourseOperator.course_id == course_id, User.deleted_at.is_(None))
+            .order_by(User.full_name, User.id)
+        )
+    ).all()
+    op_ids = {int(u.id) for u, _p in ops}
+    op_by_name: dict[str, int] = {}
+    for u, _p in ops:
+        key = (u.full_name or "").strip().lower()
+        if key and key not in op_by_name:
+            op_by_name[key] = int(u.id)
+
+    order_rows, tx_by_order = await _load_course_operator_order_rows(
+        db, course_id=course_id, date_from=date_from, date_to=date_to
+    )
+    buckets: dict[int, dict] = {}
+    for order, ticket, exam in order_rows:
+        op_uid = _resolve_order_operator_id(
+            order, tx_by_order=tx_by_order, op_ids=op_ids, op_by_name=op_by_name
+        )
+        if op_uid is None:
+            continue
+        split = snapshot_or_live(order, ticket, exam)
+        b = buckets.setdefault(
+            op_uid,
+            {
+                "student_keys": set(),
+                "tickets": 0,
+                "revenue": 0.0,
+                "course_share": 0.0,
+                "last_sale_at": None,
+            },
+        )
+        b["student_keys"].add(f"s:{order.student_id}" if order.student_id else f"o:{order.id}")
+        b["tickets"] += int(order.quantity or 1)
+        b["revenue"] += float(split.line_total or 0)
+        b["course_share"] += float(split.course_amount or 0)
+        if b["last_sale_at"] is None or (order.created_at and order.created_at > b["last_sale_at"]):
+            b["last_sale_at"] = order.created_at
+
+    out: list[CourseOperatorSalesOverviewItem] = []
+    for u, op_perms in ops:
+        b = buckets.get(int(u.id), {})
+        out.append(
+            CourseOperatorSalesOverviewItem(
+                user_id=int(u.id),
+                full_name=u.full_name,
+                email=u.email,
+                phone=u.phone,
+                is_active=u.deleted_at is None,
+                menu_permissions=effective_operator_menu(course_menus, op_perms),
+                students_count=len(b.get("student_keys", ())),
+                tickets=int(b.get("tickets", 0)),
+                revenue=round(float(b.get("revenue", 0)), 2),
+                course_share=round(float(b.get("course_share", 0)), 2),
+                last_sale_at=b.get("last_sale_at"),
+            )
+        )
+    out.sort(key=lambda x: (-x.tickets, x.full_name.lower()))
+    return out
+
+
+@router.get("/{course_id}/operators/{operator_user_id}/sales", response_model=list[CourseOperatorSaleOrderItem])
+async def list_course_operator_sales(
+    course_id: int,
+    operator_user_id: int,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Seçilmiş operatorun verilmiş dövrdə satdığı biletlər."""
+    await ensure_course_manager_or_admin(course_id, user, db)
+    target, kind = await _resolve_course_staff_user(db, course_id, operator_user_id)
+    if kind != "operator":
+        raise HTTPException(status_code=404, detail="Operator tapılmadı")
+    op_ids = {int(target.id)}
+    cname_key = (target.full_name or "").strip().lower()
+    op_by_name = {cname_key: int(target.id)} if cname_key else {}
+
+    order_rows, tx_by_order = await _load_course_operator_order_rows(
+        db, course_id=course_id, date_from=date_from, date_to=date_to
+    )
+    out: list[CourseOperatorSaleOrderItem] = []
+    for order, ticket, exam in order_rows:
+        op_uid = _resolve_order_operator_id(
+            order, tx_by_order=tx_by_order, op_ids=op_ids, op_by_name=op_by_name
+        )
+        if op_uid != int(target.id):
+            continue
+        split = snapshot_or_live(order, ticket, exam)
+        out.append(
+            CourseOperatorSaleOrderItem(
+                order_id=int(order.id),
+                created_at=order.created_at,
+                buyer_name=order.buyer_name,
+                buyer_phone=order.buyer_phone,
+                exam_title=exam.title if exam else None,
+                ticket_title=ticket.title,
+                quantity=int(order.quantity or 1),
+                amount=round(float(split.line_total or 0), 2),
+                course_share=round(float(split.course_amount or 0), 2),
+                currency=order.currency or ticket.currency or "AZN",
+            )
+        )
+        if len(out) >= 200:
+            break
+    return out
 
 
 @router.post("/{course_id}/operators", response_model=CourseOperatorMemberOut)

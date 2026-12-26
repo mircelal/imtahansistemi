@@ -259,6 +259,7 @@ async def issue_b2c_ticket_order(
         student_id=int(student.id),
         payment_method=B2C_PAYMENT_METHOD,
         cashier_name=actor.full_name,
+        cashier_user_id=actor.id,
         created_at=now,
         language_section=student.language_section,
         foreign_language=student.foreign_language,

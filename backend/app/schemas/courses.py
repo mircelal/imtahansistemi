@@ -345,6 +345,33 @@ class CourseOperatorInviteRequest(BaseModel):
     menu_permissions: list[str] | None = None
 
 
+class CourseOperatorSalesOverviewItem(BaseModel):
+    user_id: int
+    full_name: str
+    email: str
+    phone: str | None = None
+    is_active: bool = True
+    menu_permissions: list[str] = Field(default_factory=list)
+    students_count: int = 0
+    tickets: int = 0
+    revenue: float = 0.0
+    course_share: float = 0.0
+    last_sale_at: datetime | None = None
+
+
+class CourseOperatorSaleOrderItem(BaseModel):
+    order_id: int
+    created_at: datetime
+    buyer_name: str
+    buyer_phone: str | None = None
+    exam_title: str | None = None
+    ticket_title: str
+    quantity: int
+    amount: float
+    course_share: float
+    currency: str = "AZN"
+
+
 class CourseDashboardStats(BaseModel):
     students_count: int = 0
     operators_count: int = 0

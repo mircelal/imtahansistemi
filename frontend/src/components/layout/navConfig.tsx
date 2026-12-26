@@ -167,10 +167,16 @@ function courseStaffNavGroups(role: string, allowed: Set<string>): NavGroup[] {
   const tools = staffToolsNavItems.map((item) =>
     role === "operator" && item.to === "/reports" ? { ...item, to: "/courses" } : item,
   );
-  const mainItems = staffMainNavItems.filter(visible);
-  if (role === "manager") {
-    mainItems.push(managerOperatorsItem);
-  }
+  const mainItems =
+    role === "manager"
+      ? staffMainNavItems
+          .filter((item) => item.to !== "/courses" && visible(item))
+          .reduce<NavItem[]>((acc, item, idx) => {
+            acc.push(item);
+            if (idx === 0) acc.push(managerOperatorsItem);
+            return acc;
+          }, [])
+      : staffMainNavItems.filter(visible);
   return [
     { id: "main", label: "Ana Bölmələr", items: mainItems },
     {
@@ -239,7 +245,7 @@ export function getStaffNavGroups(
   } else if (role === "manager") {
     groups[0] = {
       ...groups[0]!,
-      items: [...groups[0]!.items, managerOperatorsItem],
+      items: groups[0]!.items.map((item) => (item.to === "/courses" ? managerOperatorsItem : item)),
     };
     groups[1] = {
       ...groups[1]!,

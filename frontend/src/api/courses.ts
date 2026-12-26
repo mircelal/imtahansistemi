@@ -510,3 +510,53 @@ export async function inviteCourseOperator(
 export async function detachCourseOperator(courseId: number, operatorUserId: number) {
   await api.delete(`/api/courses/${courseId}/operators/${operatorUserId}`);
 }
+
+export type CourseOperatorSalesOverviewItem = {
+  user_id: number;
+  full_name: string;
+  email: string;
+  phone?: string | null;
+  is_active: boolean;
+  menu_permissions: string[];
+  students_count: number;
+  tickets: number;
+  revenue: number;
+  course_share: number;
+  last_sale_at?: string | null;
+};
+
+export type CourseOperatorSaleOrderItem = {
+  order_id: number;
+  created_at: string;
+  buyer_name: string;
+  buyer_phone?: string | null;
+  exam_title?: string | null;
+  ticket_title: string;
+  quantity: number;
+  amount: number;
+  course_share: number;
+  currency: string;
+};
+
+export async function listCourseOperatorsSalesOverview(
+  courseId: number,
+  params?: { date_from?: string; date_to?: string }
+) {
+  const { data } = await api.get<CourseOperatorSalesOverviewItem[]>(
+    `/api/courses/${courseId}/operators/sales-overview`,
+    { params }
+  );
+  return data;
+}
+
+export async function listCourseOperatorSales(
+  courseId: number,
+  operatorUserId: number,
+  params?: { date_from?: string; date_to?: string }
+) {
+  const { data } = await api.get<CourseOperatorSaleOrderItem[]>(
+    `/api/courses/${courseId}/operators/${operatorUserId}/sales`,
+    { params }
+  );
+  return data;
+}

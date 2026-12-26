@@ -1126,6 +1126,9 @@ class TicketOrder(Base):
     )
     payment_method: Mapped[str] = mapped_column(String(32), default="fiscal")
     cashier_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    cashier_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     payment_intent_id: Mapped[int | None] = mapped_column(
         ForeignKey("payment_intents.id", ondelete="SET NULL"), nullable=True, index=True
     )
