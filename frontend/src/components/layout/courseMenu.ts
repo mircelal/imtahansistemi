@@ -37,7 +37,7 @@ export const COURSE_MENU_GROUPS: { id: string; label: string; items: { key: Cour
       { key: "scan", label: "Skan" },
       { key: "reports", label: "Nəticələr" },
       { key: "ticket_check", label: "Bilet yoxla" },
-      { key: "exam_structure", label: "İmtahan quruluşu" },
+      { key: "exam_structure", label: "Cavab kağızı quruluşu" },
       { key: "question_booklets", label: "Sual kitabçaları" },
       { key: "sales", label: "Satış" },
       { key: "answer_sheet", label: "Cavab vərəqi" },

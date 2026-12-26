@@ -35,14 +35,14 @@ export default function ExamStructurePage() {
   return (
     <div className="page-container-wide space-y-5">
       <PageHeader
-        title="İmtahan quruluşu"
-        subtitle="Strukturu qurun, cavab vərəqi şablonlarını və stok kartları idarə edin."
+        title="Cavab kağızı quruluşu"
+        subtitle="Formatı seçin, cavab vərəqi şablonlarını və stok kartları idarə edin."
       />
 
       <div className="inline-flex rounded-[12px] bg-[#e8e8ed] p-1">
         {(
           [
-            { id: "structure" as const, label: "İmtahan strukturu" },
+            { id: "structure" as const, label: "Quruluş" },
             { id: "designer" as const, label: "Cavab vərəqi" },
           ] as const
         ).map((item) => (

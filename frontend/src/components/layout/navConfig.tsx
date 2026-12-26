@@ -79,7 +79,7 @@ export const staffToolsNavItems: NavItem[] = [
   { to: "/bilet-yoxla", label: "Bilet yoxla", icon: <IconQr className="shrink-0" />, menuKey: "ticket_check" },
   {
     to: "/exam-structure",
-    label: "İmtahan quruluşu",
+    label: "Cavab kağızı quruluşu",
     icon: <IconSliders className="shrink-0" />,
     menuKey: "exam_structure",
   },
