@@ -211,9 +211,14 @@ async def list_kassa_exams(db: AsyncSession, course_id: int) -> list[KassaExamOu
         if picked is not None:
             by_exam[t.exam_id] = picked
 
-    platform = [e for e in platform if await course_may_sell_exam(db, e, course_id)]
+    platform_relevant: list[Exam] = []
+    for e in platform:
+        if not await course_may_sell_exam(db, e, course_id):
+            continue
+        if await course_list_price(db, e, course_id) > 0 or e.id in by_exam:
+            platform_relevant.append(e)
     own_relevant = [e for e in own if exam_list_price(e) > 0 or e.id in by_exam]
-    exams = list(platform) + own_relevant
+    exams = platform_relevant + own_relevant
     seat_ids = [e.id for e in exams if e.seat_quota is not None and by_exam.get(e.id) is None]
     confirmed_by_exam = await platform_exam_confirmed_totals(db, seat_ids)
     out: list[KassaExamOut] = []

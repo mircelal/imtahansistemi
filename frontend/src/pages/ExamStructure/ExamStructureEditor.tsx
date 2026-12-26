@@ -614,6 +614,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           negative_marking: false,
           negative_ratio: 0,
           is_active: true,
+          resale_enabled: false,
           content_mode: "answer_key_only",
         });
         id = created.id;
