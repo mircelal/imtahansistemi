@@ -107,7 +107,7 @@ export default function ExamSalePublishPanel() {
       setMsg(count === 1 ? "İmtahan satışa yayımlandı" : `${count} imtahan satışa yayımlandı`);
       setErr(null);
       await refresh();
-      navigate(sessionId !== "" ? `/sales-tools?session=${sessionId}` : "/sales-tools");
+      navigate(sessionId !== "" ? `/sales-tools?tab=tarif&session=${sessionId}` : "/sales-tools?tab=tarif");
     },
     onError: (e) => setErr(getApiErrorMessage(e) || "Yayımlanmadı"),
   });

@@ -18,10 +18,14 @@ import {
   type ExamSession,
 } from "../../api/examSessions";
 import { getApiErrorMessage } from "../../api/answerSheets";
+import { getPublicSettings } from "../../api/settings";
 import PageHeader from "../../components/ui/PageHeader";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Badge from "../../components/ui/Badge";
+import AdminBookletSalesPage from "../AdminBookletSales";
+import ExamSalePublishPanel from "../AdminBookletSales/ExamSalePublishPanel";
+import AdminExamSalesPage from "../AdminExamSales";
 import {
   estimatePlatformDue,
   readSalesFeePlan,
@@ -239,10 +243,42 @@ function ManagerSalesPage() {
   );
 }
 
+type AdminSalesTab = "tarif" | "publish" | "b2c" | "pdf";
+
 function AdminSalesToolPage() {
   const qc = useQueryClient();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const [sessionId, setSessionId] = useState<number | "">("");
+
+  const flagQ = useQuery({
+    queryKey: ["settings", "public"],
+    queryFn: getPublicSettings,
+    staleTime: 60_000,
+  });
+  const b2cOn = Boolean(flagQ.data?.course_exam_b2c_sales_enabled);
+  const bookletOn = Boolean(flagQ.data?.booklet_course_sales_enabled);
+
+  const tabs = useMemo<{ id: AdminSalesTab; label: string }[]>(() => {
+    const out: { id: AdminSalesTab; label: string }[] = [{ id: "tarif", label: "Tarif və kurslar" }];
+    if (b2cOn) {
+      out.push({ id: "publish", label: "Yarat və yayımla" });
+      out.push({ id: "b2c", label: "B2C nəzarət" });
+    }
+    if (bookletOn) {
+      out.push({ id: "pdf", label: "PDF kitabça (B2B)" });
+    }
+    return out;
+  }, [b2cOn, bookletOn]);
+
+  const rawTab = params.get("tab") as AdminSalesTab | null;
+  const activeTab: AdminSalesTab = rawTab && tabs.some((t) => t.id === rawTab) ? rawTab : "tarif";
+
+  const setActiveTab = (next: AdminSalesTab) => {
+    const p = new URLSearchParams(params);
+    if (next === "tarif") p.delete("tab");
+    else p.set("tab", next);
+    setParams(p, { replace: true });
+  };
 
   useEffect(() => {
     const raw = params.get("session");
@@ -301,9 +337,36 @@ function AdminSalesToolPage() {
     <div className="page-container-wide space-y-5">
       <PageHeader
         title="Satış"
-        subtitle="Kurs bilet satdıqca platformaya ödənilən məbləği üç rejimdən biri ilə təyin edin."
+        subtitle="Sessiya tarifi, imtahan yayımlama, B2C elan/müraciət nəzarəti və kurslara PDF kitabça satışı."
       />
 
+      {tabs.length > 1 ? (
+        <nav
+          aria-label="Satış bölmələri"
+          className="flex flex-wrap gap-1 rounded-[14px] bg-[#e8e8ed] p-1"
+        >
+          {tabs.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setActiveTab(t.id)}
+              className={`min-h-10 flex-1 whitespace-nowrap rounded-[10px] px-3.5 py-2 text-[14px] font-semibold transition ${
+                activeTab === t.id
+                  ? "bg-white text-[#1d1d1f] shadow-sm"
+                  : "text-[#6e6e73] hover:bg-white/60 hover:text-[#1d1d1f]"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </nav>
+      ) : null}
+
+      {activeTab === "publish" ? <ExamSalePublishPanel /> : null}
+      {activeTab === "b2c" ? <AdminExamSalesPage embedded /> : null}
+      {activeTab === "pdf" ? <AdminBookletSalesPage embedded /> : null}
+
+      {activeTab === "tarif" ? (
       <Card className="space-y-4">
         <label className="block text-[13px] font-medium text-[#6e6e73]">
           Sessiya
@@ -466,6 +529,7 @@ function AdminSalesToolPage() {
           <p className={`text-[13px] ${msg.tone === "err" ? "text-[#d70015]" : "text-[#007aff]"}`}>{msg.text}</p>
         ) : null}
       </Card>
+      ) : null}
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { Navigate, useSearchParams } from "react-router-dom";
+import { Navigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getAdminExamSaleStats,
@@ -24,11 +24,8 @@ import EmptyState from "../../components/ui/EmptyState";
 import PageHeader from "../../components/ui/PageHeader";
 import { examTypeLabel } from "../bookletSales/hierarchy";
 import { formatDateTime } from "../../utils/dateFormat";
-import AdminBookletSalesPage from "../AdminBookletSales";
-import ExamSalePublishPanel from "../AdminBookletSales/ExamSalePublishPanel";
 
-type SectionId = "b2c" | "pdf";
-type TabId = "publish" | "overview" | "listings" | "applications";
+type TabId = "overview" | "listings" | "applications";
 
 function statusLabel(status: string) {
   if (status === "pending") return "Gözləyir";
@@ -49,11 +46,9 @@ function money(n: number, currency = "AZN") {
   return `${Number(n || 0).toFixed(2)} ${currency}`;
 }
 
-export default function AdminExamSalesPage() {
+export default function AdminExamSalesPage({ embedded = false }: { embedded?: boolean } = {}) {
   const qc = useQueryClient();
-  const [searchParams, setSearchParams] = useSearchParams();
-  const sectionParam: SectionId = searchParams.get("section") === "pdf" ? "pdf" : "b2c";
-  const [tab, setTab] = useState<TabId>("publish");
+  const [tab, setTab] = useState<TabId>("overview");
   const [courseId, setCourseId] = useState<number | "">("");
   const [sessionId, setSessionId] = useState<number | "">("");
   const [regionId, setRegionId] = useState<number | "">("");
@@ -73,9 +68,7 @@ export default function AdminExamSalesPage() {
     queryFn: getPublicSettings,
     staleTime: 60_000,
   });
-  const b2cOn = Boolean(flagQ.data?.course_exam_b2c_sales_enabled);
-  const bookletOn = Boolean(flagQ.data?.booklet_course_sales_enabled);
-  const flagOn = b2cOn;
+  const flagOn = Boolean(flagQ.data?.course_exam_b2c_sales_enabled);
 
   const coursesQ = useQuery({
     queryKey: ["courses"],
@@ -217,95 +210,45 @@ export default function AdminExamSalesPage() {
     return [...map.values()].sort((a, b) => a.course_name.localeCompare(b.course_name));
   }, [sellingQ.data]);
 
-  if (flagQ.isSuccess && !b2cOn && !bookletOn) {
-    return <Navigate to="/" replace />;
+  if (flagQ.isSuccess && !flagOn) {
+    return embedded ? null : <Navigate to="/" replace />;
   }
-
-  const activeSection: SectionId =
-    b2cOn && bookletOn ? sectionParam : bookletOn && !b2cOn ? "pdf" : "b2c";
-
-  const setSection = (next: SectionId) => {
-    const p = new URLSearchParams(searchParams);
-    if (next === "pdf") p.set("section", "pdf");
-    else p.delete("section");
-    setSearchParams(p, { replace: true });
-  };
 
   const stats = statsQ.data;
   const tabs: { id: TabId; label: string }[] = [
-    { id: "publish", label: "Yarat və yayımla" },
     { id: "overview", label: "Ümumi" },
     { id: "listings", label: "Listinglər" },
     { id: "applications", label: "Müraciətlər" },
   ];
 
   return (
-    <div className="page-container-wide space-y-6">
-      <PageHeader
-        title="İmtahan satışları"
-        subtitle="İmtahan yayımlama, B2C müraciət/listing monitorinqi və kurslara PDF kitabça satışı."
-      />
-
-      {b2cOn && bookletOn ? (
-        <div
-          role="tablist"
-          aria-label="Satış bölmələri"
-          className="inline-flex rounded-[14px] border border-black/10 bg-white p-1 shadow-xs"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSection === "b2c"}
-            onClick={() => setSection("b2c")}
-            className={`min-h-10 rounded-[10px] px-4 text-[14px] font-semibold transition ${
-              activeSection === "b2c"
-                ? "bg-[#1d1d1f] text-white shadow-xs"
-                : "text-[#6e6e73] hover:text-[#1d1d1f]"
-            }`}
-          >
-            İmtahan satışı (B2C)
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeSection === "pdf"}
-            onClick={() => setSection("pdf")}
-            className={`min-h-10 rounded-[10px] px-4 text-[14px] font-semibold transition ${
-              activeSection === "pdf"
-                ? "bg-[#1d1d1f] text-white shadow-xs"
-                : "text-[#6e6e73] hover:text-[#1d1d1f]"
-            }`}
-          >
-            PDF kitabça satışı (B2B)
-          </button>
-        </div>
+    <div className={embedded ? "space-y-6" : "page-container-wide space-y-6"}>
+      {!embedded ? (
+        <PageHeader
+          title="B2C İmtahan Satışları"
+          subtitle="Kurs imtahan müraciətləri və listing monitorinqi."
+        />
       ) : null}
 
-      {activeSection === "pdf" ? <AdminBookletSalesPage embedded /> : null}
+      <nav aria-label="B2C bölmələri" className="flex h-11 max-w-md gap-1 rounded-[12px] bg-[#e8e8ed] p-1">
+        {tabs.map((t) => {
+          const active = tab === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`min-h-9 flex-1 rounded-[10px] px-3 text-center text-[15px] font-semibold transition ${
+                active ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73] hover:bg-white/60"
+              }`}
+            >
+              {t.label}
+            </button>
+          );
+        })}
+      </nav>
 
-      {activeSection === "b2c" ? (
-        <>
-          <nav aria-label="B2C bölmələri" className="flex h-11 max-w-lg gap-1 rounded-[12px] bg-[#e8e8ed] p-1">
-            {tabs.map((t) => {
-              const active = tab === t.id;
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => setTab(t.id)}
-                  className={`min-h-9 flex-1 rounded-[10px] px-3 text-center text-[15px] font-semibold transition ${
-                    active ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73] hover:bg-white/60"
-                  }`}
-                >
-                  {t.label}
-                </button>
-              );
-            })}
-          </nav>
-
-          {tab === "publish" ? <ExamSalePublishPanel /> : null}
-
-      {tab !== "overview" && tab !== "publish" ? (
+      {tab !== "overview" ? (
         <div className="flex flex-wrap gap-3">
           <input
             className="min-h-10 min-w-[12rem] flex-1 rounded-xl border border-black/10 bg-white px-3 text-sm"
@@ -682,8 +625,6 @@ export default function AdminExamSalesPage() {
             </table>
           </div>
         )
-      ) : null}
-        </>
       ) : null}
     </div>
   );

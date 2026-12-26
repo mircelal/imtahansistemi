@@ -68,23 +68,21 @@ describe("booklet sales hierarchy", () => {
   });
 });
 
-describe("navConfig unified exam sales item", () => {
-  it("admin nav includes unified exam sales when booklet flag on", async () => {
+describe("navConfig unified sales item", () => {
+  it("admin nav consolidates sales into /sales-tools without duplicate admin links", async () => {
     const { getStaffNavGroups } = await import("../../components/layout/navConfig");
-    const off = getStaffNavGroups("admin", { bookletCourseSalesEnabled: false });
-    const adminOff = off.find((g) => g.id === "admin")!;
-    expect(adminOff.items.some((i) => i.to === "/admin/exam-sales")).toBe(false);
-
-    const on = getStaffNavGroups("admin", { bookletCourseSalesEnabled: true });
-    const adminOn = on.find((g) => g.id === "admin")!;
-    expect(adminOn.items.some((i) => i.to === "/admin/exam-sales")).toBe(true);
+    const groups = getStaffNavGroups("admin", { bookletCourseSalesEnabled: true });
+    const allItems = groups.flatMap((g) => g.items);
+    expect(allItems.filter((i) => i.to === "/sales-tools").length).toBe(1);
+    expect(allItems.some((i) => i.to === "/admin/booklet-sales")).toBe(false);
+    expect(allItems.some((i) => i.to === "/admin/exam-sales")).toBe(false);
   });
 
-  it("manager/operator do not get admin exam sales route", async () => {
+  it("manager/operator do not get admin booklet or exam sales routes", async () => {
     const { getStaffNavGroups } = await import("../../components/layout/navConfig");
     const mgr = getStaffNavGroups("manager", { bookletCourseSalesEnabled: true });
-    expect(mgr.some((g) => g.items.some((i) => i.to === "/admin/exam-sales"))).toBe(false);
+    expect(mgr.some((g) => g.items.some((i) => i.to === "/admin/exam-sales" || i.to === "/admin/booklet-sales"))).toBe(false);
     const op = getStaffNavGroups("operator", { bookletCourseSalesEnabled: true });
-    expect(op.some((g) => g.items.some((i) => i.to === "/admin/exam-sales"))).toBe(false);
+    expect(op.some((g) => g.items.some((i) => i.to === "/admin/exam-sales" || i.to === "/admin/booklet-sales"))).toBe(false);
   });
 });
