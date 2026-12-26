@@ -17,7 +17,6 @@ import { listAnswerSheetPresets } from "../../api/sheetPresets";
 import { listExamSessions } from "../../api/examSessions";
 import { ensureUniversalStocks, listAnswerSheetStocks, stockConfigForKinds, stockPdfForKinds } from "../../api/sheetStocks";
 import Button from "../../components/ui/Button";
-import ScoringProfileApplyBar from "../Exams/components/ScoringProfileApplyBar";
 import { collapseKindRuns, kindRunCoverageError, type KindRun } from "../Exams/kindRuns";
 import {
   BIND_ANSWER_SHEET_TO_EXAM,
@@ -823,19 +822,6 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
           <p className="mt-2 text-[12px] text-[#6e6e73]">Hazır kart: {readyCardName}</p>
         ) : null}
       </Panel>
-
-      {hasExam && exam ? (
-      <ScoringProfileApplyBar
-        examId={examId as number}
-        examCategory={exam.exam_category}
-        onApplied={() => {
-          hydrated.current = false;
-          setLoaded(false);
-          void queryClient.invalidateQueries({ queryKey: ["exam", examId] });
-        }}
-        onError={(msg) => setError(msg)}
-      />
-      ) : null}
 
       {issue ? <p className="text-[13px] text-[#d70015]">{issue}</p> : null}
       {error && error !== issue ? <p className="text-[13px] text-[#d70015]">{error}</p> : null}
