@@ -5,7 +5,6 @@ import {
   deleteCourseLogo,
   updateCourse,
   uploadCourseLogo,
-  type BookletMode,
   type CourseDashboard,
 } from "../../api/courses";
 import { hig } from "../../design/tokens";
@@ -29,9 +28,6 @@ type FormState = {
   can_create_own_exams: boolean;
   can_check_answers: boolean;
   can_design_sheets: boolean;
-  scan_price_azn: string;
-  booklet_mode: BookletMode;
-  booklet_unit_price: string;
   address: string;
   phone: string;
   email: string;
@@ -41,7 +37,6 @@ type FormState = {
 };
 
 function fromDashboard(d: CourseDashboard): FormState {
-  const cents = d.scan_price_cents;
   return {
     name: d.course_name ?? "",
     description: d.course_description ?? "",
@@ -50,11 +45,6 @@ function fromDashboard(d: CourseDashboard): FormState {
     can_create_own_exams: d.can_create_own_exams !== false,
     can_check_answers: d.can_check_answers !== false,
     can_design_sheets: d.can_design_sheets !== false,
-    scan_price_azn:
-      cents == null || cents === undefined ? "" : (Number(cents) / 100).toFixed(2).replace(/\.00$/, ""),
-    booklet_mode:
-      d.booklet_mode === "both" ? "both" : d.booklet_mode === "named" ? "named" : "anonymous",
-    booklet_unit_price: String(Number(d.booklet_unit_price ?? 0)),
     address: d.address ?? "",
     phone: d.phone ?? "",
     email: d.email ?? "",
@@ -100,23 +90,11 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
     mutationFn: () => {
       const name = form.name.trim();
       if (!name) throw new Error("Kurs adı boş ola bilməz");
-      const scanRaw = form.scan_price_azn.trim();
-      let scan_price_cents: number | null | undefined = undefined;
-      if (scanRaw === "") scan_price_cents = null;
-      else {
-        const azn = Number(scanRaw);
-        if (!Number.isFinite(azn) || azn < 0) throw new Error("Yoxlama tarifi düzgün deyil");
-        scan_price_cents = Math.round(azn * 100);
-      }
-      const bookletPrice = Math.max(0, Number(form.booklet_unit_price) || 0);
       return updateCourse(courseId, {
         name,
         description: form.description.trim() || null,
         is_active: form.is_active,
         manager_id: form.manager_id,
-        scan_price_cents,
-        booklet_mode: form.booklet_mode,
-        booklet_unit_price: bookletPrice,
         address: form.address.trim() || null,
         phone: form.phone.trim() || null,
         email: form.email.trim() || null,
@@ -343,46 +321,6 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
               onChange={(next) => void saveMenuPermissions(next)}
             />
           </fieldset>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block">
-              <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">
-                Yoxlama tarifi (AZN / kart)
-              </span>
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                className={fieldClass}
-                placeholder="Qlobal default"
-                value={form.scan_price_azn}
-                onChange={(e) => patch("scan_price_azn", e.target.value)}
-              />
-            </label>
-            <label className="block">
-              <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">Kitabça rejimi</span>
-              <select
-                className={fieldClass}
-                value={form.booklet_mode}
-                onChange={(e) => patch("booklet_mode", e.target.value as BookletMode)}
-              >
-                <option value="anonymous">Adsız</option>
-                <option value="named">Adlı</option>
-                <option value="both">Hər ikisi (Adsız + Adlı)</option>
-              </select>
-            </label>
-            <label className="block sm:col-span-2">
-              <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">Kitabça qiyməti (AZN)</span>
-              <input
-                type="number"
-                min={0}
-                step="0.01"
-                className={fieldClass}
-                value={form.booklet_unit_price}
-                onChange={(e) => patch("booklet_unit_price", e.target.value)}
-              />
-            </label>
-          </div>
 
           <fieldset className="space-y-3">
             <legend className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[#6e6e73]">
