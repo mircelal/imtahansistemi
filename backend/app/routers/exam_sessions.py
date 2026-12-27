@@ -16,15 +16,27 @@ from app.deps import ensure_course_access, ensure_course_write, get_current_user
 from app.models.entities import (
     AnswerKey,
     AnswerSheetTemplate,
+    BookletCatalogItem,
+    BookletCourseEntitlement,
+    BookletOrder,
+    BookletOrderStatus,
     Course,
+    CourseExamGrant,
     CourseOperator,
     Exam,
     ExamAttempt,
     ExamSession,
     ExamSessionCourse,
+    ExamTicket,
     Question,
+    ScanResult,
+    ScanSession,
+    TicketOrder,
+    TicketOrderStatus,
     User,
     UserRole,
+    WalletTransaction,
+    WalletTransactionType,
 )
 from app.schemas.exam_sessions import (
     ExamSessionChildrenAdd,
@@ -631,6 +643,19 @@ async def update_session(
     return _session_out(session, children_count=n)
 
 
+class SessionCourseSoldExamOut(BaseModel):
+    exam_id: int
+    exam_title: str
+    sale_types: list[str] = Field(default_factory=list)
+    ticket_count: int = 0
+    ticket_platform_amount: float = 0.0
+    has_pdf: bool = False
+    pdf_amount: float = 0.0
+    scan_sheets: int = 0
+    scan_amount: float = 0.0
+    has_check_grant: bool = False
+
+
 class SessionCourseIn(BaseModel):
     course_id: int
     per_ticket_amount: float | None = Field(default=None, ge=0)
@@ -639,6 +664,31 @@ class SessionCourseIn(BaseModel):
 
 class SessionCourseOut(SessionCourseIn):
     course_name: str | None = None
+    effective_mode: str = "session_default"
+    sold_ticket_count: int = 0
+    sold_pdf_count: int = 0
+    sold_scan_sheets: int = 0
+    total_platform_revenue: float = 0.0
+    detected_sale_types: list[str] = Field(default_factory=list)
+    sold_exams: list[SessionCourseSoldExamOut] = Field(default_factory=list)
+
+
+def _infer_course_mode(per_ticket: float | None, per_scan: float | None) -> str:
+    if per_ticket is None and per_scan is None:
+        return "session_default"
+    t = float(per_ticket or 0.0)
+    s = float(per_scan or 0.0)
+    if t > 0 and s > 0:
+        return "pdf_and_scan"
+    if s > 0 and t <= 0:
+        return "scan_only"
+    if t > 0 and s <= 0:
+        return "ticket"
+    if per_scan is not None and per_ticket is None:
+        return "scan_only"
+    if per_ticket is not None and per_scan is None:
+        return "ticket"
+    return "pdf_and_scan"
 
 
 async def _admin_platform_session(session_id: int, user: User, db: AsyncSession) -> ExamSession:
@@ -653,21 +703,201 @@ async def _admin_platform_session(session_id: int, user: User, db: AsyncSession)
 
 
 async def _session_courses_out(db: AsyncSession, session_id: int) -> list[SessionCourseOut]:
+    from app.services.ticket_split import snapshot_or_live
+
     rows = await session_course_rows(db, session_id)
-    names = {}
-    if rows:
-        names = dict(
-            (await db.execute(select(Course.id, Course.name).where(Course.id.in_([r.course_id for r in rows])))).all()
+    if not rows:
+        return []
+    course_ids = [int(r.course_id) for r in rows]
+    names = dict(
+        (await db.execute(select(Course.id, Course.name).where(Course.id.in_(course_ids)))).all()
+    )
+
+    exams = list((await db.scalars(select(Exam).where(Exam.session_id == session_id))).all())
+    exams_by_id = {int(e.id): e for e in exams}
+    exam_ids = list(exams_by_id.keys())
+
+    # (course_id, exam_id) -> stats bucket
+    by_ce: dict[tuple[int, int], dict] = {}
+
+    def bucket(cid: int, eid: int) -> dict:
+        return by_ce.setdefault(
+            (cid, eid),
+            {
+                "ticket_count": 0,
+                "ticket_platform_amount": 0.0,
+                "has_pdf": False,
+                "pdf_amount": 0.0,
+                "scan_sheets": 0,
+                "scan_amount": 0.0,
+                "has_check_grant": False,
+            },
         )
-    return [
-        SessionCourseOut(
-            course_id=r.course_id,
-            course_name=names.get(r.course_id),
-            per_ticket_amount=r.per_ticket_amount,
-            per_scan_amount=r.per_scan_amount,
+
+    if exam_ids:
+        # 1) PDF kitabça hüquqları və təsdiqlənmiş sifarişlər
+        ent_rows = (
+            await db.execute(
+                select(
+                    BookletCourseEntitlement.course_id,
+                    BookletCatalogItem.exam_id,
+                    BookletOrder.unit_price_amount,
+                )
+                .join(
+                    BookletCatalogItem,
+                    BookletCatalogItem.id == BookletCourseEntitlement.catalog_item_id,
+                )
+                .outerjoin(BookletOrder, BookletOrder.id == BookletCourseEntitlement.order_id)
+                .where(
+                    BookletCourseEntitlement.course_id.in_(course_ids),
+                    BookletCatalogItem.exam_id.in_(exam_ids),
+                )
+            )
+        ).all()
+        for cid, eid, price in ent_rows:
+            b = bucket(int(cid), int(eid))
+            b["has_pdf"] = True
+            b["pdf_amount"] = max(b["pdf_amount"], float(price or 0.0))
+
+        # Həmçinin confirmed BookletOrder (əgər entitlement ayrıca yoxdursa)
+        bo_rows = (
+            await db.execute(
+                select(BookletOrder.course_id, BookletCatalogItem.exam_id, BookletOrder.unit_price_amount)
+                .join(BookletCatalogItem, BookletCatalogItem.id == BookletOrder.catalog_item_id)
+                .where(
+                    BookletOrder.course_id.in_(course_ids),
+                    BookletCatalogItem.exam_id.in_(exam_ids),
+                    BookletOrder.status == BookletOrderStatus.CONFIRMED.value,
+                )
+            )
+        ).all()
+        for cid, eid, price in bo_rows:
+            b = bucket(int(cid), int(eid))
+            b["has_pdf"] = True
+            b["pdf_amount"] = max(b["pdf_amount"], float(price or 0.0))
+
+        # 2) Bilet satışları (non-B2C)
+        t_rows = (
+            await db.execute(
+                select(TicketOrder, ExamTicket)
+                .join(ExamTicket, ExamTicket.id == TicketOrder.ticket_id)
+                .where(
+                    ExamTicket.course_id.in_(course_ids),
+                    ExamTicket.exam_id.in_(exam_ids),
+                    TicketOrder.status == TicketOrderStatus.CONFIRMED,
+                    TicketOrder.payment_method != "course_exam_b2c",
+                )
+            )
+        ).all()
+        for order, ticket in t_rows:
+            eid = int(ticket.exam_id)
+            ex = exams_by_id.get(eid)
+            split = snapshot_or_live(order, ticket, ex)
+            b = bucket(int(ticket.course_id), eid)
+            b["ticket_count"] += max(1, int(order.quantity or 1))
+            b["ticket_platform_amount"] += float(split.platform_amount or 0.0)
+
+        # 3) Skan debitləri
+        s_rows = (
+            await db.execute(
+                select(WalletTransaction.course_id, ScanSession.exam_id, WalletTransaction.amount_cents)
+                .join(
+                    ScanResult,
+                    (WalletTransaction.ref_type == "scan_result")
+                    & (ScanResult.id == WalletTransaction.ref_id),
+                )
+                .join(ScanSession, ScanSession.id == ScanResult.session_id)
+                .where(
+                    WalletTransaction.tx_type == WalletTransactionType.SCAN_DEBIT.value,
+                    WalletTransaction.course_id.in_(course_ids),
+                    ScanSession.exam_id.in_(exam_ids),
+                )
+            )
+        ).all()
+        for cid, eid, cents in s_rows:
+            if eid is None:
+                continue
+            b = bucket(int(cid), int(eid))
+            b["scan_sheets"] += 1
+            b["scan_amount"] += abs(int(cents or 0)) / 100.0
+
+        # 4) Yoxlama icazəsi (CourseExamGrant)
+        g_rows = (
+            await db.execute(
+                select(CourseExamGrant.course_id, CourseExamGrant.exam_id).where(
+                    CourseExamGrant.course_id.in_(course_ids),
+                    CourseExamGrant.exam_id.in_(exam_ids),
+                    CourseExamGrant.can_check.is_(True),
+                )
+            )
+        ).all()
+        for cid, eid in g_rows:
+            b = bucket(int(cid), int(eid))
+            b["has_check_grant"] = True
+
+    out: list[SessionCourseOut] = []
+    for r in rows:
+        cid = int(r.course_id)
+        sold_exams: list[SessionCourseSoldExamOut] = []
+        tot_tickets = 0
+        tot_pdfs = 0
+        tot_scans = 0
+        tot_rev = 0.0
+        detected: set[str] = set()
+
+        for (bcid, eid), b in by_ce.items():
+            if bcid != cid:
+                continue
+            ex = exams_by_id.get(eid)
+            types: list[str] = []
+            if b["ticket_count"] > 0:
+                types.append("ticket")
+                detected.add("ticket")
+            if b["has_pdf"]:
+                types.append("pdf_and_scan")
+                detected.add("pdf_and_scan")
+            elif b["scan_sheets"] > 0 or b["has_check_grant"]:
+                types.append("scan_only")
+                detected.add("scan_only")
+
+            tot_tickets += b["ticket_count"]
+            if b["has_pdf"]:
+                tot_pdfs += 1
+            tot_scans += b["scan_sheets"]
+            tot_rev += b["ticket_platform_amount"] + b["pdf_amount"] + b["scan_amount"]
+
+            sold_exams.append(
+                SessionCourseSoldExamOut(
+                    exam_id=eid,
+                    exam_title=ex.title if ex else f"İmtahan #{eid}",
+                    sale_types=types,
+                    ticket_count=b["ticket_count"],
+                    ticket_platform_amount=round(b["ticket_platform_amount"], 2),
+                    has_pdf=bool(b["has_pdf"]),
+                    pdf_amount=round(b["pdf_amount"], 2),
+                    scan_sheets=b["scan_sheets"],
+                    scan_amount=round(b["scan_amount"], 2),
+                    has_check_grant=bool(b["has_check_grant"]),
+                )
+            )
+        sold_exams.sort(key=lambda x: x.exam_title.lower())
+
+        out.append(
+            SessionCourseOut(
+                course_id=r.course_id,
+                course_name=names.get(r.course_id),
+                per_ticket_amount=r.per_ticket_amount,
+                per_scan_amount=r.per_scan_amount,
+                effective_mode=_infer_course_mode(r.per_ticket_amount, r.per_scan_amount),
+                sold_ticket_count=tot_tickets,
+                sold_pdf_count=tot_pdfs,
+                sold_scan_sheets=tot_scans,
+                total_platform_revenue=round(tot_rev, 2),
+                detected_sale_types=sorted(detected),
+                sold_exams=sold_exams,
+            )
         )
-        for r in rows
-    ]
+    return out
 
 
 @router.get("/{session_id}/courses", response_model=list[SessionCourseOut])

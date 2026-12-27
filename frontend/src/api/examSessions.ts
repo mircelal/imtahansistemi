@@ -120,11 +120,31 @@ export async function updateExamSession(
   return data;
 }
 
+export type SessionCourseSoldExam = {
+  exam_id: number;
+  exam_title: string;
+  sale_types: string[];
+  ticket_count: number;
+  ticket_platform_amount: number;
+  has_pdf: boolean;
+  pdf_amount: number;
+  scan_sheets: number;
+  scan_amount: number;
+  has_check_grant: boolean;
+};
+
 export type SessionCourse = {
   course_id: number;
   course_name?: string | null;
   per_ticket_amount: number | null;
   per_scan_amount: number | null;
+  effective_mode?: string;
+  sold_ticket_count?: number;
+  sold_pdf_count?: number;
+  sold_scan_sheets?: number;
+  total_platform_revenue?: number;
+  detected_sale_types?: string[];
+  sold_exams?: SessionCourseSoldExam[];
 };
 
 export async function getSessionCourses(sessionId: number) {

@@ -520,7 +520,11 @@ function AdminSalesToolPage() {
             </Button>
 
             {detailQ.data?.course_id == null ? (
-              <SessionCoursesPanel key={sessionId} sessionId={Number(sessionId)} />
+              <SessionCoursesPanel
+                key={sessionId}
+                sessionId={Number(sessionId)}
+                sessionPlan={effective}
+              />
             ) : null}
           </>
         )}
