@@ -406,7 +406,7 @@ function AdminSalesToolPage() {
   const tabs = useMemo<{ id: AdminSalesTab; label: string }[]>(() => {
     const out: { id: AdminSalesTab; label: string }[] = [{ id: "tarif", label: "Tarif və kurslar" }];
     if (b2cOn) {
-      out.push({ id: "publish", label: "Yarat və yayımla" });
+      out.push({ id: "publish", label: "PDF yerləşdir" });
       out.push({ id: "b2c", label: "B2C nəzarət" });
     }
     if (bookletOn) {
@@ -487,7 +487,7 @@ function AdminSalesToolPage() {
     <div className="page-container-wide space-y-5">
       <PageHeader
         title="Satış"
-        subtitle="Sessiya tarifi, imtahan yayımlama, B2C elan/müraciət nəzarəti və kurslara PDF kitabça satışı."
+        subtitle="Sessiya tarifi, PDF yerləşdirmə, B2C elan/müraciət nəzarəti və kurslara PDF kitabça satışı."
       />
 
       {tabs.length > 1 ? (
