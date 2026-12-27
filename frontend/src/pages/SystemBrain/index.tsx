@@ -8,6 +8,7 @@ import {
   type BrainChatResponse,
 } from "../../api/systemBrain";
 import MiniPagePreview from "../../components/MiniPagePreview";
+import { useCourseMenuPermissions } from "../../components/layout/courseMenu";
 import Badge from "../../components/ui/Badge";
 import { useAuthStore } from "../../store/authStore";
 import {
@@ -193,6 +194,7 @@ export default function SystemBrainPage() {
   const [canInstallNative, setCanInstallNative] = useState(() => hasNativeInstallPrompt());
   const [standalone] = useState(() => isRunningStandalone());
   const [installGuideOpen, setInstallGuideOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const stopListenRef = useRef<(() => void) | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
@@ -269,7 +271,22 @@ export default function SystemBrainPage() {
 
   const quota = history.data?.quota;
   const micSupported = isSpeechRecognitionSupported();
-  const quickPrompts = role === "admin" ? QUICK_PROMPTS_ADMIN : QUICK_PROMPTS_MANAGER;
+  const menuPerms = useCourseMenuPermissions();
+  const quickPrompts =
+    role === "admin"
+      ? QUICK_PROMPTS_ADMIN
+      : role === "student"
+        ? ["İmtahan mövzularını aç", "Sertifikatlarım", "Menyuları göstər"]
+        : role === "teacher"
+          ? ["Açıq sual yoxlamasını aç", "Menyuları göstər"]
+          : QUICK_PROMPTS_MANAGER.filter((p) => {
+              const a = menuPerms.allowed;
+              if (!a) return true;
+              if (p.includes("imtahanları") && !a.has("answers")) return false;
+              if (p.includes("Şagirdləri") && !a.has("students")) return false;
+              if (p.includes("yüksək nəticə") && !a.has("reports") && !a.has("scan")) return false;
+              return true;
+            });
 
   return (
     <div className="mx-auto flex h-[calc(100dvh-5.75rem)] w-full max-w-4xl min-w-0 flex-col gap-2.5 overflow-x-hidden sm:h-[calc(100dvh-4rem)] sm:gap-3.5">
@@ -318,8 +335,105 @@ export default function SystemBrainPage() {
               <span>Ana ekran</span>
             </button>
           ) : null}
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            title="Necə işləyir?"
+            className="flex h-8 items-center gap-1 rounded-[10px] border border-slate-200 bg-white px-2.5 text-[12px] font-semibold text-[#1d1d1f] transition hover:border-[#007aff] hover:text-[#007aff] sm:h-9 sm:px-3"
+          >
+            <span>?</span>
+            <span className="hidden sm:inline">Necə işləyir?</span>
+          </button>
         </div>
       </div>
+
+      {helpOpen ? (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-3 backdrop-blur-[2px] sm:items-center"
+          onClick={() => setHelpOpen(false)}
+        >
+          <div
+            className="max-h-[85dvh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl sm:p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="text-[16px] font-bold text-[#1d1d1f]">Ümumi beyin necə işləyir?</h2>
+              <button
+                type="button"
+                onClick={() => setHelpOpen(false)}
+                className="rounded-lg px-2 py-1 text-[14px] text-[#6e6e73] hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-3 text-[13px] leading-snug text-[#3c3c43]">
+              <div className="rounded-xl bg-[#f5f5f7] p-3">
+                <p className="font-semibold text-[#1d1d1f]">1. Səslə və ya yazı ilə əmr verin</p>
+                <p className="mt-1">
+                  Aşağıdakı 🎤 düyməsinə toxunub danışın və ya yazın. Aşağıdakı nümunələrə toxunaraq dərhal yoxlaya bilərsiniz:
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {quickPrompts.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => {
+                        setHelpOpen(false);
+                        submitMessage(p);
+                      }}
+                      className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11.5px] font-medium text-[#1d1d1f] hover:border-[#007aff] hover:text-[#007aff]"
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-[#f5f5f7] p-3">
+                <p className="font-semibold text-[#1d1d1f]">2. Kiçik canlı pəncərə + tam səhifə</p>
+                <p className="mt-1">
+                  İstədiyiniz bölmə, kurs, şagird və ya hesabat əvvəlcə söhbət içində <strong>kiçik canlı pəncərədə</strong> açılır. Üzərinə kliklədikdə <strong>tam səhifəyə</strong> keçir.
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-[#f5f5f7] p-3">
+                <p className="font-semibold text-[#1d1d1f]">3. 0 AZN lokal əmrlər və AI limiti</p>
+                <p className="mt-1">
+                  Bölmə açmaq, şagird nəticələri, top şagirdlər, kurs/imtahan siyahıları və satış/balans <strong>limitsiz və pulsuzdur</strong>. Sərbəst AI sualları Admin üçün limitsiz, Menecer üçün gündə 50-dir.
+                </p>
+              </div>
+
+              <div className="rounded-xl bg-[#f5f5f7] p-3">
+                <p className="font-semibold text-[#1d1d1f]">4. Telefonun ana ekranına əlavə et</p>
+                <p className="mt-1">
+                  Yuxarıdakı <strong>📲 Ana ekran</strong> düyməsi ilə Ümumi Beyini 1×1 tətbiq ikonu kimi telefonun əsas ekranına yerləşdirin.
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setHelpOpen(false);
+                  navigate("/beledci");
+                }}
+                className="text-[12.5px] font-semibold text-[#007aff] hover:underline"
+              >
+                Bütün sistem bələdçisi →
+              </button>
+              <button
+                type="button"
+                onClick={() => setHelpOpen(false)}
+                className="rounded-xl bg-[#1d1d1f] px-4 py-2 text-[12.5px] font-semibold text-white"
+              >
+                Bağla
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       {installGuideOpen ? (
         <div className="shrink-0 rounded-2xl border border-teal-200 bg-teal-50/90 p-3 text-[12.5px] text-[#1d1d1f]">

@@ -34,6 +34,7 @@ from app.models.entities import (
     UserRole,
     WalletTransaction,
 )
+from app.services.course_menu import effective_operator_menu, normalize_menu_permissions
 
 MANAGER_DAILY_AI_LIMIT = 50
 
@@ -140,44 +141,78 @@ async def get_ai_quota(db: AsyncSession, user: User) -> dict[str, int | None]:
     return {"used": used, "limit": limit, "remaining": max(0, limit - used)}
 
 
-# ----- 1) 0 AZN Menyular və Bölmələr (kliklənən kartlarla) -----
+# ----- 1) 0 AZN Menyular və Bölmələr (kliklənən kartlarla + kurs icazə filtri) -----
 
-_NAV_RULES: list[tuple[tuple[str, ...], str, str, str, tuple[UserRole, ...]]] = [
-    (("idare paneli", "ana sehife", "kabinet"), "/", "İdarə paneli", "Ümumi xülasə və göstəricilər", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR, UserRole.STUDENT)),
-    (("maliyye", "budce"), "/admin/finance", "Maliyyə", "Gəlir, balans və ödəniş hesabatı", (UserRole.ADMIN,)),
-    (("bilet satislari",), "/admin/ticket-sales", "Bilet satışları", "Bütün bilet sifarişləri", (UserRole.ADMIN,)),
-    (("satis", "tarif"), "/sales-tools", "Satış", "Kurs qiymətləri və satış ayarları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("movzu", "movzular", "imtahan movzu"), "/exam-topics", "İmtahan mövzuları", "Mövzu paketləri və PNG afişalar", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("movzu", "movzular", "imtahan movzu"), "/movzular", "İmtahan mövzuları", "İmtahana düşən mövzular", (UserRole.STUDENT,)),
-    (("neticeler", "hesabat"), "/reports", "Nəticələr", "İmtahan nəticələri və reytinq", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("skan", "oxut", "vereq oxut"), "/scan", "Skan", "Cavab vərəqlərinin oxudulması", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("cavablar",), "/exams", "Cavablar və imtahanlar", "İmtahanlar və cavab açarları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("sual bazasi", "suallar"), "/question-bank", "Sual bazası", "Fənn və mövzu üzrə suallar", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("kitabca", "sual kitabca"), "/question-booklets", "Sual kitabçaları", "Çap üçün kitabça hazırlığı", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("dizayner", "cavab vereqi"), "/designer", "Cavab vərəqi", "Optik cavab vərəqi dizayneri", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("struktur", "imtahan strukturu"), "/exam-structure", "İmtahan strukturu", "Fənn və blok strukturları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("hesablama", "bal dusturu"), "/scoring-profiles", "Hesablama", "Bal hesablama profilləri", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("bilet yoxla", "qr yoxla"), "/bilet-yoxla", "Bilet yoxla", "QR ilə bilet yoxlaması", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("aciq sual", "yoxlama", "esse"), "/yoxlama", "Açıq sual yoxlaması", "Müəllim yoxlama paneli", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR, UserRole.TEACHER)),
-    (("sertifikat",), "/certificates", "Sertifikatlar", "Şagird sertifikatları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("sertifikat",), "/sertifikatlar", "Sertifikatlarım", "Qazandığınız sertifikatlar", (UserRole.STUDENT,)),
-    (("istifadeciler", "userler"), "/admin/users", "İstifadəçilər", "Admin, menecer və şagird hesabları", (UserRole.ADMIN,)),
-    (("operatorlar",), "/operators", "Operatorlar", "Kurs operatorlarının idarəsi", (UserRole.ADMIN, UserRole.MANAGER)),
-    (("xeberler", "elanlar"), "/admin/content", "Xəbərlər və elanlar", "Sayt elanları və xəbərləri", (UserRole.ADMIN,)),
-    (("bildiris", "push"), "/admin/notifications", "Push bildirişlər", "Mobil və web bildirişlər", (UserRole.ADMIN,)),
-    (("ayarlar", "sistem ayarlari", "parametrler"), "/admin/settings", "Sistem ayarları", "AI, ödəniş və sistem parametrləri", (UserRole.ADMIN,)),
-    (("sagirdler", "sagirder", "telebeler"), "/students", "Şagirdlər", "Şagird siyahısı və profilləri", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("kurslar",), "/courses", "Kurslar", "Kurslar və tariflər", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+# (keys, path, label, description, roles, optional course menu_key)
+_NAV_RULES: list[tuple[tuple[str, ...], str, str, str, tuple[UserRole, ...], str | None]] = [
+    (("idare paneli", "ana sehife", "kabinet"), "/", "İdarə paneli", "Ümumi xülasə və göstəricilər", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR, UserRole.STUDENT), None),
+    (("maliyye", "budce"), "/admin/finance", "Maliyyə", "Gəlir, balans və ödəniş hesabatı", (UserRole.ADMIN,), None),
+    (("bilet satislari",), "/admin/ticket-sales", "Bilet satışları", "Bütün bilet sifarişləri", (UserRole.ADMIN,), None),
+    (("satis", "tarif"), "/sales-tools", "Satış", "Kurs qiymətləri və satış ayarları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "sales"),
+    (("movzu", "movzular", "imtahan movzu"), "/exam-topics", "İmtahan mövzuları", "Mövzu paketləri və PNG afişalar", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), None),
+    (("movzu", "movzular", "imtahan movzu"), "/movzular", "İmtahan mövzuları", "İmtahana düşən mövzular", (UserRole.STUDENT,), None),
+    (("neticeler", "hesabat"), "/reports", "Nəticələr", "İmtahan nəticələri və reytinq", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "reports"),
+    (("skan", "oxut", "vereq oxut"), "/scan", "Skan", "Cavab vərəqlərinin oxudulması", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "scan"),
+    (("cavablar",), "/exams", "Cavablar və imtahanlar", "İmtahanlar və cavab açarları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "answers"),
+    (("sual bazasi", "suallar"), "/question-bank", "Sual bazası", "Fənn və mövzu üzrə suallar", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "question_bank"),
+    (("kitabca", "sual kitabca"), "/question-booklets", "Sual kitabçaları", "Çap üçün kitabça hazırlığı", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "question_booklets"),
+    (("dizayner", "cavab vereqi"), "/designer", "Cavab vərəqi", "Optik cavab vərəqi dizayneri", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "answer_sheet"),
+    (("struktur", "imtahan strukturu"), "/exam-structure", "İmtahan strukturu", "Fənn və blok strukturları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "exam_structure"),
+    (("hesablama", "bal dusturu"), "/scoring-profiles", "Hesablama", "Bal hesablama profilləri", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "scoring"),
+    (("bilet yoxla", "qr yoxla"), "/bilet-yoxla", "Bilet yoxla", "QR ilə bilet yoxlaması", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "ticket_check"),
+    (("aciq sual", "yoxlama", "esse"), "/yoxlama", "Açıq sual yoxlaması", "Müəllim yoxlama paneli", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR, UserRole.TEACHER), "essay_grading"),
+    (("sertifikat",), "/certificates", "Sertifikatlar", "Şagird sertifikatları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "certificates"),
+    (("sertifikat",), "/sertifikatlar", "Sertifikatlarım", "Qazandığınız sertifikatlar", (UserRole.STUDENT,), None),
+    (("istifadeciler", "userler"), "/admin/users", "İstifadəçilər", "Admin, menecer və şagird hesabları", (UserRole.ADMIN,), None),
+    (("operatorlar",), "/operators", "Operatorlar", "Kurs operatorlarının idarəsi", (UserRole.ADMIN, UserRole.MANAGER), None),
+    (("xeberler", "elanlar"), "/admin/content", "Xəbərlər və elanlar", "Sayt elanları və xəbərləri", (UserRole.ADMIN,), None),
+    (("bildiris", "push"), "/admin/notifications", "Push bildirişlər", "Mobil və web bildirişlər", (UserRole.ADMIN,), None),
+    (("ayarlar", "sistem ayarlari", "parametrler"), "/admin/settings", "Sistem ayarları", "AI, ödəniş və sistem parametrləri", (UserRole.ADMIN,), None),
+    (("sagirdler", "sagirder", "telebeler"), "/students", "Şagirdlər", "Şagird siyahısı və profilləri", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "students"),
+    (("kurslar",), "/courses", "Kurslar", "Kurslar və tariflər", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR), "courses"),
+    (("nece isleyir", "beledci", "telimat", "komek"), "/beledci", "Necə işləyir?", "Sizə açıq olan bölmələrin bələdçisi", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR, UserRole.TEACHER, UserRole.STUDENT), None),
 ]
 
 _NAV_VERB_RE = re.compile(r"\b(ac|kec|get|goster|apar|bolmesine|sehifesine|menyusuna|siyahisi|ver|cixar)\b")
 
 
-def _all_menus_for_user(user: User) -> BrainActionResult:
+async def allowed_menu_keys(db: AsyncSession, user: User) -> set[str] | None:
+    """Admin/Şagird/Müəllim -> None (kurs menyu filtri yoxdur); Menecer/Operator -> kurslara açılmış menyular."""
+    if user.role not in (UserRole.MANAGER, UserRole.OPERATOR):
+        return None
+    if db is None:
+        return set()
+    allowed: set[str] = set()
+    if user.role == UserRole.MANAGER:
+        courses = list((await db.scalars(select(Course).where(Course.manager_id == user.id))).all())
+        for c in courses:
+            allowed.update(normalize_menu_permissions(getattr(c, "menu_permissions", None)))
+    else:
+        rows = (
+            await db.execute(
+                select(Course, CourseOperator.menu_permissions)
+                .join(CourseOperator, CourseOperator.course_id == Course.id)
+                .where(CourseOperator.operator_user_id == user.id)
+            )
+        ).all()
+        for c, op_perms in rows:
+            allowed.update(effective_operator_menu(getattr(c, "menu_permissions", None), op_perms))
+    return allowed
+
+
+def _is_menu_allowed(user: User, roles: tuple[UserRole, ...], menu_key: str | None, allowed: set[str] | None) -> bool:
+    if user.role not in roles:
+        return False
+    if allowed is not None and menu_key is not None and menu_key not in allowed:
+        return False
+    return True
+
+
+def _all_menus_for_user(user: User, allowed: set[str] | None) -> BrainActionResult:
     cards: list[dict[str, Any]] = []
     seen_paths: set[str] = set()
-    for _keys, path, label, desc_txt, roles in _NAV_RULES:
-        if user.role not in roles or path in seen_paths:
+    for _keys, path, label, desc_txt, roles, menu_key in _NAV_RULES:
+        if not _is_menu_allowed(user, roles, menu_key, allowed) or path in seen_paths:
             continue
         seen_paths.add(path)
         cards.append({
@@ -188,22 +223,24 @@ def _all_menus_for_user(user: User) -> BrainActionResult:
             "to": path,
         })
     return BrainActionResult(
-        answer=f"Sizin rolunuz üçün {len(cards)} əsas bölmə mövcuddur. İstədiyinizin üzərinə klikləyərək birbaşa aça bilərsiniz:",
-        spoken_text=f"Bölmələr hazırdır, ekranda istədiyinizin üzərinə klikləyin.",
+        answer=f"Sizə açıq olan {len(cards)} bölmə mövcuddur. İstədiyinizin üzərinə klikləyərək birbaşa aça bilərsiniz:",
+        spoken_text="Sizə açıq olan bölmələr hazırdır, ekranda istədiyinizin üzərinə klikləyin.",
         cards=cards,
     )
 
 
 async def _try_menu_or_course_nav(db: AsyncSession, user: User, norm: str) -> BrainActionResult | None:
+    allowed = await allowed_menu_keys(db, user)
+
     # "Menyuları göstər", "bütün bölmələr", "səhifələr"
     if re.search(r"\b(menyu\w*|bolme\w*|sehife\w*)\b", norm) and not re.search(
         r"\b(maliyye|skan|satis|movzu|sual|sertifikat|ayar|bildiris|xeber|istifadeci)\b", norm
     ):
-        return _all_menus_for_user(user)
+        return _all_menus_for_user(user, allowed)
 
-    # Əgər sual statistikadır -> menyu deyil, canlı baza sorğusudur
+    # Əgər sual statistikadır -> menyu deyil, canlı baza sorğusudur ("nece isleyir" istisnadır)
     if re.search(
-        r"\b(ne qeder|nece|son|axirinci|bal|netice\w*|en yuksek|yuksek|top|lider|kim|hansi)\b",
+        r"\b(ne qeder|nece(?!\s+isleyir)|son|axirinci|bal|netice\w*|en yuksek|yuksek|top|lider|kim|hansi)\b",
         norm,
     ):
         return None
@@ -253,8 +290,8 @@ async def _try_menu_or_course_nav(db: AsyncSession, user: User, norm: str) -> Br
 
     matched_cards: list[dict[str, Any]] = []
     seen_paths: set[str] = set()
-    for keys, path, label, desc_txt, roles in _NAV_RULES:
-        if user.role not in roles or path in seen_paths:
+    for keys, path, label, desc_txt, roles, menu_key in _NAV_RULES:
+        if not _is_menu_allowed(user, roles, menu_key, allowed) or path in seen_paths:
             continue
         if any(k in norm for k in keys):
             seen_paths.add(path)

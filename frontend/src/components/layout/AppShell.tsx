@@ -43,6 +43,7 @@ import StudentAttemptReviewPage from "../../pages/Student/StudentAttemptReviewPa
 import StudentBonusesPage from "../../pages/Student/StudentBonusesPage";
 import AdminBonusesPage from "../../pages/AdminBonuses";
 import SystemBrainPage from "../../pages/SystemBrain";
+import HowItWorksPage from "../../pages/HowItWorks";
 import CertificatesPage from "../../pages/Certificates";
 import StudentCertificatesPage from "../../pages/Student/StudentCertificatesPage";
 import ExamTopicsPage from "../../pages/ExamTopics";
@@ -222,6 +223,7 @@ export default function AppShell() {
         <Routes>
           <Route path="/" element={<DashboardPage />} />
           <Route path="/beyin" element={<SystemBrainPage />} />
+          <Route path="/beledci" element={<HowItWorksPage />} />
           <Route
             path="/yoxlama"
             element={

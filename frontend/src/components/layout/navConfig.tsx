@@ -38,6 +38,7 @@ export const teacherNavGroups: NavGroup[] = [
     items: [
       { to: "/yoxlama", label: "Yoxlama", icon: <IconDoc className="shrink-0" /> },
       { to: "/beyin", label: "Ümumi beyin", icon: <IconChart className="shrink-0" /> },
+      { to: "/beledci", label: "Necə işləyir?", icon: <IconBook className="shrink-0" /> },
     ]
   }
 ];
@@ -52,7 +53,8 @@ export const studentNavGroups: NavGroup[] = [
       { to: "/bonuslar", label: "Bonuslar", icon: <IconBook className="shrink-0" /> },
       { to: "/movzular", label: "İmtahan mövzuları", icon: <IconBook className="shrink-0" /> },
       { to: "/sertifikatlar", label: "Sertifikatlarım", icon: <IconDoc className="shrink-0" /> },
-      { to: "/beyin", label: "Ümumi beyin", icon: <IconChart className="shrink-0" /> }
+      { to: "/beyin", label: "Ümumi beyin", icon: <IconChart className="shrink-0" /> },
+      { to: "/beledci", label: "Necə işləyir?", icon: <IconBook className="shrink-0" /> }
     ]
   }
 ];
@@ -64,6 +66,7 @@ export const staffMainNavItems: NavItem[] = [
   { to: "/?tab=satish", label: "Bilet sat", icon: <IconTicket className="shrink-0" />, menuKey: "ticket_sell" },
   { to: "/exams", label: "Cavablar", icon: <IconDoc className="shrink-0" />, menuKey: "answers" },
   { to: "/beyin", label: "Ümumi beyin", icon: <IconChart className="shrink-0" /> },
+  { to: "/beledci", label: "Necə işləyir?", icon: <IconBook className="shrink-0" /> },
 ];
 
 /** AI ilə sual — Ana Bölmələr (admin) */
