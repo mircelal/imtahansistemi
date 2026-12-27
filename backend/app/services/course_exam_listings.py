@@ -220,6 +220,51 @@ async def _resolve_exam_for_create(
     return exam, cat
 
 
+async def _sync_kassa_ticket_from_listing(
+    db: AsyncSession, listing: CourseExamListing, exam: Exam | None
+) -> None:
+    """B2C qiyməti saxlananda kursun kassa biletini (ExamTicket) eyni qiymətlə sinxronlaşdırır."""
+    from app.models.entities import ExamTicket
+
+    if exam is None:
+        exam = await db.get(Exam, int(listing.exam_id))
+    if exam is None:
+        return
+    tickets = list(
+        (
+            await db.scalars(
+                select(ExamTicket)
+                .where(
+                    ExamTicket.course_id == int(listing.course_id),
+                    ExamTicket.exam_id == int(listing.exam_id),
+                )
+                .order_by(ExamTicket.is_active.desc(), ExamTicket.id.desc())
+            )
+        ).all()
+    )
+    ticket = tickets[0] if tickets else None
+    price = round(max(0.0, float(listing.default_price_amount or 0)), 2)
+    cur = (listing.currency or "AZN")[:8]
+    if ticket is not None:
+        ticket.price_amount = price
+        ticket.currency = cur
+        if listing.is_active:
+            ticket.is_active = True
+    elif listing.is_active:
+        db.add(
+            ExamTicket(
+                course_id=int(listing.course_id),
+                exam_id=int(listing.exam_id),
+                title=f"{exam.title} — bilet",
+                price_amount=price,
+                currency=cur,
+                quota=exam.seat_quota,
+                is_active=True,
+            )
+        )
+    await db.flush()
+
+
 async def create_listing(
     db: AsyncSession,
     *,
@@ -254,6 +299,7 @@ async def create_listing(
     )
     db.add(row)
     await db.flush()
+    await _sync_kassa_ticket_from_listing(db, row, exam)
     return row
 
 
@@ -275,6 +321,7 @@ async def patch_listing(
         listing.is_active = bool(is_active)
     listing.updated_at = datetime.utcnow()
     await db.flush()
+    await _sync_kassa_ticket_from_listing(db, listing, None)
     return listing
 
 

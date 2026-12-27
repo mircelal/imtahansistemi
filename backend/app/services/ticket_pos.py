@@ -119,6 +119,55 @@ def _reopen_ticket_for_kassa(ticket: ExamTicket, exam: Exam, *, now: datetime) -
         ticket.ends_at = None
 
 
+async def _sync_b2c_listing_from_ticket(
+    db: AsyncSession, *, course_id: int, exam: Exam, ticket: ExamTicket
+) -> None:
+    """Kassada bilet qiyməti təyin ediləndə B2C vitrinini (CourseExamListing) eyni qiymətlə yeniləyir."""
+    if (
+        not bool(getattr(exam, "b2c_sale_published", False))
+        or getattr(exam, "session_id", None) is None
+        or getattr(exam, "grade_level", None) is None
+    ):
+        return
+    from app.models.entities import CourseExamListing
+    from app.services.course_exam_listings import (
+        catalog_for_exam,
+        exam_offered_to_course,
+        exam_type_slug_for,
+        get_listing_for_course_exam,
+    )
+
+    if not await exam_offered_to_course(db, exam, int(course_id)):
+        return
+    price = round(max(0.0, float(ticket.price_amount or 0)), 2)
+    cur = (ticket.currency or exam.list_price_currency or "AZN")[:8]
+    now = datetime.utcnow()
+    listing = await get_listing_for_course_exam(db, course_id=int(course_id), exam_id=int(exam.id))
+    if listing is not None:
+        listing.default_price_amount = price
+        listing.currency = cur
+        listing.is_active = True
+        listing.updated_at = now
+    else:
+        cat = await catalog_for_exam(db, int(exam.id))
+        db.add(
+            CourseExamListing(
+                course_id=int(course_id),
+                exam_id=int(exam.id),
+                catalog_item_id=int(cat.id) if cat is not None else None,
+                session_id=int(exam.session_id),
+                exam_type_slug=exam_type_slug_for(exam),
+                default_price_amount=price,
+                currency=cur,
+                is_active=True,
+                created_by_id=None,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+    await db.flush()
+
+
 async def ensure_course_ticket_for_exam(
     db: AsyncSession,
     *,
@@ -148,6 +197,7 @@ async def ensure_course_ticket_for_exam(
         )
         db.add(ticket)
         await db.flush()
+        await _sync_b2c_listing_from_ticket(db, course_id=course_id, exam=exam, ticket=ticket)
         return ticket
 
     _reopen_ticket_for_kassa(ticket, exam, now=now)
@@ -159,6 +209,7 @@ async def ensure_course_ticket_for_exam(
             float(ticket.price_amount or 0), exam, allow_below=allow_below_floor, list_price=list_p
         )
     await db.flush()
+    await _sync_b2c_listing_from_ticket(db, course_id=course_id, exam=exam, ticket=ticket)
     return ticket
 
 

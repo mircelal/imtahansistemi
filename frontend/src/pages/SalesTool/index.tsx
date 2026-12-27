@@ -178,11 +178,12 @@ function ManagerSalesPage() {
       });
     },
     onSuccess: async () => {
-      setMsg("Şagird satış qiyməti saxlanıldı");
+      setMsg("Qiymət saxlanıldı — həm kassada, həm şagird vitrinində yeniləndi");
       setErr(null);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["course-exam-eligible", courseId] }),
         qc.invalidateQueries({ queryKey: ["course-exam-listings", courseId] }),
+        qc.invalidateQueries({ queryKey: ["kassa-exams", courseId] }),
       ]);
     },
     onError: (e) => setErr(getApiErrorMessage(e) || "Qiymət saxlanılmadı"),
