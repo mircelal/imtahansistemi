@@ -72,11 +72,8 @@ async def list_marketplace_courses(
     region_id: int | None,
     area_id: int | None,
 ) -> list[dict]:
-    """Ad axtarışı ərazi filtrini keçir; default-da region (və area üstünlüyü)."""
+    """Ad axtarışı ərazi filtrini keçir; region seçilibsə regiona görə, seçilməyibsə bütün aktiv kurslar."""
     search = (q or "").strip()
-    # Default: yalnız region seçilmiş olanda; axtarış ərazi filtrini keçir.
-    if not search and region_id is None:
-        return []
     subq = _active_listing_exists_subq()
     stmt = (
         select(Course)
@@ -87,8 +84,9 @@ async def list_marketplace_courses(
     )
     if search:
         stmt = stmt.where(Course.name.ilike(f"%{search}%")).order_by(Course.name.asc())
+    elif region_id is None:
+        stmt = stmt.order_by(Course.name.asc())
     else:
-        # Yerləşməsiz kurslar default nəticəyə düşməsin
         stmt = stmt.where(
             Course.region_id.isnot(None),
             Course.region_id == int(region_id),

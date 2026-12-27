@@ -23,11 +23,15 @@ final marketplaceCoursesProvider =
     return repo.marketplaceCourses(q: q);
   }
   final regionId = profile.preferredRegionId;
-  if (regionId == null) return const [];
-  return repo.marketplaceCourses(
+  if (regionId == null) {
+    return repo.marketplaceCourses();
+  }
+  final regional = await repo.marketplaceCourses(
     regionId: regionId,
     areaId: profile.preferredAreaId,
   );
+  if (regional.isNotEmpty) return regional;
+  return repo.marketplaceCourses();
 });
 
 class ExamMarketScreen extends ConsumerStatefulWidget {
@@ -115,12 +119,12 @@ class _ExamMarketScreenState extends ConsumerState<ExamMarketScreen> {
                       }
                       if (p.preferredRegionId == null) {
                         return Text(
-                          'Profilinizdə region seçin — əks halda yalnız ad axtarışı işləyir.',
-                          style: TextStyle(color: c.warning, fontSize: 13),
+                          'Bütün aktiv kurslar (profilinizdə region seçsəniz, yaxın kurslar əvvəl çıxar)',
+                          style: TextStyle(color: c.muted, fontSize: 13),
                         );
                       }
                       return Text(
-                        'Regionunuza uyğun kurslar',
+                        'Regionunuza uyğun və aktiv kurslar',
                         style: TextStyle(color: c.muted, fontSize: 13),
                       );
                     },

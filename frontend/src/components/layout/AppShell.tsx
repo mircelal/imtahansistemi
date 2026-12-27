@@ -46,6 +46,7 @@ import SystemBrainPage from "../../pages/SystemBrain";
 import HowItWorksPage from "../../pages/HowItWorks";
 import CertificatesPage from "../../pages/Certificates";
 import StudentCertificatesPage from "../../pages/Student/StudentCertificatesPage";
+import StudentCourseExamsPage from "../../pages/Student/StudentCourseExamsPage";
 import ExamTopicsPage from "../../pages/ExamTopics";
 import StudentExamTopicsPage from "../../pages/ExamTopics/StudentExamTopicsPage";
 import CertificateVerifyPage from "../../pages/CertificateVerify";
@@ -301,6 +302,14 @@ export default function AppShell() {
             element={
               <StudentRoute>
                 <StudentExamTopicsPage />
+              </StudentRoute>
+            }
+          />
+          <Route
+            path="/kurs-imtahanlari"
+            element={
+              <StudentRoute>
+                <StudentCourseExamsPage />
               </StudentRoute>
             }
           />

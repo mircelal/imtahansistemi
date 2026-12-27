@@ -192,3 +192,65 @@ export async function listCourseExamParticipants(courseId: number, examId?: numb
   );
   return data;
 }
+
+export type MarketplaceCourse = {
+  course_id: number;
+  course_name: string;
+  address: string | null;
+  phone: string | null;
+  region_id: number | null;
+  region_name: string | null;
+  area_id: number | null;
+  area_name: string | null;
+  active_listing_count: number;
+};
+
+export type MarketplaceListing = {
+  listing_id: number;
+  course_id: number;
+  course_name: string;
+  region_id: number | null;
+  region_name: string | null;
+  area_id: number | null;
+  area_name: string | null;
+  catalog_item_id: number | null;
+  exam_id: number;
+  exam_title: string;
+  session_id: number;
+  session_title: string | null;
+  exam_type_slug: string;
+  grade_level: number;
+  scheduled_at: string | null;
+  venue: string | null;
+  city: string | null;
+  price_amount: number;
+  currency: string;
+  price_source: string;
+  application_status: string | null;
+};
+
+export async function listMarketplaceCourses(params?: { q?: string; region_id?: number; area_id?: number }) {
+  const { data } = await api.get<MarketplaceCourse[]>("/api/course-exam-sales/marketplace/courses", {
+    params,
+  });
+  return data;
+}
+
+export async function listMarketplaceCourseListings(courseId: number) {
+  const { data } = await api.get<MarketplaceListing[]>(
+    `/api/course-exam-sales/marketplace/courses/${courseId}/listings`,
+  );
+  return data;
+}
+
+export async function createStudentExamApplication(listingId: number) {
+  const { data } = await api.post<ExamSaleApplication>("/api/course-exam-sales/applications", {
+    listing_id: listingId,
+  });
+  return data;
+}
+
+export async function listMyExamApplications() {
+  const { data } = await api.get<ExamSaleApplication[]>("/api/course-exam-sales/applications/mine");
+  return data;
+}
