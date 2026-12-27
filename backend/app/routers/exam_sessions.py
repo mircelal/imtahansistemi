@@ -18,6 +18,7 @@ from app.models.entities import (
     AnswerSheetTemplate,
     BookletCatalogItem,
     BookletCourseEntitlement,
+    BookletCourseOffer,
     BookletOrder,
     BookletOrderStatus,
     Course,
@@ -496,6 +497,194 @@ async def create_session(
     )
 
 
+class CoursePricingRowOut(BaseModel):
+    key: str
+    course_id: int | None = None
+    course_name: str
+    scope_type: str  # session | pdf_offer | scan_grant
+    session_id: int | None = None
+    exam_id: int | None = None
+    title: str
+    sale_type: str  # ticket | pdf_and_scan | scan_only
+    ticket_price: float | None = None
+    pdf_price: float | None = None
+    scan_price: float | None = None
+    currency: str = "AZN"
+    is_custom_price: bool = False
+    updated_at: datetime | None = None
+
+
+def _session_plan_values(session: ExamSession) -> tuple[str, float, float, bool]:
+    gc = session.grading_config if isinstance(session.grading_config, dict) else {}
+    plan = gc.get("sales_fee_plan") if isinstance(gc.get("sales_fee_plan"), dict) else None
+    if plan:
+        mode = str(plan.get("mode") or "ticket")
+        if mode not in ("ticket", "pdf_and_scan", "scan_only"):
+            mode = "ticket"
+        pt = max(0.0, float(plan.get("per_ticket_amount") or 0.0))
+        ps = max(0.0, float(plan.get("per_scan_amount") or 0.0))
+        return mode, pt, ps, True
+    lp = max(0.0, float(session.list_price_amount or 0.0))
+    return "ticket", lp, 0.0, lp > 0
+
+
+@router.get("/course-pricing-summary", response_model=list[CoursePricingRowOut])
+async def get_course_pricing_summary(
+    course_id: int | None = None,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Admin üçün: hansı kursa hansı sessiya/imtahanın hansı növlə və neçə AZN-ə verildiyi."""
+    if user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Yalnız administrator")
+
+    courses_by_id = {
+        int(c.id): c.name
+        for c in (await db.scalars(select(Course))).all()
+    }
+    out: list[CoursePricingRowOut] = []
+
+    # 1) Platform sessiyaları və ExamSessionCourse fərdi tarifləri
+    sessions = list(
+        (
+            await db.scalars(
+                select(ExamSession)
+                .where(ExamSession.course_id.is_(None))
+                .order_by(ExamSession.id.desc())
+            )
+        ).all()
+    )
+    sc_all = list((await db.scalars(select(ExamSessionCourse))).all())
+    sc_by_session: dict[int, list[ExamSessionCourse]] = {}
+    for row in sc_all:
+        sc_by_session.setdefault(int(row.session_id), []).append(row)
+
+    for s in sessions:
+        s_mode, s_ticket, s_scan, has_plan = _session_plan_values(s)
+        cur = s.list_price_currency or "AZN"
+        assigned = sc_by_session.get(int(s.id), [])
+        if assigned:
+            for sc in assigned:
+                cid = int(sc.course_id)
+                if course_id is not None and cid != course_id:
+                    continue
+                is_custom = sc.per_ticket_amount is not None or sc.per_scan_amount is not None
+                if is_custom:
+                    eff_mode = _infer_course_mode(sc.per_ticket_amount, sc.per_scan_amount)
+                    if eff_mode == "session_default":
+                        eff_mode = s_mode
+                    t_val = float(sc.per_ticket_amount) if sc.per_ticket_amount is not None else (0.0 if eff_mode == "scan_only" else s_ticket)
+                    s_val = float(sc.per_scan_amount) if sc.per_scan_amount is not None else (0.0 if eff_mode == "ticket" else s_scan)
+                else:
+                    eff_mode = s_mode
+                    t_val = 0.0 if eff_mode == "scan_only" else s_ticket
+                    s_val = 0.0 if eff_mode == "ticket" else s_scan
+
+                out.append(
+                    CoursePricingRowOut(
+                        key=f"session:{s.id}:course:{cid}",
+                        course_id=cid,
+                        course_name=courses_by_id.get(cid, f"Kurs #{cid}"),
+                        scope_type="session",
+                        session_id=s.id,
+                        title=s.title,
+                        sale_type=eff_mode,
+                        ticket_price=round(t_val, 2) if eff_mode in ("ticket", "pdf_and_scan") else None,
+                        pdf_price=None,
+                        scan_price=round(s_val, 2) if eff_mode in ("scan_only", "pdf_and_scan") else None,
+                        currency=cur,
+                        is_custom_price=is_custom,
+                        updated_at=sc.updated_at or s.created_at,
+                    )
+                )
+        elif has_plan and course_id is None:
+            out.append(
+                CoursePricingRowOut(
+                    key=f"session:{s.id}:all",
+                    course_id=None,
+                    course_name="Bütün kurslar",
+                    scope_type="session",
+                    session_id=s.id,
+                    title=s.title,
+                    sale_type=s_mode,
+                    ticket_price=round(s_ticket, 2) if s_mode in ("ticket", "pdf_and_scan") else None,
+                    pdf_price=None,
+                    scan_price=round(s_scan, 2) if s_mode in ("scan_only", "pdf_and_scan") else None,
+                    currency=cur,
+                    is_custom_price=False,
+                    updated_at=s.created_at,
+                )
+            )
+
+    # 2) PDF kitabça kurs təklifləri (BookletCourseOffer)
+    offer_q = (
+        select(BookletCourseOffer, BookletCatalogItem)
+        .join(BookletCatalogItem, BookletCatalogItem.id == BookletCourseOffer.catalog_item_id)
+        .where(BookletCourseOffer.is_active.is_(True))
+        .order_by(BookletCourseOffer.updated_at.desc())
+    )
+    if course_id is not None:
+        offer_q = offer_q.where(BookletCourseOffer.course_id == course_id)
+    for offer, cat in (await db.execute(offer_q)).all():
+        cid = int(offer.course_id)
+        out.append(
+            CoursePricingRowOut(
+                key=f"pdf_offer:{offer.id}",
+                course_id=cid,
+                course_name=courses_by_id.get(cid, f"Kurs #{cid}"),
+                scope_type="pdf_offer",
+                session_id=cat.session_id,
+                exam_id=cat.exam_id,
+                title=cat.title,
+                sale_type="pdf_and_scan",
+                ticket_price=None,
+                pdf_price=round(float(offer.price_amount or 0.0), 2),
+                scan_price=None,
+                currency=offer.currency or "AZN",
+                is_custom_price=True,
+                updated_at=offer.updated_at or offer.created_at,
+            )
+        )
+
+    # 3) İmtahan üzrə fərdi skan icazələri (CourseExamGrant)
+    grant_q = (
+        select(CourseExamGrant, Exam)
+        .join(Exam, Exam.id == CourseExamGrant.exam_id)
+        .where(or_(CourseExamGrant.can_check.is_(True), CourseExamGrant.scan_price_cents.is_not(None)))
+        .order_by(CourseExamGrant.id.desc())
+    )
+    if course_id is not None:
+        grant_q = grant_q.where(CourseExamGrant.course_id == course_id)
+    for grant, ex in (await db.execute(grant_q)).all():
+        cid = int(grant.course_id)
+        sp = (
+            round(int(grant.scan_price_cents) / 100.0, 2)
+            if grant.scan_price_cents is not None
+            else None
+        )
+        out.append(
+            CoursePricingRowOut(
+                key=f"scan_grant:{grant.id}",
+                course_id=cid,
+                course_name=courses_by_id.get(cid, f"Kurs #{cid}"),
+                scope_type="scan_grant",
+                session_id=ex.session_id,
+                exam_id=ex.id,
+                title=ex.title,
+                sale_type="scan_only",
+                ticket_price=None,
+                pdf_price=None,
+                scan_price=sp,
+                currency="AZN",
+                is_custom_price=sp is not None,
+                updated_at=grant.created_at,
+            )
+        )
+
+    out.sort(key=lambda r: (r.course_name.lower(), -(r.session_id or 0), r.title.lower()))
+    return out
+
+
 @router.get("/{session_id}", response_model=ExamSessionDetailOut)
 async def get_session(
     session_id: int,
@@ -938,6 +1127,48 @@ async def put_session_courses(
         )
     await db.commit()
     return await _session_courses_out(db, session_id)
+
+
+class SessionCoursePatchIn(BaseModel):
+    per_ticket_amount: float | None = Field(default=None, ge=0)
+    per_scan_amount: float | None = Field(default=None, ge=0)
+
+
+@router.patch("/{session_id}/courses/{course_id}", response_model=SessionCourseOut)
+async def patch_session_course(
+    session_id: int,
+    course_id: int,
+    payload: SessionCoursePatchIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Tək bir kursun bu sessiya üzrə fərdi qiymətini/satış növünü redaktə et."""
+    await _admin_platform_session(session_id, user, db)
+    course = await db.get(Course, course_id)
+    if course is None:
+        raise HTTPException(status_code=404, detail="Kurs tapılmadı")
+    row = await db.get(ExamSessionCourse, (int(session_id), int(course_id)))
+    now = datetime.utcnow()
+    if row is None:
+        db.add(
+            ExamSessionCourse(
+                session_id=int(session_id),
+                course_id=int(course_id),
+                per_ticket_amount=payload.per_ticket_amount,
+                per_scan_amount=payload.per_scan_amount,
+                updated_at=now,
+            )
+        )
+    else:
+        row.per_ticket_amount = payload.per_ticket_amount
+        row.per_scan_amount = payload.per_scan_amount
+        row.updated_at = now
+    await db.commit()
+    rows = await _session_courses_out(db, session_id)
+    for r in rows:
+        if int(r.course_id) == int(course_id):
+            return r
+    raise HTTPException(status_code=404, detail="Kurs tarifi yenilənmədi")
 
 
 def kind_rule_for_child(exam: Exam):

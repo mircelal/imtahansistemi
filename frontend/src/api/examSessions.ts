@@ -147,6 +147,30 @@ export type SessionCourse = {
   sold_exams?: SessionCourseSoldExam[];
 };
 
+export type CoursePricingRow = {
+  key: string;
+  course_id: number | null;
+  course_name: string;
+  scope_type: "session" | "pdf_offer" | "scan_grant";
+  session_id: number | null;
+  exam_id: number | null;
+  title: string;
+  sale_type: "ticket" | "pdf_and_scan" | "scan_only";
+  ticket_price: number | null;
+  pdf_price: number | null;
+  scan_price: number | null;
+  currency: string;
+  is_custom_price: boolean;
+  updated_at: string | null;
+};
+
+export async function getCoursePricingSummary(courseId?: number) {
+  const { data } = await api.get<CoursePricingRow[]>("/api/exam-sessions/course-pricing-summary", {
+    params: courseId ? { course_id: courseId } : undefined,
+  });
+  return data;
+}
+
 export async function getSessionCourses(sessionId: number) {
   const { data } = await api.get<SessionCourse[]>(`/api/exam-sessions/${sessionId}/courses`);
   return data;
@@ -154,6 +178,18 @@ export async function getSessionCourses(sessionId: number) {
 
 export async function putSessionCourses(sessionId: number, rows: SessionCourse[]) {
   const { data } = await api.put<SessionCourse[]>(`/api/exam-sessions/${sessionId}/courses`, rows);
+  return data;
+}
+
+export async function patchSessionCourse(
+  sessionId: number,
+  courseId: number,
+  payload: { per_ticket_amount: number | null; per_scan_amount: number | null }
+) {
+  const { data } = await api.patch<SessionCourse>(
+    `/api/exam-sessions/${sessionId}/courses/${courseId}`,
+    payload
+  );
   return data;
 }
 

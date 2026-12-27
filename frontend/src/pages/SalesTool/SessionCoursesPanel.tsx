@@ -75,6 +75,7 @@ export default function SessionCoursesPanel({ sessionId, sessionPlan }: Props) {
     onSuccess: async () => {
       setDraft(null);
       await qc.invalidateQueries({ queryKey: ["exam-session-courses", sessionId] });
+      await qc.invalidateQueries({ queryKey: ["course-pricing-summary"] });
       setMsg({ text: "Kurslar və satış növləri saxlanıldı", tone: "ok" });
     },
     onError: (e) => setMsg({ text: getApiErrorMessage(e), tone: "err" }),
@@ -231,37 +232,89 @@ export default function SessionCoursesPanel({ sessionId, sessionPlan }: Props) {
                         </select>
                       </label>
 
-                      {mode === "ticket" || mode === "pdf_and_scan" ? (
+                      {(mode === "ticket" ||
+                        mode === "pdf_and_scan" ||
+                        (mode === "session_default" && sessionPlan?.mode !== "scan_only")) ? (
                         <label className="flex items-center gap-1.5 text-[12px] text-[#6e6e73]">
                           <span>Bilet (AZN):</span>
                           <input
                             type="number"
                             min={0}
                             step="0.01"
-                            value={r.per_ticket_amount ?? 0}
-                            onChange={(e) =>
-                              updateRow(r.course_id, {
-                                per_ticket_amount: Math.max(0, Number(e.target.value) || 0),
-                              })
+                            placeholder={
+                              mode === "session_default"
+                                ? `${(sessionPlan?.per_ticket_amount ?? 0).toFixed(2)}`
+                                : "0.00"
                             }
+                            value={r.per_ticket_amount ?? ""}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === "") {
+                                updateRow(r.course_id, {
+                                  per_ticket_amount: mode === "session_default" ? null : 0,
+                                });
+                                return;
+                              }
+                              const val = Math.max(0, Number(raw) || 0);
+                              const nextMode: CourseMode =
+                                mode === "session_default"
+                                  ? sessionPlan?.mode === "pdf_and_scan"
+                                    ? "pdf_and_scan"
+                                    : "ticket"
+                                  : mode;
+                              updateRow(r.course_id, {
+                                effective_mode: nextMode,
+                                per_ticket_amount: val,
+                                per_scan_amount:
+                                  nextMode === "ticket"
+                                    ? 0
+                                    : (r.per_scan_amount ?? sessionPlan?.per_scan_amount ?? 0),
+                              });
+                            }}
                             className="min-h-9 w-24 rounded-[9px] border border-slate-200 bg-[#f9f9fb] px-2 text-[13px] tabular-nums text-[#1d1d1f]"
                           />
                         </label>
                       ) : null}
 
-                      {mode === "scan_only" || mode === "pdf_and_scan" ? (
+                      {(mode === "scan_only" ||
+                        mode === "pdf_and_scan" ||
+                        (mode === "session_default" && sessionPlan?.mode !== "ticket")) ? (
                         <label className="flex items-center gap-1.5 text-[12px] text-[#6e6e73]">
                           <span>Skan (AZN):</span>
                           <input
                             type="number"
                             min={0}
                             step="0.01"
-                            value={r.per_scan_amount ?? 0}
-                            onChange={(e) =>
-                              updateRow(r.course_id, {
-                                per_scan_amount: Math.max(0, Number(e.target.value) || 0),
-                              })
+                            placeholder={
+                              mode === "session_default"
+                                ? `${(sessionPlan?.per_scan_amount ?? 0).toFixed(2)}`
+                                : "0.00"
                             }
+                            value={r.per_scan_amount ?? ""}
+                            onChange={(e) => {
+                              const raw = e.target.value;
+                              if (raw === "") {
+                                updateRow(r.course_id, {
+                                  per_scan_amount: mode === "session_default" ? null : 0,
+                                });
+                                return;
+                              }
+                              const val = Math.max(0, Number(raw) || 0);
+                              const nextMode: CourseMode =
+                                mode === "session_default"
+                                  ? sessionPlan?.mode === "pdf_and_scan"
+                                    ? "pdf_and_scan"
+                                    : "scan_only"
+                                  : mode;
+                              updateRow(r.course_id, {
+                                effective_mode: nextMode,
+                                per_scan_amount: val,
+                                per_ticket_amount:
+                                  nextMode === "scan_only"
+                                    ? 0
+                                    : (r.per_ticket_amount ?? sessionPlan?.per_ticket_amount ?? 0),
+                              });
+                            }}
                             className="min-h-9 w-24 rounded-[9px] border border-slate-200 bg-[#f9f9fb] px-2 text-[13px] tabular-nums text-[#1d1d1f]"
                           />
                         </label>

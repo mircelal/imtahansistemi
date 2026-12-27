@@ -34,6 +34,7 @@ import {
   type SalesFeePlan,
 } from "./salesFeePlan";
 import SessionCoursesPanel from "./SessionCoursesPanel";
+import CoursePricingSummaryCard from "./CoursePricingSummaryCard";
 
 export type { SalesFeeMode, SalesFeePlan };
 
@@ -328,6 +329,7 @@ function AdminSalesToolPage() {
       setDraft(null);
       await qc.invalidateQueries({ queryKey: ["exam-session", sessionId] });
       await qc.invalidateQueries({ queryKey: ["exam-sessions"] });
+      await qc.invalidateQueries({ queryKey: ["course-pricing-summary"] });
       setMsg({ text: "Satış tarifi saxlanıldı", tone: "ok" });
     },
     onError: (e) => setMsg({ text: getApiErrorMessage(e), tone: "err" }),
@@ -533,6 +535,16 @@ function AdminSalesToolPage() {
           <p className={`text-[13px] ${msg.tone === "err" ? "text-[#d70015]" : "text-[#007aff]"}`}>{msg.text}</p>
         ) : null}
       </Card>
+      ) : null}
+
+      {activeTab === "tarif" ? (
+        <CoursePricingSummaryCard
+          onSelectSession={(sid) => {
+            setSessionId(sid);
+            setDraft(null);
+            setMsg(null);
+          }}
+        />
       ) : null}
     </div>
   );
