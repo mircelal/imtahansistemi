@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -587,24 +587,17 @@ async def bulk_delete_bank_questions(
     if not target_ids:
         return BankBulkDeleteOut(deleted=0, skipped_in_use=[])
 
-    in_use = {
-        int(i)
-        for i in (
-            await db.scalars(
-                select(Question.bank_question_id)
-                .where(Question.bank_question_id.in_(target_ids))
-                .distinct()
-            )
-        ).all()
-        if i is not None
-    }
-    deletable = [i for i in target_ids if i not in in_use]
-    if deletable:
-        await db.execute(delete(BankQuestion).where(BankQuestion.id.in_(deletable)))
-        await db.commit()
+    # İmtahandakı suallar öz mətn/variant nüsxəsini saxlayır — bank əlaqəsini ayırıb silirik
+    await db.execute(
+        update(Question)
+        .where(Question.bank_question_id.in_(target_ids))
+        .values(bank_question_id=None)
+    )
+    await db.execute(delete(BankQuestion).where(BankQuestion.id.in_(target_ids)))
+    await db.commit()
     return BankBulkDeleteOut(
-        deleted=len(deletable),
-        skipped_in_use=sorted(in_use),
+        deleted=len(target_ids),
+        skipped_in_use=[],
     )
 
 
@@ -617,12 +610,11 @@ async def delete_bank_question(
 ):
     scope = await _bank_scope(db, user, course_id)
     row = await _scoped_question(db, bank_id, scope)
-    n = await db.scalar(select(func.count()).select_from(Question).where(Question.bank_question_id == bank_id))
-    if int(n or 0) > 0:
-        raise HTTPException(
-            status_code=400,
-            detail="Bu sual ən azı bir imtahanda istifadə olunur — əvvəl imtahan suallarından ayırın və ya silin",
-        )
+    await db.execute(
+        update(Question)
+        .where(Question.bank_question_id == bank_id)
+        .values(bank_question_id=None)
+    )
     await db.delete(row)
     await db.commit()
     return {"message": "Deleted"}
