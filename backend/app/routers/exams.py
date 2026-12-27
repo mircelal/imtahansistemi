@@ -965,6 +965,9 @@ async def upload_external_booklet(
         raw,
         "application/pdf",
     )
+    from app.routers.course_booklets import invalidate_course_booklet_cache
+
+    invalidate_course_booklet_cache(key)
     exam.external_booklet_object_key = key
     # Kurs PDF kataloqu (M2): exam_id üzrə upsert; mövcud upload cavabı dəyişmir
     from app.services.booklet_catalog import sync_catalog_from_exam
@@ -1026,6 +1029,9 @@ async def delete_external_booklet(
             StorageService().delete_object(settings.minio_bucket_uploads, key)
         except Exception:  # noqa: BLE001
             pass
+        from app.routers.course_booklets import invalidate_course_booklet_cache
+
+        invalidate_course_booklet_cache(key)
     exam.external_booklet_object_key = None
     from app.services.booklet_catalog import unpublish_catalog_for_exam
 

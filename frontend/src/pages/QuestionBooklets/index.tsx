@@ -5,15 +5,15 @@ import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import EmptyState from "../../components/ui/EmptyState";
 import { listCourses } from "../../api/courses";
-import { listCourseBooklets, openCourseBookletViewer } from "../../api/bookletSales";
+import { listCourseBooklets, type CourseBooklet } from "../../api/bookletSales";
 import { getApiErrorMessage } from "../../api/answerSheets";
 import { examTypeLabel } from "../bookletSales/hierarchy";
+import ProtectedBookletViewer from "./ProtectedBookletViewer";
 
-/** Alət: Sual kitabçaları — kursa satışa açılmış imtahanların PDF-ləri (yalnız baxış). */
+/** Alət: Sual kitabçaları — kursa satışa açılmış imtahanların PDF-ləri (yalnız qorunan baxış və çap). */
 export default function QuestionBookletsPage() {
   const [pickedCourse, setPickedCourse] = useState<number | "">("");
-  const [busy, setBusy] = useState<number | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const [activeBooklet, setActiveBooklet] = useState<CourseBooklet | null>(null);
 
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
   const courses = coursesQ.data ?? [];
@@ -24,19 +24,6 @@ export default function QuestionBookletsPage() {
     queryFn: () => listCourseBooklets(courseId as number),
     enabled: courseId != null,
   });
-
-  async function onView(examId: number) {
-    if (courseId == null) return;
-    setBusy(examId);
-    setErr(null);
-    try {
-      await openCourseBookletViewer(courseId, examId);
-    } catch (e) {
-      setErr(e instanceof Error ? e.message : getApiErrorMessage(e));
-    } finally {
-      setBusy(null);
-    }
-  }
 
   const rows = bookletsQ.data ?? [];
 
@@ -62,10 +49,6 @@ export default function QuestionBookletsPage() {
             ))}
           </select>
         </label>
-      ) : null}
-
-      {err ? (
-        <div className="rounded-[14px] bg-[#ff3b30]/10 px-4 py-3 text-[14px] text-[#1d1d1f]">{err}</div>
       ) : null}
 
       {coursesQ.isLoading || bookletsQ.isLoading ? (
@@ -94,13 +77,22 @@ export default function QuestionBookletsPage() {
                     .join(" · ")}
                 </p>
               </div>
-              <Button type="button" onClick={() => void onView(b.exam_id)} disabled={busy === b.exam_id}>
-                {busy === b.exam_id ? "Açılır…" : "Bax"}
+              <Button type="button" onClick={() => setActiveBooklet(b)}>
+                Bax
               </Button>
             </Card>
           ))}
         </div>
       )}
+
+      {activeBooklet && courseId != null ? (
+        <ProtectedBookletViewer
+          courseId={courseId}
+          examId={activeBooklet.exam_id}
+          fallbackTitle={activeBooklet.title}
+          onClose={() => setActiveBooklet(null)}
+        />
+      ) : null}
     </div>
   );
 }

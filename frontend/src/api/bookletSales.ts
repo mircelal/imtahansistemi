@@ -203,9 +203,37 @@ export type CourseBooklet = {
   language_section: string | null;
 };
 
+export type CourseBookletMeta = {
+  exam_id: number;
+  title: string;
+  page_count: number;
+  course_name: string;
+  viewer_label: string;
+};
+
 export async function listCourseBooklets(courseId: number) {
   const { data } = await api.get<CourseBooklet[]>("/api/course-booklets", {
     params: { course_id: courseId },
+  });
+  return data;
+}
+
+export async function getCourseBookletMeta(courseId: number, examId: number) {
+  const { data } = await api.get<CourseBookletMeta>(`/api/course-booklets/${examId}/meta`, {
+    params: { course_id: courseId },
+  });
+  return data;
+}
+
+export async function fetchCourseBookletPageBlob(
+  courseId: number,
+  examId: number,
+  pageNumber: number,
+  dpi = 150,
+): Promise<Blob> {
+  const { data } = await api.get<Blob>(`/api/course-booklets/${examId}/pages/${pageNumber}`, {
+    params: { course_id: courseId, dpi },
+    responseType: "blob",
   });
   return data;
 }
