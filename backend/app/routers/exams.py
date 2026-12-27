@@ -1,3 +1,4 @@
+import asyncio
 from io import BytesIO
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -957,7 +958,13 @@ async def upload_external_booklet(
     settings = get_settings()
     key = f"booklets/exam-{exam_id}/external.pdf"
     storage = StorageService()
-    storage.upload_bytes(settings.minio_bucket_uploads, key, raw, "application/pdf")
+    await asyncio.to_thread(
+        storage.upload_bytes,
+        settings.minio_bucket_uploads,
+        key,
+        raw,
+        "application/pdf",
+    )
     exam.external_booklet_object_key = key
     # Kurs PDF kataloqu (M2): exam_id üzrə upsert; mövcud upload cavabı dəyişmir
     from app.services.booklet_catalog import sync_catalog_from_exam
@@ -991,7 +998,7 @@ async def download_external_booklet(
     settings = get_settings()
     storage = StorageService()
     try:
-        data = storage.get_bytes(settings.minio_bucket_uploads, key)
+        data = await asyncio.to_thread(storage.get_bytes, settings.minio_bucket_uploads, key)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=404, detail="PDF tapılmadı") from exc
     fn = f"imtahan-{exam_id}-kitabca-external.pdf"

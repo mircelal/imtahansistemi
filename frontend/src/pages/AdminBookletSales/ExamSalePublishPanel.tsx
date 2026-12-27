@@ -31,6 +31,8 @@ export default function ExamSalePublishPanel() {
   const [coursePick, setCoursePick] = useState<Set<number>>(new Set());
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [uploadingExamId, setUploadingExamId] = useState<number | null>(null);
+  const [uploadPct, setUploadPct] = useState<number>(0);
 
   const sessionsQ = useQuery({ queryKey: ["exam-sessions"], queryFn: () => listExamSessions() });
   const detailQ = useQuery({
@@ -149,13 +151,22 @@ export default function ExamSalePublishPanel() {
   };
 
   const uploadMut = useMutation({
-    mutationFn: ({ examId, file }: { examId: number; file: File }) => uploadExternalBooklet(examId, file),
+    mutationFn: ({ examId, file }: { examId: number; file: File }) => {
+      setUploadingExamId(examId);
+      setUploadPct(0);
+      setErr(null);
+      return uploadExternalBooklet(examId, file, (pct) => setUploadPct(pct));
+    },
     onSuccess: async () => {
       setMsg("PDF imtahana bağlandı");
       setErr(null);
       await refresh();
     },
     onError: (e) => setErr(getApiErrorMessage(e) || "PDF yüklənmədi"),
+    onSettled: () => {
+      setUploadingExamId(null);
+      setUploadPct(0);
+    },
   });
 
   const deleteManyMut = useMutation({
@@ -365,12 +376,19 @@ export default function ExamSalePublishPanel() {
                   className="ml-2 text-[13px]"
                   type="file"
                   accept="application/pdf"
+                  disabled={uploadMut.isPending}
                   onChange={(e) => {
                     const file = e.target.files?.[0];
+                    e.target.value = "";
                     if (file) uploadMut.mutate({ examId: exam.id, file });
                   }}
                 />
               </label>
+              {uploadingExamId === exam.id ? (
+                <span className="text-[13px] font-medium text-[#007aff]">
+                  Yüklənir… {uploadPct > 0 ? `${uploadPct}%` : ""}
+                </span>
+              ) : null}
               <Link
                 className="text-[13px] font-medium text-[#007aff]"
                 to={`/exams/yarat?exam=${exam.id}&wizardStep=2&session=${sessionId}`}
