@@ -35,6 +35,7 @@ from app.routers import (
     dashboard,
     exam_scoring_profiles,
     exam_sessions,
+    exam_topics,
     exam_types,
     exams,
     essay_grading,
@@ -110,6 +111,7 @@ app.include_router(essay_grading.admin_router)
 app.include_router(essay_grading.teacher_router)
 app.include_router(open_questions.router)
 app.include_router(exam_sessions.router)
+app.include_router(exam_topics.router)
 app.include_router(online_exams.router)
 app.include_router(online_exams.admin_router)
 app.include_router(exam_scoring_profiles.router)

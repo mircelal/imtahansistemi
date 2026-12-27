@@ -2136,3 +2136,76 @@ class MarkerNotification(Base):
     )
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
+class ExamTopicPack(Base):
+    """Admin tərəfindən hazırlanan imtahan mövzu paketi (Admin → Menecer → Şagird)."""
+
+    __tablename__ = "exam_topic_packs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(255))
+    subtitle: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    session_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exam_sessions.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    grade_level: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    exam_date_label: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    raw_text: Mapped[str] = mapped_column(Text, default="")
+    structured_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    default_theme: Mapped[str] = mapped_column(String(32), default="emerald_gold")
+    target_all_courses: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_published_to_courses: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class ExamTopicCourseShare(Base):
+    """Hər kurs üzrə mövzu paketinin paylaşım statusu, poster teması və şagirdlərə açıqlığı."""
+
+    __tablename__ = "exam_topic_course_shares"
+    __table_args__ = (
+        UniqueConstraint("pack_id", "course_id", name="uq_exam_topic_course_shares_pack_course"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    pack_id: Mapped[int] = mapped_column(
+        ForeignKey("exam_topic_packs.id", ondelete="CASCADE"), index=True
+    )
+    course_id: Mapped[int] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), index=True
+    )
+    is_enabled_for_course: Mapped[bool] = mapped_column(Boolean, default=True)
+    is_open_to_students: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    poster_theme: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    custom_note: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    opened_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )
+
+
+class StudentTopicProgress(Base):
+    """Şagirdin imtahan mövzuları üzrə hazırlıq yoxlama siyahısı (checklist)."""
+
+    __tablename__ = "student_topic_progress"
+    __table_args__ = (
+        UniqueConstraint("student_id", "pack_id", name="uq_student_topic_progress_student_pack"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    student_id: Mapped[int] = mapped_column(
+        ForeignKey("students.id", ondelete="CASCADE"), index=True
+    )
+    pack_id: Mapped[int] = mapped_column(
+        ForeignKey("exam_topic_packs.id", ondelete="CASCADE"), index=True
+    )
+    checked_keys: Mapped[list] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=datetime.utcnow, onupdate=datetime.utcnow
+    )

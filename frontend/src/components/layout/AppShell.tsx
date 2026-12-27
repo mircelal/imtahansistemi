@@ -45,6 +45,8 @@ import AdminBonusesPage from "../../pages/AdminBonuses";
 import SystemBrainPage from "../../pages/SystemBrain";
 import CertificatesPage from "../../pages/Certificates";
 import StudentCertificatesPage from "../../pages/Student/StudentCertificatesPage";
+import ExamTopicsPage from "../../pages/ExamTopics";
+import StudentExamTopicsPage from "../../pages/ExamTopics/StudentExamTopicsPage";
 import CertificateVerifyPage from "../../pages/CertificateVerify";
 import TeacherGradingQueuePage from "../../pages/TeacherGrading/QueuePage";
 import OpenQuestionsPage from "../../pages/OpenQuestions";
@@ -283,6 +285,14 @@ export default function AppShell() {
               </StudentRoute>
             }
           />
+          <Route
+            path="/movzular"
+            element={
+              <StudentRoute>
+                <StudentExamTopicsPage />
+              </StudentRoute>
+            }
+          />
           <Route path="/login" element={<Navigate to="/" replace />} />
           <Route
             path="/courses"
@@ -419,6 +429,14 @@ export default function AppShell() {
               <StaffRoute>
                 <CourseMenuRoute menuKey="sales"><SalesToolPage /></CourseMenuRoute>
               </StaffRoute>
+            }
+          />
+          <Route
+            path="/exam-topics"
+            element={
+              <CourseStaffRoute>
+                <ExamTopicsPage />
+              </CourseStaffRoute>
             }
           />
           <Route
