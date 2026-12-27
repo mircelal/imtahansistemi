@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import PageHeader from "../../components/ui/PageHeader";
 import Card from "../../components/ui/Card";
@@ -46,14 +45,6 @@ export default function QuestionBookletsPage() {
       <PageHeader
         title="Sual kitabçaları"
         subtitle="Kursunuza satışa açılmış imtahanların PDF kitabçaları. Yalnız baxış və çap."
-        action={
-          <Link
-            to="/exams/yarat"
-            className="inline-flex min-h-11 items-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white"
-          >
-            Sessiya yarat
-          </Link>
-        }
       />
 
       {courses.length > 1 ? (
