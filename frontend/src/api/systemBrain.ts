@@ -3,11 +3,12 @@ import { api } from "./client";
 export type BrainMessage = {
   role: "user" | "assistant";
   content: string;
+  cards?: BrainCard[];
   used_ai?: boolean;
 };
 
 export type BrainCard = {
-  kind: "student_result" | "top_student" | "stat" | string;
+  kind: "menu" | "course" | "exam" | "student" | "student_result" | "top_student" | "stat" | string;
   title: string;
   subtitle: string;
   metric: string;

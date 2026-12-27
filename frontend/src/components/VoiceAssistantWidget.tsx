@@ -34,13 +34,6 @@ export default function VoiceAssistantWidget() {
       if (speakOn && (res.spoken_text || res.answer)) {
         speakAz(res.spoken_text || res.answer);
       }
-      if (res.navigate_to) {
-        const target = res.navigate_to;
-        window.setTimeout(() => {
-          navigate(target);
-          setOpen(false);
-        }, 550);
-      }
     },
     onError: () => setErr("Cavab alınmadı."),
   });

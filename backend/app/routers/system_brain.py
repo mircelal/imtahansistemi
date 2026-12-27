@@ -29,10 +29,12 @@ async def brain_history(current_user: User = Depends(get_current_user), db: Asyn
         "messages": [
             {
                 "role": "user" if "user" in m.role else "assistant",
-                "content": m.content,
+                "content": unpacked[0],
+                "cards": unpacked[1],
                 "used_ai": m.role == "assistant",
             }
             for m in messages
+            for unpacked in (system_brain.unpack_message_content(m.content),)
         ],
         "notes": [n.content for n in notes],
         "quota": quota,

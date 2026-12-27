@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   brainChat,
@@ -18,18 +18,110 @@ import {
 } from "../../utils/webSpeech";
 
 const QUICK_PROMPTS_ADMIN = [
+  "Menyuları göstər",
+  "Hansı şagird yüksək nəticə toplayıb?",
+  "Kursları göstər",
+  "Son imtahanları göstər",
   "Bu ay satış və balans nə qədərdir?",
-  "9-cu sinifdə ən yüksək bal toplayan 5 şagird",
-  "İmtahan mövzularını aç",
   "Maliyyəni aç",
 ];
 
 const QUICK_PROMPTS_MANAGER = [
+  "Menyuları göstər",
+  "Hansı şagird yüksək nəticə toplayıb?",
+  "Son imtahanları göstər",
+  "Şagirdləri göstər",
   "Bu ay neçə bilet satmışıq?",
-  "Kursun balansı nə qədərdir?",
-  "Ən yüksək bal toplayan 5 şagird",
-  "İmtahan mövzularını aç",
 ];
+
+function cardMeta(kind: string): { icon: string; tone: string; metricTone: string } {
+  switch (kind) {
+    case "menu":
+      return {
+        icon: "🧭",
+        tone: "border-blue-200/80 bg-blue-50/55 hover:border-blue-400 hover:bg-blue-50",
+        metricTone: "text-[#007aff]",
+      };
+    case "course":
+      return {
+        icon: "🏫",
+        tone: "border-indigo-200/80 bg-indigo-50/55 hover:border-indigo-400 hover:bg-indigo-50",
+        metricTone: "text-indigo-700",
+      };
+    case "exam":
+      return {
+        icon: "📝",
+        tone: "border-violet-200/80 bg-violet-50/55 hover:border-violet-400 hover:bg-violet-50",
+        metricTone: "text-violet-700",
+      };
+    case "student":
+      return {
+        icon: "👤",
+        tone: "border-teal-200/80 bg-teal-50/55 hover:border-teal-400 hover:bg-teal-50",
+        metricTone: "text-teal-700",
+      };
+    case "top_student":
+      return {
+        icon: "🏆",
+        tone: "border-amber-200/90 bg-amber-50/60 hover:border-amber-400 hover:bg-amber-50",
+        metricTone: "text-amber-800",
+      };
+    case "stat":
+      return {
+        icon: "💰",
+        tone: "border-emerald-200/90 bg-emerald-50/60 hover:border-emerald-400 hover:bg-emerald-50",
+        metricTone: "text-emerald-800",
+      };
+    default:
+      return {
+        icon: "📊",
+        tone: "border-emerald-200/80 bg-emerald-50/55 hover:border-emerald-400 hover:bg-emerald-50",
+        metricTone: "text-emerald-800",
+      };
+  }
+}
+
+function CardGrid({ cards, onOpen }: { cards: BrainCard[]; onOpen: (to: string) => void }) {
+  if (!cards.length) return null;
+  return (
+    <div className="mt-2 grid gap-2 sm:grid-cols-2">
+      {cards.map((c, idx) => {
+        const meta = cardMeta(c.kind);
+        const clickable = Boolean(c.to);
+        return (
+          <button
+            key={`${c.title}-${idx}`}
+            type="button"
+            disabled={!clickable}
+            onClick={() => (c.to ? onOpen(c.to) : undefined)}
+            className={`group flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${meta.tone} ${
+              clickable ? "cursor-pointer active:scale-[0.99]" : "cursor-default opacity-80"
+            }`}
+          >
+            <div className="flex min-w-0 items-start gap-2">
+              <span className="mt-0.5 shrink-0 text-[15px]" aria-hidden>
+                {meta.icon}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-[13px] font-semibold text-[#1d1d1f] group-hover:underline">
+                  {c.title}
+                </p>
+                {c.subtitle ? (
+                  <p className="truncate text-[11.5px] text-[#6e6e73]">{c.subtitle}</p>
+                ) : null}
+              </div>
+            </div>
+            {c.metric ? (
+              <span className={`shrink-0 text-[12px] font-bold ${meta.metricTone}`}>
+                {c.metric}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 export default function SystemBrainPage() {
   const queryClient = useQueryClient();
@@ -40,28 +132,23 @@ export default function SystemBrainPage() {
   const [listening, setListening] = useState(false);
   const [voiceErr, setVoiceErr] = useState<string | null>(null);
   const [speakEnabled, setSpeakEnabled] = useState(true);
-  const [lastCards, setLastCards] = useState<BrainCard[]>([]);
-  const [lastNav, setLastNav] = useState<{ to: string; label: string } | null>(null);
   const stopListenRef = useRef<(() => void) | null>(null);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const history = useQuery({ queryKey: ["system-brain"], queryFn: brainHistory });
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [history.data?.messages.length]);
 
   const chat = useMutation({
     mutationFn: brainChat,
     onSuccess: (res: BrainChatResponse) => {
       setText("");
       setVoiceErr(null);
-      setLastCards(res.cards ?? []);
-      setLastNav(
-        res.navigate_to ? { to: res.navigate_to, label: res.navigate_label || "Keçid et" } : null
-      );
       void queryClient.invalidateQueries({ queryKey: ["system-brain"] });
       if (speakEnabled && (res.spoken_text || res.answer)) {
         speakAz(res.spoken_text || res.answer);
-      }
-      if (res.navigate_to) {
-        const target = res.navigate_to;
-        window.setTimeout(() => navigate(target), 650);
       }
     },
   });
@@ -106,7 +193,7 @@ export default function SystemBrainPage() {
     <div className="mx-auto flex max-w-3xl flex-col gap-4">
       <PageHeader
         title="Ümumi beyin · Səsli idarəetmə"
-        subtitle="Səslə və ya yazı ilə şagird nəticələrini çıxarın, satış/balansa baxın və bölmələrə ani keçin."
+        subtitle="İstədiyiniz menyu, kurs, imtahan və ya şagird məlumatını soruşun — aşağıda çıxan kartlara klikləyib birbaşa açın."
         action={
           <div className="flex flex-wrap items-center gap-2">
             {quota ? (
@@ -158,52 +245,30 @@ export default function SystemBrainPage() {
         ))}
       </div>
 
-      <div className="min-h-[320px] space-y-3 rounded-2xl border border-black/[0.06] bg-white p-4">
+      <div className="max-h-[560px] min-h-[320px] space-y-3 overflow-y-auto rounded-2xl border border-black/[0.06] bg-white p-4">
         {(history.data?.messages ?? []).map((msg, i) => (
-          <div
-            key={`${msg.role}-${i}`}
-            className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-[14px] leading-snug ${
-              msg.role === "user" ? "ml-auto bg-[#1d1d1f] text-white" : "bg-[#f5f5f7] text-[#1d1d1f]"
-            }`}
-          >
-            {msg.content}
+          <div key={`${msg.role}-${i}`} className="space-y-1.5">
+            <div
+              className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-[14px] leading-snug ${
+                msg.role === "user" ? "ml-auto bg-[#1d1d1f] text-white" : "bg-[#f5f5f7] text-[#1d1d1f]"
+              }`}
+            >
+              {msg.content}
+            </div>
+            {msg.role === "assistant" && msg.cards && msg.cards.length > 0 ? (
+              <CardGrid cards={msg.cards} onOpen={(to) => navigate(to)} />
+            ) : null}
           </div>
         ))}
-
-        {lastCards.length > 0 ? (
-          <div className="grid gap-2 pt-1 sm:grid-cols-2">
-            {lastCards.map((c, idx) => (
-              <button
-                key={idx}
-                type="button"
-                onClick={() => (c.to ? navigate(c.to) : undefined)}
-                className="flex flex-col items-start rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 text-left transition hover:bg-emerald-50"
-              >
-                <span className="text-[13px] font-semibold text-[#1d1d1f]">{c.title}</span>
-                <span className="text-[12px] text-[#6e6e73]">{c.subtitle}</span>
-                <span className="mt-1 text-[14px] font-bold text-emerald-800">{c.metric}</span>
-              </button>
-            ))}
-          </div>
-        ) : null}
-
-        {lastNav ? (
-          <button
-            type="button"
-            onClick={() => navigate(lastNav.to)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#007aff] px-3.5 py-2 text-[13px] font-semibold text-white"
-          >
-            → «{lastNav.label}» bölməsinə keç
-          </button>
-        ) : null}
 
         {history.isLoading ? <p className="text-sm text-slate-500">Yüklənir…</p> : null}
         {history.isError ? <p className="text-sm text-red-600">Yaddaş yüklənmədi. Səhifəni yenilə.</p> : null}
         {!history.isLoading && !history.isError && !history.data?.messages.length ? (
           <p className="text-sm text-slate-500">
-            Mikrofona basıb danışın və ya yazın — məsələn: «Əli Vəliyevin son iki imtahan nəticəsini çıxar» və ya «Maliyyəni aç».
+            Mikrofona basıb danışın və ya yazın — məsələn: «Menyuları göstər», «Hansı şagird yüksək nəticə toplayıb?», «Kursları göstər».
           </p>
         ) : null}
+        <div ref={bottomRef} />
       </div>
 
       {voiceErr ? <p className="text-[13px] text-[#d70015]">{voiceErr}</p> : null}
@@ -236,7 +301,7 @@ export default function SystemBrainPage() {
           className="h-11 flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px]"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Məsələn: Əli Vəliyevin son iki imtahan nəticəsini çıxar"
+          placeholder="Məsələn: Menyuları göstər · Hansı şagird yüksək nəticə toplayıb?"
           maxLength={2000}
         />
         <button

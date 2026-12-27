@@ -1,8 +1,10 @@
 """Hibrid Səsli İdarəetmə və Ümumi Beyin alətləri (Web + gələcək WhatsApp üçün vahid mühərrik).
 
-0 AZN lokal naviqasiya + rol/kurs izolyasiyalı canlı baza sorğuları:
+0 AZN lokal kliklənən menyu/siyahı + rol/kurs izolyasiyalı canlı baza sorğuları:
+- Menyular və bölmələr (bütün menyular və ya konkret bölmə)
+- Kurslar, son imtahanlar, şagirdlər siyahısı
 - Şagirdin son N imtahan nəticəsi (Skan + Onlayn)
-- Sinif / ümumi üzrə ən yüksək bal toplayan şagirdlər
+- Sinif / ümumi üzrə ən yüksək bal toplayan şagirdlər (Skan + Onlayn)
 - Kursun / sistemin bilet satışı və balansı
 """
 
@@ -82,6 +84,11 @@ def norm_az(text: str) -> str:
     return " ".join(s.split())
 
 
+def _fuzzy_name(text: str) -> str:
+    """Azərbaycan adlarında ə↔a↔e fərqini tolerant edir (məs. Ali ↔ Əli, Valiyev ↔ Vəliyev)."""
+    return norm_az(text).replace("a", "e")
+
+
 def strip_az_suffix(word: str) -> str:
     w = word.strip()
     if len(w) <= 3:
@@ -133,58 +140,104 @@ async def get_ai_quota(db: AsyncSession, user: User) -> dict[str, int | None]:
     return {"used": used, "limit": limit, "remaining": max(0, limit - used)}
 
 
-# ----- 1) 0 AZN Naviqasiya -----
+# ----- 1) 0 AZN Menyular və Bölmələr (kliklənən kartlarla) -----
 
-_NAV_RULES: list[tuple[tuple[str, ...], str, str, tuple[UserRole, ...]]] = [
-    (("maliyye", "gelir", "budce"), "/admin/finance", "Maliyyə", (UserRole.ADMIN,)),
-    (("istifadeciler", "userler"), "/admin/users", "İstifadəçilər", (UserRole.ADMIN,)),
-    (("xeberler", "elanlar"), "/admin/content", "Xəbərlər və elanlar", (UserRole.ADMIN,)),
-    (("bildiris", "push"), "/admin/notifications", "Push bildirişlər", (UserRole.ADMIN,)),
-    (("ayarlar", "sistem ayarlari", "parametrler"), "/admin/settings", "Sistem ayarları", (UserRole.ADMIN,)),
-    (("bilet satislari",), "/admin/ticket-sales", "Bilet satışları", (UserRole.ADMIN,)),
-    (("satis", "tarif"), "/sales-tools", "Satış", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("movzu", "movzular", "imtahan movzu"), "/exam-topics", "İmtahan mövzuları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("movzu", "movzular", "imtahan movzu"), "/movzular", "İmtahan mövzuları", (UserRole.STUDENT,)),
-    (("sual bazasi", "suallar"), "/question-bank", "Sual bazası", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("skan", "oxut", "vereq oxut"), "/scan", "Skan", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("neticeler", "hesabat"), "/reports", "Nəticələr", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("bilet yoxla", "qr yoxla"), "/bilet-yoxla", "Bilet yoxla", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("aciq sual", "yoxlama", "esse"), "/yoxlama", "Açıq sual yoxlaması", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR, UserRole.TEACHER)),
-    (("sertifikat",), "/certificates", "Sertifikatlar", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("sertifikat",), "/sertifikatlar", "Sertifikatlarım", (UserRole.STUDENT,)),
-    (("hesablama", "bal dusturu"), "/scoring-profiles", "Hesablama", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("cavablar", "imtahanlar", "sessiyalar"), "/exams", "Cavablar", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("sagirder", "sagirdler", "telebeler"), "/students", "Şagirdlər", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("kurslar",), "/courses", "Kurslar", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
-    (("idare paneli", "ana sehife", "kabinet"), "/", "İdarə paneli", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR, UserRole.STUDENT)),
+_NAV_RULES: list[tuple[tuple[str, ...], str, str, str, tuple[UserRole, ...]]] = [
+    (("idare paneli", "ana sehife", "kabinet"), "/", "İdarə paneli", "Ümumi xülasə və göstəricilər", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR, UserRole.STUDENT)),
+    (("maliyye", "budce"), "/admin/finance", "Maliyyə", "Gəlir, balans və ödəniş hesabatı", (UserRole.ADMIN,)),
+    (("bilet satislari",), "/admin/ticket-sales", "Bilet satışları", "Bütün bilet sifarişləri", (UserRole.ADMIN,)),
+    (("satis", "tarif"), "/sales-tools", "Satış", "Kurs qiymətləri və satış ayarları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("movzu", "movzular", "imtahan movzu"), "/exam-topics", "İmtahan mövzuları", "Mövzu paketləri və PNG afişalar", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("movzu", "movzular", "imtahan movzu"), "/movzular", "İmtahan mövzuları", "İmtahana düşən mövzular", (UserRole.STUDENT,)),
+    (("neticeler", "hesabat"), "/reports", "Nəticələr", "İmtahan nəticələri və reytinq", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("skan", "oxut", "vereq oxut"), "/scan", "Skan", "Cavab vərəqlərinin oxudulması", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("cavablar",), "/exams", "Cavablar və imtahanlar", "İmtahanlar və cavab açarları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("sual bazasi", "suallar"), "/question-bank", "Sual bazası", "Fənn və mövzu üzrə suallar", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("kitabca", "sual kitabca"), "/question-booklets", "Sual kitabçaları", "Çap üçün kitabça hazırlığı", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("dizayner", "cavab vereqi"), "/designer", "Cavab vərəqi", "Optik cavab vərəqi dizayneri", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("struktur", "imtahan strukturu"), "/exam-structure", "İmtahan strukturu", "Fənn və blok strukturları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("hesablama", "bal dusturu"), "/scoring-profiles", "Hesablama", "Bal hesablama profilləri", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("bilet yoxla", "qr yoxla"), "/bilet-yoxla", "Bilet yoxla", "QR ilə bilet yoxlaması", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("aciq sual", "yoxlama", "esse"), "/yoxlama", "Açıq sual yoxlaması", "Müəllim yoxlama paneli", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR, UserRole.TEACHER)),
+    (("sertifikat",), "/certificates", "Sertifikatlar", "Şagird sertifikatları", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("sertifikat",), "/sertifikatlar", "Sertifikatlarım", "Qazandığınız sertifikatlar", (UserRole.STUDENT,)),
+    (("istifadeciler", "userler"), "/admin/users", "İstifadəçilər", "Admin, menecer və şagird hesabları", (UserRole.ADMIN,)),
+    (("operatorlar",), "/operators", "Operatorlar", "Kurs operatorlarının idarəsi", (UserRole.ADMIN, UserRole.MANAGER)),
+    (("xeberler", "elanlar"), "/admin/content", "Xəbərlər və elanlar", "Sayt elanları və xəbərləri", (UserRole.ADMIN,)),
+    (("bildiris", "push"), "/admin/notifications", "Push bildirişlər", "Mobil və web bildirişlər", (UserRole.ADMIN,)),
+    (("ayarlar", "sistem ayarlari", "parametrler"), "/admin/settings", "Sistem ayarları", "AI, ödəniş və sistem parametrləri", (UserRole.ADMIN,)),
+    (("sagirdler", "sagirder", "telebeler"), "/students", "Şagirdlər", "Şagird siyahısı və profilləri", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
+    (("kurslar",), "/courses", "Kurslar", "Kurslar və tariflər", (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR)),
 ]
 
-_NAV_VERB_RE = re.compile(r"\b(ac|kec|get|goster|apar|bolmesine|sehifesine|menyusuna)\b")
+_NAV_VERB_RE = re.compile(r"\b(ac|kec|get|goster|apar|bolmesine|sehifesine|menyusuna|siyahisi|ver|cixar)\b")
 
 
-async def _try_navigation(db: AsyncSession, user: User, norm: str) -> BrainActionResult | None:
-    # Əgər sual statistikadır ("ne qeder", "nece", "son", "bal", "neticesi") -> naviqasiya deyil, məlumat sorğusudur
-    if re.search(r"\b(ne qeder|nece|son|axirinci|bal|neticesi|neticelerini|en yuksek|top|kim|hansi)\b", norm):
+def _all_menus_for_user(user: User) -> BrainActionResult:
+    cards: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+    for _keys, path, label, desc_txt, roles in _NAV_RULES:
+        if user.role not in roles or path in seen_paths:
+            continue
+        seen_paths.add(path)
+        cards.append({
+            "kind": "menu",
+            "title": label,
+            "subtitle": desc_txt,
+            "metric": "Aç →",
+            "to": path,
+        })
+    return BrainActionResult(
+        answer=f"Sizin rolunuz üçün {len(cards)} əsas bölmə mövcuddur. İstədiyinizin üzərinə klikləyərək birbaşa aça bilərsiniz:",
+        spoken_text=f"Bölmələr hazırdır, ekranda istədiyinizin üzərinə klikləyin.",
+        cards=cards,
+    )
+
+
+async def _try_menu_or_course_nav(db: AsyncSession, user: User, norm: str) -> BrainActionResult | None:
+    # "Menyuları göstər", "bütün bölmələr", "səhifələr"
+    if re.search(r"\b(menyu\w*|bolme\w*|sehife\w*)\b", norm) and not re.search(
+        r"\b(maliyye|skan|satis|movzu|sual|sertifikat|ayar|bildiris|xeber|istifadeci)\b", norm
+    ):
+        return _all_menus_for_user(user)
+
+    # Əgər sual statistikadır -> menyu deyil, canlı baza sorğusudur
+    if re.search(
+        r"\b(ne qeder|nece|son|axirinci|bal|netice\w*|en yuksek|yuksek|top|lider|kim|hansi)\b",
+        norm,
+    ):
         return None
 
-    # "[Kurs adı] kursunu aç"
-    m_course = re.search(r"^(.+?)\s+kurs\w*\s+(ac|goster|kec)$", norm)
+    # "[Kurs adı] kursunu aç / göstər"
+    m_course = re.search(r"^(.+?)\s+kurs\w*\s*(ac|goster|kec)?$", norm)
     if m_course and user.role in (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR):
-        q_name = m_course.group(1).strip()
-        cids = await scoped_course_ids(db, user)
-        stmt = select(Course)
-        if cids is not None:
-            if not cids:
-                return None
-            stmt = stmt.where(Course.id.in_(cids))
-        courses = list((await db.scalars(stmt)).all())
-        for c in courses:
-            if q_name and q_name in norm_az(c.name):
+        q_name = _fuzzy_name(m_course.group(1).strip())
+        if q_name and q_name not in ("butun", "menim", "bizim", "butun"):
+            cids = await scoped_course_ids(db, user)
+            stmt = select(Course)
+            if cids is not None:
+                if not cids:
+                    return None
+                stmt = stmt.where(Course.id.in_(cids))
+            courses = list((await db.scalars(stmt)).all())
+            matched = [c for c in courses if q_name in _fuzzy_name(c.name)]
+            if matched:
+                cards = [
+                    {
+                        "kind": "course",
+                        "title": c.name,
+                        "subtitle": c.address or "Kurs paneli",
+                        "metric": "Aç →",
+                        "to": f"/courses/{c.id}",
+                    }
+                    for c in matched[:8]
+                ]
                 return BrainActionResult(
-                    answer=f"«{c.name}» kursu açılır.",
-                    spoken_text=f"{c.name} kursu açılır.",
-                    navigate_to=f"/courses/{c.id}",
-                    navigate_label=c.name,
+                    answer=f"Tapılan kurs ({len(cards)}). Açmaq üçün üzərinə klikləyin:",
+                    spoken_text=f"{matched[0].name} kursu hazırdır, açmaq üçün üzərinə klikləyin.",
+                    navigate_to=f"/courses/{matched[0].id}" if len(matched) == 1 else None,
+                    navigate_label=matched[0].name if len(matched) == 1 else None,
+                    cards=cards,
                 )
 
     words = norm.split()
@@ -192,21 +245,161 @@ async def _try_navigation(db: AsyncSession, user: User, norm: str) -> BrainActio
     if not has_verb and len(words) > 3:
         return None
 
-    for keys, path, label, roles in _NAV_RULES:
-        if user.role not in roles:
+    # "kursları göstər", "şagirdləri göstər", "imtahanları göstər" kimi siyahı sorğularını aşağıdakı canlı siyahı alətlərinə burax
+    if re.search(r"\b(kurslar\w*|sagirdler\w*|telebeler\w*|imtahanlar\w*)\b", norm) and re.search(
+        r"\b(goster|siyahisi|ver|cixar|neler|var)\b", norm
+    ):
+        return None
+
+    matched_cards: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+    for keys, path, label, desc_txt, roles in _NAV_RULES:
+        if user.role not in roles or path in seen_paths:
             continue
-        for k in keys:
-            if k in norm:
-                return BrainActionResult(
-                    answer=f"«{label}» bölməsi açılır.",
-                    spoken_text=f"{label} bölməsi açılır.",
-                    navigate_to=path,
-                    navigate_label=label,
-                )
+        if any(k in norm for k in keys):
+            seen_paths.add(path)
+            matched_cards.append({
+                "kind": "menu",
+                "title": label,
+                "subtitle": desc_txt,
+                "metric": "Aç →",
+                "to": path,
+            })
+
+    if matched_cards:
+        first = matched_cards[0]
+        return BrainActionResult(
+            answer=f"«{first['title']}» bölməsi hazırdır — keçmək üçün aşağıdakı karta klikləyin:"
+            if len(matched_cards) == 1
+            else "Uyğun bölmələr — açmaq üçün üzərinə klikləyin:",
+            spoken_text=f"{first['title']} bölməsi ekrandadır, üzərinə klikləyib aça bilərsiniz.",
+            navigate_to=first["to"] if len(matched_cards) == 1 else None,
+            navigate_label=first["title"] if len(matched_cards) == 1 else None,
+            cards=matched_cards,
+        )
     return None
 
 
-# ----- 2) Canlı Baza Aləti: Şagirdin son N imtahan nəticəsi -----
+# ----- 2) Canlı Siyahılar: Kurslar, İmtahanlar, Şagirdlər (kliklənən kartlar) -----
+
+
+async def query_courses_list(db: AsyncSession, user: User) -> BrainActionResult:
+    cids = await scoped_course_ids(db, user)
+    stmt = select(Course).order_by(Course.id.desc()).limit(12)
+    if cids is not None:
+        if not cids:
+            return BrainActionResult(answer="Hesabınıza bağlı kurs tapılmadı.")
+        stmt = stmt.where(Course.id.in_(cids))
+    courses = list((await db.scalars(stmt)).all())
+    if not courses:
+        return BrainActionResult(answer="Heç bir kurs tapılmadı.")
+
+    cards: list[dict[str, Any]] = []
+    for c in courses:
+        st_cnt = int(
+            await db.scalar(select(func.count()).select_from(Student).where(Student.course_id == c.id)) or 0
+        )
+        cards.append({
+            "kind": "course",
+            "title": c.name,
+            "subtitle": f"{st_cnt} şagird" + (f" · {c.address}" if c.address else ""),
+            "metric": "Kursa keç →",
+            "to": f"/courses/{c.id}",
+        })
+    cards.append({
+        "kind": "menu",
+        "title": "Bütün kurslar səhifəsi",
+        "subtitle": "Tam siyahı və yeni kurs yaratmaq",
+        "metric": "Aç →",
+        "to": "/courses",
+    })
+    return BrainActionResult(
+        answer=f"Sistemdə {len(courses)} kurs tapıldı. İstədiyinizin üzərinə klikləyib aça bilərsiniz:",
+        spoken_text=f"{len(courses)} kurs tapıldı, açmaq üçün üzərinə klikləyin.",
+        cards=cards,
+    )
+
+
+async def query_exams_list(db: AsyncSession, user: User, limit: int = 10) -> BrainActionResult:
+    cids = await scoped_course_ids(db, user)
+    stmt = select(Exam).order_by(Exam.id.desc()).limit(limit)
+    if cids is not None:
+        if not cids:
+            return BrainActionResult(answer="Hesabınıza bağlı kurs tapılmadı.")
+        stmt = stmt.where(Exam.course_id.in_(cids))
+    exams = list((await db.scalars(stmt)).all())
+    if not exams:
+        return BrainActionResult(answer="İmtahan tapılmadı.")
+
+    cards: list[dict[str, Any]] = []
+    for ex in exams:
+        dt_str = ex.scheduled_at.strftime("%d.%m.%Y") if ex.scheduled_at else "tarix təyin edilməyib"
+        cards.append({
+            "kind": "exam",
+            "title": ex.title,
+            "subtitle": f"{ex.question_count} sual · {dt_str}",
+            "metric": "Aç →",
+            "to": f"/exams/{ex.id}/dashboard",
+        })
+    cards.append({
+        "kind": "menu",
+        "title": "Bütün imtahanlar və cavablar",
+        "subtitle": "Tam siyahı",
+        "metric": "Aç →",
+        "to": "/exams",
+    })
+    return BrainActionResult(
+        answer=f"Son {len(exams)} imtahan — istədiyinin üzərinə klikləyib panelini aça bilərsiniz:",
+        spoken_text=f"Son {len(exams)} imtahan ekranda göstərildi.",
+        cards=cards,
+    )
+
+
+async def query_students_list(
+    db: AsyncSession,
+    user: User,
+    grade_level: int | None = None,
+    limit: int = 10,
+) -> BrainActionResult:
+    cids = await scoped_course_ids(db, user)
+    stmt = select(Student).order_by(Student.id.desc()).limit(limit)
+    if cids is not None:
+        if not cids:
+            return BrainActionResult(answer="Hesabınıza bağlı kurs tapılmadı.")
+        stmt = stmt.where(Student.course_id.in_(cids))
+    if grade_level is not None:
+        stmt = stmt.where(Student.grade_level == grade_level)
+
+    students = list((await db.scalars(stmt)).all())
+    label = f"{grade_level}-ci sinif üzrə " if grade_level else ""
+    if not students:
+        return BrainActionResult(answer=f"{label}şagird tapılmadı.")
+
+    cards: list[dict[str, Any]] = []
+    for st in students:
+        gr = f"{st.grade_level}-ci sinif" if st.grade_level else "sinif yoxdur"
+        cards.append({
+            "kind": "student",
+            "title": st.full_name,
+            "subtitle": f"{gr} · № {st.student_number}",
+            "metric": "Profil →",
+            "to": f"/students?student={st.id}",
+        })
+    cards.append({
+        "kind": "menu",
+        "title": "Bütün şagirdlər səhifəsi",
+        "subtitle": "Axtarış və filtr",
+        "metric": "Aç →",
+        "to": "/students",
+    })
+    return BrainActionResult(
+        answer=f"{label}{len(students)} şagird göstərilir — profilini açmaq üçün üzərinə klikləyin:",
+        spoken_text=f"{label}{len(students)} şagird ekranda göstərildi.",
+        cards=cards,
+    )
+
+
+# ----- 3) Canlı Baza Aləti: Şagirdin son N imtahan nəticəsi -----
 
 
 def _parse_limit(norm: str, default: int = 2) -> int:
@@ -224,32 +417,26 @@ def _parse_limit(norm: str, default: int = 2) -> int:
 
 def _extract_student_query(raw: str) -> str | None:
     norm = norm_az(raw)
-    if not re.search(r"\b(netice\w*|bal\w*|imtahan\w*)\b", norm):
+    if not re.search(r"\b(netice\w*|bal\w*|imtahan\w*|profil\w*)\b", norm):
         return None
-    # "Əli Vəliyevin son iki imtahan nəticəsini çıxar" -> "eli veliyev"
     stop_re = re.compile(
-        r"\b(son|axirinci|imtahan\w*|netice\w*|bal\w*|cixar|goster|de|tap|ver|haqqinda|"
+        r"\b(son|axirinci|imtahan\w*|netice\w*|bal\w*|profil\w*|cixar|goster|de|tap|ver|haqqinda|"
         r"sagird\w*|telebe\w*|bir|iki|uc|dord|bes|alti|yeddi|sekkiz|doqquz|on|\d+)\b"
     )
-    # Ad əsasən əmrin əvvəlində gəlir
-    before = re.split(r"\b(son|axirinci|imtahan\w*|netice\w*|bal\w*)\b", norm, maxsplit=1)[0].strip()
+    before = re.split(r"\b(son|axirinci|imtahan\w*|netice\w*|bal\w*|profil\w*)\b", norm, maxsplit=1)[0].strip()
     tokens = [t for t in before.split() if t and not stop_re.fullmatch(t)]
     if not tokens:
-        # "nəticəsini çıxar Əli Vəliyev" kimi tərs sıra
         tokens = [t for t in norm.split() if t and not stop_re.fullmatch(t)]
     cleaned = [strip_az_suffix(t) for t in tokens if len(t) >= 2]
     if not cleaned or len(cleaned) > 4:
         return None
-    # Ümumi sorğuları şagird adı kimi səhv tutma ("bu ay", "kursun", "9 cu sinif")
-    generic = {"bu", "ay", "gun", "il", "kurs", "sistem", "sinif", "en", "yuksek", "top", "bilet", "satis", "balans", "menim", "bizim", "butun"}
+    generic = {
+        "bu", "ay", "gun", "il", "kurs", "sistem", "sinif", "en", "yuksek", "asagi",
+        "top", "bilet", "satis", "balans", "menim", "bizim", "butun", "hansi", "kim", "toplayib", "yigib",
+    }
     if all(t in generic for t in cleaned):
         return None
     return " ".join(cleaned)
-
-
-def _fuzzy_name(text: str) -> str:
-    """Azərbaycan adlarında ə↔a↔e fərqini tolerant edir (məs. Ali ↔ Əli, Valiyev ↔ Vəliyev)."""
-    return norm_az(text).replace("a", "e")
 
 
 async def query_student_exam_results(
@@ -269,7 +456,6 @@ async def query_student_exam_results(
             return BrainActionResult(answer="Hesabınıza bağlı kurs tapılmadı.")
         stmt = stmt.where(Student.course_id.in_(cids))
 
-    # Yalnız bu scope-dakı şagirdlər arasında fuzzy Azərbaycanca uyğunluq (ə/e/a, ı/i, ş/s...)
     students = list((await db.scalars(stmt.order_by(Student.id.desc()).limit(3000))).all())
     q_tokens = [_fuzzy_name(strip_az_suffix(t)) for t in norm_az(student_query).split() if len(t) >= 2]
     if not q_tokens:
@@ -288,7 +474,6 @@ async def query_student_exam_results(
     st = matches[0]
     course = await db.get(Course, st.course_id) if st.course_id else None
 
-    # 1) Skan nəticələri
     scan_rows = (
         await db.execute(
             select(ScanResult, Exam)
@@ -300,7 +485,6 @@ async def query_student_exam_results(
         )
     ).all()
 
-    # 2) Onlayn imtahan cəhdləri
     att_rows = (
         await db.execute(
             select(ExamAttempt, Exam)
@@ -345,13 +529,21 @@ async def query_student_exam_results(
     grade_str = f"{st.grade_level}-ci sinif" if st.grade_level else "sinif təyin edilməyib"
     course_str = f" · {course.name}" if course else ""
 
+    profile_card = {
+        "kind": "student",
+        "title": st.full_name,
+        "subtitle": f"{grade_str}{course_str} · № {st.student_number}",
+        "metric": "Profil →",
+        "to": f"/students?student={st.id}",
+    }
+
     if not top_items:
         msg = f"{st.full_name} ({grade_str}{course_str}) üçün hələ imtahan nəticəsi tapılmadı."
-        return BrainActionResult(answer=msg, spoken_text=msg)
+        return BrainActionResult(answer=msg, spoken_text=msg, cards=[profile_card])
 
     lines = [f"**{st.full_name}** ({grade_str}{course_str}) — son {len(top_items)} imtahan nəticəsi:"]
     spoken_parts = [f"{st.full_name} üzrə son {len(top_items)} imtahan nəticəsi:"]
-    cards: list[dict[str, Any]] = []
+    cards: list[dict[str, Any]] = [profile_card]
     for idx, it in enumerate(top_items, start=1):
         dt_str = it["at"].strftime("%d.%m.%Y") if it["at"] else "—"
         score_txt = (
@@ -366,7 +558,7 @@ async def query_student_exam_results(
             "title": it["exam_title"],
             "subtitle": f"{st.full_name} · {it['mode']} · {dt_str}",
             "metric": score_txt,
-            "to": f"/reports?exam_id={it['exam_id']}",
+            "to": f"/reports?exam={it['exam_id']}",
         })
 
     if len(matches) > 1:
@@ -380,7 +572,7 @@ async def query_student_exam_results(
     )
 
 
-# ----- 3) Canlı Baza Aləti: Top şagirdlər -----
+# ----- 4) Canlı Baza Aləti: Top / Yüksək bal toplayan şagirdlər (Skan + Onlayn) -----
 
 
 async def query_top_students(
@@ -390,46 +582,104 @@ async def query_top_students(
     limit: int = 5,
 ) -> BrainActionResult:
     cids = await scoped_course_ids(db, user)
-    stmt = (
-        select(Student.full_name, Student.grade_level, ScanResult.score, ScanResult.max_score, Exam.title, Exam.id)
+    if cids is not None and not cids:
+        return BrainActionResult(answer="Hesabınıza bağlı kurs tapılmadı.")
+
+    # 1) Skan nəticələri
+    scan_stmt = (
+        select(
+            Student.id,
+            Student.full_name,
+            Student.grade_level,
+            ScanResult.score,
+            ScanResult.max_score,
+            Exam.title,
+            Exam.id,
+        )
         .join(Student, Student.id == ScanResult.student_id)
         .join(ScanSession, ScanSession.id == ScanResult.session_id)
         .join(Exam, Exam.id == ScanSession.exam_id)
         .where(ScanResult.status == ResultStatus.OK, ScanResult.score.is_not(None))
     )
+    # 2) Onlayn nəticələr
+    att_stmt = (
+        select(
+            Student.id,
+            Student.full_name,
+            Student.grade_level,
+            ExamAttempt.score,
+            ExamAttempt.max_score,
+            Exam.title,
+            Exam.id,
+        )
+        .join(Student, Student.id == ExamAttempt.student_id)
+        .join(Exam, Exam.id == ExamAttempt.exam_id)
+        .where(ExamAttempt.submitted_at.is_not(None), ExamAttempt.score.is_not(None))
+    )
+
     if cids is not None:
-        if not cids:
-            return BrainActionResult(answer="Hesabınıza bağlı kurs tapılmadı.")
-        stmt = stmt.where(Student.course_id.in_(cids))
+        scan_stmt = scan_stmt.where(Student.course_id.in_(cids))
+        att_stmt = att_stmt.where(Student.course_id.in_(cids))
     if grade_level is not None:
-        stmt = stmt.where(Student.grade_level == grade_level)
+        scan_stmt = scan_stmt.where(Student.grade_level == grade_level)
+        att_stmt = att_stmt.where(Student.grade_level == grade_level)
 
-    rows = (await db.execute(stmt.order_by(desc(ScanResult.score), desc(ScanResult.id)).limit(limit))).all()
+    scan_rows = (await db.execute(scan_stmt.order_by(desc(ScanResult.score), desc(ScanResult.id)).limit(limit * 2))).all()
+    att_rows = (await db.execute(att_stmt.order_by(desc(ExamAttempt.score), desc(ExamAttempt.id)).limit(limit * 2))).all()
+
+    merged: list[tuple[int, str, int | None, float, float | None, str, int, str]] = []
+    for st_id, name, gr, sc, ms, ex_title, ex_id in scan_rows:
+        merged.append((int(st_id), name, gr, float(sc or 0.0), float(ms) if ms else None, ex_title, int(ex_id), "Skan"))
+    for st_id, name, gr, sc, ms, ex_title, ex_id in att_rows:
+        merged.append((int(st_id), name, gr, float(sc or 0.0), float(ms) if ms else None, ex_title, int(ex_id), "Onlayn"))
+
+    merged.sort(key=lambda r: r[3], reverse=True)
+    top_rows = merged[:limit]
+
     label = f"{grade_level}-ci sinif üzrə " if grade_level else ""
-    if not rows:
-        msg = f"{label}ən yüksək bal nəticəsi tapılmadı."
-        return BrainActionResult(answer=msg, spoken_text=msg)
+    if not top_rows:
+        msg = f"{label}hələ imtahan balı qeydə alınmış şagird tapılmadı."
+        return BrainActionResult(
+            answer=msg,
+            spoken_text=msg,
+            cards=[
+                {
+                    "kind": "menu",
+                    "title": "Nəticələr bölməsi",
+                    "subtitle": "İmtahan nəticələrinə bax",
+                    "metric": "Aç →",
+                    "to": "/reports",
+                }
+            ],
+        )
 
-    lines = [f"{label}Ən yüksək bal toplayan {len(rows)} şagird:"]
+    lines = [f"{label}Ən yüksək nəticə toplayan {len(top_rows)} şagird (profil üçün klikləyin):"]
     spoken = [f"{label}ən yüksək bal toplayan şagirdlər:"]
     cards: list[dict[str, Any]] = []
-    for idx, (name, gr, score, max_s, ex_title, ex_id) in enumerate(rows, start=1):
-        sc = round(float(score or 0.0), 2)
-        ms = round(float(max_s or 0.0), 2) if max_s else None
-        metric = f"{sc} / {ms} bal" if ms else f"{sc} bal"
-        lines.append(f"{idx}) {name} ({gr or '—'}-ci sinif) — {metric} · {ex_title}")
-        spoken.append(f"{idx}-ci {name}, {sc} bal.")
+    for idx, (st_id, name, gr, sc, ms, ex_title, ex_id, mode) in enumerate(top_rows, start=1):
+        sc_r = round(sc, 2)
+        ms_r = round(ms, 2) if ms else None
+        metric = f"{sc_r} / {ms_r} bal" if ms_r else f"{sc_r} bal"
+        lines.append(f"{idx}) {name} ({gr or '—'}-ci sinif) — {metric} · {ex_title} ({mode})")
+        spoken.append(f"{idx}-ci {name}, {sc_r} bal.")
         cards.append({
             "kind": "top_student",
             "title": f"{idx}. {name}",
-            "subtitle": f"{ex_title} · {gr or '—'}-ci sinif",
+            "subtitle": f"{ex_title} ({mode}) · {gr or '—'}-ci sinif",
             "metric": metric,
-            "to": f"/reports?exam_id={ex_id}",
+            "to": f"/students?student={st_id}",
         })
+    cards.append({
+        "kind": "menu",
+        "title": "Tam reytinq və nəticələr",
+        "subtitle": "Bütün imtahan hesabatları",
+        "metric": "Aç →",
+        "to": f"/reports?exam={top_rows[0][6]}",
+    })
     return BrainActionResult(answer="\n".join(lines), spoken_text=" ".join(spoken), cards=cards)
 
 
-# ----- 4) Canlı Baza Aləti: Satış və Balans -----
+# ----- 5) Canlı Baza Aləti: Satış və Balans -----
 
 
 async def query_sales_and_balance(
@@ -501,14 +751,16 @@ async def try_local_command(db: AsyncSession, user: User, raw_message: str) -> B
     if not norm:
         return None
 
-    # 1) Naviqasiya
-    nav = await _try_navigation(db, user, norm)
+    # 1) Menyular / konkret bölmə / konkret kurs kartı
+    nav = await _try_menu_or_course_nav(db, user, norm)
     if nav is not None:
         return nav
 
     if user.role in (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR):
-        # 2) Top / ən yüksək bal toplayan şagirdlər
-        if re.search(r"\b(en yuksek|top|lider|birinci yer)\b", norm) and re.search(r"\b(sagird|bal|netice|sinif)\b", norm):
+        # 2) Top / yüksək bal toplayan şagirdlər ("hansı şagird yüksək nəticə toplayıb?", "ən yüksək bal", "top 5")
+        if re.search(
+            r"\b(en yuksek|yuksek|top|lider|birinci yer|en yaxsi|en cox|cox bal|rekord)\b", norm
+        ) and re.search(r"\b(sagird\w*|telebe\w*|bal\w*|netice\w*|sinif\w*|toplay\w*|yig\w*|kim\w*)\b", norm):
             m_g = re.search(r"\b([1-9]|1[01])\s*(ci|cu|uncu)?\s*sinif\b", norm)
             grade = int(m_g.group(1)) if m_g else None
             m_lim = re.search(r"\btop\s+(\d{1,2})\b|\b(\d{1,2})\s+sagird\b", norm)
@@ -525,7 +777,27 @@ async def try_local_command(db: AsyncSession, user: User, raw_message: str) -> B
                 return await query_sales_and_balance(db, user, days=7, period_label="son 7 gün")
             return await query_sales_and_balance(db, user, days=30, period_label="son 30 gün")
 
-        # 4) Konkret şagirdin son N imtahan nəticəsi
+        # 4) Kurslar siyahısı ("kursları göstər", "hansı kurslar var")
+        if re.search(r"\b(kurslar\w*|hansi kurs\w*)\b", norm) and re.search(
+            r"\b(goster|siyahisi|ver|cixar|var|hansi|nece)\b", norm
+        ):
+            return await query_courses_list(db, user)
+
+        # 5) İmtahanlar siyahısı ("imtahanları göstər", "son imtahanlar", "hansı imtahanlar var")
+        if re.search(r"\b(imtahanlar\w*|hansi imtahan\w*)\b", norm) and re.search(
+            r"\b(goster|siyahisi|ver|cixar|var|hansi|son)\b", norm
+        ):
+            return await query_exams_list(db, user)
+
+        # 6) Şagirdlər siyahısı ("şagirdləri göstər", "9-cu sinif şagirdləri")
+        if re.search(r"\b(sagirdler\w*|telebeler\w*)\b", norm) and re.search(
+            r"\b(goster|siyahisi|ver|cixar|var|hansi|son|sinif)\b", norm
+        ):
+            m_g = re.search(r"\b([1-9]|1[01])\s*(ci|cu|uncu)?\s*sinif\b", norm)
+            grade = int(m_g.group(1)) if m_g else None
+            return await query_students_list(db, user, grade_level=grade)
+
+        # 7) Konkret şagirdin son N imtahan nəticəsi
         st_q = _extract_student_query(raw_message)
         if st_q:
             lim = _parse_limit(norm, default=2)

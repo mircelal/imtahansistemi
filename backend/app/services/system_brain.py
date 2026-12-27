@@ -32,6 +32,39 @@ import httpx
 
 _SECRET = re.compile(r"(şifrə|sifre|password|token|\bfin\b)", re.I)
 _NOTE_CAP = 40
+_CARDS_MARKER = "\n<<<BRAIN_CARDS>>>"
+
+
+def pack_message_content(text: str, cards: list[dict] | None) -> str:
+    clean = (text or "").strip()[:4000]
+    if not cards:
+        return clean
+    compact = [
+        {
+            "kind": str(c.get("kind") or "item"),
+            "title": str(c.get("title") or "")[:140],
+            "subtitle": str(c.get("subtitle") or "")[:180],
+            "metric": str(c.get("metric") or "")[:60],
+            "to": str(c.get("to") or "")[:200],
+        }
+        for c in cards[:24]
+    ]
+    return f"{clean}{_CARDS_MARKER}{json.dumps(compact, ensure_ascii=False)}"
+
+
+def unpack_message_content(raw: str) -> tuple[str, list[dict]]:
+    if not raw:
+        return "", []
+    if _CARDS_MARKER not in raw:
+        return raw, []
+    text, payload = raw.split(_CARDS_MARKER, 1)
+    try:
+        parsed = json.loads(payload)
+        if isinstance(parsed, list):
+            return text.strip(), [c for c in parsed if isinstance(c, dict)]
+    except json.JSONDecodeError:
+        pass
+    return text.strip(), []
 
 
 def clean_note(value: object) -> str:
@@ -203,7 +236,14 @@ async def answer_rich(db: AsyncSession, user: User, question: str) -> dict:
     if local_res is not None:
         now = datetime.utcnow()
         db.add(SystemBrainMessage(user_id=user.id, role="local_user", content=question[:2000], created_at=now))
-        db.add(SystemBrainMessage(user_id=user.id, role="local_assistant", content=local_res.answer[:4000], created_at=now))
+        db.add(
+            SystemBrainMessage(
+                user_id=user.id,
+                role="local_assistant",
+                content=pack_message_content(local_res.answer, local_res.cards),
+                created_at=now,
+            )
+        )
         await db.commit()
         quota = await get_ai_quota(db, user)
         return {
@@ -244,7 +284,7 @@ async def answer_rich(db: AsyncSession, user: User, question: str) -> dict:
     memory = "\n".join(f"- {n.content}" for n in notes) or "- hələ yaddaş yoxdur"
     process_text = "\n".join(f"- {line}" for line in processes) or "- son proses yoxdur"
     transcript = "\n".join(
-        f"{'user' if 'user' in m.role else 'assistant'}: {m.content}" for m in past[-8:]
+        f"{'user' if 'user' in m.role else 'assistant'}: {unpack_message_content(m.content)[0]}" for m in past[-8:]
     )
     prompt = (
         "Sən imtahan sisteminin səsli ümumi beynisən. Azərbaycan dilində, qısa, səlis və bu istifadəçiyə uyğun cavab ver.\n"
