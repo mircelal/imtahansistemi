@@ -12,6 +12,13 @@ import Badge from "../../components/ui/Badge";
 import PageHeader from "../../components/ui/PageHeader";
 import { useAuthStore } from "../../store/authStore";
 import {
+  hasNativeInstallPrompt,
+  isIosDevice,
+  isRunningStandalone,
+  subscribePwaInstall,
+  triggerNativeInstall,
+} from "../../utils/pwaInstall";
+import {
   isSpeechRecognitionSupported,
   speakAz,
   startVoiceListening,
@@ -184,8 +191,23 @@ export default function SystemBrainPage() {
   const [listening, setListening] = useState(false);
   const [voiceErr, setVoiceErr] = useState<string | null>(null);
   const [speakEnabled, setSpeakEnabled] = useState(true);
+  const [canInstallNative, setCanInstallNative] = useState(() => hasNativeInstallPrompt());
+  const [standalone] = useState(() => isRunningStandalone());
+  const [installGuideOpen, setInstallGuideOpen] = useState(false);
   const stopListenRef = useRef<(() => void) | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    return subscribePwaInstall(() => setCanInstallNative(hasNativeInstallPrompt()));
+  }, []);
+
+  const handleAddToHome = async () => {
+    if (canInstallNative) {
+      const res = await triggerNativeInstall();
+      if (res !== "unavailable") return;
+    }
+    setInstallGuideOpen(true);
+  };
 
   const history = useQuery({ queryKey: ["system-brain"], queryFn: brainHistory });
 
@@ -278,9 +300,51 @@ export default function SystemBrainPage() {
             >
               {speakEnabled ? "🔊 Səsli cavab: Açıq" : "🔇 Səsli cavab: Bağlı"}
             </button>
+            {!standalone ? (
+              <button
+                type="button"
+                onClick={() => void handleAddToHome()}
+                className="min-h-9 rounded-[10px] bg-[#0f766e] px-3 text-[12px] font-semibold text-white transition hover:bg-[#0d5f59]"
+              >
+                📲 Ana ekrana əlavə et
+              </button>
+            ) : null}
           </div>
         }
       />
+
+      {installGuideOpen ? (
+        <div className="rounded-2xl border border-teal-200 bg-teal-50/80 p-4 text-[13px] text-[#1d1d1f]">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <img
+                src="/icons/beyin-192.png"
+                alt="Ümumi Beyin"
+                className="h-12 w-12 shrink-0 rounded-2xl shadow-sm"
+              />
+              <div>
+                <p className="font-semibold">«Ümumi Beyin»i telefonun əsas ekranına 1×1 ikon kimi əlavə et</p>
+                {isIosDevice() ? (
+                  <p className="mt-1 text-[12.5px] text-[#3c3c43]">
+                    Safari-də aşağıdakı <strong>Paylaş (↑)</strong> düyməsinə toxunun → <strong>«Ana ekrana əlavə et»</strong> → <strong>«Əlavə et»</strong>.
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[12.5px] text-[#3c3c43]">
+                    Brauzerin yuxarı sağ küncündəki <strong>⋮</strong> menyusuna toxunun → <strong>«Əsas ekrana əlavə et»</strong> → <strong>«Əlavə et»</strong>. İkona toxunduqda birbaşa Ümumi Beyin açılacaq.
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setInstallGuideOpen(false)}
+              className="rounded-lg px-2 py-1 text-[13px] text-[#6e6e73] hover:bg-white/70"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      ) : null}
 
       {history.data?.notes?.length ? (
         <div className="flex flex-wrap gap-2">
