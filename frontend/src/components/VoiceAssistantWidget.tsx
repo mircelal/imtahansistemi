@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { brainChat, type BrainChatResponse } from "../api/systemBrain";
+import { brainChat, type BrainCard, type BrainChatResponse } from "../api/systemBrain";
+import MiniPagePreview from "./MiniPagePreview";
 import { useAuthStore } from "../store/authStore";
 import {
   isSpeechRecognitionSupported,
@@ -22,6 +23,7 @@ export default function VoiceAssistantWidget() {
   const [speakOn, setSpeakOn] = useState(true);
   const [err, setErr] = useState<string | null>(null);
   const [lastRes, setLastRes] = useState<BrainChatResponse | null>(null);
+  const [activeCard, setActiveCard] = useState<BrainCard | null>(null);
   const stopRef = useRef<(() => void) | null>(null);
 
   const chatMut = useMutation({
@@ -29,6 +31,7 @@ export default function VoiceAssistantWidget() {
     onSuccess: (res) => {
       setErr(null);
       setLastRes(res);
+      setActiveCard(res.cards?.find((c) => Boolean(c.to)) ?? null);
       setText("");
       void qc.invalidateQueries({ queryKey: ["system-brain"] });
       if (speakOn && (res.spoken_text || res.answer)) {
@@ -131,30 +134,50 @@ export default function VoiceAssistantWidget() {
           </div>
 
           {lastRes ? (
-            <div className="mb-3 max-h-56 space-y-2 overflow-y-auto rounded-xl bg-[#f5f5f7] p-3 text-[13px] text-[#1d1d1f]">
+            <div className="mb-3 max-h-[360px] space-y-2.5 overflow-y-auto rounded-xl bg-[#f5f5f7] p-3 text-[13px] text-[#1d1d1f]">
               <p className="whitespace-pre-wrap leading-snug">{lastRes.answer}</p>
-              {lastRes.cards && lastRes.cards.length > 0 ? (
+              {lastRes.cards && lastRes.cards.length > 1 ? (
                 <div className="space-y-1.5 pt-1">
-                  {lastRes.cards.map((c, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      onClick={() => {
-                        if (c.to) {
-                          navigate(c.to);
-                          setOpen(false);
-                        }
-                      }}
-                      className="flex w-full items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 text-left shadow-2xs hover:bg-emerald-50"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-[12px] font-semibold text-[#1d1d1f]">{c.title}</p>
-                        <p className="truncate text-[11px] text-[#6e6e73]">{c.subtitle}</p>
-                      </div>
-                      <span className="shrink-0 text-[12px] font-bold text-emerald-700">{c.metric}</span>
-                    </button>
-                  ))}
+                  {lastRes.cards.map((c, i) => {
+                    const selected = activeCard?.to === c.to && activeCard?.title === c.title;
+                    return (
+                      <button
+                        key={i}
+                        type="button"
+                        onClick={() => {
+                          if (!c.to) return;
+                          if (selected) {
+                            navigate(c.to);
+                            setOpen(false);
+                          } else {
+                            setActiveCard(c);
+                          }
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg bg-white px-2.5 py-2 text-left shadow-2xs transition hover:bg-blue-50 ${
+                          selected ? "ring-2 ring-[#007aff]" : ""
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-[12px] font-semibold text-[#1d1d1f]">{c.title}</p>
+                          <p className="truncate text-[11px] text-[#6e6e73]">{c.subtitle}</p>
+                        </div>
+                        <span className="shrink-0 text-[12px] font-bold text-[#007aff]">{c.metric}</span>
+                      </button>
+                    );
+                  })}
                 </div>
+              ) : null}
+              {activeCard?.to ? (
+                <MiniPagePreview
+                  to={activeCard.to}
+                  title={activeCard.title}
+                  subtitle={activeCard.subtitle}
+                  height={165}
+                  onOpenFull={(to) => {
+                    navigate(to);
+                    setOpen(false);
+                  }}
+                />
               ) : null}
             </div>
           ) : (

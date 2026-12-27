@@ -112,6 +112,7 @@ export default function AppShell() {
   const location = useLocation();
   const isDesignerRoute = location.pathname.startsWith("/designer");
   const isWizardRoute = /\/exams\/yarat\/?$/.test(location.pathname);
+  const isEmbeddedPreview = new URLSearchParams(location.search).get("embed") === "1";
   const lockMainScroll = isDesignerRoute;
 
   useEffect(() => {
@@ -166,37 +167,41 @@ export default function AppShell() {
           : "min-h-screen flex-col md:h-screen md:max-h-screen md:flex-row md:overflow-hidden"
       }`}
     >
-      <MobileHeader
-        systemName={systemName}
-        hasLogo={hasLogo}
-        logoVersion={logoVersion}
-        menuOpen={menuOpen}
-        onToggleMenu={() => setMenuOpen((o) => !o)}
-        user={user}
-      />
+      {!isEmbeddedPreview ? (
+        <>
+          <MobileHeader
+            systemName={systemName}
+            hasLogo={hasLogo}
+            logoVersion={logoVersion}
+            menuOpen={menuOpen}
+            onToggleMenu={() => setMenuOpen((o) => !o)}
+            user={user}
+          />
 
-      {menuOpen ? (
-        <div
-          className="fixed inset-0 z-40 bg-black/25 backdrop-blur-[2px] md:hidden"
-          aria-hidden
-          onClick={() => setMenuOpen(false)}
-        />
+          {menuOpen ? (
+            <div
+              className="fixed inset-0 z-40 bg-black/25 backdrop-blur-[2px] md:hidden"
+              aria-hidden
+              onClick={() => setMenuOpen(false)}
+            />
+          ) : null}
+
+          <Sidebar
+            collapsed={collapsed}
+            onToggleCollapsed={toggleCollapsed}
+            onNavClick={() => setMenuOpen(false)}
+            systemName={systemName}
+            hasLogo={hasLogo}
+            logoVersion={logoVersion}
+            user={user}
+            onLogout={handleLogout}
+            sidebarWidthPx={sidebarWidthPx}
+            menuOpen={menuOpen}
+            bookletCourseSalesEnabled={bookletCourseSalesEnabled}
+            courseExamB2cSalesEnabled={courseExamB2cSalesEnabled}
+          />
+        </>
       ) : null}
-
-      <Sidebar
-        collapsed={collapsed}
-        onToggleCollapsed={toggleCollapsed}
-        onNavClick={() => setMenuOpen(false)}
-        systemName={systemName}
-        hasLogo={hasLogo}
-        logoVersion={logoVersion}
-        user={user}
-        onLogout={handleLogout}
-        sidebarWidthPx={sidebarWidthPx}
-        menuOpen={menuOpen}
-        bookletCourseSalesEnabled={bookletCourseSalesEnabled}
-        courseExamB2cSalesEnabled={courseExamB2cSalesEnabled}
-      />
 
       <main
         className={`app-main flex min-h-0 flex-1 flex-col ${
@@ -548,7 +553,7 @@ export default function AppShell() {
         </div>
         )}
       </main>
-      <VoiceAssistantWidget />
+      {!isEmbeddedPreview ? <VoiceAssistantWidget /> : null}
     </div>
   );
 }

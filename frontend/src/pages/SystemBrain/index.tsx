@@ -7,6 +7,7 @@ import {
   type BrainCard,
   type BrainChatResponse,
 } from "../../api/systemBrain";
+import MiniPagePreview from "../../components/MiniPagePreview";
 import Badge from "../../components/ui/Badge";
 import PageHeader from "../../components/ui/PageHeader";
 import { useAuthStore } from "../../store/authStore";
@@ -18,20 +19,20 @@ import {
 } from "../../utils/webSpeech";
 
 const QUICK_PROMPTS_ADMIN = [
+  "Maliyyəni aç",
   "Menyuları göstər",
   "Hansı şagird yüksək nəticə toplayıb?",
   "Kursları göstər",
   "Son imtahanları göstər",
   "Bu ay satış və balans nə qədərdir?",
-  "Maliyyəni aç",
 ];
 
 const QUICK_PROMPTS_MANAGER = [
+  "İmtahan mövzularını aç",
   "Menyuları göstər",
   "Hansı şagird yüksək nəticə toplayıb?",
   "Son imtahanları göstər",
   "Şagirdləri göstər",
-  "Bu ay neçə bilet satmışıq?",
 ];
 
 function cardMeta(kind: string): { icon: string; tone: string; metricTone: string } {
@@ -81,44 +82,95 @@ function cardMeta(kind: string): { icon: string; tone: string; metricTone: strin
   }
 }
 
-function CardGrid({ cards, onOpen }: { cards: BrainCard[]; onOpen: (to: string) => void }) {
+function MessageCardsBlock({
+  cards,
+  defaultPreview,
+  onOpenFull,
+}: {
+  cards: BrainCard[];
+  defaultPreview: boolean;
+  onOpenFull: (to: string) => void;
+}) {
+  const firstWithLink = cards.find((c) => Boolean(c.to)) ?? null;
+  const [selected, setSelected] = useState<BrainCard | null>(
+    defaultPreview ? firstWithLink : null
+  );
+
+  useEffect(() => {
+    if (defaultPreview && !selected && firstWithLink) {
+      setSelected(firstWithLink);
+    }
+  }, [defaultPreview, firstWithLink, selected]);
+
   if (!cards.length) return null;
+
   return (
-    <div className="mt-2 grid gap-2 sm:grid-cols-2">
-      {cards.map((c, idx) => {
-        const meta = cardMeta(c.kind);
-        const clickable = Boolean(c.to);
-        return (
-          <button
-            key={`${c.title}-${idx}`}
-            type="button"
-            disabled={!clickable}
-            onClick={() => (c.to ? onOpen(c.to) : undefined)}
-            className={`group flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${meta.tone} ${
-              clickable ? "cursor-pointer active:scale-[0.99]" : "cursor-default opacity-80"
-            }`}
-          >
-            <div className="flex min-w-0 items-start gap-2">
-              <span className="mt-0.5 shrink-0 text-[15px]" aria-hidden>
-                {meta.icon}
-              </span>
-              <div className="min-w-0">
-                <p className="truncate text-[13px] font-semibold text-[#1d1d1f] group-hover:underline">
-                  {c.title}
-                </p>
-                {c.subtitle ? (
-                  <p className="truncate text-[11.5px] text-[#6e6e73]">{c.subtitle}</p>
+    <div className="space-y-2.5 pt-1">
+      {cards.length > 1 || !selected ? (
+        <div className="grid gap-2 sm:grid-cols-2">
+          {cards.map((c, idx) => {
+            const meta = cardMeta(c.kind);
+            const isSelected = Boolean(selected && selected.to === c.to && selected.title === c.title);
+            const clickable = Boolean(c.to);
+            return (
+              <div
+                key={`${c.title}-${idx}`}
+                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition ${meta.tone} ${
+                  isSelected ? "ring-2 ring-[#007aff] ring-offset-1" : ""
+                }`}
+              >
+                <button
+                  type="button"
+                  disabled={!clickable}
+                  onClick={() => {
+                    if (!c.to) return;
+                    if (isSelected) {
+                      onOpenFull(c.to);
+                    } else {
+                      setSelected(c);
+                    }
+                  }}
+                  className={`flex min-w-0 flex-1 items-start gap-2 text-left ${
+                    clickable ? "cursor-pointer" : "cursor-default opacity-80"
+                  }`}
+                >
+                  <span className="mt-0.5 shrink-0 text-[15px]" aria-hidden>
+                    {meta.icon}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate text-[13px] font-semibold text-[#1d1d1f]">
+                      {c.title}
+                    </p>
+                    {c.subtitle ? (
+                      <p className="truncate text-[11.5px] text-[#6e6e73]">{c.subtitle}</p>
+                    ) : null}
+                  </div>
+                </button>
+                {c.to ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenFull(c.to!)}
+                    title="Tam səhifəni aç"
+                    className={`shrink-0 rounded-lg px-2 py-1 text-[11.5px] font-bold transition hover:bg-white/80 ${meta.metricTone}`}
+                  >
+                    {c.metric || "Aç →"}
+                  </button>
                 ) : null}
               </div>
-            </div>
-            {c.metric ? (
-              <span className={`shrink-0 text-[12px] font-bold ${meta.metricTone}`}>
-                {c.metric}
-              </span>
-            ) : null}
-          </button>
-        );
-      })}
+            );
+          })}
+        </div>
+      ) : null}
+
+      {selected?.to ? (
+        <MiniPagePreview
+          to={selected.to}
+          title={selected.title}
+          subtitle={selected.subtitle}
+          height={270}
+          onOpenFull={onOpenFull}
+        />
+      ) : null}
     </div>
   );
 }
@@ -137,9 +189,18 @@ export default function SystemBrainPage() {
 
   const history = useQuery({ queryKey: ["system-brain"], queryFn: brainHistory });
 
+  const messages = history.data?.messages ?? [];
+  let lastCardMsgIdx = -1;
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === "assistant" && (messages[i].cards?.length ?? 0) > 0) {
+      lastCardMsgIdx = i;
+      break;
+    }
+  }
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [history.data?.messages.length]);
+  }, [messages.length]);
 
   const chat = useMutation({
     mutationFn: brainChat,
@@ -190,10 +251,10 @@ export default function SystemBrainPage() {
   const quickPrompts = role === "admin" ? QUICK_PROMPTS_ADMIN : QUICK_PROMPTS_MANAGER;
 
   return (
-    <div className="mx-auto flex max-w-3xl flex-col gap-4">
+    <div className="mx-auto flex max-w-4xl flex-col gap-4">
       <PageHeader
         title="Ümumi beyin · Səsli idarəetmə"
-        subtitle="İstədiyiniz menyu, kurs, imtahan və ya şagird məlumatını soruşun — aşağıda çıxan kartlara klikləyib birbaşa açın."
+        subtitle="İstədiyiniz səhifə, kurs, imtahan və ya şagirdi soruşun — pəncərədə kiçik formada açılacaq, üzərinə klikləyəndə tam səhifəyə keçəcək."
         action={
           <div className="flex flex-wrap items-center gap-2">
             {quota ? (
@@ -245,9 +306,9 @@ export default function SystemBrainPage() {
         ))}
       </div>
 
-      <div className="max-h-[560px] min-h-[320px] space-y-3 overflow-y-auto rounded-2xl border border-black/[0.06] bg-white p-4">
-        {(history.data?.messages ?? []).map((msg, i) => (
-          <div key={`${msg.role}-${i}`} className="space-y-1.5">
+      <div className="max-h-[620px] min-h-[340px] space-y-3.5 overflow-y-auto rounded-2xl border border-black/[0.06] bg-white p-4">
+        {messages.map((msg, i) => (
+          <div key={`${msg.role}-${i}`} className="space-y-2">
             <div
               className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-[14px] leading-snug ${
                 msg.role === "user" ? "ml-auto bg-[#1d1d1f] text-white" : "bg-[#f5f5f7] text-[#1d1d1f]"
@@ -256,16 +317,20 @@ export default function SystemBrainPage() {
               {msg.content}
             </div>
             {msg.role === "assistant" && msg.cards && msg.cards.length > 0 ? (
-              <CardGrid cards={msg.cards} onOpen={(to) => navigate(to)} />
+              <MessageCardsBlock
+                cards={msg.cards}
+                defaultPreview={i === lastCardMsgIdx}
+                onOpenFull={(to) => navigate(to)}
+              />
             ) : null}
           </div>
         ))}
 
         {history.isLoading ? <p className="text-sm text-slate-500">Yüklənir…</p> : null}
         {history.isError ? <p className="text-sm text-red-600">Yaddaş yüklənmədi. Səhifəni yenilə.</p> : null}
-        {!history.isLoading && !history.isError && !history.data?.messages.length ? (
+        {!history.isLoading && !history.isError && !messages.length ? (
           <p className="text-sm text-slate-500">
-            Mikrofona basıb danışın və ya yazın — məsələn: «Menyuları göstər», «Hansı şagird yüksək nəticə toplayıb?», «Kursları göstər».
+            Mikrofona basıb danışın və ya yazın — məsələn: «Maliyyəni aç», «Menyuları göstər», «Hansı şagird yüksək nəticə toplayıb?».
           </p>
         ) : null}
         <div ref={bottomRef} />
@@ -301,7 +366,7 @@ export default function SystemBrainPage() {
           className="h-11 flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px]"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Məsələn: Menyuları göstər · Hansı şagird yüksək nəticə toplayıb?"
+          placeholder="Məsələn: Maliyyəni aç · Kursları göstər · Hansı şagird yüksək nəticə toplayıb?"
           maxLength={2000}
         />
         <button
