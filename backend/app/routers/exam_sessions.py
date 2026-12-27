@@ -515,8 +515,8 @@ class CoursePricingRowOut(BaseModel):
 
 
 def _session_plan_values(session: ExamSession) -> tuple[str, float, float, bool]:
-    gc = session.grading_config if isinstance(session.grading_config, dict) else {}
-    plan = gc.get("sales_fee_plan") if isinstance(gc.get("sales_fee_plan"), dict) else None
+    cm = session.capacity_matrix if isinstance(session.capacity_matrix, dict) else {}
+    plan = cm.get("_sales_fee_plan") if isinstance(cm.get("_sales_fee_plan"), dict) else None
     if plan:
         mode = str(plan.get("mode") or "ticket")
         if mode not in ("ticket", "pdf_and_scan", "scan_only"):

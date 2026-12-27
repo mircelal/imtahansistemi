@@ -159,7 +159,9 @@ export default function CoursePricingSummaryCard({ onSelectSession }: Props) {
       {pricingQ.isLoading ? (
         <p className="text-[13px] text-[#6e6e73]">Qiymət cədvəli yüklənir…</p>
       ) : pricingQ.isError ? (
-        <p className="text-[13px] text-[#d70015]">Qiymət cədvəli yüklənmədi.</p>
+        <p className="text-[13px] text-[#d70015]">
+          Qiymət cədvəli yüklənmədi: {getApiErrorMessage(pricingQ.error)}
+        </p>
       ) : rows.length === 0 ? (
         <div className="rounded-[12px] border border-dashed border-slate-200 p-6 text-center text-[13px] text-[#6e6e73]">
           Seçilən filtrə uyğun verilmiş kurs qiyməti yoxdur.
