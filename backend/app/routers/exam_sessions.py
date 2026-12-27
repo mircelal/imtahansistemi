@@ -1060,7 +1060,7 @@ async def _session_courses_out(db: AsyncSession, session_id: int) -> list[Sessio
             b["has_pdf"] = True
             b["pdf_amount"] = max(b["pdf_amount"], float(price or 0.0))
 
-        # 2) Bilet satışları (non-B2C)
+        # 2) Bilet satışları (kassa + B2C)
         t_rows = (
             await db.execute(
                 select(TicketOrder, ExamTicket)
@@ -1069,7 +1069,6 @@ async def _session_courses_out(db: AsyncSession, session_id: int) -> list[Sessio
                     ExamTicket.course_id.in_(course_ids),
                     ExamTicket.exam_id.in_(exam_ids),
                     TicketOrder.status == TicketOrderStatus.CONFIRMED,
-                    TicketOrder.payment_method != "course_exam_b2c",
                 )
             )
         ).all()

@@ -165,7 +165,6 @@ async def build_course_dashboard(
                 .where(
                     TicketOrder.ticket_id.in_(ticket_ids),
                     TicketOrder.status == TicketOrderStatus.PENDING,
-                    TicketOrder.payment_method != "course_exam_b2c",
                 )
             )
             or 0
@@ -176,7 +175,6 @@ async def build_course_dashboard(
                 select(func.coalesce(func.sum(TicketOrder.quantity), 0)).where(
                     TicketOrder.ticket_id.in_(ticket_ids),
                     TicketOrder.status == TicketOrderStatus.CONFIRMED,
-                    TicketOrder.payment_method != "course_exam_b2c",
                     TicketOrder.created_at >= today_start,
                 )
             )
@@ -277,6 +275,14 @@ async def build_course_dashboard(
             orders_confirmed_today=orders_confirmed_today,
             wallet_balance=rev["wallet_balance"],
             wallet_currency=rev["wallet_currency"],
+            gross_turnover_total=rev.get("gross_turnover_total", 0),
+            gross_turnover_today=rev.get("gross_turnover_today", 0),
+            system_fee_total=rev.get("system_fee_total", 0),
+            system_fee_today=rev.get("system_fee_today", 0),
+            net_profit_total=rev.get("net_profit_total", 0),
+            net_profit_today=rev.get("net_profit_today", 0),
+            booklet_fee_total=rev.get("booklet_fee_total", 0),
+            scan_fee_total=rev.get("scan_fee_total", 0),
             revenue_total=rev["revenue_total"],
             revenue_today=rev["revenue_today"],
             platform_owed_total=rev.get("platform_owed_total", 0),

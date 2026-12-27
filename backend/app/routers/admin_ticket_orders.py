@@ -55,7 +55,6 @@ def _order_query(
         .outerjoin(Exam, Exam.id == ExamTicket.exam_id)
         .outerjoin(Student, Student.id == TicketOrder.student_id)
         .outerjoin(User, User.linked_student_id == Student.id)
-        .where(TicketOrder.payment_method != "course_exam_b2c")
         .order_by(TicketOrder.id.desc())
     )
     if course_id is not None:
@@ -400,7 +399,6 @@ async def admin_courses_sales_overview(
         .outerjoin(Exam, Exam.id == ExamTicket.exam_id)
         .where(
             TicketOrder.status == TicketOrderStatus.CONFIRMED,
-            TicketOrder.payment_method != "course_exam_b2c",
         )
     )
     if date_from is not None:

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { listCourses } from "../../api/courses";
+import { getCourseDashboard, listCourses } from "../../api/courses";
 import {
   createCourseExamListing,
   listCourseExamApplications,
@@ -11,6 +11,7 @@ import {
   type CourseExamEligible,
 } from "../../api/courseExamSales";
 import { ExamSaleApplicationsPanel } from "../CoursePanel/tabs/ExamSalesTab";
+import FinanceTab from "../CoursePanel/tabs/FinanceTab";
 import { useAuthStore } from "../../store/authStore";
 import { examTypeLabel } from "../bookletSales/hierarchy";
 import {
@@ -91,12 +92,14 @@ function adminPriceText(exams: CourseExamEligible[]) {
   return `${prices.join(" / ")} ${currency}`;
 }
 
-type ManagerSalesTab = "prices" | "applications";
+type ManagerSalesTab = "prices" | "applications" | "finance";
 
 function ManagerSalesPage() {
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const tab: ManagerSalesTab = params.get("tab") === "applications" ? "applications" : "prices";
+  const rawTab = params.get("tab");
+  const tab: ManagerSalesTab =
+    rawTab === "applications" ? "applications" : rawTab === "finance" ? "finance" : "prices";
   const setTab = (next: ManagerSalesTab) => {
     const copy = new URLSearchParams(params);
     if (next === "prices") copy.delete("tab");
@@ -109,6 +112,13 @@ function ManagerSalesPage() {
   const [selectedCourseId, setSelectedCourseId] = useState<number | null>(null);
   const courseId =
     courses.some((c) => c.id === selectedCourseId) ? (selectedCourseId as number) : courses[0]?.id;
+
+  const dashboardQ = useQuery({
+    queryKey: ["course-dashboard", courseId],
+    queryFn: () => getCourseDashboard(courseId as number),
+    enabled: courseId != null && tab === "finance",
+    retry: false,
+  });
 
   const eligibleQ = useQuery({
     queryKey: ["course-exam-eligible", courseId],
@@ -185,7 +195,9 @@ function ManagerSalesPage() {
         subtitle={
           tab === "applications"
             ? "Şagirdlərin imtahan müraciətlərini təsdiqləyin, rədd edin və ya iştirakçı siyahısına baxın."
-            : "Əvvəl sessiyanı seçin. Sonra həmin sessiyanın imtahanları görünür."
+            : tab === "finance"
+              ? "Kursun dövriyyəsi, sistemə verilən pul, xalis gəlir və balans tarixçəsi."
+              : "Əvvəl sessiyanı seçin. Sonra həmin sessiyanın imtahanları görünür."
         }
       />
 
@@ -226,6 +238,19 @@ function ManagerSalesPage() {
               </span>
             ) : null}
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "finance"}
+            onClick={() => setTab("finance")}
+            className={`min-h-9 rounded-[10px] px-4 text-[13px] font-semibold transition-colors ${
+              tab === "finance"
+                ? "bg-white text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.08)]"
+                : "text-[#6e6e73] hover:text-[#1d1d1f]"
+            }`}
+          >
+            Maliyyə
+          </button>
         </div>
 
         {courses.length > 1 ? (
@@ -250,7 +275,17 @@ function ManagerSalesPage() {
       {msg ? <div className="rounded-[14px] bg-[#34c759]/12 px-4 py-3 text-[14px]">{msg}</div> : null}
       {err ? <div className="rounded-[14px] bg-[#ff3b30]/10 px-4 py-3 text-[14px]">{err}</div> : null}
 
-      {tab === "applications" ? (
+      {tab === "finance" ? (
+        courseId == null || dashboardQ.isLoading || !dashboardQ.data ? (
+          <Card>
+            <p className="text-[14px] text-[#6e6e73]">
+              {coursesQ.isLoading || dashboardQ.isLoading ? "Yüklənir…" : "Maliyyə məlumatı tapılmadı."}
+            </p>
+          </Card>
+        ) : (
+          <FinanceTab courseId={courseId} dashboard={dashboardQ.data} />
+        )
+      ) : tab === "applications" ? (
         courseId == null ? (
           <Card>
             <p className="text-[14px] text-[#6e6e73]">

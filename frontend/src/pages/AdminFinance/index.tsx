@@ -399,11 +399,11 @@ export default function AdminFinancePage() {
                     <thead className="table-head">
                       <tr>
                         <th className="px-4 py-2.5">Kurs</th>
-                        <th className="px-3 py-2.5">Şagirdə satış (cəmi)</th>
-                        <th className="px-3 py-2.5">Orta satış qiyməti</th>
+                        <th className="px-3 py-2.5">Dövriyyə</th>
+                        <th className="px-3 py-2.5">Sistemə verilən</th>
+                        <th className="px-3 py-2.5">Xalis gəlir</th>
                         <th className="px-3 py-2.5">Satış sayı</th>
-                        <th className="px-3 py-2.5">Kursun gəliri</th>
-                        <th className="px-3 py-2.5">Hazırkı balans</th>
+                        <th className="px-3 py-2.5">Kurs balansı</th>
                         <th className="px-4 py-2.5" />
                       </tr>
                     </thead>
@@ -415,7 +415,10 @@ export default function AdminFinancePage() {
                             {formatMoney(c.student_gross_sales)}
                           </td>
                           <td className="px-3 py-3 tabular-nums text-[#6e6e73]">
-                            {c.student_sales_count > 0 ? formatMoney(c.student_avg_price) : "—"}
+                            {formatMoney(c.b2b_total_revenue)}
+                          </td>
+                          <td className="px-3 py-3 tabular-nums font-semibold text-[#248a3d]">
+                            {formatMoney(c.course_total_income)}
                           </td>
                           <td className="px-3 py-3 tabular-nums text-[13px]">
                             <span>{c.student_sales_count}</span>
@@ -424,9 +427,6 @@ export default function AdminFinancePage() {
                                 ({c.b2c_sales_count} B2C)
                               </span>
                             ) : null}
-                          </td>
-                          <td className="px-3 py-3 tabular-nums font-semibold text-[#248a3d]">
-                            {formatMoney(c.course_total_income)}
                           </td>
                           <td className="px-3 py-3 tabular-nums text-[13px] text-[#1d1d1f]">
                             {c.wallet_balance.toFixed(2)} {c.currency}

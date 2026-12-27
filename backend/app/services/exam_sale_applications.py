@@ -1,4 +1,4 @@
-"""N2: müraciət, təsdiq, bilet. Kassa/wallet kreditinə toxunmur."""
+"""N2: müraciət, təsdiq, bilet — qiymət bölgüsü və kurs balansı sinxronlaşdırılır."""
 
 from __future__ import annotations
 
@@ -26,6 +26,8 @@ from app.services.course_exam_listings import (
     list_grade_prices,
     resolve_listing_price,
 )
+from app.services.course_wallet import amount_to_cents, credit_ticket_sale, refund_ticket_sale
+from app.services.session_courses import course_list_price
 from app.services.ticket_helpers import (
     confirmed_count_for_ticket,
     ensure_platform_seat_quota,
@@ -248,6 +250,14 @@ async def issue_b2c_ticket_order(
         exam_id=int(exam.id),
         ticket_id=int(ticket.id),
     )
+    unit = round(max(0.0, float(application.price_amount or 0)), 2)
+    list_p = round(max(0.0, float(await course_list_price(db, exam, int(application.course_id)) or 0)), 2)
+    if list_p > 0:
+        platform_amt = round(min(unit, list_p), 2)
+        course_amt = round(max(0.0, unit - list_p), 2)
+    else:
+        platform_amt = 0.0
+        course_amt = unit
     order = TicketOrder(
         ticket_id=int(ticket.id),
         buyer_name=application.student_full_name,
@@ -264,10 +274,10 @@ async def issue_b2c_ticket_order(
         language_section=student.language_section,
         foreign_language=student.foreign_language,
         sale_exam_type=None,
-        unit_price_amount=0.0,
-        list_price_amount=0.0,
-        platform_amount=0.0,
-        course_amount=0.0,
+        unit_price_amount=unit,
+        list_price_amount=list_p,
+        platform_amount=platform_amt,
+        course_amount=course_amt,
         currency=application.currency or "AZN",
         idempotency_key=f"course_exam_b2c:{application.id}",
     )
@@ -276,6 +286,14 @@ async def issue_b2c_ticket_order(
         await db.flush()
     except IntegrityError as exc:
         raise HTTPException(status_code=409, detail="Bu müraciət üçün bilet artıq yaradılıb") from exc
+    await credit_ticket_sale(
+        db,
+        course_id=int(application.course_id),
+        order_id=int(order.id),
+        amount_cents=amount_to_cents(course_amt),
+        created_by=int(actor.id),
+        note=f"Şagird müraciəti #{application.id}: {exam.title}",
+    )
     application.ticket_id = int(ticket.id)
     application.ticket_order_id = int(order.id)
     return order
@@ -423,6 +441,14 @@ async def cancel_confirmed_application(
     now = datetime.utcnow()
     if order is not None and order.status != TicketOrderStatus.CANCELLED:
         order.status = TicketOrderStatus.CANCELLED
+        await refund_ticket_sale(
+            db,
+            course_id=int(row.course_id),
+            order_id=int(order.id),
+            amount_cents=amount_to_cents(float(order.course_amount or 0)),
+            created_by=int(actor.id),
+            note=f"B2C müraciət ləğvi #{row.id}",
+        )
     row.status = ExamSaleApplicationStatus.CANCELLED.value
     row.cancelled_at = now
     row.cancelled_by_id = int(actor.id)

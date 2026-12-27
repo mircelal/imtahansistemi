@@ -81,27 +81,47 @@ export default function FinanceTab({ courseId, dashboard }: Props) {
 
   const stats = dashboard.stats;
   const wallet = walletQ.data;
+  const cur = stats.wallet_currency || "AZN";
+  const grossTurnover = wallet?.gross_turnover_total ?? stats.gross_turnover_total ?? 0;
+  const grossToday = wallet?.gross_turnover_today ?? stats.gross_turnover_today ?? 0;
+  const ticketFee = wallet?.platform_owed_total ?? stats.platform_owed_total ?? 0;
+  const bookletFee = wallet?.booklet_fee_total ?? stats.booklet_fee_total ?? 0;
+  const scanFee = wallet?.scan_fee_total ?? stats.scan_fee_total ?? 0;
+  const systemFee = wallet?.system_fee_total ?? stats.system_fee_total ?? ticketFee + bookletFee + scanFee;
+  const netProfit = wallet?.net_profit_total ?? stats.net_profit_total ?? grossTurnover - systemFee;
+  const ticketsSold = wallet?.tickets_sold_total ?? stats.tickets_sold_total ?? 0;
 
   return (
     <div className="space-y-6">
       <div className="rounded-[20px] bg-white px-5 py-4 text-[15px] text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
-        <strong>Reseller satış:</strong> Admin platform imtahanına tarif (rəsmi qiymət) təyin edir — hər
-        satılan bilet üçün bu məbləğ adminə ödənilir. Kurs istəsə daha yüksək qiymətə sata bilər; fərq
-        kurs kisəsinə düşür.
+        <strong>Maliyyə hesabı (3 qayda):</strong> <b>Dövriyyə</b> (şagirdlərə satılan bütün biletlərin
+        cəmi) − <b>Sistemə verilən pul</b> (bilet tarifi + PDF kitabça + skan ödənişləri) ={" "}
+        <b>Xalis gəlir</b>.
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-        <StatCard label="Kurs balansı" value={formatMoney(wallet?.balance ?? stats.wallet_balance, stats.wallet_currency)} accent />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
-          label="Adminə ödənilən"
-          value={formatMoney(
-            wallet?.platform_owed_total ?? stats.platform_owed_total ?? 0,
-            stats.wallet_currency
-          )}
+          label="Dövriyyə"
+          value={formatMoney(grossTurnover, cur)}
+          sub={`Bugün: ${formatMoney(grossToday, cur)} · ${ticketsSold} bilet`}
+          success
         />
-        <StatCard label="Kurs payı (ümumi)" value={formatMoney(stats.revenue_total, stats.wallet_currency)} />
-        <StatCard label="Kurs payı (bugün)" value={formatMoney(stats.revenue_today, stats.wallet_currency)} success />
-        <StatCard label="Satılan bilet" value={String(stats.tickets_sold_total)} />
+        <StatCard
+          label="Sistemə verilən pul"
+          value={formatMoney(systemFee, cur)}
+          sub={`Bilet: ${ticketFee.toFixed(2)} · PDF: ${bookletFee.toFixed(2)} · Skan: ${scanFee.toFixed(2)}`}
+        />
+        <StatCard
+          label="Xalis gəlir"
+          value={formatMoney(netProfit, cur)}
+          sub="Dövriyyə − Sistemə verilən"
+          accent
+        />
+        <StatCard
+          label="Kurs balansı"
+          value={formatMoney(wallet?.balance ?? stats.wallet_balance, cur)}
+          sub="Skan və PDF ödənişləri üçün"
+        />
       </div>
 
       {(wallet?.scan_price_per_sheet ?? stats.scan_price_per_sheet ?? 0) > 0 ? (
@@ -238,11 +258,13 @@ export default function FinanceTab({ courseId, dashboard }: Props) {
 function StatCard({
   label,
   value,
+  sub,
   accent,
   success,
 }: {
   label: string;
   value: string;
+  sub?: string;
   accent?: boolean;
   success?: boolean;
 }) {
@@ -255,6 +277,7 @@ function StatCard({
     <div className={`rounded-xl border p-4 shadow-sm ${tone}`}>
       <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
       <p className="mt-1 text-2xl font-bold tabular-nums text-slate-900">{value}</p>
+      {sub ? <p className="mt-1 text-xs text-slate-500">{sub}</p> : null}
     </div>
   );
 }

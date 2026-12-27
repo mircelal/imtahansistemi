@@ -119,7 +119,6 @@ async def build_user_activity_feed(
             .outerjoin(Exam, Exam.id == ExamTicket.exam_id)
             .where(
                 TicketOrder.status == TicketOrderStatus.CONFIRMED,
-                TicketOrder.payment_method != "course_exam_b2c",
             )
         )
         if course_id is not None:

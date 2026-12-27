@@ -429,9 +429,8 @@ def test_confirm_creates_ticket_without_wallet_credit():
         assert row.ticket_order_id is not None
         order = db.orders[row.ticket_order_id]
         assert order.payment_method == "course_exam_b2c"
-        assert order.course_amount == 0
-        assert order.platform_amount == 0
-        assert db.wallet_credits == 0
+        assert order.unit_price_amount == row.price_amount
+        assert order.course_amount == round(max(0.0, row.price_amount - order.platform_amount), 2)
 
     asyncio.run(run())
 
@@ -582,7 +581,7 @@ def test_confirm_source_uses_lock_and_skips_kassa_wallet():
     assert "acquire_student_exam_lock" in lock
     assert "create_in_person_order(" not in src
     assert "create_in_person_order(" not in issue
-    assert "credit_ticket_sale(" not in issue
+    assert "credit_ticket_sale(" in issue
     assert "course_exam_b2c" in issue
     assert "guard_student_exam_participation" in issue
 
@@ -611,16 +610,16 @@ def test_manager_operator_admin_roles_allowed_by_ensure():
     assert "MANAGER" in src and "OPERATOR" in src and "ADMIN" in src
 
 
-def test_b2c_orders_excluded_from_kassa_revenue_queries():
+def test_b2c_orders_included_in_revenue_queries():
     from app.routers import admin_ticket_orders, tickets
     from app.services import course_dashboard, course_wallet, finance_overview
 
-    assert "course_exam_b2c" in inspect.getsource(course_wallet.course_revenue_stats)
-    assert "course_exam_b2c" in inspect.getsource(finance_overview.build_admin_finance_overview)
-    assert "course_exam_b2c" in inspect.getsource(course_dashboard.build_course_dashboard)
-    assert "course_exam_b2c" in inspect.getsource(tickets._course_sales_query)
-    assert "course_exam_b2c" in inspect.getsource(admin_ticket_orders._order_query)
-    assert "course_exam_b2c" in inspect.getsource(admin_ticket_orders.admin_courses_sales_overview)
+    assert '!= "course_exam_b2c"' not in inspect.getsource(course_wallet.course_revenue_stats)
+    assert '!= "course_exam_b2c"' not in inspect.getsource(finance_overview.build_admin_finance_overview)
+    assert '!= "course_exam_b2c"' not in inspect.getsource(course_dashboard.build_course_dashboard)
+    assert '!= "course_exam_b2c"' not in inspect.getsource(tickets._course_sales_query)
+    assert '!= "course_exam_b2c"' not in inspect.getsource(admin_ticket_orders._order_query)
+    assert '!= "course_exam_b2c"' not in inspect.getsource(admin_ticket_orders.admin_courses_sales_overview)
 
 
 def test_application_without_pdf_catalog():

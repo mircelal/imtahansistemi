@@ -422,7 +422,6 @@ async def _load_course_operator_order_rows(
         .where(
             ExamTicket.course_id == course_id,
             TicketOrder.status == TicketOrderStatus.CONFIRMED,
-            TicketOrder.payment_method != "course_exam_b2c",
         )
     )
     if date_from is not None:
@@ -957,6 +956,14 @@ async def get_course_wallet(
         course_id=course_id,
         balance=stats["wallet_balance"],
         currency=stats["wallet_currency"],
+        gross_turnover_total=stats.get("gross_turnover_total", 0),
+        gross_turnover_today=stats.get("gross_turnover_today", 0),
+        system_fee_total=stats.get("system_fee_total", 0),
+        system_fee_today=stats.get("system_fee_today", 0),
+        net_profit_total=stats.get("net_profit_total", 0),
+        net_profit_today=stats.get("net_profit_today", 0),
+        booklet_fee_total=stats.get("booklet_fee_total", 0),
+        scan_fee_total=stats.get("scan_fee_total", 0),
         revenue_total=stats["revenue_total"],
         revenue_today=stats["revenue_today"],
         platform_owed_total=stats.get("platform_owed_total", 0),
@@ -1025,6 +1032,14 @@ async def adjust_course_wallet(
         course_id=course_id,
         balance=stats["wallet_balance"],
         currency=stats["wallet_currency"],
+        gross_turnover_total=stats.get("gross_turnover_total", 0),
+        gross_turnover_today=stats.get("gross_turnover_today", 0),
+        system_fee_total=stats.get("system_fee_total", 0),
+        system_fee_today=stats.get("system_fee_today", 0),
+        net_profit_total=stats.get("net_profit_total", 0),
+        net_profit_today=stats.get("net_profit_today", 0),
+        booklet_fee_total=stats.get("booklet_fee_total", 0),
+        scan_fee_total=stats.get("scan_fee_total", 0),
         revenue_total=stats["revenue_total"],
         revenue_today=stats["revenue_today"],
         platform_owed_total=stats.get("platform_owed_total", 0),

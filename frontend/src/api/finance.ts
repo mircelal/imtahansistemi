@@ -4,6 +4,14 @@ export type CourseWallet = {
   course_id: number;
   balance: number;
   currency: string;
+  gross_turnover_total?: number;
+  gross_turnover_today?: number;
+  system_fee_total?: number;
+  system_fee_today?: number;
+  net_profit_total?: number;
+  net_profit_today?: number;
+  booklet_fee_total?: number;
+  scan_fee_total?: number;
   revenue_total: number;
   revenue_today: number;
   platform_owed_total?: number;

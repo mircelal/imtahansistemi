@@ -429,8 +429,16 @@ def debit_scan_sheet_sync(
 
 
 async def course_revenue_stats(db: AsyncSession, course_id: int) -> dict:
-    """Təsdiqlənmiş bilet satışlarından ümumi və bu günkü gəlir."""
-    from app.models.entities import Exam, ExamTicket
+    """Kursun maliyyə göstəriciləri: Dövriyyə, Sistemə verilən pul (bilet+PDF+skan) və Xalis gəlir."""
+    from app.models.entities import (
+        BookletOrder,
+        BookletOrderStatus,
+        Exam,
+        ExamSaleApplication,
+        ExamSaleApplicationStatus,
+        ExamTicket,
+    )
+    from app.services.session_courses import course_list_price
     from app.services.ticket_split import snapshot_or_live
 
     today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
@@ -441,35 +449,121 @@ async def course_revenue_stats(db: AsyncSession, course_id: int) -> dict:
             .where(
                 ExamTicket.course_id == course_id,
                 TicketOrder.status == TicketOrderStatus.CONFIRMED,
-                TicketOrder.payment_method != "course_exam_b2c",
             )
         )
     ).all()
-    total = 0.0
-    today = 0.0
-    platform_total = 0.0
-    platform_today = 0.0
+
+    b2c_order_ids = [
+        int(order.id)
+        for order, _ticket in rows
+        if order.payment_method == "course_exam_b2c" and float(order.unit_price_amount or 0) <= 0
+    ]
+    legacy_b2c_apps: dict[int, ExamSaleApplication] = {}
+    if b2c_order_ids:
+        app_rows = (
+            await db.scalars(
+                select(ExamSaleApplication).where(
+                    ExamSaleApplication.ticket_order_id.in_(b2c_order_ids),
+                    ExamSaleApplication.status == ExamSaleApplicationStatus.CONFIRMED.value,
+                )
+            )
+        ).all()
+        for a in app_rows:
+            if a.ticket_order_id is not None:
+                legacy_b2c_apps[int(a.ticket_order_id)] = a
+
+    gross_total = 0.0
+    gross_today = 0.0
+    ticket_platform_total = 0.0
+    ticket_platform_today = 0.0
     tickets_sold = 0
+    exam_cache: dict[int, Exam | None] = {}
+
     for order, ticket in rows:
         exam = None
         if ticket.exam_id:
-            exam = await db.get(Exam, ticket.exam_id)
-        split = snapshot_or_live(order, ticket, exam)
-        total += split.course_amount
-        platform_total += split.platform_amount
-        tickets_sold += order.quantity
+            if int(ticket.exam_id) not in exam_cache:
+                exam_cache[int(ticket.exam_id)] = await db.get(Exam, ticket.exam_id)
+            exam = exam_cache[int(ticket.exam_id)]
+
+        qty = max(1, int(order.quantity or 1))
+        legacy_app = legacy_b2c_apps.get(int(order.id))
+        if legacy_app is not None and float(legacy_app.price_amount or 0) > 0:
+            unit = round(float(legacy_app.price_amount), 2)
+            list_p = round(max(0.0, float(await course_list_price(db, exam, course_id) or 0)), 2)
+            line_tot = round(unit * qty, 2)
+            plat_amt = round(min(unit, list_p) * qty, 2) if list_p > 0 else 0.0
+        else:
+            split = snapshot_or_live(order, ticket, exam)
+            line_tot = float(split.line_total or 0)
+            plat_amt = float(split.platform_amount or 0)
+
+        gross_total += line_tot
+        ticket_platform_total += plat_amt
+        tickets_sold += qty
         if order.created_at and order.created_at >= today_start:
-            today += split.course_amount
-            platform_today += split.platform_amount
+            gross_today += line_tot
+            ticket_platform_today += plat_amt
+
+    # PDF kitabça (B2B) ödənişləri
+    booklet_fee_total = 0.0
+    booklet_fee_today = 0.0
+    pdf_orders = (
+        await db.scalars(
+            select(BookletOrder).where(
+                BookletOrder.course_id == course_id,
+                BookletOrder.status == BookletOrderStatus.CONFIRMED.value,
+            )
+        )
+    ).all()
+    for bo in pdf_orders:
+        amt = max(0.0, float(bo.unit_price_amount or 0.0))
+        booklet_fee_total += amt
+        dt = bo.confirmed_at or bo.created_at
+        if dt and dt >= today_start:
+            booklet_fee_today += amt
+
+    # Skan debitləri (həm PDF+skan, həm yalnız skan)
+    scan_fee_total = 0.0
+    scan_fee_today = 0.0
+    scan_txs = (
+        await db.scalars(
+            select(WalletTransaction).where(
+                WalletTransaction.course_id == course_id,
+                WalletTransaction.tx_type == WalletTransactionType.SCAN_DEBIT.value,
+            )
+        )
+    ).all()
+    for tx in scan_txs:
+        amt = abs(int(tx.amount_cents or 0)) / 100.0
+        scan_fee_total += amt
+        if tx.created_at and tx.created_at >= today_start:
+            scan_fee_today += amt
+
+    system_fee_total = round(ticket_platform_total + booklet_fee_total + scan_fee_total, 2)
+    system_fee_today = round(ticket_platform_today + booklet_fee_today + scan_fee_today, 2)
+    gross_total_r = round(gross_total, 2)
+    gross_today_r = round(gross_today, 2)
+    net_profit_total = round(gross_total_r - system_fee_total, 2)
+    net_profit_today = round(gross_today_r - system_fee_today, 2)
+
     wallet = await db.get(CourseWallet, course_id)
     balance = cents_to_amount(wallet.balance_cents) if wallet else 0.0
     currency = wallet.currency if wallet else "AZN"
     return {
         "wallet_balance": balance,
         "wallet_currency": currency,
-        "revenue_total": round(total, 2),
-        "revenue_today": round(today, 2),
-        "platform_owed_total": round(platform_total, 2),
-        "platform_owed_today": round(platform_today, 2),
+        "gross_turnover_total": gross_total_r,
+        "gross_turnover_today": gross_today_r,
+        "system_fee_total": system_fee_total,
+        "system_fee_today": system_fee_today,
+        "net_profit_total": net_profit_total,
+        "net_profit_today": net_profit_today,
+        "booklet_fee_total": round(booklet_fee_total, 2),
+        "scan_fee_total": round(scan_fee_total, 2),
+        "revenue_total": net_profit_total,
+        "revenue_today": net_profit_today,
+        "platform_owed_total": round(ticket_platform_total, 2),
+        "platform_owed_today": round(ticket_platform_today, 2),
         "tickets_sold_total": tickets_sold,
     }

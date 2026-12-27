@@ -344,7 +344,7 @@ export function ExamSaleApplicationsPanel({
       <div className="rounded-[20px] bg-white px-5 py-4 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
         <h3 className="text-[17px] font-semibold text-[#1d1d1f]">Müraciətlər</h3>
         <p className="mt-1 text-[14px] text-[#6e6e73]">
-          Yalnız təsdiqlənmiş müraciətlər yekun iştirakçı siyahısına düşür. Ödəniş sistemə yazılmır.
+          Təsdiqlənmiş müraciətlər kursun dövriyyəsinə, balansına və yekun iştirakçı siyahısına düşür.
         </p>
       </div>
       <div className="flex flex-wrap gap-2">

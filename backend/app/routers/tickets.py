@@ -198,7 +198,6 @@ def _course_sales_query(
         .outerjoin(User, User.linked_student_id == Student.id)
         .where(
             ExamTicket.course_id == course_id,
-            TicketOrder.payment_method != "course_exam_b2c",
         )
         .order_by(TicketOrder.id.desc())
     )

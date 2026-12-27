@@ -223,7 +223,7 @@ def test_kassa_paths_use_shared_lock_and_block_b2c_cancel():
     list_src = inspect.getsource(tickets.list_orders_for_ticket)
     assert "B2C_PAYMENT_METHOD" in list_src
     b2c_cancel = inspect.getsource(svc.cancel_confirmed_application)
-    assert "refund_ticket_sale" not in b2c_cancel
+    assert "refund_ticket_sale" in b2c_cancel
     assert "credit_ticket_sale" not in b2c_cancel
 
 

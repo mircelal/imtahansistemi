@@ -112,31 +112,66 @@ async def build_admin_finance_overview(db: AsyncSession) -> dict:
     ctrl_today_income = 0.0
     ctrl_sales_cnt = 0
 
+    from app.services.session_courses import course_list_price
+
+    b2c_apps = list(
+        (
+            await db.scalars(
+                select(ExamSaleApplication).where(
+                    ExamSaleApplication.status == ExamSaleApplicationStatus.CONFIRMED.value
+                )
+            )
+        ).all()
+    )
+    b2c_app_by_order: dict[int, ExamSaleApplication] = {
+        int(a.ticket_order_id): a for a in b2c_apps if a.ticket_order_id is not None
+    }
+    seen_b2c_order_ids: set[int] = set()
+    b2c_rev = 0.0
+    b2c_cnt = 0
+
     confirmed_orders = (
         await db.execute(
             select(TicketOrder, ExamTicket, Exam)
             .join(ExamTicket, ExamTicket.id == TicketOrder.ticket_id)
             .outerjoin(Exam, Exam.id == ExamTicket.exam_id)
-            .where(
-                TicketOrder.status == TicketOrderStatus.CONFIRMED,
-                TicketOrder.payment_method != "course_exam_b2c",
-            )
+            .where(TicketOrder.status == TicketOrderStatus.CONFIRMED)
         )
     ).all()
 
     for order, ticket, exam in confirmed_orders:
-        split = snapshot_or_live(order, ticket, exam)
         qty = max(1, int(order.quantity or 1))
         is_td = _is_today(order.created_at, today_start)
+        is_b2c = order.payment_method == "course_exam_b2c"
+        legacy_app = b2c_app_by_order.get(int(order.id)) if is_b2c else None
+        if is_b2c:
+            seen_b2c_order_ids.add(int(order.id))
+
+        if (
+            is_b2c
+            and float(order.unit_price_amount or 0) <= 0
+            and legacy_app is not None
+            and float(legacy_app.price_amount or 0) > 0
+        ):
+            unit = round(float(legacy_app.price_amount), 2)
+            list_p = round(max(0.0, float(await course_list_price(db, exam, ticket.course_id) or 0)), 2)
+            line_tot = round(unit * qty, 2)
+            plat_amt = round(min(unit, list_p) * qty, 2) if list_p > 0 else 0.0
+            c_amt = round(max(0.0, line_tot - plat_amt), 2)
+            unit_p = unit
+        else:
+            split = snapshot_or_live(order, ticket, exam)
+            line_tot = float(split.line_total or 0.0)
+            plat_amt = float(split.platform_amount or 0.0)
+            c_amt = float(split.course_amount or 0.0)
+            unit_p = float(split.unit_price or 0.0)
 
         if _is_online_exam(exam):
             # 2. Onlayn imtahan (sistem gəliri)
-            plat_amt = float(split.platform_amount or 0.0)
-            if plat_amt <= 0 and float(split.line_total or 0.0) > 0:
-                plat_amt = float(split.line_total)
-            online_rev += plat_amt
+            onl_amt = plat_amt if plat_amt > 0 else line_tot
+            online_rev += onl_amt
             if is_td:
-                online_today += plat_amt
+                online_today += onl_amt
             online_cnt += qty
             if exam is not None:
                 eb = online_by_exam.setdefault(
@@ -145,15 +180,14 @@ async def build_admin_finance_overview(db: AsyncSession) -> dict:
                         "exam_id": exam.id,
                         "exam_title": exam.title,
                         "participants_count": 0,
-                        "unit_price": float(split.unit_price or 0.0),
+                        "unit_price": unit_p,
                         "revenue": 0.0,
                     },
                 )
                 eb["participants_count"] += qty
-                eb["revenue"] += plat_amt
+                eb["revenue"] += onl_amt
         else:
-            # 1.1 Kursa satış: biletə görə (sistemin rəsmi qiymət payı)
-            plat_amt = float(split.platform_amount or 0.0)
+            # 1.1 Kursa satış: biletə görə (sistemin rəsmi qiymət payı — kassa + B2C)
             b2b_ticket_rev += plat_amt
             if is_td:
                 b2b_ticket_today += plat_amt
@@ -163,9 +197,7 @@ async def build_admin_finance_overview(db: AsyncSession) -> dict:
                 per_course[cid]["b2b_ticket_revenue"] += plat_amt
                 per_course[cid]["b2b_ticket_count"] += qty
 
-        # 3. Kursların şagirdlərə satışı (nəzarət)
-        line_tot = float(split.line_total or 0.0)
-        c_amt = float(split.course_amount or 0.0)
+        # 3. Kursların şagirdlərə satışı (nəzarət — dövriyyə)
         ctrl_gross += line_tot
         ctrl_course_share += c_amt
         if is_td:
@@ -177,6 +209,12 @@ async def build_admin_finance_overview(db: AsyncSession) -> dict:
             per_course[cid]["student_sales_count"] += qty
             per_course[cid]["course_ticket_share"] += c_amt
             per_course[cid]["tickets_sold"] += qty
+            if is_b2c:
+                per_course[cid]["b2c_sales_revenue"] += line_tot
+                per_course[cid]["b2c_sales_count"] += qty
+        if is_b2c:
+            b2c_rev += line_tot
+            b2c_cnt += qty
 
     # ── 2) PDF kitabça sifarişləri (1.2 PDF hissəsi) ─────────────────────────
     b2b_pdf_rev = 0.0
@@ -286,19 +324,10 @@ async def build_admin_finance_overview(db: AsyncSession) -> dict:
         eb["participants_count"] += 1
         eb["revenue"] += amt
 
-    # ── 5) Kursun B2C şagird satışları (ExamSaleApplication — Nəzarət) ───────
-    b2c_rev = 0.0
-    b2c_cnt = 0
-    b2c_apps = list(
-        (
-            await db.scalars(
-                select(ExamSaleApplication).where(
-                    ExamSaleApplication.status == ExamSaleApplicationStatus.CONFIRMED.value
-                )
-            )
-        ).all()
-    )
+    # ── 5) TicketOrder-siz qalmış köhnə B2C müraciətləri (ikili saymadan) ───
     for app_row in b2c_apps:
+        if app_row.ticket_order_id is not None and int(app_row.ticket_order_id) in seen_b2c_order_ids:
+            continue
         amt = max(0.0, float(app_row.price_amount or 0.0))
         b2c_rev += amt
         b2c_cnt += 1
@@ -311,13 +340,14 @@ async def build_admin_finance_overview(db: AsyncSession) -> dict:
             per_course[app_row.course_id]["b2c_sales_count"] += 1
             per_course[app_row.course_id]["student_gross_sales"] += amt
             per_course[app_row.course_id]["student_sales_count"] += 1
+            per_course[app_row.course_id]["tickets_sold"] += 1
 
-    # ── Yekun cədvəl və cəmlər ───────────────────────────────────────────────
+    # ── Yekun cədvəl və cəmlər (Dövriyyə - Sistemə verilən = Xalis gəlir) ───
     course_rows: list[dict] = []
     for row in per_course.values():
         pdf_plus_scan = row["b2b_pdf_revenue"] + row["b2b_pdf_scan_revenue"]
         b2b_tot = row["b2b_ticket_revenue"] + pdf_plus_scan + row["b2b_scan_only_revenue"]
-        course_income = row["course_ticket_share"] + row["b2c_sales_revenue"]
+        course_income = row["student_gross_sales"] - b2b_tot
         sales_cnt = int(row["student_sales_count"])
         avg_price = (row["student_gross_sales"] / sales_cnt) if sales_cnt > 0 else 0.0
         course_rows.append(
@@ -327,7 +357,7 @@ async def build_admin_finance_overview(db: AsyncSession) -> dict:
                 "wallet_balance": round(row["wallet_balance"], 2),
                 "currency": row["currency"],
                 "revenue_total": round(course_income, 2),
-                "tickets_sold": int(row["tickets_sold"]) + int(row["b2c_sales_count"]),
+                "tickets_sold": int(row["tickets_sold"]),
                 "b2b_ticket_revenue": round(row["b2b_ticket_revenue"], 2),
                 "b2b_ticket_count": int(row["b2b_ticket_count"]),
                 "b2b_pdf_revenue": round(row["b2b_pdf_revenue"], 2),
@@ -355,7 +385,7 @@ async def build_admin_finance_overview(db: AsyncSession) -> dict:
 
     system_total = b2b_total + online_rev
     system_today = b2b_today + online_today
-    course_total_income = ctrl_course_share + b2c_rev
+    course_total_income = ctrl_gross - b2b_total
 
     online_exam_rows = sorted(
         [

@@ -381,6 +381,14 @@ class CourseDashboardStats(BaseModel):
     orders_confirmed_today: int = 0
     wallet_balance: float = 0
     wallet_currency: str = "AZN"
+    gross_turnover_total: float = 0
+    gross_turnover_today: float = 0
+    system_fee_total: float = 0
+    system_fee_today: float = 0
+    net_profit_total: float = 0
+    net_profit_today: float = 0
+    booklet_fee_total: float = 0
+    scan_fee_total: float = 0
     revenue_total: float = 0
     revenue_today: float = 0
     platform_owed_total: float = 0
@@ -406,6 +414,14 @@ class CourseWalletOut(BaseModel):
     course_id: int
     balance: float
     currency: str
+    gross_turnover_total: float = 0
+    gross_turnover_today: float = 0
+    system_fee_total: float = 0
+    system_fee_today: float = 0
+    net_profit_total: float = 0
+    net_profit_today: float = 0
+    booklet_fee_total: float = 0
+    scan_fee_total: float = 0
     revenue_total: float
     revenue_today: float
     platform_owed_total: float = 0
