@@ -26,6 +26,7 @@ from app.models.entities import (
     CourseOperator,
     Exam,
     ExamAttempt,
+    ExamB2cSaleCourse,
     ExamSession,
     ExamSessionCourse,
     ExamTicket,
@@ -486,6 +487,12 @@ async def create_session(
         )
         children.append(child)
 
+    if session.course_id is None and (
+        bool(session.resale_enabled) or float(session.list_price_amount or 0) > 0
+    ):
+        await db.flush()
+        await _sync_session_sale_publishing(db, session)
+
     await db.commit()
     await db.refresh(session)
     for ch in children:
@@ -556,6 +563,49 @@ def _session_plan_values(session: ExamSession) -> tuple[str, float, float, bool]
         return mode, pt, ps, True
     lp = max(0.0, float(session.list_price_amount or 0.0))
     return "ticket", lp, 0.0, lp > 0
+
+
+async def _sync_session_sale_publishing(db: AsyncSession, session: ExamSession) -> None:
+    """Tarif və ya kurs siyahısı saxlananda kassa (resale) və B2C yayımlamanı avtomatik sinxronlaşdırır."""
+    if session.course_id is not None:
+        return
+    sc_rows = list(
+        (await db.scalars(select(ExamSessionCourse).where(ExamSessionCourse.session_id == session.id))).all()
+    )
+    _mode, plan_ticket, plan_scan, _has_plan = _session_plan_values(session)
+    has_course_pricing = any(
+        (r.per_ticket_amount is not None and float(r.per_ticket_amount) > 0)
+        or (r.per_scan_amount is not None and float(r.per_scan_amount) > 0)
+        for r in sc_rows
+    )
+    has_session_pricing = (
+        float(session.list_price_amount or 0) > 0 or plan_ticket > 0 or plan_scan > 0
+    )
+    if has_course_pricing and not session.resale_enabled:
+        session.resale_enabled = True
+
+    children = list(
+        (
+            await db.scalars(
+                select(Exam).where(Exam.session_id == session.id, Exam.course_id.is_(None))
+            )
+        ).all()
+    )
+    for ch in children:
+        ch.list_price_amount = float(session.list_price_amount or 0)
+        ch.list_price_currency = session.list_price_currency or "AZN"
+        ch.resale_enabled = bool(session.resale_enabled)
+
+    if bool(session.resale_enabled) or has_course_pricing or has_session_pricing:
+        selected_cids = sorted({int(r.course_id) for r in sc_rows})
+        for ch in children:
+            if not ch.is_active or ch.grade_level is None:
+                continue
+            ch.b2c_sale_published = True
+            ch.b2c_sale_all_courses = len(selected_cids) == 0
+            await db.execute(delete(ExamB2cSaleCourse).where(ExamB2cSaleCourse.exam_id == ch.id))
+            for cid in selected_cids:
+                db.add(ExamB2cSaleCourse(exam_id=int(ch.id), course_id=cid))
 
 
 @router.get("/course-pricing-summary", response_model=list[CoursePricingRowOut])
@@ -813,6 +863,9 @@ async def add_children(
             duration_minutes=first.duration_minutes if first else None,
         )
         created.append(child)
+    if session.course_id is None:
+        await db.flush()
+        await _sync_session_sale_publishing(db, session)
     await db.commit()
     for ch in created:
         await db.refresh(ch)
@@ -847,13 +900,7 @@ async def update_session(
 
     tariff_keys = {"list_price_amount", "list_price_currency", "resale_enabled", "capacity_matrix"}
     if session.course_id is None and tariff_keys.intersection(data):
-        children = (await db.scalars(select(Exam).where(Exam.session_id == session_id))).all()
-        for ch in children:
-            if ch.course_id is not None:
-                continue
-            ch.list_price_amount = float(session.list_price_amount or 0)
-            ch.list_price_currency = session.list_price_currency or "AZN"
-            ch.resale_enabled = bool(session.resale_enabled)
+        await _sync_session_sale_publishing(db, session)
 
     if propagate:
         children = (await db.scalars(select(Exam).where(Exam.session_id == session_id))).all()
@@ -1178,6 +1225,8 @@ async def put_session_courses(
             )
         )
     _write_course_sale_modes(session, next_modes)
+    await db.flush()
+    await _sync_session_sale_publishing(db, session)
     await db.commit()
     return await _session_courses_out(db, session_id)
 
@@ -1226,6 +1275,8 @@ async def patch_session_course(
     ):
         modes.pop(int(course_id), None)
     _write_course_sale_modes(session, modes)
+    await db.flush()
+    await _sync_session_sale_publishing(db, session)
 
     await db.commit()
     rows = await _session_courses_out(db, session_id)

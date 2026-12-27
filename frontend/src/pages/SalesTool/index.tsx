@@ -328,8 +328,10 @@ function AdminSalesToolPage() {
       setDraft(null);
       await qc.invalidateQueries({ queryKey: ["exam-session", sessionId] });
       await qc.invalidateQueries({ queryKey: ["exam-sessions"] });
+      await qc.invalidateQueries({ queryKey: ["exam-session-courses", sessionId] });
       await qc.invalidateQueries({ queryKey: ["course-pricing-summary"] });
-      setMsg({ text: "Satış tarifi saxlanıldı", tone: "ok" });
+      await qc.invalidateQueries({ queryKey: ["admin-sale-exams"] });
+      setMsg({ text: "Satış tarifi saxlanıldı və kurslar üçün yayımlandı", tone: "ok" });
     },
     onError: (e) => setMsg({ text: getApiErrorMessage(e), tone: "err" }),
   });
@@ -528,6 +530,12 @@ function AdminSalesToolPage() {
                 key={sessionId}
                 sessionId={Number(sessionId)}
                 sessionPlan={effective}
+                hasUnsavedTariff={Boolean(draft)}
+                onSaveTariffIfNeeded={async () => {
+                  if (draft) {
+                    await saveMut.mutateAsync(effective);
+                  }
+                }}
               />
             ) : null}
           </>

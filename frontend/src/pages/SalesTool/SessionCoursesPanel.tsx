@@ -10,6 +10,8 @@ import type { SalesFeePlan } from "./salesFeePlan";
 type Props = {
   sessionId: number;
   sessionPlan?: SalesFeePlan;
+  hasUnsavedTariff?: boolean;
+  onSaveTariffIfNeeded?: () => Promise<void>;
 };
 
 type CourseMode = "session_default" | "ticket" | "pdf_and_scan" | "scan_only";
@@ -46,7 +48,12 @@ function inferMode(r: SessionCourse): CourseMode {
   return "pdf_and_scan";
 }
 
-export default function SessionCoursesPanel({ sessionId, sessionPlan }: Props) {
+export default function SessionCoursesPanel({
+  sessionId,
+  sessionPlan,
+  hasUnsavedTariff,
+  onSaveTariffIfNeeded,
+}: Props) {
   const qc = useQueryClient();
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
   const rowsQ = useQuery({
@@ -63,8 +70,11 @@ export default function SessionCoursesPanel({ sessionId, sessionPlan }: Props) {
   const available = courses.filter((c) => !rows.some((r) => r.course_id === c.id));
 
   const saveMut = useMutation({
-    mutationFn: () =>
-      putSessionCourses(
+    mutationFn: async () => {
+      if (onSaveTariffIfNeeded) {
+        await onSaveTariffIfNeeded();
+      }
+      return putSessionCourses(
         sessionId,
         rows.map((r) => {
           const m = inferMode(r);
@@ -80,12 +90,18 @@ export default function SessionCoursesPanel({ sessionId, sessionPlan }: Props) {
             effective_mode: m === "session_default" ? undefined : m,
           };
         }),
-      ),
+      );
+    },
     onSuccess: async () => {
       setDraft(null);
       await qc.invalidateQueries({ queryKey: ["exam-session-courses", sessionId] });
+      await qc.invalidateQueries({ queryKey: ["exam-session", sessionId] });
       await qc.invalidateQueries({ queryKey: ["course-pricing-summary"] });
-      setMsg({ text: "Kurslar və satış növləri saxlanıldı", tone: "ok" });
+      await qc.invalidateQueries({ queryKey: ["admin-sale-exams"] });
+      setMsg({
+        text: "Tarif və kurslar saxlanıldı — seçilmiş kurslar üçün həm kassada, həm şagirdə satışda aktivdir",
+        tone: "ok",
+      });
     },
     onError: (e) => setMsg({ text: getApiErrorMessage(e), tone: "err" }),
   });
@@ -391,8 +407,16 @@ export default function SessionCoursesPanel({ sessionId, sessionPlan }: Props) {
                 </option>
               ))}
             </select>
-            <Button type="button" disabled={!draft || saveMut.isPending} onClick={() => saveMut.mutate()}>
-              {saveMut.isPending ? "Saxlanır…" : "Kursları saxla"}
+            <Button
+              type="button"
+              disabled={(!draft && !hasUnsavedTariff) || saveMut.isPending}
+              onClick={() => saveMut.mutate()}
+            >
+              {saveMut.isPending
+                ? "Saxlanır…"
+                : hasUnsavedTariff
+                  ? "Tarifi və kursları saxla"
+                  : "Kursları saxla"}
             </Button>
           </div>
         </>
