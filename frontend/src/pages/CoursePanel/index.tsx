@@ -13,7 +13,6 @@ import {
   type CoursePanelTabId,
 } from "./coursePanelUtils";
 import BookletTab from "./tabs/BookletTab";
-import PdfBookletsTab from "./tabs/PdfBookletsTab";
 import ExamSalesTab from "./tabs/ExamSalesTab";
 import ExamsTab from "./tabs/ExamsTab";
 import OperatorsTab, { CreateOperatorModal } from "./tabs/OperatorsTab";
@@ -45,7 +44,6 @@ export default function CoursePanelPage({ courseIdOverride }: { courseIdOverride
     queryFn: getPublicSettings,
     staleTime: 60_000,
   });
-  const bookletSalesOn = Boolean(flagQ.data?.booklet_course_sales_enabled);
   const examSalesOn = Boolean(flagQ.data?.course_exam_b2c_sales_enabled);
 
   const tabParam = params.get("tab") as CoursePanelTabId | null;
@@ -54,10 +52,7 @@ export default function CoursePanelPage({ courseIdOverride }: { courseIdOverride
     ([...COURSE_PANEL_TABS, ...COURSE_PANEL_MORE_TABS] as { id: string }[]).some((t) => t.id === tabParam)
       ? tabParam
       : "overview";
-  const activeTab: CoursePanelTabId =
-    (rawTab === "pdf-booklets" && !bookletSalesOn) || (rawTab === "exam-sales" && !examSalesOn)
-      ? "overview"
-      : rawTab;
+  const activeTab: CoursePanelTabId = rawTab === "exam-sales" && !examSalesOn ? "overview" : rawTab;
   const examRaw = params.get("exam");
   const examNum = examRaw != null ? Number(examRaw) : NaN;
   const preselectExamId = Number.isFinite(examNum) ? examNum : undefined;
@@ -75,11 +70,10 @@ export default function CoursePanelPage({ courseIdOverride }: { courseIdOverride
   const moreTabs = useMemo(
     () =>
       COURSE_PANEL_MORE_TABS.filter((t) => {
-        if (t.id === "pdf-booklets") return bookletSalesOn;
         if (t.id === "exam-sales") return examSalesOn;
         return true;
       }),
-    [bookletSalesOn, examSalesOn],
+    [examSalesOn],
   );
 
   const setTab = (tab: CoursePanelTabId, examId?: number) => {
@@ -242,7 +236,6 @@ export default function CoursePanelPage({ courseIdOverride }: { courseIdOverride
               canWrite={canWriteBooklet}
             />
           )}
-          {activeTab === "pdf-booklets" && <PdfBookletsTab courseId={courseId} />}
           {activeTab === "exam-sales" && <ExamSalesTab courseId={courseId} />}
           {activeTab === "finance" && <FinanceTab courseId={courseId} dashboard={dashboard} />}
           {activeTab === "students" && <StudentsTab />}

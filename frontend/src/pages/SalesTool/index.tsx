@@ -26,7 +26,6 @@ import PageHeader from "../../components/ui/PageHeader";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Badge from "../../components/ui/Badge";
-import AdminBookletSalesPage from "../AdminBookletSales";
 import ExamSalePublishPanel from "../AdminBookletSales/ExamSalePublishPanel";
 import AdminExamSalesPage from "../AdminExamSales";
 import {
@@ -388,7 +387,7 @@ function ManagerSalesPage() {
   );
 }
 
-type AdminSalesTab = "tarif" | "publish" | "b2c" | "pdf";
+type AdminSalesTab = "tarif" | "publish" | "b2c";
 
 function AdminSalesToolPage() {
   const qc = useQueryClient();
@@ -401,7 +400,6 @@ function AdminSalesToolPage() {
     staleTime: 60_000,
   });
   const b2cOn = Boolean(flagQ.data?.course_exam_b2c_sales_enabled);
-  const bookletOn = Boolean(flagQ.data?.booklet_course_sales_enabled);
 
   const tabs = useMemo<{ id: AdminSalesTab; label: string }[]>(() => {
     const out: { id: AdminSalesTab; label: string }[] = [{ id: "tarif", label: "Tarif və kurslar" }];
@@ -409,11 +407,8 @@ function AdminSalesToolPage() {
       out.push({ id: "publish", label: "PDF yerləşdir" });
       out.push({ id: "b2c", label: "B2C nəzarət" });
     }
-    if (bookletOn) {
-      out.push({ id: "pdf", label: "PDF kitabça (B2B)" });
-    }
     return out;
-  }, [b2cOn, bookletOn]);
+  }, [b2cOn]);
 
   const rawTab = params.get("tab") as AdminSalesTab | null;
   const activeTab: AdminSalesTab = rawTab && tabs.some((t) => t.id === rawTab) ? rawTab : "tarif";
@@ -487,7 +482,7 @@ function AdminSalesToolPage() {
     <div className="page-container-wide space-y-5">
       <PageHeader
         title="Satış"
-        subtitle="Sessiya tarifi, PDF yerləşdirmə, B2C elan/müraciət nəzarəti və kurslara PDF kitabça satışı."
+        subtitle="Sessiya tarifi, PDF yerləşdirmə və B2C elan/müraciət nəzarəti."
       />
 
       {tabs.length > 1 ? (
@@ -514,7 +509,6 @@ function AdminSalesToolPage() {
 
       {activeTab === "publish" ? <ExamSalePublishPanel /> : null}
       {activeTab === "b2c" ? <AdminExamSalesPage embedded /> : null}
-      {activeTab === "pdf" ? <AdminBookletSalesPage embedded /> : null}
 
       {activeTab === "tarif" ? (
       <Card className="space-y-4">
