@@ -9,6 +9,7 @@ from app.deps import get_current_user
 from app.limiter import limiter
 from app.models.entities import User
 from app.services import system_brain
+from app.services.voice_brain_tools import get_ai_quota
 
 router = APIRouter(prefix="/api/system-brain", tags=["system-brain"])
 
@@ -23,14 +24,23 @@ async def brain_history(current_user: User = Depends(get_current_user), db: Asyn
         raise HTTPException(status_code=401, detail="Account deleted")
     messages = await system_brain.history(db, current_user.id)
     notes = await system_brain.notes_for(db, current_user.id)
+    quota = await get_ai_quota(db, current_user)
     return {
-        "messages": [{"role": m.role, "content": m.content} for m in messages],
+        "messages": [
+            {
+                "role": "user" if "user" in m.role else "assistant",
+                "content": m.content,
+                "used_ai": m.role == "assistant",
+            }
+            for m in messages
+        ],
         "notes": [n.content for n in notes],
+        "quota": quota,
     }
 
 
 @router.post("/chat")
-@limiter.limit("10/minute")
+@limiter.limit("30/minute")
 async def brain_chat(
     request: Request,
     payload: BrainChatIn,
@@ -39,5 +49,4 @@ async def brain_chat(
 ):
     if current_user.deleted_at is not None:
         raise HTTPException(status_code=401, detail="Account deleted")
-    reply = await system_brain.answer(db, current_user, payload.message)
-    return {"answer": reply}
+    return await system_brain.answer_rich(db, current_user, payload.message)

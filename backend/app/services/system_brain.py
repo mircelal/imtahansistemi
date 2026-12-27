@@ -22,6 +22,13 @@ from app.models.entities import (
     UserRole,
 )
 from app.services.ai_brain_books import OcrUnavailable, claude_chat
+from app.services.ai_settings_store import resolve_ai_settings
+from app.services.voice_brain_tools import (
+    BrainActionResult,
+    get_ai_quota,
+    try_local_command,
+)
+import httpx
 
 _SECRET = re.compile(r"(şifrə|sifre|password|token|\bfin\b)", re.I)
 _NOTE_CAP = 40
@@ -163,8 +170,71 @@ async def history(db: AsyncSession, user_id: int) -> list[SystemBrainMessage]:
     return list(reversed(list(rows)))
 
 
-async def answer(db: AsyncSession, user: User, question: str) -> str:
+async def _call_configured_llm(db: AsyncSession, prompt: str) -> str:
+    """Admin ayarlarında olan OpenAI / Gemini / Anthropic provayderi ilə cavab alır."""
+    ai = await resolve_ai_settings(db)
+    if ai.api_key and ai.provider in ("openai", "gemini"):
+        url = f"{ai.base_url.rstrip('/')}/chat/completions"
+        headers = {
+            "Authorization": f"Bearer {ai.api_key}",
+            "Content-Type": "application/json",
+        }
+        body = {
+            "model": ai.model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": 700,
+            "temperature": 0.3,
+        }
+        async with httpx.AsyncClient(timeout=40.0) as client:
+            resp = await client.post(url, headers=headers, content=json.dumps(body))
+        if resp.status_code < 400:
+            data = resp.json()
+            return str(data["choices"][0]["message"]["content"] or "")
+    text, _cost = await claude_chat(db, [{"role": "user", "content": prompt}], max_tokens=700)
+    return text
+
+
+async def answer_rich(db: AsyncSession, user: User, question: str) -> dict:
+    """Hibrid cavab (0 AZN lokal naviqasiya + canlı baza alətləri -> lazım olduqda AI)."""
     question = " ".join(question.split())
+
+    # 1) 0 AZN lokal naviqasiya və canlı baza sorğuları (şagird nəticələri, top şagirdlər, satış/balans)
+    local_res: BrainActionResult | None = await try_local_command(db, user, question)
+    if local_res is not None:
+        now = datetime.utcnow()
+        db.add(SystemBrainMessage(user_id=user.id, role="local_user", content=question[:2000], created_at=now))
+        db.add(SystemBrainMessage(user_id=user.id, role="local_assistant", content=local_res.answer[:4000], created_at=now))
+        await db.commit()
+        quota = await get_ai_quota(db, user)
+        return {
+            "answer": local_res.answer,
+            "spoken_text": local_res.spoken_text or local_res.answer,
+            "navigate_to": local_res.navigate_to,
+            "navigate_label": local_res.navigate_label,
+            "cards": local_res.cards,
+            "used_ai": False,
+            "quota": quota,
+        }
+
+    # 2) Menecer/operator üçün gündəlik AI limiti (50/gün); Admin limitsiz
+    quota = await get_ai_quota(db, user)
+    if quota["limit"] is not None and (quota["remaining"] or 0) <= 0:
+        limit_msg = (
+            f"Bu gün üçün {quota['limit']} AI sualı limitiniz dolub. "
+            "Səsli səhifə keçidləri, şagirdin son imtahan nəticələri və satış/balans sorğuları "
+            "limitsiz və pulsuz işləməyə davam edir. AI limiti sabah yenilənəcək."
+        )
+        return {
+            "answer": limit_msg,
+            "spoken_text": limit_msg,
+            "navigate_to": None,
+            "navigate_label": None,
+            "cards": [],
+            "used_ai": False,
+            "quota": quota,
+        }
+
+    # 3) AI cavabı
     state = await snapshot(db, user)
     processes = await process_lines(db, user)
     notes = await notes_for(db, user.id)
@@ -173,25 +243,59 @@ async def answer(db: AsyncSession, user: User, question: str) -> str:
         await remember(db, user.id, "process", "Son proses: " + processes[0])
     memory = "\n".join(f"- {n.content}" for n in notes) or "- hələ yaddaş yoxdur"
     process_text = "\n".join(f"- {line}" for line in processes) or "- son proses yoxdur"
-    transcript = "\n".join(f"{m.role}: {m.content}" for m in past[-8:])
+    transcript = "\n".join(
+        f"{'user' if 'user' in m.role else 'assistant'}: {m.content}" for m in past[-8:]
+    )
     prompt = (
-        "Sən imtahan sisteminin ümumi beynisən. Azərbaycan dilində, qısa və bu istifadəçiyə uyğun cavab ver.\n"
-        "Yalnız aşağıdakı məlumatdan istifadə et. Şifrə, token və başqa şəxsin şəxsi məlumatını yazma.\n"
+        "Sən imtahan sisteminin səsli ümumi beynisən. Azərbaycan dilində, qısa, səlis və bu istifadəçiyə uyğun cavab ver.\n"
+        "Yalnız aşağıdakı məlumatdan istifadə et. Şifrə, token və başqa kursun məlumatını yazma.\n"
         "Məlumatı dəyişdiyini demə. Lazım olsa paneldə hansı bölməyə keçəcəyini de.\n"
         "Cavabı yalnız JSON ver: {\"answer\":\"...\",\"remember\":[\"bu istifadəçi haqqında qısa qeyd\"]}\n"
         "remember yalnız davamlı vərdiş və ya ehtiyac olduqda dolsun.\n\n"
         f"{state}\n\nYaddaş:\n{memory}\n\nProseslər:\n{process_text}\n\nSöhbət:\n{transcript}\n\nSual: {question}"
     )
+    used_ai = False
     try:
-        text, _cost = await claude_chat(db, [{"role": "user", "content": prompt}], max_tokens=700)
+        text = await _call_configured_llm(db, prompt)
         reply, learned = parse_brain_reply(text)
+        used_ai = True
     except OcrUnavailable:
-        reply, learned = "AI hazırda bağlıdır.\n" + state, []
+        reply, learned = "AI hazırda bağlıdır. Sadə səsli əmrlər (səhifə açmaq, şagird nəticəsi, satış/balans) işləyir.\n" + state, []
     except Exception:
-        reply, learned = "Beyin indi cavab verə bilmədi. Bir az sonra yenidən yaz.", []
-    db.add(SystemBrainMessage(user_id=user.id, role="user", content=question[:2000], created_at=datetime.utcnow()))
-    db.add(SystemBrainMessage(user_id=user.id, role="assistant", content=reply, created_at=datetime.utcnow()))
+        reply, learned = "Beyin indi cavab verə bilmədi. Bir az sonra yenidən yoxlayın.", []
+
+    now = datetime.utcnow()
+    db.add(
+        SystemBrainMessage(
+            user_id=user.id,
+            role="user" if used_ai else "local_user",
+            content=question[:2000],
+            created_at=now,
+        )
+    )
+    db.add(
+        SystemBrainMessage(
+            user_id=user.id,
+            role="assistant" if used_ai else "local_assistant",
+            content=reply,
+            created_at=now,
+        )
+    )
     for note in learned:
         await remember(db, user.id, "lesson", note)
     await db.commit()
-    return reply
+    quota_after = await get_ai_quota(db, user)
+    return {
+        "answer": reply,
+        "spoken_text": reply[:400],
+        "navigate_to": None,
+        "navigate_label": None,
+        "cards": [],
+        "used_ai": used_ai,
+        "quota": quota_after,
+    }
+
+
+async def answer(db: AsyncSession, user: User, question: str) -> str:
+    res = await answer_rich(db, user, question)
+    return str(res["answer"])

@@ -61,6 +61,7 @@ import PrivacyPage from "../../pages/Privacy";
 import AuthBootScreen from "../AuthBootScreen";
 import MobileHeader from "./MobileHeader";
 import Sidebar from "./Sidebar";
+import VoiceAssistantWidget from "../VoiceAssistantWidget";
 
 function isPublicPath(pathname: string): boolean {
   return (
@@ -547,6 +548,7 @@ export default function AppShell() {
         </div>
         )}
       </main>
+      <VoiceAssistantWidget />
     </div>
   );
 }
