@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import PageHeader from "../../components/ui/PageHeader";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
+import Badge from "../../components/ui/Badge";
 import EmptyState from "../../components/ui/EmptyState";
 import { listCourses } from "../../api/courses";
 import { listCourseBooklets, type CourseBooklet } from "../../api/bookletSales";
@@ -77,9 +78,14 @@ export default function QuestionBookletsPage() {
                     .join(" · ")}
                 </p>
               </div>
-              <Button type="button" onClick={() => setActiveBooklet(b)}>
-                Bax
-              </Button>
+              <div className="flex items-center gap-2">
+                {(b.print_count ?? 0) > 0 ? (
+                  <Badge variant="neutral">Çap: {b.print_count}</Badge>
+                ) : null}
+                <Button type="button" onClick={() => setActiveBooklet(b)}>
+                  Bax
+                </Button>
+              </div>
             </Card>
           ))}
         </div>

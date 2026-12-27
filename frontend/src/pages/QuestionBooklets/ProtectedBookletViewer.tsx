@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   fetchCourseBookletPageBlob,
   getCourseBookletMeta,
+  recordCourseBookletPrint,
 } from "../../api/bookletSales";
 import { getApiErrorMessage } from "../../api/answerSheets";
 
@@ -135,6 +136,7 @@ export default function ProtectedBookletViewer({
   fallbackTitle,
   onClose,
 }: Props) {
+  const qc = useQueryClient();
   const [zoom, setZoom] = useState(100);
   const [currentPage, setCurrentPage] = useState(1);
   const [printState, setPrintState] = useState<{ done: number; total: number } | null>(null);
@@ -185,6 +187,12 @@ export default function ProtectedBookletViewer({
     setPrintState({ done: 0, total: pageCount });
     const urls: string[] = [];
     try {
+      void recordCourseBookletPrint(courseId, examId)
+        .then(() => {
+          void qc.invalidateQueries({ queryKey: ["course-booklets"] });
+          void qc.invalidateQueries({ queryKey: ["course-booklet-stats"] });
+        })
+        .catch(() => {});
       for (let p = 1; p <= pageCount; p += 1) {
         const blob = await fetchCourseBookletPageBlob(courseId, examId, p, 180);
         urls.push(URL.createObjectURL(blob));

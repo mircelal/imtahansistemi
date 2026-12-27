@@ -13,8 +13,10 @@ def test_routes_registered():
 
     paths = {getattr(r, "path", "") for r in app.routes}
     assert "/api/course-booklets" in paths
+    assert "/api/course-booklets/stats" in paths
     assert "/api/course-booklets/{exam_id}/meta" in paths
     assert "/api/course-booklets/{exam_id}/pages/{page_number}" in paths
+    assert "/api/course-booklets/{exam_id}/print" in paths
     assert "/api/course-booklets/{exam_id}/view" in paths
     assert not any(p.startswith("/api/course-booklets") and "download" in p for p in paths)
 

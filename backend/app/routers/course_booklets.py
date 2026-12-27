@@ -17,7 +17,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.database import get_db
 from app.deps import ensure_course_access, get_current_user
-from app.models.entities import Exam, ExamB2cSaleCourse, ExamSession, User, UserRole
+from app.models.entities import (
+    AuditLog,
+    Course,
+    Exam,
+    ExamB2cSaleCourse,
+    ExamSession,
+    User,
+    UserRole,
+)
 from app.services import booklet_view as view_svc
 from app.services.audit import write_audit
 from app.services.booklet_catalog import catalog_title_for, exam_type_slug_for
@@ -64,6 +72,25 @@ class CourseBookletOut(BaseModel):
     exam_type_slug: str
     grade_level: int | None = None
     language_section: str | None = None
+    print_count: int = 0
+    view_count: int = 0
+
+
+class CourseBookletCourseStatOut(BaseModel):
+    course_id: int
+    course_name: str
+    print_count: int = 0
+    view_count: int = 0
+    last_printed_at: str | None = None
+    last_actor_name: str | None = None
+
+
+class CourseBookletExamStatOut(BaseModel):
+    exam_id: int
+    print_count: int = 0
+    view_count: int = 0
+    last_printed_at: str | None = None
+    courses: list[CourseBookletCourseStatOut] = []
 
 
 class CourseBookletMetaOut(BaseModel):
@@ -105,6 +132,109 @@ async def list_course_booklet_exams(db: AsyncSession, course_id: int) -> list[tu
     return out
 
 
+async def _collect_booklet_stats(
+    db: AsyncSession,
+    *,
+    exam_ids: list[int] | None = None,
+    course_id: int | None = None,
+) -> dict[int, CourseBookletExamStatOut]:
+    q = select(AuditLog).where(
+        AuditLog.action.in_(["course_booklet.print", "course_booklet.view"]),
+        AuditLog.resource_type == "exam",
+    )
+    if exam_ids is not None:
+        if not exam_ids:
+            return {}
+        q = q.where(AuditLog.resource_id.in_([str(int(eid)) for eid in exam_ids]))
+    q = q.order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+    logs = list((await db.scalars(q)).all())
+    if not logs:
+        return {}
+
+    cids: set[int] = set()
+    uids: set[int] = set()
+    for row in logs:
+        meta = row.meta if isinstance(row.meta, dict) else {}
+        cid_raw = meta.get("course_id")
+        try:
+            cid = int(cid_raw) if cid_raw is not None else 0
+        except (TypeError, ValueError):
+            cid = 0
+        if course_id is not None and cid != int(course_id):
+            continue
+        if cid > 0:
+            cids.add(cid)
+        if row.actor_user_id:
+            uids.add(int(row.actor_user_id))
+
+    course_names: dict[int, str] = {}
+    if cids:
+        for c in (await db.scalars(select(Course).where(Course.id.in_(cids)))).all():
+            course_names[int(c.id)] = c.name
+    user_names: dict[int, str] = {}
+    if uids:
+        for u in (await db.scalars(select(User).where(User.id.in_(uids)))).all():
+            user_names[int(u.id)] = (u.full_name or u.email or f"İstifadəçi #{u.id}").strip()
+
+    per_exam: dict[int, dict[int, CourseBookletCourseStatOut]] = {}
+    exam_totals: dict[int, dict[str, object]] = {}
+
+    for row in logs:
+        try:
+            eid = int(row.resource_id or 0)
+        except (TypeError, ValueError):
+            continue
+        if eid <= 0:
+            continue
+        meta = row.meta if isinstance(row.meta, dict) else {}
+        try:
+            cid = int(meta.get("course_id") or 0)
+        except (TypeError, ValueError):
+            cid = 0
+        if course_id is not None and cid != int(course_id):
+            continue
+
+        tot = exam_totals.setdefault(eid, {"prints": 0, "views": 0, "last": None})
+        cmap = per_exam.setdefault(eid, {})
+        c_entry = cmap.get(cid)
+        if c_entry is None:
+            cname = course_names.get(cid) or str(meta.get("course_name") or (f"Kurs #{cid}" if cid else "Naməlum kurs"))
+            c_entry = CourseBookletCourseStatOut(course_id=cid, course_name=cname)
+            cmap[cid] = c_entry
+
+        iso = row.created_at.isoformat() if row.created_at else None
+        actor = (
+            user_names.get(int(row.actor_user_id))
+            if row.actor_user_id
+            else (str(meta.get("user_label")) if meta.get("user_label") else None)
+        )
+        if row.action == "course_booklet.print":
+            tot["prints"] = int(tot["prints"]) + 1
+            tot["last"] = iso
+            c_entry.print_count += 1
+            c_entry.last_printed_at = iso
+            if actor:
+                c_entry.last_actor_name = actor
+        elif row.action == "course_booklet.view":
+            tot["views"] = int(tot["views"]) + 1
+            c_entry.view_count += 1
+
+    out: dict[int, CourseBookletExamStatOut] = {}
+    for eid, tot in exam_totals.items():
+        courses_list = sorted(
+            per_exam.get(eid, {}).values(),
+            key=lambda x: (-x.print_count, -x.view_count, x.course_name.lower()),
+        )
+        out[eid] = CourseBookletExamStatOut(
+            exam_id=eid,
+            print_count=int(tot["prints"]),
+            view_count=int(tot["views"]),
+            last_printed_at=tot["last"] if isinstance(tot["last"], str) else None,
+            courses=courses_list,
+        )
+    return out
+
+
 @router.get("", response_model=list[CourseBookletOut])
 async def list_course_booklets(
     course_id: int = Query(...),
@@ -112,6 +242,12 @@ async def list_course_booklets(
     user: User = Depends(get_current_user),
 ):
     await ensure_course_access(course_id, user, db)
+    rows = await list_course_booklet_exams(db, course_id)
+    stats = await _collect_booklet_stats(
+        db,
+        exam_ids=[int(exam.id) for exam, _ in rows],
+        course_id=int(course_id),
+    )
     return [
         CourseBookletOut(
             exam_id=int(exam.id),
@@ -121,9 +257,66 @@ async def list_course_booklets(
             exam_type_slug=exam_type_slug_for(exam),
             grade_level=exam.grade_level,
             language_section=exam.language_section,
+            print_count=stats[int(exam.id)].print_count if int(exam.id) in stats else 0,
+            view_count=stats[int(exam.id)].view_count if int(exam.id) in stats else 0,
         )
-        for exam, sess in await list_course_booklet_exams(db, course_id)
+        for exam, sess in rows
     ]
+
+
+@router.get("/stats", response_model=list[CourseBookletExamStatOut])
+async def get_course_booklet_stats(
+    session_id: int | None = Query(None),
+    course_id: int | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """PDF kitabça çap və baxış sayı (admin bütün kurslar üzrə, kurs heyəti öz kursu üzrə)."""
+    if user.role != UserRole.ADMIN:
+        if course_id is None:
+            raise HTTPException(status_code=403, detail="Kurs ID tələb olunur")
+        await ensure_course_access(course_id, user, db)
+    exam_ids: list[int] | None = None
+    if session_id is not None:
+        exam_ids = [
+            int(eid)
+            for eid in (
+                await db.scalars(select(Exam.id).where(Exam.session_id == int(session_id)))
+            ).all()
+        ]
+    stats = await _collect_booklet_stats(db, exam_ids=exam_ids, course_id=course_id)
+    return sorted(stats.values(), key=lambda x: x.exam_id)
+
+
+@router.post("/{exam_id}/print")
+async def record_course_booklet_print(
+    exam_id: int,
+    request: Request,
+    course_id: int = Query(...),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """Qorunan görüntüləyicidə «Çap et» klikini qeydə alır."""
+    course, exam, user_label = await _resolve_booklet_access(
+        db, course_id=course_id, exam_id=exam_id, user=user
+    )
+    await write_audit(
+        db,
+        action="course_booklet.print",
+        actor_user_id=user.id,
+        resource_type="exam",
+        resource_id=int(exam.id),
+        ip_address=request.client.host if request.client else None,
+        meta={
+            "course_id": int(course_id),
+            "course_name": course.name,
+            "user_label": user_label,
+        },
+    )
+    await db.commit()
+    stats = await _collect_booklet_stats(db, exam_ids=[int(exam.id)], course_id=int(course_id))
+    entry = stats.get(int(exam.id))
+    return {"ok": True, "print_count": entry.print_count if entry else 1}
 
 
 async def _resolve_booklet_access(

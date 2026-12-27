@@ -4,6 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { deleteExamSession, getExamSession, listExamSessions } from "../../api/examSessions";
 import { deleteExam, uploadExternalBooklet } from "../../api/exams";
 import { listCourses } from "../../api/courses";
+import { getCourseBookletStats } from "../../api/bookletSales";
+import { formatDateTimeShort } from "../../utils/dateFormat";
 import {
   listAdminSaleExams,
   patchAdminSaleExamPublish,
@@ -46,6 +48,12 @@ export default function ExamSalePublishPanel() {
     enabled: sessionId !== "",
     retry: false,
   });
+  const statsQ = useQuery({
+    queryKey: ["course-booklet-stats", sessionId],
+    queryFn: () => getCourseBookletStats({ session_id: Number(sessionId) }),
+    enabled: sessionId !== "",
+    retry: false,
+  });
   const coursesQ = useQuery({
     queryKey: ["courses"],
     queryFn: () => listCourses(),
@@ -63,6 +71,10 @@ export default function ExamSalePublishPanel() {
   const published = useMemo(
     () => new Map((examsQ.data ?? []).map((row) => [row.exam_id, row])),
     [examsQ.data],
+  );
+  const statsByExam = useMemo(
+    () => new Map((statsQ.data ?? []).map((row) => [row.exam_id, row])),
+    [statsQ.data],
   );
   const activeGroup = groups.find((g) => g.kind === activeKind) ?? groups[0] ?? null;
 
@@ -339,8 +351,11 @@ export default function ExamSalePublishPanel() {
 
       {(activeGroup?.items ?? []).map((exam) => {
         const sale = published.get(exam.id);
+        const stat = statsByExam.get(exam.id);
         const hasPdf = Boolean(exam.external_booklet_object_key || sale?.has_pdf);
         const isPublished = Boolean(sale?.b2c_sale_published || exam.b2c_sale_published);
+        const printCount = stat?.print_count ?? 0;
+        const viewCount = stat?.view_count ?? 0;
         return (
           <Card key={exam.id} padding="none" className="space-y-3 p-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -358,8 +373,14 @@ export default function ExamSalePublishPanel() {
                   </span>
                 </span>
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <Badge variant={hasPdf ? "success" : "neutral"}>{hasPdf ? "PDF var" : "PDF yoxdur"}</Badge>
+                {hasPdf || printCount > 0 || viewCount > 0 ? (
+                  <>
+                    <Badge variant={printCount > 0 ? "info" : "neutral"}>Çap: {printCount}</Badge>
+                    <Badge variant="neutral">Baxış: {viewCount}</Badge>
+                  </>
+                ) : null}
                 <Badge variant={isPublished ? "success" : "neutral"}>
                   {isPublished
                     ? sale?.b2c_sale_all_courses
@@ -369,6 +390,21 @@ export default function ExamSalePublishPanel() {
                 </Badge>
               </div>
             </div>
+            {stat && stat.courses.length > 0 ? (
+              <div className="rounded-[10px] bg-[#f5f5f7] px-3 py-2 text-[12px] text-[#6e6e73]">
+                <span className="font-semibold text-[#1d1d1f]">Kurslar üzrə:</span>{" "}
+                {stat.courses.map((c, idx) => (
+                  <span key={c.course_id}>
+                    {idx > 0 ? " · " : ""}
+                    <span className="font-medium text-[#1d1d1f]">{c.course_name}</span>: {c.print_count} çap,{" "}
+                    {c.view_count} baxış
+                    {c.last_printed_at
+                      ? ` (son çap: ${c.last_actor_name ? `${c.last_actor_name}, ` : ""}${formatDateTimeShort(c.last_printed_at, "")})`
+                      : ""}
+                  </span>
+                ))}
+              </div>
+            ) : null}
             <div className="flex flex-wrap items-center gap-2">
               <label className="text-[13px] text-[#6e6e73]">
                 PDF

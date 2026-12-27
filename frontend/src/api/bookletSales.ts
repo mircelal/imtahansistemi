@@ -201,6 +201,25 @@ export type CourseBooklet = {
   exam_type_slug: string;
   grade_level: number | null;
   language_section: string | null;
+  print_count?: number;
+  view_count?: number;
+};
+
+export type CourseBookletCourseStat = {
+  course_id: number;
+  course_name: string;
+  print_count: number;
+  view_count: number;
+  last_printed_at: string | null;
+  last_actor_name: string | null;
+};
+
+export type CourseBookletExamStat = {
+  exam_id: number;
+  print_count: number;
+  view_count: number;
+  last_printed_at: string | null;
+  courses: CourseBookletCourseStat[];
 };
 
 export type CourseBookletMeta = {
@@ -215,6 +234,22 @@ export async function listCourseBooklets(courseId: number) {
   const { data } = await api.get<CourseBooklet[]>("/api/course-booklets", {
     params: { course_id: courseId },
   });
+  return data;
+}
+
+export async function getCourseBookletStats(params: { session_id?: number; course_id?: number }) {
+  const { data } = await api.get<CourseBookletExamStat[]>("/api/course-booklets/stats", {
+    params,
+  });
+  return data;
+}
+
+export async function recordCourseBookletPrint(courseId: number, examId: number) {
+  const { data } = await api.post<{ ok: boolean; print_count: number }>(
+    `/api/course-booklets/${examId}/print`,
+    null,
+    { params: { course_id: courseId } },
+  );
   return data;
 }
 
