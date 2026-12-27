@@ -198,6 +198,10 @@ function ruleForGrade(kind: ExamKind, grade: number, cfg: KindConfig): {
 type CreatedSession = {
   session: { id: number };
   children: { id: number }[];
+  targetScope?: {
+    all_courses: boolean;
+    course_ids: number[];
+  };
 };
 
 type Props = {
@@ -205,18 +209,49 @@ type Props = {
   onCreated?: (created: CreatedSession) => void;
   /** Onlayn sessiya: hər uşaq imtahan onlayn olur, müddət və vaxt pəncərəsi tələb olunur. */
   online?: boolean;
+  /** PDF yerləşdirmə rejimi: «Ad» əvəzinə «Kurs əlavə et» seçicisi göstərilir. */
+  replaceTitleWithCourses?: boolean;
 };
 
-export default function ExamSessionCreateForm({ onCancel, onCreated, online = false }: Props) {
+function buildAutoSessionTitle(
+  allCourses: boolean,
+  selectedIds: number[],
+  courses: { id: number; name: string }[],
+): string {
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, "0");
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const yyyy = now.getFullYear();
+  const datePart = `${dd}.${mm}.${yyyy}`;
+  if (allCourses) return `Bütün kurslar · ${datePart}`;
+  const byId = new Map(courses.map((c) => [c.id, c.name]));
+  const names = selectedIds.map((id) => byId.get(id)).filter((v): v is string => Boolean(v));
+  if (names.length === 0) return `PDF sessiya · ${datePart}`;
+  if (names.length === 1) return `${names[0]} · ${datePart}`;
+  if (names.length === 2) return `${names[0]}, ${names[1]} · ${datePart}`;
+  return `${names[0]}, ${names[1]} +${names.length - 2} kurs · ${datePart}`;
+}
+
+export default function ExamSessionCreateForm({
+  onCancel,
+  onCreated,
+  online = false,
+  replaceTitleWithCourses = false,
+}: Props) {
   const user = useAuthStore((s) => s.user);
   const navigate = useNavigate();
   const qc = useQueryClient();
   const canUmumi = user?.role === "admin";
 
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
-  const courses = coursesQ.data ?? [];
+  const courses = useMemo(
+    () => [...(coursesQ.data ?? [])].sort((a, b) => a.name.localeCompare(b.name, "az")),
+    [coursesQ.data],
+  );
 
   const [title, setTitle] = useState(online ? "Onlayn imtahan" : "Payız imtahanı");
+  const [targetAllCourses, setTargetAllCourses] = useState(false);
+  const [targetCourseIds, setTargetCourseIds] = useState<number[]>([]);
   const [durationMin, setDurationMin] = useState(90);
   const [startsAt, setStartsAt] = useState("");
   const [endsAt, setEndsAt] = useState("");
@@ -301,7 +336,13 @@ export default function ExamSessionCreateForm({ onCancel, onCreated, online = fa
 
   const mut = useMutation({
     mutationFn: () => {
-      if (!title.trim()) throw new Error("Ad vacibdir");
+      if (replaceTitleWithCourses) {
+        if (!targetAllCourses && targetCourseIds.length === 0) {
+          throw new Error("Ən azı bir kurs əlavə edin");
+        }
+      } else if (!title.trim()) {
+        throw new Error("Ad vacibdir");
+      }
       if (activeKinds.length < 1) throw new Error("Ən azı bir imtahan növü seçin");
       if (gradesPayload.length < 1) throw new Error("Seçilmiş növ üçün sinif və bölmə seçin");
       if (gradesPayload.length > 120) {
@@ -309,7 +350,7 @@ export default function ExamSessionCreateForm({ onCancel, onCreated, online = fa
           `Çoxlu sinif/növ seçimi (${gradesPayload.length}). Maksimum 120 hüceyrə — bəzi növləri və ya sinifləri azaldın.`,
         );
       }
-      if (!canUmumi && (courseId === "" || courseId == null)) {
+      if (!canUmumi && !replaceTitleWithCourses && (courseId === "" || courseId == null)) {
         throw new Error("Kurs seçin");
       }
       if (online) {
@@ -317,9 +358,12 @@ export default function ExamSessionCreateForm({ onCancel, onCreated, online = fa
         if (!startsAt || !endsAt) throw new Error("Başlama və bitmə vaxtı mütləqdir");
       }
       const first = gradesPayload[0];
+      const effectiveTitle = replaceTitleWithCourses
+        ? buildAutoSessionTitle(targetAllCourses, targetCourseIds, courses)
+        : title.trim();
       return createExamSession({
-        title: title.trim(),
-        course_id: canUmumi ? null : Number(courseId),
+        title: effectiveTitle,
+        course_id: canUmumi || replaceTitleWithCourses ? null : Number(courseId),
         exam_category: sessionCategory,
         delivery_mode: online ? "online" : "in_person",
         grades: gradesPayload,
@@ -343,7 +387,17 @@ export default function ExamSessionCreateForm({ onCancel, onCreated, online = fa
       await qc.invalidateQueries({ queryKey: ["exam-sessions"] });
       await qc.invalidateQueries({ queryKey: ["exams"] });
       if (onCreated) {
-        onCreated(r);
+        onCreated({
+          ...r,
+          ...(replaceTitleWithCourses
+            ? {
+                targetScope: {
+                  all_courses: targetAllCourses,
+                  course_ids: targetAllCourses ? [] : [...targetCourseIds],
+                },
+              }
+            : {}),
+        });
         return;
       }
       const first = r.children[0];
@@ -371,18 +425,130 @@ export default function ExamSessionCreateForm({ onCancel, onCreated, online = fa
     >
       <div className={examSection}>
         <div className={`${examSectionBody} space-y-4`}>
-          <label className={examLabel}>
-            Ad
-            <input
-              className={examInput}
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="Payız imtahanı"
-              required
-            />
-          </label>
+          {replaceTitleWithCourses ? (
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className={examLabel}>Kurs əlavə et</p>
+                  <p className="mt-0.5 text-[12px] font-normal text-[#8e8e93]">
+                    Burada yerləşdirilən PDF-ləri görəcək kursları əlavə edin.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3 text-[13px]">
+                  <button
+                    type="button"
+                    className={`font-medium ${targetAllCourses ? "text-[#1d1d1f]" : "text-[#007aff]"}`}
+                    onClick={() => {
+                      setTargetAllCourses(true);
+                      setTargetCourseIds([]);
+                    }}
+                  >
+                    Bütün kurslar
+                  </button>
+                  {targetAllCourses || targetCourseIds.length > 0 ? (
+                    <button
+                      type="button"
+                      className="text-[#6e6e73]"
+                      onClick={() => {
+                        setTargetAllCourses(false);
+                        setTargetCourseIds([]);
+                      }}
+                    >
+                      Təmizlə
+                    </button>
+                  ) : null}
+                  <span className="text-[#8e8e93]">
+                    {targetAllCourses
+                      ? "Bütün kurslar"
+                      : `${targetCourseIds.length} kurs`}
+                  </span>
+                </div>
+              </div>
 
-          {!canUmumi ? (
+              <select
+                className={examInput}
+                value=""
+                disabled={coursesQ.isLoading}
+                onChange={(e) => {
+                  const id = Number(e.target.value);
+                  if (!Number.isFinite(id) || id <= 0) return;
+                  setTargetAllCourses(false);
+                  setTargetCourseIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+                }}
+              >
+                <option value="">
+                  {coursesQ.isLoading
+                    ? "Kurslar yüklənir…"
+                    : "Kurs seçib əlavə edin…"}
+                </option>
+                {courses
+                  .filter((c) => !targetCourseIds.includes(c.id))
+                  .map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                      {c.is_active ? "" : " (deaktiv)"}
+                    </option>
+                  ))}
+              </select>
+
+              {coursesQ.isError ? (
+                <p className="text-[13px] text-[#ff3b30]">Kurslar yüklənmədi</p>
+              ) : null}
+
+              {targetAllCourses ? (
+                <div className="flex flex-wrap gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-[#007aff]/10 px-3 py-1 text-[13px] font-medium text-[#007aff]">
+                    Bütün kurslar
+                    <button
+                      type="button"
+                      className="ml-0.5 text-[#007aff] hover:text-[#1d1d1f]"
+                      aria-label="Bütün kurslar seçimini sil"
+                      onClick={() => setTargetAllCourses(false)}
+                    >
+                      ×
+                    </button>
+                  </span>
+                </div>
+              ) : targetCourseIds.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {targetCourseIds.map((cid) => {
+                    const course = courses.find((c) => c.id === cid);
+                    return (
+                      <span
+                        key={cid}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#007aff]/10 px-3 py-1 text-[13px] font-medium text-[#007aff]"
+                      >
+                        {course?.name ?? `Kurs #${cid}`}
+                        <button
+                          type="button"
+                          className="ml-0.5 text-[#007aff] hover:text-[#1d1d1f]"
+                          aria-label="Kursu sil"
+                          onClick={() =>
+                            setTargetCourseIds((prev) => prev.filter((item) => item !== cid))
+                          }
+                        >
+                          ×
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <label className={examLabel}>
+              Ad
+              <input
+                className={examInput}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="Payız imtahanı"
+                required
+              />
+            </label>
+          )}
+
+          {!canUmumi && !replaceTitleWithCourses ? (
             <label className={examLabel}>
               Kurs
               <select

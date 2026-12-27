@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { deleteExamSession, getExamSession, listExamSessions } from "../../api/examSessions";
+import {
+  deleteExamSession,
+  getExamSession,
+  listExamSessions,
+  putSessionCourses,
+} from "../../api/examSessions";
 import { deleteExam, uploadExternalBooklet } from "../../api/exams";
 import { listCourses } from "../../api/courses";
 import {
@@ -28,6 +33,7 @@ export default function ExamSalePublishPanel() {
   const [activeKind, setActiveKind] = useState<SessionExamKind | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [publishExamIds, setPublishExamIds] = useState<number[] | null>(null);
+  const [defaultScope, setDefaultScope] = useState<AdminSalePublishScope | null>(null);
   const [allCourses, setAllCourses] = useState(false);
   const [coursePick, setCoursePick] = useState<Set<number>>(new Set());
   const [msg, setMsg] = useState<string | null>(null);
@@ -112,6 +118,44 @@ export default function ExamSalePublishPanel() {
     onError: (e) => setErr(getApiErrorMessage(e) || "Yayımlanmadı"),
   });
 
+  const bindScopeMut = useMutation({
+    mutationFn: async ({
+      targetSessionId,
+      examIds,
+      scope,
+    }: {
+      targetSessionId: number;
+      examIds: number[];
+      scope: AdminSalePublishScope;
+    }) => {
+      if (!scope.all_courses && scope.course_ids.length > 0) {
+        await putSessionCourses(
+          targetSessionId,
+          scope.course_ids.map((cid) => ({
+            course_id: cid,
+            per_ticket_amount: null,
+            per_scan_amount: null,
+          })),
+        );
+      }
+      for (const examId of examIds) {
+        await patchAdminSaleExamPublish(examId, true, scope);
+      }
+      return examIds.length;
+    },
+    onSuccess: async (_count, vars) => {
+      setMsg("Seçilmiş kurslar bağlandı — indi imtahanlara PDF yükləyə bilərsiniz.");
+      setErr(null);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ["exam-sessions"] }),
+        qc.invalidateQueries({ queryKey: ["exam-session", vars.targetSessionId] }),
+        qc.invalidateQueries({ queryKey: ["admin-sale-exams"] }),
+        qc.invalidateQueries({ queryKey: ["exam-session-courses", vars.targetSessionId] }),
+      ]);
+    },
+    onError: (e) => setErr(getApiErrorMessage(e) || "Kurslar bağlanmadı"),
+  });
+
   const sessionExamIds = (detailQ.data?.children ?? []).map((exam) => exam.id);
   const selectedIds = sessionExamIds.filter((id) => selected.has(id));
 
@@ -125,8 +169,17 @@ export default function ExamSalePublishPanel() {
   };
 
   const openPublish = (examIds: number[]) => {
-    setAllCourses(false);
-    setCoursePick(new Set());
+    const firstExisting = examIds.length === 1 ? published.get(examIds[0]) : undefined;
+    if (firstExisting?.b2c_sale_published) {
+      setAllCourses(Boolean(firstExisting.b2c_sale_all_courses));
+      setCoursePick(new Set(firstExisting.course_ids ?? []));
+    } else if (defaultScope) {
+      setAllCourses(defaultScope.all_courses);
+      setCoursePick(new Set(defaultScope.course_ids));
+    } else {
+      setAllCourses(false);
+      setCoursePick(new Set());
+    }
     setPublishExamIds(examIds);
     setErr(null);
   };
@@ -183,10 +236,15 @@ export default function ExamSalePublishPanel() {
   });
 
   const busy =
-    publishMut.isPending || publishManyMut.isPending || deleteManyMut.isPending || deleteSessionMut.isPending;
+    publishMut.isPending ||
+    publishManyMut.isPending ||
+    bindScopeMut.isPending ||
+    deleteManyMut.isPending ||
+    deleteSessionMut.isPending;
 
-  const continueSession = (id: number) => {
+  const continueSession = (id: number, scope: AdminSalePublishScope | null = null) => {
     setSessionId(id);
+    setDefaultScope(scope);
     setActiveKind(null);
     setSelected(new Set());
     setErr(null);
@@ -198,14 +256,23 @@ export default function ExamSalePublishPanel() {
         {msg ? <p className="text-[14px] text-[#1d1d1f]">{msg}</p> : null}
         {err ? <p className="text-[14px] text-[#ff3b30]">{err}</p> : null}
         <ExamSessionCreateForm
+          replaceTitleWithCourses
           onCancel={() => {
             setMsg(null);
             setErr(null);
           }}
           onCreated={(created) => {
-            setMsg(null);
-            continueSession(created.session.id);
+            const scope = created.targetScope ?? null;
+            setMsg(scope ? "Kurslar bağlanır…" : null);
+            continueSession(created.session.id, scope);
             void qc.invalidateQueries({ queryKey: ["exam-sessions"] });
+            if (scope && created.children.length > 0) {
+              bindScopeMut.mutate({
+                targetSessionId: created.session.id,
+                examIds: created.children.map((c) => c.id),
+                scope,
+              });
+            }
           }}
         />
         <Card padding="none" className="p-4">
