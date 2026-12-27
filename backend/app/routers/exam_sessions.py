@@ -514,15 +514,45 @@ class CoursePricingRowOut(BaseModel):
     updated_at: datetime | None = None
 
 
+_VALID_COURSE_SALE_MODES = ("ticket", "pdf_and_scan", "scan_only")
+
+
+def _read_course_sale_modes(session: ExamSession | None) -> dict[int, str]:
+    cm = session.capacity_matrix if (session is not None and isinstance(session.capacity_matrix, dict)) else {}
+    raw = cm.get("_course_sale_modes")
+    if not isinstance(raw, dict):
+        return {}
+    out: dict[int, str] = {}
+    for k, v in raw.items():
+        if v in _VALID_COURSE_SALE_MODES:
+            try:
+                out[int(k)] = str(v)
+            except (TypeError, ValueError):
+                continue
+    return out
+
+
+def _write_course_sale_modes(session: ExamSession, modes: dict[int, str]) -> None:
+    cm = dict(session.capacity_matrix) if isinstance(session.capacity_matrix, dict) else {}
+    cleaned = {str(int(k)): str(v) for k, v in modes.items() if v in _VALID_COURSE_SALE_MODES}
+    if cleaned:
+        cm["_course_sale_modes"] = cleaned
+    else:
+        cm.pop("_course_sale_modes", None)
+    session.capacity_matrix = cm
+
+
 def _session_plan_values(session: ExamSession) -> tuple[str, float, float, bool]:
     cm = session.capacity_matrix if isinstance(session.capacity_matrix, dict) else {}
     plan = cm.get("_sales_fee_plan") if isinstance(cm.get("_sales_fee_plan"), dict) else None
     if plan:
         mode = str(plan.get("mode") or "ticket")
-        if mode not in ("ticket", "pdf_and_scan", "scan_only"):
+        if mode not in _VALID_COURSE_SALE_MODES:
             mode = "ticket"
         pt = max(0.0, float(plan.get("per_ticket_amount") or 0.0))
         ps = max(0.0, float(plan.get("per_scan_amount") or 0.0))
+        if mode == "pdf_and_scan" and ps <= 0 and pt > 0:
+            ps = pt
         return mode, pt, ps, True
     lp = max(0.0, float(session.list_price_amount or 0.0))
     return "ticket", lp, 0.0, lp > 0
@@ -561,6 +591,7 @@ async def get_course_pricing_summary(
 
     for s in sessions:
         s_mode, s_ticket, s_scan, has_plan = _session_plan_values(s)
+        stored_modes = _read_course_sale_modes(s)
         cur = s.list_price_currency or "AZN"
         assigned = sc_by_session.get(int(s.id), [])
         if assigned:
@@ -568,17 +599,31 @@ async def get_course_pricing_summary(
                 cid = int(sc.course_id)
                 if course_id is not None and cid != course_id:
                     continue
-                is_custom = sc.per_ticket_amount is not None or sc.per_scan_amount is not None
+                explicit_mode = stored_modes.get(cid)
+                is_custom = (
+                    sc.per_ticket_amount is not None
+                    or sc.per_scan_amount is not None
+                    or explicit_mode is not None
+                )
                 if is_custom:
-                    eff_mode = _infer_course_mode(sc.per_ticket_amount, sc.per_scan_amount)
+                    eff_mode = explicit_mode or _infer_course_mode(sc.per_ticket_amount, sc.per_scan_amount)
                     if eff_mode == "session_default":
                         eff_mode = s_mode
-                    t_val = float(sc.per_ticket_amount) if sc.per_ticket_amount is not None else (0.0 if eff_mode == "scan_only" else s_ticket)
-                    s_val = float(sc.per_scan_amount) if sc.per_scan_amount is not None else (0.0 if eff_mode == "ticket" else s_scan)
+                    if eff_mode == "ticket":
+                        t_val = float(sc.per_ticket_amount) if sc.per_ticket_amount is not None else s_ticket
+                        s_val = 0.0
+                    else:
+                        if sc.per_scan_amount is not None:
+                            s_val = float(sc.per_scan_amount)
+                        elif sc.per_ticket_amount is not None and float(sc.per_ticket_amount) > 0:
+                            s_val = float(sc.per_ticket_amount)
+                        else:
+                            s_val = s_scan
+                        t_val = 0.0
                 else:
                     eff_mode = s_mode
-                    t_val = 0.0 if eff_mode == "scan_only" else s_ticket
-                    s_val = 0.0 if eff_mode == "ticket" else s_scan
+                    t_val = s_ticket if eff_mode == "ticket" else 0.0
+                    s_val = s_scan if eff_mode != "ticket" else 0.0
 
                 out.append(
                     CoursePricingRowOut(
@@ -589,7 +634,7 @@ async def get_course_pricing_summary(
                         session_id=s.id,
                         title=s.title,
                         sale_type=eff_mode,
-                        ticket_price=round(t_val, 2) if eff_mode in ("ticket", "pdf_and_scan") else None,
+                        ticket_price=round(t_val, 2) if eff_mode == "ticket" else None,
                         pdf_price=None,
                         scan_price=round(s_val, 2) if eff_mode in ("scan_only", "pdf_and_scan") else None,
                         currency=cur,
@@ -607,7 +652,7 @@ async def get_course_pricing_summary(
                     session_id=s.id,
                     title=s.title,
                     sale_type=s_mode,
-                    ticket_price=round(s_ticket, 2) if s_mode in ("ticket", "pdf_and_scan") else None,
+                    ticket_price=round(s_ticket, 2) if s_mode == "ticket" else None,
                     pdf_price=None,
                     scan_price=round(s_scan, 2) if s_mode in ("scan_only", "pdf_and_scan") else None,
                     currency=cur,
@@ -849,6 +894,7 @@ class SessionCourseIn(BaseModel):
     course_id: int
     per_ticket_amount: float | None = Field(default=None, ge=0)
     per_scan_amount: float | None = Field(default=None, ge=0)
+    effective_mode: str | None = None
 
 
 class SessionCourseOut(SessionCourseIn):
@@ -894,6 +940,8 @@ async def _admin_platform_session(session_id: int, user: User, db: AsyncSession)
 async def _session_courses_out(db: AsyncSession, session_id: int) -> list[SessionCourseOut]:
     from app.services.ticket_split import snapshot_or_live
 
+    session = await db.get(ExamSession, session_id)
+    stored_modes = _read_course_sale_modes(session)
     rows = await session_course_rows(db, session_id)
     if not rows:
         return []
@@ -1077,7 +1125,8 @@ async def _session_courses_out(db: AsyncSession, session_id: int) -> list[Sessio
                 course_name=names.get(r.course_id),
                 per_ticket_amount=r.per_ticket_amount,
                 per_scan_amount=r.per_scan_amount,
-                effective_mode=_infer_course_mode(r.per_ticket_amount, r.per_scan_amount),
+                effective_mode=stored_modes.get(int(r.course_id))
+                or _infer_course_mode(r.per_ticket_amount, r.per_scan_amount),
                 sold_ticket_count=tot_tickets,
                 sold_pdf_count=tot_pdfs,
                 sold_scan_sheets=tot_scans,
@@ -1106,7 +1155,7 @@ async def put_session_courses(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await _admin_platform_session(session_id, user, db)
+    session = await _admin_platform_session(session_id, user, db)
     by_course = {int(p.course_id): p for p in payload}
     if by_course:
         found = set((await db.scalars(select(Course.id).where(Course.id.in_(list(by_course))))).all())
@@ -1115,7 +1164,10 @@ async def put_session_courses(
             raise HTTPException(status_code=400, detail=f"Kurs tapılmadı: {missing}")
     await db.execute(delete(ExamSessionCourse).where(ExamSessionCourse.session_id == session_id))
     now = datetime.utcnow()
+    next_modes: dict[int, str] = {}
     for cid, p in by_course.items():
+        if p.effective_mode in _VALID_COURSE_SALE_MODES:
+            next_modes[cid] = p.effective_mode
         db.add(
             ExamSessionCourse(
                 session_id=session_id,
@@ -1125,6 +1177,7 @@ async def put_session_courses(
                 updated_at=now,
             )
         )
+    _write_course_sale_modes(session, next_modes)
     await db.commit()
     return await _session_courses_out(db, session_id)
 
@@ -1132,6 +1185,7 @@ async def put_session_courses(
 class SessionCoursePatchIn(BaseModel):
     per_ticket_amount: float | None = Field(default=None, ge=0)
     per_scan_amount: float | None = Field(default=None, ge=0)
+    effective_mode: str | None = None
 
 
 @router.patch("/{session_id}/courses/{course_id}", response_model=SessionCourseOut)
@@ -1143,7 +1197,7 @@ async def patch_session_course(
     user: User = Depends(get_current_user),
 ):
     """Tək bir kursun bu sessiya üzrə fərdi qiymətini/satış növünü redaktə et."""
-    await _admin_platform_session(session_id, user, db)
+    session = await _admin_platform_session(session_id, user, db)
     course = await db.get(Course, course_id)
     if course is None:
         raise HTTPException(status_code=404, detail="Kurs tapılmadı")
@@ -1163,6 +1217,16 @@ async def patch_session_course(
         row.per_ticket_amount = payload.per_ticket_amount
         row.per_scan_amount = payload.per_scan_amount
         row.updated_at = now
+
+    modes = _read_course_sale_modes(session)
+    if payload.effective_mode in _VALID_COURSE_SALE_MODES:
+        modes[int(course_id)] = payload.effective_mode
+    elif payload.effective_mode == "session_default" or (
+        payload.per_ticket_amount is None and payload.per_scan_amount is None
+    ):
+        modes.pop(int(course_id), None)
+    _write_course_sale_modes(session, modes)
+
     await db.commit()
     rows = await _session_courses_out(db, session_id)
     for r in rows:

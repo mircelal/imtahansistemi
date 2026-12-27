@@ -23,10 +23,12 @@ export function readSalesFeePlan(matrix: Record<string, unknown> | undefined | n
   const mode = SALES_FEE_MODES.includes(o.mode as SalesFeeMode)
     ? (o.mode as SalesFeeMode)
     : "ticket";
+  const pt = Math.max(0, Number(o.per_ticket_amount) || 0);
+  const ps = Math.max(0, Number(o.per_scan_amount) || 0);
   return {
     mode,
-    per_ticket_amount: Math.max(0, Number(o.per_ticket_amount) || 0),
-    per_scan_amount: Math.max(0, Number(o.per_scan_amount) || 0),
+    per_ticket_amount: mode === "ticket" ? pt : 0,
+    per_scan_amount: mode === "ticket" ? 0 : ps > 0 ? ps : pt,
   };
 }
 
@@ -39,6 +41,5 @@ export function estimatePlatformDue(
   const t = Math.max(0, ticketsSold);
   const s = Math.max(0, scansDone);
   if (plan.mode === "ticket") return t * plan.per_ticket_amount;
-  if (plan.mode === "scan_only") return s * plan.per_scan_amount;
-  return t * plan.per_ticket_amount + s * plan.per_scan_amount;
+  return s * plan.per_scan_amount;
 }

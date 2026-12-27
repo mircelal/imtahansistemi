@@ -184,7 +184,11 @@ export async function putSessionCourses(sessionId: number, rows: SessionCourse[]
 export async function patchSessionCourse(
   sessionId: number,
   courseId: number,
-  payload: { per_ticket_amount: number | null; per_scan_amount: number | null }
+  payload: {
+    per_ticket_amount: number | null;
+    per_scan_amount: number | null;
+    effective_mode?: string | null;
+  }
 ) {
   const { data } = await api.patch<SessionCourse>(
     `/api/exam-sessions/${sessionId}/courses/${courseId}`,

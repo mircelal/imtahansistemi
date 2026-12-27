@@ -47,7 +47,7 @@ const MODE_META: { id: SalesFeeMode; label: string; hint: string }[] = [
   {
     id: "pdf_and_scan",
     label: "PDF + skan",
-    hint: "Hər biletə görə məbləğ və əlavə olaraq hər skana görə məbləğ.",
+    hint: "PDF kitabça ilə skan üçün vahid qiymət (hər yoxlanan vərəqə görə).",
   },
   {
     id: "scan_only",
@@ -64,16 +64,13 @@ function breakdown(plan: SalesFeePlan, tickets: number, scans: number): string {
   if (plan.mode === "ticket") {
     return `${tickets} bilet × ${money(plan.per_ticket_amount)} AZN`;
   }
-  if (plan.mode === "scan_only") {
-    return `${scans} skan × ${money(plan.per_scan_amount)} AZN`;
-  }
-  return `${tickets} bilet × ${money(plan.per_ticket_amount)} AZN + ${scans} skan × ${money(plan.per_scan_amount)} AZN`;
+  return `${scans} skan × ${money(plan.per_scan_amount)} AZN`;
 }
 
 function tariffLine(plan: SalesFeePlan): string {
   if (plan.mode === "ticket") return `Hər bilet ${money(plan.per_ticket_amount)} AZN`;
   if (plan.mode === "scan_only") return `Hər skan ${money(plan.per_scan_amount)} AZN`;
-  return `Hər bilet ${money(plan.per_ticket_amount)} AZN · hər skan ${money(plan.per_scan_amount)} AZN`;
+  return `PDF + skan · ${money(plan.per_scan_amount)} AZN`;
 }
 
 /**
@@ -303,25 +300,27 @@ function AdminSalesToolPage() {
   const [draft, setDraft] = useState<SalesFeePlan | null>(null);
   const effective = draft ?? plan;
   const due = estimatePlatformDue(effective, previewTickets, previewScans);
-  const showTickets = effective.mode !== "scan_only";
+  const showTickets = effective.mode === "ticket";
   const showScans = effective.mode !== "ticket";
 
   const saveMut = useMutation({
     mutationFn: async (next: SalesFeePlan) => {
       if (sessionId === "" || !detailQ.data) throw new Error("Sessiya yoxdur");
-      const active =
+      const normalized: SalesFeePlan =
         next.mode === "ticket"
-          ? next.per_ticket_amount > 0
-          : next.mode === "scan_only"
-            ? next.per_scan_amount > 0
-            : next.per_ticket_amount > 0 || next.per_scan_amount > 0;
+          ? { mode: "ticket", per_ticket_amount: next.per_ticket_amount, per_scan_amount: 0 }
+          : { mode: next.mode, per_ticket_amount: 0, per_scan_amount: next.per_scan_amount };
+      const active =
+        normalized.mode === "ticket"
+          ? normalized.per_ticket_amount > 0
+          : normalized.per_scan_amount > 0;
       const nextMatrix = {
         ...((detailQ.data.capacity_matrix as Record<string, unknown>) ?? {}),
-        [SALES_FEE_PLAN_KEY]: next,
+        [SALES_FEE_PLAN_KEY]: normalized,
       };
       return updateExamSession(Number(sessionId), {
         capacity_matrix: nextMatrix as ExamSession["capacity_matrix"],
-        list_price_amount: next.mode === "scan_only" ? 0 : next.per_ticket_amount,
+        list_price_amount: normalized.mode === "ticket" ? normalized.per_ticket_amount : 0,
         resale_enabled: active,
       });
     },
@@ -457,7 +456,9 @@ function AdminSalesToolPage() {
               ) : null}
               {showScans ? (
                 <label className="text-[13px] font-medium text-[#6e6e73]">
-                  Hər skana görə (AZN)
+                  {effective.mode === "pdf_and_scan"
+                    ? "PDF + skan qiyməti (AZN)"
+                    : "Hər skana görə (AZN)"}
                   <input
                     type="number"
                     min={0}
@@ -467,6 +468,7 @@ function AdminSalesToolPage() {
                     onChange={(e) =>
                       setDraft({
                         ...effective,
+                        per_ticket_amount: 0,
                         per_scan_amount: Math.max(0, Number(e.target.value) || 0),
                       })
                     }

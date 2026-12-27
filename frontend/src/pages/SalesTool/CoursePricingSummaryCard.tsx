@@ -19,10 +19,14 @@ type Props = {
 type EditDraft = {
   row: CoursePricingRow;
   saleType: "session_default" | "ticket" | "pdf_and_scan" | "scan_only";
-  ticketPrice: string;
-  pdfPrice: string;
-  scanPrice: string;
+  price: string;
 };
+
+function rowSinglePrice(r: CoursePricingRow): number | null {
+  if (r.scope_type === "pdf_offer") return r.pdf_price;
+  if (r.sale_type === "ticket") return r.ticket_price;
+  return r.scan_price ?? r.ticket_price;
+}
 
 function saleTypeBadge(st: string, scope: string) {
   if (scope === "pdf_offer") return { text: "PDF kitabça", variant: "success" as const };
@@ -58,26 +62,25 @@ export default function CoursePricingSummaryCard({ onSelectSession }: Props) {
 
   const saveEditMut = useMutation({
     mutationFn: async (d: EditDraft) => {
+      const amount = Math.max(0, Number(d.price) || 0);
       if (d.row.scope_type === "session" && d.row.session_id && d.row.course_id) {
         if (d.saleType === "session_default") {
           await patchSessionCourse(d.row.session_id, d.row.course_id, {
             per_ticket_amount: null,
             per_scan_amount: null,
+            effective_mode: "session_default",
           });
         } else if (d.saleType === "ticket") {
           await patchSessionCourse(d.row.session_id, d.row.course_id, {
-            per_ticket_amount: Math.max(0, Number(d.ticketPrice) || 0),
+            per_ticket_amount: amount,
             per_scan_amount: 0,
-          });
-        } else if (d.saleType === "scan_only") {
-          await patchSessionCourse(d.row.session_id, d.row.course_id, {
-            per_ticket_amount: 0,
-            per_scan_amount: Math.max(0, Number(d.scanPrice) || 0),
+            effective_mode: "ticket",
           });
         } else {
           await patchSessionCourse(d.row.session_id, d.row.course_id, {
-            per_ticket_amount: Math.max(0, Number(d.ticketPrice) || 0),
-            per_scan_amount: Math.max(0, Number(d.scanPrice) || 0),
+            per_ticket_amount: 0,
+            per_scan_amount: amount,
+            effective_mode: d.saleType,
           });
         }
         return d.row.session_id;
@@ -85,7 +88,7 @@ export default function CoursePricingSummaryCard({ onSelectSession }: Props) {
       if (d.row.scope_type === "pdf_offer") {
         const offerId = Number(d.row.key.replace("pdf_offer:", ""));
         await api.patch(`/api/booklet-sales/offers/${offerId}`, {
-          price_amount: Math.max(0, Number(d.pdfPrice) || 0),
+          price_amount: amount,
         });
         return d.row.session_id;
       }
@@ -102,12 +105,11 @@ export default function CoursePricingSummaryCard({ onSelectSession }: Props) {
 
   const startEdit = (r: CoursePricingRow) => {
     setMsg(null);
+    const p = rowSinglePrice(r);
     setEditing({
       row: r,
       saleType: r.is_custom_price ? r.sale_type : "session_default",
-      ticketPrice: r.ticket_price != null ? String(r.ticket_price) : "0",
-      pdfPrice: r.pdf_price != null ? String(r.pdf_price) : "0",
-      scanPrice: r.scan_price != null ? String(r.scan_price) : "0",
+      price: p != null ? String(p) : "0",
     });
   };
 
@@ -174,9 +176,7 @@ export default function CoursePricingSummaryCard({ onSelectSession }: Props) {
                 <th className="px-4 py-2.5">Kurs</th>
                 <th className="px-3 py-2.5">Sessiya / İmtahan</th>
                 <th className="px-3 py-2.5">Satış növü</th>
-                <th className="px-3 py-2.5">Bilet qiyməti</th>
-                <th className="px-3 py-2.5">PDF qiyməti</th>
-                <th className="px-3 py-2.5">Skan qiyməti</th>
+                <th className="px-3 py-2.5">Qiymət</th>
                 <th className="px-3 py-2.5">Tarif tipi</th>
                 <th className="px-4 py-2.5 text-right">Əməliyyat</th>
               </tr>
@@ -190,6 +190,9 @@ export default function CoursePricingSummaryCard({ onSelectSession }: Props) {
                   r.scope_type === "pdf_offer";
 
                 if (isEditingThis && editing) {
+                  const showPriceInput =
+                    r.scope_type === "pdf_offer" ||
+                    (r.scope_type === "session" && editing.saleType !== "session_default");
                   return (
                     <tr key={r.key} className="border-t border-[rgb(60_60_67/0.12)] bg-[#f5f9ff]">
                       <td className="px-4 py-2.5 font-semibold text-[#1d1d1f]">{r.course_name}</td>
@@ -216,47 +219,17 @@ export default function CoursePricingSummaryCard({ onSelectSession }: Props) {
                         )}
                       </td>
                       <td className="px-3 py-2.5">
-                        {r.scope_type === "session" &&
-                        (editing.saleType === "ticket" || editing.saleType === "pdf_and_scan") ? (
+                        {showPriceInput ? (
                           <input
                             type="number"
                             min={0}
                             step="0.01"
-                            value={editing.ticketPrice}
-                            onChange={(e) => setEditing({ ...editing, ticketPrice: e.target.value })}
+                            value={editing.price}
+                            onChange={(e) => setEditing({ ...editing, price: e.target.value })}
                             className="min-h-9 w-24 rounded-[8px] border border-slate-300 bg-white px-2 text-[13px] tabular-nums"
                           />
                         ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        {r.scope_type === "pdf_offer" ? (
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            value={editing.pdfPrice}
-                            onChange={(e) => setEditing({ ...editing, pdfPrice: e.target.value })}
-                            className="min-h-9 w-24 rounded-[8px] border border-slate-300 bg-white px-2 text-[13px] tabular-nums"
-                          />
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        {r.scope_type === "session" &&
-                        (editing.saleType === "scan_only" || editing.saleType === "pdf_and_scan") ? (
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            value={editing.scanPrice}
-                            onChange={(e) => setEditing({ ...editing, scanPrice: e.target.value })}
-                            className="min-h-9 w-24 rounded-[8px] border border-slate-300 bg-white px-2 text-[13px] tabular-nums"
-                          />
-                        ) : (
-                          "—"
+                          <span className="text-[12px] text-[#6e6e73]">Ümumi tarif</span>
                         )}
                       </td>
                       <td className="px-3 py-2.5">
@@ -294,13 +267,7 @@ export default function CoursePricingSummaryCard({ onSelectSession }: Props) {
                       <Badge variant={b.variant}>{b.text}</Badge>
                     </td>
                     <td className="px-3 py-2.5 tabular-nums text-[13px] font-medium text-[#1d1d1f]">
-                      {moneyOrDash(r.ticket_price, r.currency)}
-                    </td>
-                    <td className="px-3 py-2.5 tabular-nums text-[13px] font-medium text-[#1d1d1f]">
-                      {moneyOrDash(r.pdf_price, r.currency)}
-                    </td>
-                    <td className="px-3 py-2.5 tabular-nums text-[13px] font-medium text-[#1d1d1f]">
-                      {moneyOrDash(r.scan_price, r.currency)}
+                      {moneyOrDash(rowSinglePrice(r), r.currency)}
                     </td>
                     <td className="px-3 py-2.5">
                       <Badge variant={r.is_custom_price ? "info" : "neutral"}>

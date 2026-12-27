@@ -66,11 +66,20 @@ export default function SessionCoursesPanel({ sessionId, sessionPlan }: Props) {
     mutationFn: () =>
       putSessionCourses(
         sessionId,
-        rows.map((r) => ({
-          course_id: r.course_id,
-          per_ticket_amount: r.per_ticket_amount,
-          per_scan_amount: r.per_scan_amount,
-        })),
+        rows.map((r) => {
+          const m = inferMode(r);
+          return {
+            course_id: r.course_id,
+            per_ticket_amount: m === "ticket" ? r.per_ticket_amount : m === "session_default" ? null : 0,
+            per_scan_amount:
+              m === "pdf_and_scan" || m === "scan_only"
+                ? r.per_scan_amount
+                : m === "session_default"
+                  ? null
+                  : 0,
+            effective_mode: m === "session_default" ? undefined : m,
+          };
+        }),
       ),
     onSuccess: async () => {
       setDraft(null);
@@ -89,6 +98,12 @@ export default function SessionCoursesPanel({ sessionId, sessionPlan }: Props) {
   const applyMode = (r: SessionCourse, nextMode: CourseMode) => {
     const defT = sessionPlan?.per_ticket_amount ?? 0;
     const defS = sessionPlan?.per_scan_amount ?? 0;
+    const currentSingle =
+      r.per_scan_amount != null && r.per_scan_amount > 0
+        ? r.per_scan_amount
+        : r.per_ticket_amount != null && r.per_ticket_amount > 0
+          ? r.per_ticket_amount
+          : null;
     if (nextMode === "session_default") {
       updateRow(r.course_id, {
         effective_mode: "session_default",
@@ -98,20 +113,14 @@ export default function SessionCoursesPanel({ sessionId, sessionPlan }: Props) {
     } else if (nextMode === "ticket") {
       updateRow(r.course_id, {
         effective_mode: "ticket",
-        per_ticket_amount: r.per_ticket_amount ?? defT,
+        per_ticket_amount: currentSingle ?? defT,
         per_scan_amount: 0,
-      });
-    } else if (nextMode === "scan_only") {
-      updateRow(r.course_id, {
-        effective_mode: "scan_only",
-        per_ticket_amount: 0,
-        per_scan_amount: r.per_scan_amount ?? defS,
       });
     } else {
       updateRow(r.course_id, {
-        effective_mode: "pdf_and_scan",
-        per_ticket_amount: r.per_ticket_amount ?? defT,
-        per_scan_amount: r.per_scan_amount ?? defS,
+        effective_mode: nextMode,
+        per_ticket_amount: 0,
+        per_scan_amount: currentSingle ?? defS,
       });
     }
   };
@@ -232,93 +241,69 @@ export default function SessionCoursesPanel({ sessionId, sessionPlan }: Props) {
                         </select>
                       </label>
 
-                      {(mode === "ticket" ||
-                        mode === "pdf_and_scan" ||
-                        (mode === "session_default" && sessionPlan?.mode !== "scan_only")) ? (
-                        <label className="flex items-center gap-1.5 text-[12px] text-[#6e6e73]">
-                          <span>Bilet (AZN):</span>
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            placeholder={
-                              mode === "session_default"
-                                ? `${(sessionPlan?.per_ticket_amount ?? 0).toFixed(2)}`
-                                : "0.00"
-                            }
-                            value={r.per_ticket_amount ?? ""}
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              if (raw === "") {
-                                updateRow(r.course_id, {
-                                  per_ticket_amount: mode === "session_default" ? null : 0,
-                                });
-                                return;
-                              }
-                              const val = Math.max(0, Number(raw) || 0);
-                              const nextMode: CourseMode =
+                      {(() => {
+                        const activeMode: "ticket" | "pdf_and_scan" | "scan_only" =
+                          mode === "session_default"
+                            ? (sessionPlan?.mode ?? "ticket")
+                            : mode;
+                        const isTicket = activeMode === "ticket";
+                        const labelText =
+                          activeMode === "ticket"
+                            ? "Qiymət / bilet (AZN):"
+                            : activeMode === "pdf_and_scan"
+                              ? "Qiymət / PDF + skan (AZN):"
+                              : "Qiymət / skan (AZN):";
+                        const defaultVal = isTicket
+                          ? (sessionPlan?.per_ticket_amount ?? 0)
+                          : (sessionPlan?.per_scan_amount ?? 0);
+                        const inputVal =
+                          mode === "session_default"
+                            ? ""
+                            : isTicket
+                              ? (r.per_ticket_amount ?? "")
+                              : (r.per_scan_amount ?? "");
+                        return (
+                          <label className="flex items-center gap-1.5 text-[12px] text-[#6e6e73]">
+                            <span>{labelText}</span>
+                            <input
+                              type="number"
+                              min={0}
+                              step="0.01"
+                              placeholder={
                                 mode === "session_default"
-                                  ? sessionPlan?.mode === "pdf_and_scan"
-                                    ? "pdf_and_scan"
-                                    : "ticket"
-                                  : mode;
-                              updateRow(r.course_id, {
-                                effective_mode: nextMode,
-                                per_ticket_amount: val,
-                                per_scan_amount:
-                                  nextMode === "ticket"
-                                    ? 0
-                                    : (r.per_scan_amount ?? sessionPlan?.per_scan_amount ?? 0),
-                              });
-                            }}
-                            className="min-h-9 w-24 rounded-[9px] border border-slate-200 bg-[#f9f9fb] px-2 text-[13px] tabular-nums text-[#1d1d1f]"
-                          />
-                        </label>
-                      ) : null}
-
-                      {(mode === "scan_only" ||
-                        mode === "pdf_and_scan" ||
-                        (mode === "session_default" && sessionPlan?.mode !== "ticket")) ? (
-                        <label className="flex items-center gap-1.5 text-[12px] text-[#6e6e73]">
-                          <span>Skan (AZN):</span>
-                          <input
-                            type="number"
-                            min={0}
-                            step="0.01"
-                            placeholder={
-                              mode === "session_default"
-                                ? `${(sessionPlan?.per_scan_amount ?? 0).toFixed(2)}`
-                                : "0.00"
-                            }
-                            value={r.per_scan_amount ?? ""}
-                            onChange={(e) => {
-                              const raw = e.target.value;
-                              if (raw === "") {
-                                updateRow(r.course_id, {
-                                  per_scan_amount: mode === "session_default" ? null : 0,
-                                });
-                                return;
+                                  ? `${defaultVal.toFixed(2)}`
+                                  : "0.00"
                               }
-                              const val = Math.max(0, Number(raw) || 0);
-                              const nextMode: CourseMode =
-                                mode === "session_default"
-                                  ? sessionPlan?.mode === "pdf_and_scan"
-                                    ? "pdf_and_scan"
-                                    : "scan_only"
-                                  : mode;
-                              updateRow(r.course_id, {
-                                effective_mode: nextMode,
-                                per_scan_amount: val,
-                                per_ticket_amount:
-                                  nextMode === "scan_only"
-                                    ? 0
-                                    : (r.per_ticket_amount ?? sessionPlan?.per_ticket_amount ?? 0),
-                              });
-                            }}
-                            className="min-h-9 w-24 rounded-[9px] border border-slate-200 bg-[#f9f9fb] px-2 text-[13px] tabular-nums text-[#1d1d1f]"
-                          />
-                        </label>
-                      ) : null}
+                              value={inputVal}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                if (raw === "") {
+                                  if (mode === "session_default") {
+                                    updateRow(r.course_id, {
+                                      per_ticket_amount: null,
+                                      per_scan_amount: null,
+                                    });
+                                  } else {
+                                    updateRow(r.course_id, {
+                                      effective_mode: activeMode,
+                                      per_ticket_amount: 0,
+                                      per_scan_amount: 0,
+                                    });
+                                  }
+                                  return;
+                                }
+                                const val = Math.max(0, Number(raw) || 0);
+                                updateRow(r.course_id, {
+                                  effective_mode: activeMode,
+                                  per_ticket_amount: isTicket ? val : 0,
+                                  per_scan_amount: isTicket ? 0 : val,
+                                });
+                              }}
+                              className="min-h-9 w-24 rounded-[9px] border border-slate-200 bg-[#f9f9fb] px-2 text-[13px] tabular-nums text-[#1d1d1f]"
+                            />
+                          </label>
+                        );
+                      })()}
                     </div>
 
                     {/* Bu sessiyadan kursa satılan imtahanların siyahısı */}
