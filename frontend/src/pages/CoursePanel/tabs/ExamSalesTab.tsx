@@ -307,7 +307,7 @@ function cancelLabel(row: ExamSaleApplication) {
   return "Ləğv edilib";
 }
 
-function ExamSaleApplicationsPanel({
+export function ExamSaleApplicationsPanel({
   courseId,
   onMessage,
   onError,

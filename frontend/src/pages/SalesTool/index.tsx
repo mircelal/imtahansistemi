@@ -4,11 +4,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listCourses } from "../../api/courses";
 import {
   createCourseExamListing,
+  listCourseExamApplications,
   listCourseExamListings,
   listEligibleCourseExams,
   patchCourseExamListing,
   type CourseExamEligible,
 } from "../../api/courseExamSales";
+import { ExamSaleApplicationsPanel } from "../CoursePanel/tabs/ExamSalesTab";
 import { useAuthStore } from "../../store/authStore";
 import { examTypeLabel } from "../bookletSales/hierarchy";
 import {
@@ -89,10 +91,25 @@ function adminPriceText(exams: CourseExamEligible[]) {
   return `${prices.join(" / ")} ${currency}`;
 }
 
+type ManagerSalesTab = "prices" | "applications";
+
 function ManagerSalesPage() {
   const qc = useQueryClient();
+  const [params, setParams] = useSearchParams();
+  const tab: ManagerSalesTab = params.get("tab") === "applications" ? "applications" : "prices";
+  const setTab = (next: ManagerSalesTab) => {
+    const copy = new URLSearchParams(params);
+    if (next === "prices") copy.delete("tab");
+    else copy.set("tab", next);
+    setParams(copy, { replace: true });
+  };
+
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
-  const courseId = coursesQ.data?.[0]?.id;
+  const courses = coursesQ.data ?? [];
+  const [selectedCourseId, setSelectedCourseId] = useState<number | null>(null);
+  const courseId =
+    courses.some((c) => c.id === selectedCourseId) ? (selectedCourseId as number) : courses[0]?.id;
+
   const eligibleQ = useQuery({
     queryKey: ["course-exam-eligible", courseId],
     queryFn: () => listEligibleCourseExams(courseId as number),
@@ -105,6 +122,14 @@ function ManagerSalesPage() {
     enabled: courseId != null,
     retry: false,
   });
+  const pendingAppsQ = useQuery({
+    queryKey: ["course-exam-applications", courseId, "pending"],
+    queryFn: () => listCourseExamApplications(courseId as number, "pending"),
+    enabled: courseId != null,
+    retry: false,
+  });
+  const pendingCount = (pendingAppsQ.data ?? []).length;
+
   const [sessionId, setSessionId] = useState<number | null>(null);
   const [priceDraft, setPriceDraft] = useState<Record<number, string>>({});
   const [msg, setMsg] = useState<string | null>(null);
@@ -155,88 +180,174 @@ function ManagerSalesPage() {
 
   return (
     <div className="page-container-wide space-y-5">
-      <PageHeader title="Satış" subtitle="Əvvəl sessiyanı seçin. Sonra həmin sessiyanın imtahanları görünür." />
+      <PageHeader
+        title="Satış"
+        subtitle={
+          tab === "applications"
+            ? "Şagirdlərin imtahan müraciətlərini təsdiqləyin, rədd edin və ya iştirakçı siyahısına baxın."
+            : "Əvvəl sessiyanı seçin. Sonra həmin sessiyanın imtahanları görünür."
+        }
+      />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="inline-flex flex-wrap gap-1 rounded-[12px] bg-[#e8e8ed] p-1"
+          role="tablist"
+          aria-label="Menecer satış bölmələri"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "prices"}
+            onClick={() => setTab("prices")}
+            className={`min-h-9 rounded-[10px] px-4 text-[13px] font-semibold transition-colors ${
+              tab === "prices"
+                ? "bg-white text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.08)]"
+                : "text-[#6e6e73] hover:text-[#1d1d1f]"
+            }`}
+          >
+            Qiymətlər
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === "applications"}
+            onClick={() => setTab("applications")}
+            className={`inline-flex min-h-9 items-center gap-2 rounded-[10px] px-4 text-[13px] font-semibold transition-colors ${
+              tab === "applications"
+                ? "bg-white text-[#1d1d1f] shadow-[0_1px_2px_rgb(0_0_0/0.08)]"
+                : "text-[#6e6e73] hover:text-[#1d1d1f]"
+            }`}
+          >
+            <span>Müraciətlər</span>
+            {pendingCount > 0 ? (
+              <span className="inline-flex min-w-5 items-center justify-center rounded-full bg-[#ff3b30] px-1.5 py-0.5 text-[11px] font-bold leading-none text-white">
+                {pendingCount}
+              </span>
+            ) : null}
+          </button>
+        </div>
+
+        {courses.length > 1 ? (
+          <select
+            aria-label="Kurs seçin"
+            className="min-h-10 rounded-[12px] border-0 bg-[#e8e8ed] px-3 text-[14px] text-[#1d1d1f]"
+            value={courseId ?? ""}
+            onChange={(e) => {
+              setSelectedCourseId(Number(e.target.value));
+              setSessionId(null);
+            }}
+          >
+            {courses.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        ) : null}
+      </div>
+
       {msg ? <div className="rounded-[14px] bg-[#34c759]/12 px-4 py-3 text-[14px]">{msg}</div> : null}
       {err ? <div className="rounded-[14px] bg-[#ff3b30]/10 px-4 py-3 text-[14px]">{err}</div> : null}
-      <Card className="space-y-3">
-        {coursesQ.isLoading || eligibleQ.isLoading ? (
-          <p className="text-[14px] text-[#6e6e73]">Yüklənir…</p>
-        ) : sessions.length === 0 ? (
-          <p className="text-[14px] text-[#6e6e73]">Satışa yayımlanmış imtahan yoxdur.</p>
-        ) : sessionId == null ? (
-          <ul className="divide-y divide-[#f2f2f7]">
-            {sessions.map(([id, session]) => (
-              <li key={id}>
-                <button
-                  type="button"
-                  className="flex min-h-11 w-full items-center justify-between gap-3 py-3 text-left"
-                  onClick={() => setSessionId(id)}
-                >
-                  <span className="text-[15px] font-medium text-[#1d1d1f]">{session.title}</span>
-                  <span className="text-[13px] text-[#6e6e73]">
-                    Admin tarifi: {session.price} · {session.count} imtahan
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <div className="space-y-3">
-            <button type="button" className="text-[14px] font-medium text-[#007aff]" onClick={() => setSessionId(null)}>
-              Sessiyalar
-            </button>
-            <p className="text-[15px] font-semibold text-[#1d1d1f]">
-              {selected?.title}
-              {selected ? ` · Admin tarifi: ${selected.price}` : ""}
+
+      {tab === "applications" ? (
+        courseId == null ? (
+          <Card>
+            <p className="text-[14px] text-[#6e6e73]">
+              {coursesQ.isLoading ? "Yüklənir…" : "Kurs tapılmadı."}
             </p>
+          </Card>
+        ) : (
+          <ExamSaleApplicationsPanel
+            courseId={courseId}
+            onMessage={(text) => {
+              setMsg(text);
+              setErr(null);
+            }}
+            onError={(text) => setErr(text)}
+          />
+        )
+      ) : (
+        <Card className="space-y-3">
+          {coursesQ.isLoading || eligibleQ.isLoading ? (
+            <p className="text-[14px] text-[#6e6e73]">Yüklənir…</p>
+          ) : sessions.length === 0 ? (
+            <p className="text-[14px] text-[#6e6e73]">Satışa yayımlanmış imtahan yoxdur.</p>
+          ) : sessionId == null ? (
             <ul className="divide-y divide-[#f2f2f7]">
-              {sessionExams.map((exam) => {
-                const listing = (listingsQ.data ?? []).find((row) => row.exam_id === exam.exam_id);
-                const fallback = listing
-                  ? String(listing.default_price_amount)
-                  : String(Number(exam.list_price_amount ?? 0) || "");
-                return (
-                  <li key={exam.exam_id} className="space-y-2 py-3">
-                    <p className="text-[15px] font-medium text-[#1d1d1f]">{exam.title}</p>
-                    <p className="text-[13px] text-[#6e6e73]">
-                      {examTypeLabel(exam.exam_type_slug)}
-                      {` · Admin tarifi: ${Number(exam.list_price_amount ?? 0).toFixed(2)} ${exam.list_price_currency || "AZN"}`}
-                    </p>
-                    <div className="flex flex-wrap items-end gap-2">
-                      <label className="block">
-                        <span className="mb-1 block text-[13px] text-[#6e6e73]">Şagirdə satış qiyməti (AZN)</span>
-                        <input
-                          className="min-h-11 w-32 rounded-[12px] border-0 bg-[#e8e8ed] px-3 text-[15px]"
-                          inputMode="decimal"
-                          value={priceDraft[exam.exam_id] ?? fallback}
-                          onChange={(e) =>
-                            setPriceDraft((prev) => ({ ...prev, [exam.exam_id]: e.target.value }))
-                          }
-                        />
-                      </label>
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={saveMut.isPending}
-                        onClick={() => {
-                          const raw = Number(priceDraft[exam.exam_id] ?? fallback);
-                          if (!Number.isFinite(raw) || raw < 0) {
-                            setErr("Qiymət düzgün deyil");
-                            return;
-                          }
-                          saveMut.mutate({ exam, price: raw });
-                        }}
-                      >
-                        Qiyməti saxla
-                      </Button>
-                    </div>
-                  </li>
-                );
-              })}
+              {sessions.map(([id, session]) => (
+                <li key={id}>
+                  <button
+                    type="button"
+                    className="flex min-h-11 w-full items-center justify-between gap-3 py-3 text-left"
+                    onClick={() => setSessionId(id)}
+                  >
+                    <span className="text-[15px] font-medium text-[#1d1d1f]">{session.title}</span>
+                    <span className="text-[13px] text-[#6e6e73]">
+                      Admin tarifi: {session.price} · {session.count} imtahan
+                    </span>
+                  </button>
+                </li>
+              ))}
             </ul>
-          </div>
-        )}
-      </Card>
+          ) : (
+            <div className="space-y-3">
+              <button type="button" className="text-[14px] font-medium text-[#007aff]" onClick={() => setSessionId(null)}>
+                Sessiyalar
+              </button>
+              <p className="text-[15px] font-semibold text-[#1d1d1f]">
+                {selected?.title}
+                {selected ? ` · Admin tarifi: ${selected.price}` : ""}
+              </p>
+              <ul className="divide-y divide-[#f2f2f7]">
+                {sessionExams.map((exam) => {
+                  const listing = (listingsQ.data ?? []).find((row) => row.exam_id === exam.exam_id);
+                  const fallback = listing
+                    ? String(listing.default_price_amount)
+                    : String(Number(exam.list_price_amount ?? 0) || "");
+                  return (
+                    <li key={exam.exam_id} className="space-y-2 py-3">
+                      <p className="text-[15px] font-medium text-[#1d1d1f]">{exam.title}</p>
+                      <p className="text-[13px] text-[#6e6e73]">
+                        {examTypeLabel(exam.exam_type_slug)}
+                        {` · Admin tarifi: ${Number(exam.list_price_amount ?? 0).toFixed(2)} ${exam.list_price_currency || "AZN"}`}
+                      </p>
+                      <div className="flex flex-wrap items-end gap-2">
+                        <label className="block">
+                          <span className="mb-1 block text-[13px] text-[#6e6e73]">Şagirdə satış qiyməti (AZN)</span>
+                          <input
+                            className="min-h-11 w-32 rounded-[12px] border-0 bg-[#e8e8ed] px-3 text-[15px]"
+                            inputMode="decimal"
+                            value={priceDraft[exam.exam_id] ?? fallback}
+                            onChange={(e) =>
+                              setPriceDraft((prev) => ({ ...prev, [exam.exam_id]: e.target.value }))
+                            }
+                          />
+                        </label>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={saveMut.isPending}
+                          onClick={() => {
+                            const raw = Number(priceDraft[exam.exam_id] ?? fallback);
+                            if (!Number.isFinite(raw) || raw < 0) {
+                              setErr("Qiymət düzgün deyil");
+                              return;
+                            }
+                            saveMut.mutate({ exam, price: raw });
+                          }}
+                        >
+                          Qiyməti saxla
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+        </Card>
+      )}
     </div>
   );
 }
