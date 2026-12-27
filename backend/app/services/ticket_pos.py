@@ -289,6 +289,9 @@ async def list_kassa_exams(db: AsyncSession, course_id: int) -> list[KassaExamOu
             KassaExamOut(
                 exam_id=exam.id,
                 title=exam.title,
+                grade_level=getattr(exam, "grade_level", None),
+                language_section=getattr(exam, "language_section", None),
+                exam_category=getattr(exam, "exam_category", None),
                 scheduled_at=exam.scheduled_at,
                 ends_at=exam.ends_at,
                 city=exam.city,

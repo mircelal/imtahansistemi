@@ -6,6 +6,7 @@ import { listEligibleCourseExams } from "../../../api/courseExamSales";
 import { listKassaExams } from "../../../api/tickets";
 import { examTypeLabel } from "../../bookletSales/hierarchy";
 import { KassaSaleDialog } from "../../CoursePanel/tabs/CourseKassaPanel";
+import InlineKassaSaleForm from "../../CoursePanel/tabs/InlineKassaSaleForm";
 import { useAuthStore } from "../../../store/authStore";
 import { Area, AreaChart, ResponsiveContainer, Tooltip } from "recharts";
 import type { DashboardQuickAction, PlatformDashboard } from "../../../api/dashboard";
@@ -75,7 +76,6 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
   };
   const [sellExamId, setSellExamId] = useState<number | null>(null);
   const [pickedCourseId, setPickedCourseId] = useState<number | null>(null);
-  const [sellQ, setSellQ] = useState("");
   const coursesQ = useQuery({
     queryKey: ["courses"],
     queryFn: listCourses,
@@ -98,19 +98,6 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
   const publishedExams = useMemo(() => {
     return [...(publishedQ.data ?? [])].sort((a, b) => b.session_id - a.session_id || b.exam_id - a.exam_id);
   }, [publishedQ.data]);
-  const sellableExams = useMemo(() => {
-    const needle = sellQ.trim().toLowerCase();
-    return (kassaQ.data ?? [])
-      .filter((e) => e.can_sell)
-      .filter((e) => {
-        if (!needle) return true;
-        return (
-          e.title.toLowerCase().includes(needle) ||
-          (e.city ?? "").toLowerCase().includes(needle) ||
-          String(e.exam_id).includes(needle)
-        );
-      });
-  }, [kassaQ.data, sellQ]);
   const { totals, alerts, recent_sessions, exam_activity, exams_needing_attention, scan_activity, quick_actions } =
     data;
 
@@ -232,64 +219,33 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
 
       {tab === "satish" && canSell ? (
         <section className={hig.card} aria-label="Bilet sat">
-          <div className="flex flex-wrap items-end justify-between gap-3 px-5 py-4">
-            <div>
-              <h2 className="text-[17px] font-semibold text-[#1d1d1f]">Bilet sat</h2>
-              <p className="text-[13px] text-[#6e6e73]">İmtahan seçin — kassa açılır</p>
+          {courses.length > 1 ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f2f2f7] px-5 py-3">
+              <span className="text-[14px] font-medium text-[#6e6e73]">Kurs</span>
+              <select
+                className="min-h-10 rounded-[10px] bg-[#e8e8ed] px-3 text-[15px] text-[#1d1d1f]"
+                value={sellCourseId ?? ""}
+                onChange={(ev) => setPickedCourseId(Number(ev.target.value))}
+              >
+                {courses.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
             </div>
-            <div className="flex flex-wrap items-end gap-2">
-              {courses.length > 1 ? (
-                <label className="text-[13px] text-[#6e6e73]">
-                  Kurs
-                  <select
-                    className="ml-2 min-h-11 rounded-[10px] bg-[#e8e8ed] px-3 text-[15px] text-[#1d1d1f]"
-                    value={sellCourseId ?? ""}
-                    onChange={(ev) => setPickedCourseId(Number(ev.target.value))}
-                  >
-                    {courses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : null}
-              <input
-                type="search"
-                className="min-h-11 min-w-[12rem] rounded-[10px] border-0 bg-[#e8e8ed] px-3 text-[15px] outline-none focus:ring-2 focus:ring-[#007aff]/30"
-                placeholder="İmtahan axtar…"
-                value={sellQ}
-                onChange={(e) => setSellQ(e.target.value)}
-              />
-            </div>
-          </div>
-          {kassaQ.isLoading ? (
-            <p className="border-t border-[#f2f2f7] px-5 py-4 text-[15px] text-[#6e6e73]">Yüklənir…</p>
-          ) : sellableExams.length === 0 ? (
-            <p className="border-t border-[#f2f2f7] px-5 py-5 text-[15px] text-[#6e6e73]">
-              Satışa açıq aktiv imtahan yoxdur.
+          ) : null}
+          {sellCourseId == null ? (
+            <p className="px-5 py-5 text-[15px] text-[#6e6e73]">
+              {coursesQ.isLoading ? "Yüklənir…" : "Kurs tapılmadı."}
             </p>
           ) : (
-            <ul className="max-h-[min(70vh,560px)] divide-y divide-[#f2f2f7] overflow-y-auto border-t border-[#f2f2f7]">
-              {sellableExams.map((e) => (
-                <li key={e.exam_id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
-                  <button type="button" className="min-w-0 text-left" onClick={() => setSellExamId(e.exam_id)}>
-                    <span className="block truncate text-[15px] font-medium text-[#1d1d1f]">{e.title}</span>
-                    <span className="text-[13px] text-[#6e6e73]">
-                      {e.retail_price_amount > 0 ? `${e.retail_price_amount} ${e.currency}` : "Qiymət kassada"}
-                      {e.city ? ` · ${e.city}` : ""}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className="inline-flex min-h-11 items-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white"
-                    onClick={() => setSellExamId(e.exam_id)}
-                  >
-                    Sat
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <InlineKassaSaleForm
+              key={sellCourseId}
+              courseId={sellCourseId}
+              exams={kassaQ.data ?? []}
+              isLoading={kassaQ.isLoading}
+            />
           )}
         </section>
       ) : null}

@@ -207,6 +207,9 @@ export async function createInPersonTicketOrder(
 export type KassaExam = {
   exam_id: number;
   title: string;
+  grade_level?: number | null;
+  language_section?: string | null;
+  exam_category?: string | null;
   scheduled_at: string | null;
   ends_at: string | null;
   city: string | null;

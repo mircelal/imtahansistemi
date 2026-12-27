@@ -289,6 +289,9 @@ class SellingCourseOut(BaseModel):
 class KassaExamOut(BaseModel):
     exam_id: int
     title: str
+    grade_level: int | None = None
+    language_section: str | None = None
+    exam_category: str | None = None
     scheduled_at: datetime | None = None
     ends_at: datetime | None = None
     city: str | None = None
