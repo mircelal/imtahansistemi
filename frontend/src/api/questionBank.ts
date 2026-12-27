@@ -137,6 +137,22 @@ export async function deleteBankQuestion(id: number) {
   await api.delete(`/api/question-bank/${id}`);
 }
 
+export type BankBulkDeleteResult = {
+  deleted: number;
+  skipped_in_use: number[];
+};
+
+export async function bulkDeleteBankQuestions(payload: {
+  ids?: number[];
+  delete_all_matching?: boolean;
+  subject_id?: number;
+  difficulty?: string;
+  search?: string;
+}) {
+  const { data } = await api.post<BankBulkDeleteResult>("/api/question-bank/bulk-delete", payload);
+  return data;
+}
+
 export type AiSourceType = "prompt" | "text" | "pdf" | "image";
 
 export type AiGeneratedDraft = {

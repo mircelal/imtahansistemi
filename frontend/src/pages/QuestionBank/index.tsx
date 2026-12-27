@@ -1,7 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { deleteBankQuestion, listBankSubjects, listQuestionBank, updateBankQuestion, type BankQuestion } from "../../api/questionBank";
+import {
+  bulkDeleteBankQuestions,
+  deleteBankQuestion,
+  listBankSubjects,
+  listQuestionBank,
+  updateBankQuestion,
+  type BankQuestion
+} from "../../api/questionBank";
+import { getApiErrorMessage } from "../../api/answerSheets";
 import Button from "../../components/ui/Button";
 import PageHeader from "../../components/ui/PageHeader";
 import { hig } from "../../design/tokens";
@@ -23,6 +31,10 @@ export default function QuestionBankPage() {
   const [page, setPage] = useState(0);
   const pageSize = 50;
   const [subjectsOpen, setSubjectsOpen] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [selectAllMatching, setSelectAllMatching] = useState(false);
+  const [bulkMsg, setBulkMsg] = useState<{ text: string; tone: "ok" | "err" } | null>(null);
+  const selectAllRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -67,11 +79,78 @@ export default function QuestionBankPage() {
     if (canEdit && page !== safePage) setPage(safePage);
   }, [canEdit, page, safePage]);
 
+  useEffect(() => {
+    setSelectedIds([]);
+    setSelectAllMatching(false);
+  }, [filterSubjectId, filterDiff, filterSearch, page]);
+
+  const pageIds = useMemo(() => questions.map((q) => q.id), [questions]);
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const allOnPageSelected =
+    pageIds.length > 0 && pageIds.every((id) => selectAllMatching || selectedSet.has(id));
+  const someOnPageSelected =
+    !allOnPageSelected && pageIds.some((id) => selectedSet.has(id));
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someOnPageSelected;
+    }
+  }, [someOnPageSelected]);
+
+  const selectedCount = selectAllMatching ? total : selectedIds.length;
+
+  const toggleAllOnPage = () => {
+    setBulkMsg(null);
+    if (allOnPageSelected) {
+      setSelectedIds([]);
+      setSelectAllMatching(false);
+    } else {
+      setSelectedIds(pageIds);
+      setSelectAllMatching(false);
+    }
+  };
+
+  const toggleOne = (id: number) => {
+    setBulkMsg(null);
+    if (selectAllMatching) {
+      setSelectAllMatching(false);
+      setSelectedIds(pageIds.filter((x) => x !== id));
+      return;
+    }
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
   const delQMut = useMutation({
     mutationFn: deleteBankQuestion,
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["question-bank"] });
     }
+  });
+
+  const bulkDelMut = useMutation({
+    mutationFn: () =>
+      selectAllMatching
+        ? bulkDeleteBankQuestions({
+            delete_all_matching: true,
+            subject_id: filterSubjectId === "" ? undefined : Number(filterSubjectId),
+            difficulty: filterDiff || undefined,
+            search: filterSearch.trim() || undefined
+          })
+        : bulkDeleteBankQuestions({ ids: selectedIds }),
+    onSuccess: async (res) => {
+      setSelectedIds([]);
+      setSelectAllMatching(false);
+      await qc.invalidateQueries({ queryKey: ["question-bank"] });
+      if (res.skipped_in_use.length > 0) {
+        setBulkMsg({
+          text: `${res.deleted} sual silindi (${res.skipped_in_use.length} sual imtahanda istifadə olunduğu üçün silinmədi).`,
+          tone: "err"
+        });
+      } else {
+        setBulkMsg({ text: `${res.deleted} sual silindi.`, tone: "ok" });
+      }
+    },
+    onError: (e) => setBulkMsg({ text: getApiErrorMessage(e), tone: "err" })
   });
 
   const approveMut = useMutation({
@@ -101,9 +180,6 @@ export default function QuestionBankPage() {
           <>
             <Button type="button" variant="secondary" onClick={() => setSubjectsOpen(true)}>
               Fənnlər
-            </Button>
-            <Button type="button" variant="secondary" onClick={() => navigate("/question-bank/new?ai=1")}>
-              AI ilə hazırla
             </Button>
             <Button type="button" onClick={() => navigate("/question-bank/new")}>
               Yeni sual
@@ -170,9 +246,63 @@ export default function QuestionBankPage() {
           </div>
         </div>
 
+        {bulkMsg ? (
+          <p className={`text-[13px] ${bulkMsg.tone === "err" ? "text-[#d70015]" : "text-[#248a3d]"}`}>
+            {bulkMsg.text}
+          </p>
+        ) : null}
+
         <div className={hig.grouped}>
-          <div className="flex items-center justify-between px-4 py-2.5">
-            <p className="text-[13px] font-medium text-[#6e6e73]">Suallar</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] font-medium text-[#1d1d1f]">
+                <input
+                  ref={selectAllRef}
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-slate-300 accent-[#007aff]"
+                  checked={allOnPageSelected}
+                  disabled={questions.length === 0}
+                  onChange={toggleAllOnPage}
+                />
+                <span>Hamısını seç</span>
+              </label>
+              {selectedCount > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={bulkDelMut.isPending}
+                    className="rounded-[8px] bg-[#ff3b30] px-2.5 py-1 text-[12px] font-semibold text-white hover:bg-[#d70015] disabled:opacity-50"
+                    onClick={() => {
+                      const label = selectAllMatching
+                        ? `Filtrə uyğun bütün ${total} sual silinsin?`
+                        : `Seçilmiş ${selectedCount} sual silinsin?`;
+                      if (window.confirm(label)) bulkDelMut.mutate();
+                    }}
+                  >
+                    {bulkDelMut.isPending ? "Silinir…" : `Seçilənləri sil (${selectedCount})`}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-[12px] font-medium text-[#6e6e73] hover:text-[#1d1d1f]"
+                    onClick={() => {
+                      setSelectedIds([]);
+                      setSelectAllMatching(false);
+                    }}
+                  >
+                    Seçimi ləğv et
+                  </button>
+                </>
+              ) : null}
+              {allOnPageSelected && !selectAllMatching && total > questions.length ? (
+                <button
+                  type="button"
+                  className="text-[12px] font-semibold text-[#007aff] hover:underline"
+                  onClick={() => setSelectAllMatching(true)}
+                >
+                  Bütün {total.toLocaleString("az-AZ")} sualı seç
+                </button>
+              ) : null}
+            </div>
             <span className="text-[13px] tabular-nums text-[#6e6e73]">
               {total.toLocaleString("az-AZ")} nəticə
               {total > 0
@@ -192,10 +322,13 @@ export default function QuestionBankPage() {
           {questions.map((q) => {
             const stem = plainTextFromHtml(q.stem);
             const draft = q.metadata_json?.status === "draft";
+            const isChecked = selectAllMatching || selectedSet.has(q.id);
             return (
               <div
                 key={q.id}
-                className={`${hig.row} flex cursor-pointer items-start justify-between gap-3 px-4 py-3 hover:bg-[#f2f2f7]/80`}
+                className={`${hig.row} flex cursor-pointer items-start justify-between gap-3 px-4 py-3 hover:bg-[#f2f2f7]/80 ${
+                  isChecked ? "bg-[#007aff]/[0.05]" : ""
+                }`}
                 onClick={() => navigate(`/question-bank/${q.id}`)}
                 role="button"
                 tabIndex={0}
@@ -206,27 +339,37 @@ export default function QuestionBankPage() {
                   }
                 }}
               >
-                <div className="min-w-0">
-                  <p className="truncate text-[15px] font-semibold text-[#1d1d1f]">
-                    {stem.slice(0, 160)}
-                    {stem.length > 160 ? "…" : ""}
-                    {!stem.trim() ? `Sual #${q.id}` : ""}
-                  </p>
-                  <p className="mt-0.5 truncate text-[13px] text-[#6e6e73]">
-                    {draft ? (
-                      <span className="mr-1.5 rounded bg-[#fff4e5] px-1.5 py-0.5 text-[12px] font-semibold text-[#b25000]">Qaralama</span>
-                    ) : null}
-                    #{q.id}
-                    {" · "}
-                    {q.subject?.name ?? "Fənn yoxdur"}
-                    {q.subject?.short_code ? ` (${q.subject.short_code})` : ""}
-                    {" · "}
-                    {diffLabels[q.difficulty] ?? q.difficulty}
-                    {" · "}
-                    {qtypeLabel(q.qtype)}
-                    {" · "}
-                    {q.points} xal
-                  </p>
+                <div className="flex min-w-0 items-start gap-3">
+                  <input
+                    type="checkbox"
+                    aria-label={`Sual #${q.id} seç`}
+                    className="mt-1 h-4 w-4 shrink-0 cursor-pointer rounded border-slate-300 accent-[#007aff]"
+                    checked={isChecked}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggleOne(q.id)}
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-[15px] font-semibold text-[#1d1d1f]">
+                      {stem.slice(0, 160)}
+                      {stem.length > 160 ? "…" : ""}
+                      {!stem.trim() ? `Sual #${q.id}` : ""}
+                    </p>
+                    <p className="mt-0.5 truncate text-[13px] text-[#6e6e73]">
+                      {draft ? (
+                        <span className="mr-1.5 rounded bg-[#fff4e5] px-1.5 py-0.5 text-[12px] font-semibold text-[#b25000]">Qaralama</span>
+                      ) : null}
+                      #{q.id}
+                      {" · "}
+                      {q.subject?.name ?? "Fənn yoxdur"}
+                      {q.subject?.short_code ? ` (${q.subject.short_code})` : ""}
+                      {" · "}
+                      {diffLabels[q.difficulty] ?? q.difficulty}
+                      {" · "}
+                      {qtypeLabel(q.qtype)}
+                      {" · "}
+                      {q.points} xal
+                    </p>
+                  </div>
                 </div>
                 {draft ? (
                   <button

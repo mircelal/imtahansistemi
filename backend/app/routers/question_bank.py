@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from sqlalchemy import func, select
+from pydantic import BaseModel, Field
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -533,6 +534,78 @@ async def update_bank_question(
     if loaded is None:
         raise HTTPException(status_code=404, detail="Sual tapılmadı")
     return _bank_question_out(loaded)
+
+
+class BankBulkDeleteIn(BaseModel):
+    ids: list[int] = Field(default_factory=list)
+    delete_all_matching: bool = False
+    subject_id: int | None = None
+    difficulty: str | None = None
+    qtype: QuestionType | None = None
+    search: str | None = None
+
+
+class BankBulkDeleteOut(BaseModel):
+    deleted: int
+    skipped_in_use: list[int] = Field(default_factory=list)
+
+
+@router.post("/bulk-delete", response_model=BankBulkDeleteOut)
+async def bulk_delete_bank_questions(
+    payload: BankBulkDeleteIn,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    course_id: int | None = None,
+):
+    """Seçilmiş (və ya filtrə uyğun bütün) bank suallarını toplu silir."""
+    scope = await _bank_scope(db, user, course_id)
+    if payload.delete_all_matching:
+        filters = _bank_list_filters(
+            payload.subject_id, payload.difficulty, payload.qtype, payload.search
+        )
+        filters.append(owner_clause(BankQuestion.course_id, scope))
+        stmt = select(BankQuestion.id)
+        for f in filters:
+            stmt = stmt.where(f)
+        target_ids = [int(i) for i in (await db.scalars(stmt)).all()]
+    else:
+        req_ids = list({int(i) for i in payload.ids if int(i) > 0})
+        if not req_ids:
+            return BankBulkDeleteOut(deleted=0, skipped_in_use=[])
+        target_ids = [
+            int(i)
+            for i in (
+                await db.scalars(
+                    select(BankQuestion.id).where(
+                        BankQuestion.id.in_(req_ids),
+                        owner_clause(BankQuestion.course_id, scope),
+                    )
+                )
+            ).all()
+        ]
+
+    if not target_ids:
+        return BankBulkDeleteOut(deleted=0, skipped_in_use=[])
+
+    in_use = {
+        int(i)
+        for i in (
+            await db.scalars(
+                select(Question.bank_question_id)
+                .where(Question.bank_question_id.in_(target_ids))
+                .distinct()
+            )
+        ).all()
+        if i is not None
+    }
+    deletable = [i for i in target_ids if i not in in_use]
+    if deletable:
+        await db.execute(delete(BankQuestion).where(BankQuestion.id.in_(deletable)))
+        await db.commit()
+    return BankBulkDeleteOut(
+        deleted=len(deletable),
+        skipped_in_use=sorted(in_use),
+    )
 
 
 @router.delete("/{bank_id}")
