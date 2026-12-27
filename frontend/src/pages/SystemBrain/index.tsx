@@ -9,7 +9,6 @@ import {
 } from "../../api/systemBrain";
 import MiniPagePreview from "../../components/MiniPagePreview";
 import Badge from "../../components/ui/Badge";
-import PageHeader from "../../components/ui/PageHeader";
 import { useAuthStore } from "../../store/authStore";
 import {
   hasNativeInstallPrompt,
@@ -112,9 +111,9 @@ function MessageCardsBlock({
   if (!cards.length) return null;
 
   return (
-    <div className="space-y-2.5 pt-1">
+    <div className="w-full min-w-0 space-y-2 pt-0.5">
       {cards.length > 1 || !selected ? (
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-2">
           {cards.map((c, idx) => {
             const meta = cardMeta(c.kind);
             const isSelected = Boolean(selected && selected.to === c.to && selected.title === c.title);
@@ -122,7 +121,7 @@ function MessageCardsBlock({
             return (
               <div
                 key={`${c.title}-${idx}`}
-                className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition ${meta.tone} ${
+                className={`flex min-w-0 items-center justify-between gap-2 rounded-xl border px-2.5 py-2 transition sm:px-3 ${meta.tone} ${
                   isSelected ? "ring-2 ring-[#007aff] ring-offset-1" : ""
                 }`}
               >
@@ -141,7 +140,7 @@ function MessageCardsBlock({
                     clickable ? "cursor-pointer" : "cursor-default opacity-80"
                   }`}
                 >
-                  <span className="mt-0.5 shrink-0 text-[15px]" aria-hidden>
+                  <span className="mt-0.5 shrink-0 text-[14px]" aria-hidden>
                     {meta.icon}
                   </span>
                   <div className="min-w-0">
@@ -149,7 +148,7 @@ function MessageCardsBlock({
                       {c.title}
                     </p>
                     {c.subtitle ? (
-                      <p className="truncate text-[11.5px] text-[#6e6e73]">{c.subtitle}</p>
+                      <p className="truncate text-[11px] text-[#6e6e73]">{c.subtitle}</p>
                     ) : null}
                   </div>
                 </button>
@@ -158,7 +157,7 @@ function MessageCardsBlock({
                     type="button"
                     onClick={() => onOpenFull(c.to!)}
                     title="Tam səhifəni aç"
-                    className={`shrink-0 rounded-lg px-2 py-1 text-[11.5px] font-bold transition hover:bg-white/80 ${meta.metricTone}`}
+                    className={`shrink-0 rounded-lg px-2 py-1 text-[11px] font-bold transition hover:bg-white/80 ${meta.metricTone}`}
                   >
                     {c.metric || "Aç →"}
                   </button>
@@ -174,7 +173,7 @@ function MessageCardsBlock({
           to={selected.to}
           title={selected.title}
           subtitle={selected.subtitle}
-          height={270}
+          height={210}
           onOpenFull={onOpenFull}
         />
       ) : null}
@@ -206,7 +205,7 @@ export default function SystemBrainPage() {
       const res = await triggerNativeInstall();
       if (res !== "unavailable") return;
     }
-    setInstallGuideOpen(true);
+    setInstallGuideOpen((v) => !v);
   };
 
   const history = useQuery({ queryKey: ["system-brain"], queryFn: brainHistory });
@@ -273,64 +272,73 @@ export default function SystemBrainPage() {
   const quickPrompts = role === "admin" ? QUICK_PROMPTS_ADMIN : QUICK_PROMPTS_MANAGER;
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-4">
-      <PageHeader
-        title="Ümumi beyin · Səsli idarəetmə"
-        subtitle="İstədiyiniz səhifə, kurs, imtahan və ya şagirdi soruşun — pəncərədə kiçik formada açılacaq, üzərinə klikləyəndə tam səhifəyə keçəcək."
-        action={
-          <div className="flex flex-wrap items-center gap-2">
-            {quota ? (
-              <Badge variant={quota.limit == null ? "success" : (quota.remaining ?? 0) > 10 ? "info" : "warning"}>
-                {quota.limit == null
-                  ? "Admin · Limitsiz"
-                  : `AI limit: ${quota.remaining}/${quota.limit} qalıb (lokal 0 AZN)`}
-              </Badge>
-            ) : null}
+    <div className="mx-auto flex h-[calc(100dvh-5.75rem)] w-full max-w-4xl min-w-0 flex-col gap-2.5 overflow-x-hidden sm:h-[calc(100dvh-4rem)] sm:gap-3.5">
+      {/* Yığcam, mobilə tam uyğun başlıq */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="truncate text-[19px] font-bold tracking-tight text-[#1d1d1f] sm:text-[26px]">
+            Ümumi beyin
+          </h1>
+          <p className="hidden text-[13px] text-[#6e6e73] sm:block">
+            Səslə və ya yazı ilə soruşun — səhifə kiçik formada açılacaq, klikləyəndə tam səhifəyə keçəcək.
+          </p>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          {quota ? (
+            <Badge variant={quota.limit == null ? "success" : (quota.remaining ?? 0) > 10 ? "info" : "warning"}>
+              {quota.limit == null
+                ? "Limitsiz"
+                : `${quota.remaining}/${quota.limit}`}
+            </Badge>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => {
+              if (speakEnabled) stopSpeaking();
+              setSpeakEnabled((v) => !v);
+            }}
+            title={speakEnabled ? "Səsli cavab: Açıq" : "Səsli cavab: Bağlı"}
+            className={`flex h-8 items-center gap-1 rounded-[10px] px-2.5 text-[12px] font-semibold transition sm:h-9 sm:px-3 ${
+              speakEnabled
+                ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
+                : "bg-[#f2f2f7] text-[#6e6e73]"
+            }`}
+          >
+            <span>{speakEnabled ? "🔊" : "🔇"}</span>
+            <span className="hidden sm:inline">{speakEnabled ? "Səsli: Açıq" : "Səsli: Bağlı"}</span>
+          </button>
+          {!standalone ? (
             <button
               type="button"
-              onClick={() => {
-                if (speakEnabled) stopSpeaking();
-                setSpeakEnabled((v) => !v);
-              }}
-              className={`min-h-9 rounded-[10px] px-3 text-[12px] font-semibold transition ${
-                speakEnabled
-                  ? "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"
-                  : "bg-[#f2f2f7] text-[#6e6e73]"
-              }`}
+              onClick={() => void handleAddToHome()}
+              className="flex h-8 items-center gap-1 rounded-[10px] bg-[#0f766e] px-2.5 text-[12px] font-semibold text-white transition hover:bg-[#0d5f59] sm:h-9 sm:px-3"
             >
-              {speakEnabled ? "🔊 Səsli cavab: Açıq" : "🔇 Səsli cavab: Bağlı"}
+              <span>📲</span>
+              <span>Ana ekran</span>
             </button>
-            {!standalone ? (
-              <button
-                type="button"
-                onClick={() => void handleAddToHome()}
-                className="min-h-9 rounded-[10px] bg-[#0f766e] px-3 text-[12px] font-semibold text-white transition hover:bg-[#0d5f59]"
-              >
-                📲 Ana ekrana əlavə et
-              </button>
-            ) : null}
-          </div>
-        }
-      />
+          ) : null}
+        </div>
+      </div>
 
       {installGuideOpen ? (
-        <div className="rounded-2xl border border-teal-200 bg-teal-50/80 p-4 text-[13px] text-[#1d1d1f]">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3">
+        <div className="shrink-0 rounded-2xl border border-teal-200 bg-teal-50/90 p-3 text-[12.5px] text-[#1d1d1f]">
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="flex min-w-0 items-center gap-2.5">
               <img
                 src="/icons/beyin-192.png"
                 alt="Ümumi Beyin"
-                className="h-12 w-12 shrink-0 rounded-2xl shadow-sm"
+                className="h-10 w-10 shrink-0 rounded-xl shadow-sm"
               />
-              <div>
-                <p className="font-semibold">«Ümumi Beyin»i telefonun əsas ekranına 1×1 ikon kimi əlavə et</p>
+              <div className="min-w-0">
+                <p className="font-semibold">Əsas ekrana 1×1 ikon əlavə et</p>
                 {isIosDevice() ? (
-                  <p className="mt-1 text-[12.5px] text-[#3c3c43]">
-                    Safari-də aşağıdakı <strong>Paylaş (↑)</strong> düyməsinə toxunun → <strong>«Ana ekrana əlavə et»</strong> → <strong>«Əlavə et»</strong>.
+                  <p className="mt-0.5 text-[12px] text-[#3c3c43]">
+                    Safari-də aşağıda <strong>Paylaş (↑)</strong> → <strong>«Ana ekrana əlavə et»</strong>.
                   </p>
                 ) : (
-                  <p className="mt-1 text-[12.5px] text-[#3c3c43]">
-                    Brauzerin yuxarı sağ küncündəki <strong>⋮</strong> menyusuna toxunun → <strong>«Əsas ekrana əlavə et»</strong> → <strong>«Əlavə et»</strong>. İkona toxunduqda birbaşa Ümumi Beyin açılacaq.
+                  <p className="mt-0.5 text-[12px] text-[#3c3c43]">
+                    Yuxarı sağda <strong>⋮</strong> menyusu → <strong>«Əsas ekrana əlavə et»</strong> → <strong>«Əlavə et»</strong>.
                   </p>
                 )}
               </div>
@@ -338,7 +346,7 @@ export default function SystemBrainPage() {
             <button
               type="button"
               onClick={() => setInstallGuideOpen(false)}
-              className="rounded-lg px-2 py-1 text-[13px] text-[#6e6e73] hover:bg-white/70"
+              className="shrink-0 rounded-lg px-2 py-1 text-[13px] text-[#6e6e73] hover:bg-white/70"
             >
               ✕
             </button>
@@ -346,35 +354,27 @@ export default function SystemBrainPage() {
         </div>
       ) : null}
 
-      {history.data?.notes?.length ? (
-        <div className="flex flex-wrap gap-2">
-          {history.data.notes.map((note) => (
-            <span key={note} className="rounded-full bg-[#eef2ff] px-3 py-1 text-[12px] text-[#3730a3]">
-              {note}
-            </span>
-          ))}
-        </div>
-      ) : null}
-
-      <div className="flex flex-wrap gap-1.5">
+      {/* Mobildə tək üfüqi sürüşdürülən sətr — qarışıq sətir qırılması olmasın */}
+      <div className="-mx-1 flex shrink-0 flex-nowrap gap-1.5 overflow-x-auto px-1 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
         {quickPrompts.map((p) => (
           <button
             key={p}
             type="button"
             disabled={chat.isPending}
             onClick={() => submitMessage(p)}
-            className="rounded-full border border-slate-200 bg-white px-3 py-1 text-[12px] font-medium text-[#1d1d1f] transition hover:border-[#007aff] hover:text-[#007aff]"
+            className="shrink-0 whitespace-nowrap rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[12px] font-medium text-[#1d1d1f] transition hover:border-[#007aff] hover:text-[#007aff]"
           >
             {p}
           </button>
         ))}
       </div>
 
-      <div className="max-h-[620px] min-h-[340px] space-y-3.5 overflow-y-auto rounded-2xl border border-black/[0.06] bg-white p-4">
+      {/* Əsas söhbət və mini-səhifə pəncərəsi — telefonda bütün qalan hündürlüyü tutur */}
+      <div className="min-h-0 min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden rounded-2xl border border-black/[0.06] bg-white p-3 sm:p-4">
         {messages.map((msg, i) => (
-          <div key={`${msg.role}-${i}`} className="space-y-2">
+          <div key={`${msg.role}-${i}`} className="min-w-0 space-y-2">
             <div
-              className={`max-w-[88%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-[14px] leading-snug ${
+              className={`max-w-[92%] break-words whitespace-pre-wrap rounded-2xl px-3 py-2 text-[13.5px] leading-snug sm:max-w-[85%] sm:px-3.5 sm:py-2.5 sm:text-[14px] ${
                 msg.role === "user" ? "ml-auto bg-[#1d1d1f] text-white" : "bg-[#f5f5f7] text-[#1d1d1f]"
               }`}
             >
@@ -393,17 +393,19 @@ export default function SystemBrainPage() {
         {history.isLoading ? <p className="text-sm text-slate-500">Yüklənir…</p> : null}
         {history.isError ? <p className="text-sm text-red-600">Yaddaş yüklənmədi. Səhifəni yenilə.</p> : null}
         {!history.isLoading && !history.isError && !messages.length ? (
-          <p className="text-sm text-slate-500">
-            Mikrofona basıb danışın və ya yazın — məsələn: «Maliyyəni aç», «Menyuları göstər», «Hansı şagird yüksək nəticə toplayıb?».
+          <p className="text-[13px] text-slate-500">
+            Mikrofona toxunub danışın və ya yazın — məs: «Maliyyəni aç», «Menyuları göstər», «Hansı şagird yüksək nəticə toplayıb?».
           </p>
         ) : null}
         <div ref={bottomRef} />
       </div>
 
-      {voiceErr ? <p className="text-[13px] text-[#d70015]">{voiceErr}</p> : null}
+      {voiceErr ? <p className="shrink-0 text-[12px] text-[#d70015]">{voiceErr}</p> : null}
+      {chat.isError ? <p className="shrink-0 text-[12px] text-red-600">Cavab alınmadı. Yenidən yoxlayın.</p> : null}
 
+      {/* Alt səs + yazı çubuğu — telefonda həmişə görünür */}
       <form
-        className="flex gap-2"
+        className="flex shrink-0 items-center gap-1.5 pb-1 sm:gap-2"
         onSubmit={(e) => {
           e.preventDefault();
           submitMessage(text);
@@ -415,33 +417,32 @@ export default function SystemBrainPage() {
             onClick={toggleMic}
             disabled={chat.isPending}
             title="Səslə əmr ver (az-AZ)"
-            className={`flex h-11 shrink-0 items-center gap-1.5 rounded-xl px-3.5 text-[14px] font-semibold transition ${
+            className={`flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 text-[14px] font-semibold transition sm:px-3.5 ${
               listening
                 ? "animate-pulse bg-[#ff3b30] text-white"
                 : "bg-[#0f766e] text-white hover:bg-[#0d5f59]"
             }`}
           >
             <span>🎤</span>
-            <span>{listening ? "Dinləyir…" : "Danış"}</span>
+            <span className="hidden sm:inline">{listening ? "Dinləyir…" : "Danış"}</span>
           </button>
         ) : null}
 
         <input
-          className="h-11 flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px]"
+          className="h-11 min-w-0 flex-1 rounded-xl border border-black/[0.08] bg-white px-3 text-[14px]"
           value={text}
           onChange={(e) => setText(e.target.value)}
-          placeholder="Məsələn: Maliyyəni aç · Kursları göstər · Hansı şagird yüksək nəticə toplayıb?"
+          placeholder={listening ? "Dinləyir…" : "Sual və ya əmr yazın…"}
           maxLength={2000}
         />
         <button
           type="submit"
-          className="h-11 rounded-xl bg-[#1d1d1f] px-4 text-[14px] font-medium text-white disabled:opacity-50"
+          className="h-11 shrink-0 rounded-xl bg-[#1d1d1f] px-3.5 text-[13.5px] font-semibold text-white disabled:opacity-50 sm:px-4 sm:text-[14px]"
           disabled={chat.isPending || !text.trim()}
         >
-          {chat.isPending ? "Düşünür…" : "Soruş"}
+          {chat.isPending ? "…" : "Soruş"}
         </button>
       </form>
-      {chat.isError ? <p className="text-sm text-red-600">Cavab alınmadı. Bir az sonra yenidən yoxlayın.</p> : null}
     </div>
   );
 }

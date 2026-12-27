@@ -112,6 +112,7 @@ export default function AppShell() {
   const location = useLocation();
   const isDesignerRoute = location.pathname.startsWith("/designer");
   const isWizardRoute = /\/exams\/yarat\/?$/.test(location.pathname);
+  const isBrainRoute = location.pathname === "/beyin";
   const isEmbeddedPreview = new URLSearchParams(location.search).get("embed") === "1";
   const lockMainScroll = isDesignerRoute;
 
@@ -204,12 +205,14 @@ export default function AppShell() {
       ) : null}
 
       <main
-        className={`app-main flex min-h-0 flex-1 flex-col ${
+        className={`app-main flex min-h-0 min-w-0 flex-1 flex-col ${
           isDesignerRoute
             ? "overflow-hidden p-0"
-            : isWizardRoute
-              ? "overflow-y-auto p-3 sm:p-5 lg:px-8 lg:py-5 print:overflow-visible print:bg-white print:p-4"
-              : "overflow-y-auto p-4 sm:p-6 lg:p-8 xl:px-10 print:overflow-visible print:bg-white print:p-4"
+            : isBrainRoute
+              ? "overflow-hidden p-3 sm:p-6 lg:px-8"
+              : isWizardRoute
+                ? "overflow-y-auto p-3 sm:p-5 lg:px-8 lg:py-5 print:overflow-visible print:bg-white print:p-4"
+                : "overflow-y-auto p-4 sm:p-6 lg:p-8 xl:px-10 print:overflow-visible print:bg-white print:p-4"
         }`}
       >
         {authBooting ? (
