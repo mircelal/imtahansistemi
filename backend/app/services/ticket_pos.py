@@ -23,7 +23,7 @@ from app.schemas.tickets import KassaExamOut, SellingCourseOut, StudentFinLookup
 from app.security import hash_password
 from app.services.course_wallet import amount_to_cents, credit_ticket_sale
 from app.services.fin_identity import normalize_fin, synthetic_email_for_fin
-from app.services.student_codes import allocate_course_student_number
+from app.services.student_codes import allocate_course_student_number, allocate_work_number
 from app.services.ticket_helpers import (
     confirmed_count_for_ticket,
     ensure_platform_seat_quota,
@@ -390,6 +390,13 @@ async def _assert_no_duplicate_sale(
         )
 
 
+async def _new_student_code(db: AsyncSession, course_id: int, preferred: str | None) -> str:
+    """Əl ilə kod yazılıbsa köhnə (kurs daxili 6 rəqəm) qayda, yoxsa ömürlük iş nömrəsi."""
+    if preferred and preferred.strip():
+        return await allocate_course_student_number(db, course_id, preferred)
+    return await allocate_work_number(db)
+
+
 async def _student_in_course_by_number(
     db: AsyncSession, course_id: int, student_number: str | None
 ) -> Student | None:
@@ -464,7 +471,7 @@ async def ensure_student_for_fin_sale(
             if not name:
                 raise HTTPException(status_code=400, detail="Ad soyad tələb olunur")
             try:
-                code = await allocate_course_student_number(db, ticket.course_id, student_number)
+                code = await _new_student_code(db, ticket.course_id, student_number)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             student = Student(
@@ -545,7 +552,7 @@ async def ensure_student_for_fin_sale(
         await db.flush()
         return existing, account
     try:
-        code = await allocate_course_student_number(db, ticket.course_id, student_number)
+        code = await _new_student_code(db, ticket.course_id, student_number)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     student = Student(

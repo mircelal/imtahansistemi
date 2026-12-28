@@ -105,9 +105,11 @@ def _digits_only(v: Any) -> str:
     return ""
 
 
-def extract_student_code_from_detected(detected: dict[str, Any], template_config: dict[str, Any] | None) -> str | None:
+def extract_student_code_from_detected(
+    detected: dict[str, Any], template_config: dict[str, Any] | None, *, length: int = 6
+) -> str | None:
     """
-    Tam 6 rəqəmli kod və ya None (şablon tələb etmir / məlumat natamamdır).
+    Tam `length` (6 və ya 7) rəqəmli kod və ya None (şablon tələb etmir / məlumat natamamdır).
     """
     if not template_config:
         return None
@@ -129,16 +131,30 @@ def extract_student_code_from_detected(detected: dict[str, Any], template_config
                 count = int(f.get("count", 6))
         if group_id:
             break
-    if not group_id or count != 6:
+    if not group_id or count != length:
         return None
     parts: list[str] = []
-    for j in range(1, 7):
+    for j in range(1, length + 1):
         key = f"id_{group_id}{j}"
         d = _digits_only(detected.get(key))
         if not d:
             return None
         parts.append(d)
     return "".join(parts)
+
+
+def work_number_query(answers: dict[str, Any], template_config: dict[str, Any]):
+    """7 rəqəmli «İş nömrəsi» kartı: yoxlama rəqəmi düzdürsə şagirdi bütün sistemdə tapan sorğu.
+
+    Bu kartlarda kod məcburi deyil — tapılmasa nəticə əvvəlki kimi şagirdsiz qalır.
+    """
+    from app.models.entities import Student
+    from app.services.student_codes import is_valid_work_number
+
+    code = extract_student_code_from_detected(answers, template_config, length=7)
+    if not is_valid_work_number(code):
+        return None
+    return select(Student.id).where(Student.student_number == code).limit(1)
 
 
 def resolve_student_id_from_scan(
@@ -159,7 +175,9 @@ def resolve_student_id_from_scan(
 
     tc = dict(template_config or {})
     if not template_expects_student_code(tc):
-        return None, None
+        stmt = work_number_query(answers, tc)
+        sid = db.scalar(stmt) if stmt is not None else None
+        return (int(sid) if sid is not None else None), None
     code = extract_student_code_from_detected(answers, tc)
     if code is None:
         return None, "student_code_incomplete"
@@ -218,7 +236,9 @@ async def async_resolve_student_id_from_scan(
 
     tc = dict(template_config or {})
     if not template_expects_student_code(tc):
-        return None, None
+        stmt = work_number_query(answers, tc)
+        sid = await db.scalar(stmt) if stmt is not None else None
+        return (int(sid) if sid is not None else None), None
     code = extract_student_code_from_detected(answers, tc)
     if code is None:
         return None, "student_code_incomplete"

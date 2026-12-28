@@ -112,7 +112,7 @@ def compose_card_identity(detected: dict[str, Any] | None) -> dict[str, str]:
     first = _join_detected_chars(det, prefix="ad", count=7, zfill=2)
     last = _join_detected_chars(det, prefix="sn", count=8, zfill=2)
     father = _join_detected_chars(det, prefix="fn", count=6, zfill=2)
-    code = _join_detected_chars(det, prefix="student_code", count=6, zfill=None)
+    code = _join_detected_chars(det, prefix="student_code", count=7, zfill=None)
     school = _join_detected_chars(det, prefix="sch", count=3, zfill=None)
     klass = _join_detected_chars(det, prefix="cl", count=2, zfill=None)
     name_parts = [p for p in (first, last, father) if p]

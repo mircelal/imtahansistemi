@@ -39,7 +39,7 @@ from app.services.auth_security import (
     record_login_failure,
 )
 from app.services.fin_identity import synthetic_email_for_fin
-from app.services.student_codes import allocate_platform_student_number
+from app.services.student_codes import allocate_platform_student_number, allocate_work_number
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 settings = get_settings()
@@ -150,7 +150,11 @@ async def register_student(
         raise HTTPException(status_code=400, detail="Bu e-poçt artıq qeydiyyatdadır")
 
     try:
-        code = await allocate_platform_student_number(db, payload.student_number)
+        code = (
+            await allocate_platform_student_number(db, payload.student_number)
+            if payload.student_number
+            else await allocate_work_number(db)
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

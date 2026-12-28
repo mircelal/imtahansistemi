@@ -1382,7 +1382,8 @@ async def assign_student_to_result(
         raise HTTPException(status_code=400, detail="Şagird bu imtahanın kursuna aid deyil")
 
     merged = dict(row.detected_answers or {})
-    for i, ch in enumerate(str(student.student_number).zfill(6)[-6:], start=1):
+    num = str(student.student_number)
+    for i, ch in enumerate(num if len(num) == 7 else num.zfill(6)[-6:], start=1):
         merged[f"id_student_code{i}"] = ch
 
     keys = list(

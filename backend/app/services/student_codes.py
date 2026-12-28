@@ -11,6 +11,35 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.entities import Student
 
 _STUDENT_CODE_RE = re.compile(r"^\d{6}$")
+_WORK_NUMBER_RE = re.compile(r"^\d{7}$")
+
+
+def work_number_check_digit(base: str) -> str:
+    """Luhn: kartda bir rəqəm səhv kodlansa və ya qonşu iki rəqəm yerini dəyişsə, nömrə etibarsız olur."""
+    total = 0
+    for i, ch in enumerate(reversed(base)):
+        d = int(ch)
+        if i % 2 == 0:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return str((10 - total % 10) % 10)
+
+
+def is_valid_work_number(code: str | None) -> bool:
+    s = (code or "").strip()
+    return bool(_WORK_NUMBER_RE.match(s)) and work_number_check_digit(s[:6]) == s[6]
+
+
+async def allocate_work_number(db: AsyncSession) -> str:
+    """FIN-ə bağlı ömürlük iş nömrəsi: 6 təsadüfi rəqəm + 1 yoxlama rəqəmi, bütün sistemdə unikal."""
+    for _ in range(40):
+        base = f"{random.randint(100000, 999999)}"
+        code = base + work_number_check_digit(base)
+        if await db.scalar(select(Student.id).where(Student.student_number == code)) is None:
+            return code
+    raise RuntimeError("Unikal iş nömrəsi yaradıla bilmədi")
 
 
 def normalize_student_number(raw: str | None) -> str | None:

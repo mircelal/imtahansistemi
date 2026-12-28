@@ -607,12 +607,17 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
             <p className="rounded-[12px] bg-[#34c759]/12 px-3 py-2 text-[13px] text-[#1d1d1f]">
               Bu FIN artıq qeydiyyatdadır
               {lookup.course_name ? ` · ${lookup.course_name}` : ""}
-              {lookup.student_number ? ` · ${lookup.student_number}` : ""}
+              {lookup.student_number ? (
+                <>
+                  {" · İş nömrəsi "}
+                  <b className="tabular-nums">{lookup.student_number}</b>
+                </>
+              ) : null}
             </p>
           ) : null}
           {finReady && lookup && !looking && !registered ? (
             <p className="rounded-[12px] bg-[#ff9500]/12 px-3 py-2 text-[13px] text-[#1d1d1f]">
-              Bu FIN sistemdə yoxdur. Satış zamanı şagird qeydiyyatı yaradılacaq.
+              Bu FIN sistemdə yoxdur. Satışda şagirdə 7 rəqəmli iş nömrəsi veriləcək.
             </p>
           ) : null}
         </section>

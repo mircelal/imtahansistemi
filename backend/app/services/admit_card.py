@@ -92,10 +92,12 @@ class AdmitCard:
     price_label: str | None
     created_label: str | None
     ticket_title: str | None
+    work_number: str | None = None
 
     def rows(self) -> list[tuple[str, str]]:
         items = [
             ("FIN", self.fin_code),
+            ("İş nömrəsi", self.work_number),
             ("Ad soyad", self.student_name),
             ("Sinif", self.grade_label),
             ("Bölmə", self.section_label),
@@ -158,6 +160,7 @@ def card_from_joined(
         price_label=price,
         created_label=created,
         ticket_title=ticket.title,
+        work_number=(student.student_number if student else None) or None,
     )
 
 
