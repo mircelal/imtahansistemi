@@ -300,8 +300,20 @@ export async function downloadCourseSoldExcel(courseId: number, params?: CourseS
   );
 }
 
-export async function downloadCourseSoldCovers(courseId: number, params?: CourseSalesListParams) {
-  await saveGet(`/api/courses/${courseId}/sales/covers.pdf`, params, "kitabca-ve-cavab-karti.pdf", "application/pdf");
+export type SoldPdfParts = "cover" | "sheet" | "both";
+
+const SOLD_PDF_NAME: Record<SoldPdfParts, string> = {
+  cover: "kitabca-uzlukleri.pdf",
+  sheet: "cavab-kartlari.pdf",
+  both: "kitabca-ve-cavab-karti.pdf",
+};
+
+export async function downloadCourseSoldCovers(
+  courseId: number,
+  params?: CourseSalesListParams,
+  parts: SoldPdfParts = "both"
+) {
+  await saveGet(`/api/courses/${courseId}/sales/covers.pdf`, { ...params, parts }, SOLD_PDF_NAME[parts], "application/pdf");
 }
 
 export async function fetchCourseCoverUrl(courseId: number, orderId: number) {

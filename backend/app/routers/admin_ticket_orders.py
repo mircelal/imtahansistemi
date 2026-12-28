@@ -249,6 +249,7 @@ async def admin_sales_covers(
     exam_category: str | None = Query(default=None, max_length=32),
     foreign_language: str | None = Query(default=None, pattern="^(ingilis|alman|fransiz|rus)$"),
     search: str | None = Query(default=None, max_length=120),
+    parts: str = Query(default="both", pattern="^(cover|sheet|both)$"),
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(require_admin),
 ):
@@ -270,13 +271,14 @@ async def admin_sales_covers(
     if not cards:
         raise HTTPException(status_code=404, detail="Bu filtrə uyğun bilet tapılmadı")
     try:
-        pdf = await render_ticket_packs_pdf(db, cards)
+        pdf = await render_ticket_packs_pdf(db, cards, parts)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    filename = {"cover": "kitabca-uzlukleri.pdf", "sheet": "cavab-kartlari.pdf"}.get(parts, "kitabca-ve-cavab-karti.pdf")
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": 'attachment; filename="kitabca-ve-cavab-karti.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 

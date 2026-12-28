@@ -98,13 +98,16 @@ export async function downloadAdminSoldExcel(params?: AdminTicketOrdersParams) {
   URL.revokeObjectURL(url);
 }
 
-export async function downloadAdminSoldCovers(params?: AdminTicketOrdersParams) {
-  const res = await api.get("/api/admin/ticket-orders/covers.pdf", { params, responseType: "blob" });
+export async function downloadAdminSoldCovers(
+  params?: AdminTicketOrdersParams,
+  parts: "cover" | "sheet" | "both" = "both"
+) {
+  const res = await api.get("/api/admin/ticket-orders/covers.pdf", { params: { ...params, parts }, responseType: "blob" });
   const blob = new Blob([res.data], { type: "application/pdf" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "kitabca-ve-cavab-karti.pdf";
+  a.download = parts === "cover" ? "kitabca-uzlukleri.pdf" : parts === "sheet" ? "cavab-kartlari.pdf" : "kitabca-ve-cavab-karti.pdf";
   a.click();
   URL.revokeObjectURL(url);
 }

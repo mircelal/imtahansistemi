@@ -133,7 +133,7 @@ export default function StudentsPage() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [cover, setCover] = useState<{ name: string; url: string } | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"excel" | "pdf" | "cover" | null>(null);
+  const [busy, setBusy] = useState<"excel" | "pdf-cover" | "sheet" | "both" | "cover" | null>(null);
 
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
   const courses = coursesQ.data ?? [];
@@ -377,18 +377,18 @@ export default function StudentsPage() {
     },
   });
 
-  const runExport = async (kind: "excel" | "pdf") => {
+  const runExport = async (kind: "excel" | "cover" | "sheet" | "both") => {
     if (!canList) return;
-    setBusy(kind);
+    setBusy(kind === "cover" ? "pdf-cover" : kind);
     setExportError(null);
     try {
       if (allCourses) {
         if (kind === "excel") await downloadAdminSoldExcel(exportParams);
-        else await downloadAdminSoldCovers(exportParams);
+        else await downloadAdminSoldCovers(exportParams, kind);
       } else {
         const courseId = Number(filters.courseId);
         if (kind === "excel") await downloadCourseSoldExcel(courseId, exportParams);
-        else await downloadCourseSoldCovers(courseId, exportParams);
+        else await downloadCourseSoldCovers(courseId, exportParams, kind);
       }
     } catch (e) {
       setExportError(await readExportError(e));
@@ -484,14 +484,23 @@ export default function StudentsPage() {
             >
               {busy === "excel" ? "Hazırlanır…" : "Excel"}
             </button>
-            <button
-              type="button"
-              onClick={() => void runExport("pdf")}
-              disabled={!canList || busy != null}
-              className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white disabled:opacity-40"
-            >
-              {busy === "pdf" ? "Hazırlanır…" : "PDF"}
-            </button>
+            {(
+              [
+                ["cover", "Üzlük"],
+                ["sheet", "Cavab kartı"],
+                ["both", "Hər ikisi"],
+              ] as const
+            ).map(([kind, label]) => (
+              <button
+                key={kind}
+                type="button"
+                onClick={() => void runExport(kind)}
+                disabled={!canList || busy != null}
+                className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white disabled:opacity-40"
+              >
+                {busy === (kind === "cover" ? "pdf-cover" : kind) ? "Hazırlanır…" : label}
+              </button>
+            ))}
           </div>
         }
       />

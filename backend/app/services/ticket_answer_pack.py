@@ -353,20 +353,26 @@ async def filled_answer_sheet_pdf(db: AsyncSession, card: AdmitCard) -> bytes:
     return _fill_pdf(pdf, cfg, _marks_for_card(cfg, card))
 
 
-async def render_ticket_packs_pdf(db: AsyncSession, cards: list[AdmitCard]) -> bytes:
+async def render_ticket_packs_pdf(db: AsyncSession, cards: list[AdmitCard], parts: str = "both") -> bytes:
     if not cards:
         raise ValueError("Bu filtrə uyğun bilet tapılmadı")
-    backgrounds = await load_cover_backgrounds(db, cards)
+    want = parts if parts in {"cover", "sheet", "both"} else "both"
+    if want == "cover":
+        return render_covers_pdf(cards, await load_cover_backgrounds(db, cards))
+    backgrounds = await load_cover_backgrounds(db, cards) if want == "both" else {}
     out = fitz.open()
     try:
         for card in cards:
-            cover = fitz.open(stream=render_covers_pdf([card], backgrounds), filetype="pdf")
+            if want == "both":
+                cover = fitz.open(stream=render_covers_pdf([card], backgrounds), filetype="pdf")
+                try:
+                    out.insert_pdf(cover)
+                finally:
+                    cover.close()
             sheet = fitz.open(stream=await filled_answer_sheet_pdf(db, card), filetype="pdf")
             try:
-                out.insert_pdf(cover)
                 out.insert_pdf(sheet)
             finally:
-                cover.close()
                 sheet.close()
         return out.tobytes()
     finally:
