@@ -59,6 +59,27 @@ def parse_admit_token(token: str) -> int:
     return order_id
 
 
+def booklet_result_token(order_id: int) -> str:
+    """Kitabça QR-i üçün ayrıca imza: giriş bileti tokeni nəticə açmır, əksi də."""
+    secret = get_settings().secret_key.encode()
+    sig = hmac.new(secret, f"booklet-result:{order_id}".encode(), hashlib.sha256).hexdigest()[:20]
+    return f"{order_id}.{sig}"
+
+
+def parse_booklet_result_token(token: str) -> int:
+    order_s, _, sig = (token or "").strip().partition(".")
+    if not order_s.isdigit() or not sig:
+        raise ValueError("Kitabça kodu yanlışdır")
+    expect = booklet_result_token(int(order_s)).split(".", 1)[1]
+    if not hmac.compare_digest(sig, expect):
+        raise ValueError("Kitabça kodu yanlışdır")
+    return int(order_s)
+
+
+def booklet_result_url(order_id: int) -> str:
+    return f"{resolve_public_app_base()}/neticem/{booklet_result_token(order_id)}"
+
+
 def admit_page_url(order_id: int) -> str:
     return f"{resolve_public_app_base()}/bilet/{admit_token(order_id)}"
 

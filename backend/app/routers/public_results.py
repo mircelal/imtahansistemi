@@ -107,3 +107,49 @@ async def lookup_results(request: Request, payload: PublicResultLookupIn, db: As
         student_number=student.student_number,
         results=results,
     )
+
+
+@router.get("/booklet/{token}")
+@limiter.limit("30/minute")
+async def booklet_result(request: Request, token: str, db: AsyncSession = Depends(get_db)):
+    """Kitabça QR-i: bu biletin şagirdinin bu biletin imtahanındakı nəticəsi. FIN və telefon göstərilmir."""
+    from app.models.entities import ExamTicket, TicketOrder, TicketOrderStatus
+    from app.services.admit_card import parse_booklet_result_token
+
+    try:
+        order_id = parse_booklet_result_token(token)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail="Kitabça kodu yanlışdır") from exc
+    order = await db.get(TicketOrder, order_id)
+    ticket = await db.get(ExamTicket, order.ticket_id) if order else None
+    exam = await db.get(Exam, ticket.exam_id) if ticket and ticket.exam_id else None
+    if order is None or order.status != TicketOrderStatus.CONFIRMED or exam is None:
+        raise HTTPException(status_code=404, detail="Kitabça tapılmadı")
+    student = await db.get(Student, order.student_id) if order.student_id else None
+
+    out = {
+        "student_name": (student.full_name if student else None) or order.buyer_name,
+        "exam_title": exam.title,
+        "ready": False,
+        "message": "Nəticə hələ hazır deyil",
+        "score": None,
+        "max_score": None,
+        "percent": None,
+    }
+    if student is None:
+        return out
+    r = await db.scalar(
+        select(ScanResult)
+        .join(ScanSession, ScanResult.session_id == ScanSession.id)
+        .where(
+            ScanSession.exam_id == exam.id,
+            ScanResult.student_id == student.id,
+            ScanResult.status != ResultStatus.ERROR,
+        )
+        .order_by(ScanResult.processed_at.desc(), ScanResult.id.desc())
+        .limit(1)
+    )
+    if r is None or not await essay_results_released_db(db, exam):
+        return out
+    out.update(ready=True, message=None, score=r.score, max_score=r.max_score, percent=percent_for_result(r))
+    return out

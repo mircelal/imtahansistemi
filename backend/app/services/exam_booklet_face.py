@@ -152,6 +152,21 @@ def _draw_cover(
     c.setFont(bold, 8)
     c.drawRightString(right, qy - 5 * mm, "Şagird tətbiqi")
 
+    from app.services.admit_card import booklet_result_url
+
+    rbox = 30 * mm
+    ry = panel_bottom + 8 * mm
+    rimg = qrcode.make(booklet_result_url(card.order_id), box_size=8, border=1)
+    rbuf = io.BytesIO()
+    rimg.save(rbuf, format="PNG")
+    rbuf.seek(0)
+    c.drawImage(ImageReader(rbuf), panel_x + 8 * mm, ry, width=rbox, height=rbox, mask="auto")
+    c.setFillColorRGB(0.11, 0.11, 0.12)
+    c.setFont(bold, 10)
+    c.drawString(panel_x + 8 * mm + rbox + 4 * mm, ry + rbox / 2 + 2 * mm, "Nəticənizi görmək üçün")
+    c.setFont(regular, 9)
+    c.drawString(panel_x + 8 * mm + rbox + 4 * mm, ry + rbox / 2 - 4 * mm, "QR kodu telefonla oxudun")
+
     c.setFont(bold, 16)
     c.drawRightString(qx - 6 * mm, panel_top - 16 * mm, "İmtahan kitabçası")
     c.setFillColorRGB(0.32, 0.32, 0.35)
@@ -164,7 +179,7 @@ def _draw_cover(
     text_right = right
     text_w = panel_w - 16 * mm
     for label, value in _cover_rows(card):
-        if y < panel_bottom + 8 * mm:
+        if y < ry + rbox + 6 * mm:
             break
         shown = value.strip()
         size = 11

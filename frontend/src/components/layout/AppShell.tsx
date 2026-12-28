@@ -55,6 +55,7 @@ import OpenQuestionsPage from "../../pages/OpenQuestions";
 import TeacherGradingExamPage from "../../pages/TeacherGrading/ExamPage";
 import TeacherGradingItemPage from "../../pages/TeacherGrading/ItemPage";
 import AdmitTicketPage from "../../pages/AdmitTicket";
+import BookletResultPage from "../../pages/BookletResult";
 import PublicTicketCheckoutPage from "../../pages/PublicTicketCheckout";
 import MockPaymentPage from "../../pages/MockPayment";
 import PaymentReturnPage from "../../pages/PaymentReturn";
@@ -69,6 +70,7 @@ function isPublicPath(pathname: string): boolean {
   return (
     pathname.startsWith("/biletle/") ||
     pathname.startsWith("/bilet/") ||
+    pathname.startsWith("/neticem/") ||
     pathname.startsWith("/verify/") ||
     pathname.startsWith("/payments/mock/") ||
     pathname.startsWith("/payments/return")
@@ -142,6 +144,7 @@ export default function AppShell() {
       <Routes>
         <Route path="/biletle/:ticketId" element={<PublicTicketCheckoutPage />} />
         <Route path="/bilet/:token" element={<AdmitTicketPage />} />
+        <Route path="/neticem/:token" element={<BookletResultPage />} />
         <Route path="/verify/:token" element={<CertificateVerifyPage />} />
         <Route path="/payments/mock/:publicId" element={<MockPaymentPage />} />
         <Route path="/payments/return" element={<PaymentReturnPage />} />
@@ -157,6 +160,7 @@ export default function AppShell() {
         <Route path="/neticeler" element={<Navigate to="/#neticeler" replace />} />
         <Route path="/login" element={<LoginPage />} />
         <Route path="/bilet/:token" element={<AdmitTicketPage />} />
+        <Route path="/neticem/:token" element={<BookletResultPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     );
@@ -223,6 +227,7 @@ export default function AppShell() {
         <div className={lockMainScroll ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "contents"}>
         <Routes>
           <Route path="/" element={<DashboardPage />} />
+          <Route path="/neticem/:token" element={<BookletResultPage />} />
           <Route path="/beyin" element={<SystemBrainPage />} />
           <Route path="/beledci" element={<HowItWorksPage />} />
           <Route
