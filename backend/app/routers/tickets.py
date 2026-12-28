@@ -384,7 +384,7 @@ async def course_sales_covers(
     user: User = Depends(get_current_user),
     params: dict = Depends(_sale_export_params),
 ):
-    from app.services.exam_booklet_face import load_cover_backgrounds, render_covers_pdf
+    from app.services.ticket_answer_pack import render_ticket_packs_pdf
 
     require_ticket_staff(user)
     await ensure_course_access(course_id, user, db)
@@ -392,13 +392,13 @@ async def course_sales_covers(
     if not cards:
         raise HTTPException(status_code=404, detail="Bu filtrə uyğun bilet tapılmadı")
     try:
-        pdf = render_covers_pdf(cards, await load_cover_backgrounds(db, cards))
+        pdf = await render_ticket_packs_pdf(db, cards)
     except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": 'attachment; filename="kitabca-uzlukleri.pdf"'},
+        headers={"Content-Disposition": 'attachment; filename="kitabca-ve-cavab-karti.pdf"'},
     )
 
 
@@ -421,6 +421,35 @@ async def course_sale_cover_jpg(
     if card.course_id != course_id:
         raise HTTPException(status_code=404, detail="Bilet tapılmadı")
     return Response(content=render_cover_jpeg(card, await load_cover_backgrounds(db, [card])), media_type="image/jpeg")
+
+
+@router.get("/courses/{course_id}/sales/{order_id}/cover.pdf")
+async def course_sale_cover_pdf(
+    course_id: int,
+    order_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.services.admit_card import load_admit_card
+    from app.services.ticket_answer_pack import render_ticket_packs_pdf
+
+    require_ticket_staff(user)
+    await ensure_course_access(course_id, user, db)
+    try:
+        card = await load_admit_card(db, order_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail="Bilet tapılmadı") from exc
+    if card.course_id != course_id:
+        raise HTTPException(status_code=404, detail="Bilet tapılmadı")
+    try:
+        pdf = await render_ticket_packs_pdf(db, [card])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="kitabca-ve-cavab-karti.pdf"'},
+    )
 
 
 @router.post("/courses/{course_id}/sales/booklet-covers.pdf")

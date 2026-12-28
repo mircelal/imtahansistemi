@@ -20,6 +20,7 @@ import {
   cancelOrder,
   downloadCourseSoldCovers,
   downloadCourseSoldExcel,
+  downloadCourseSalePack,
   fetchCourseCoverUrl,
   listCourseSales,
   type CourseSale,
@@ -425,9 +426,7 @@ export default function StudentsPage() {
     setBusy("cover");
     setExportError(null);
     try {
-      const url = await fetchCourseCoverUrl(row.courseId, row.id);
-      saveCover(row.name, url);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      await downloadCourseSalePack(row.courseId, row.id, row.name);
     } catch (e) {
       setExportError(await readExportError(e));
     } finally {

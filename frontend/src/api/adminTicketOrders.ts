@@ -104,7 +104,7 @@ export async function downloadAdminSoldCovers(params?: AdminTicketOrdersParams) 
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "kitabca-uzlukleri.pdf";
+  a.download = "kitabca-ve-cavab-karti.pdf";
   a.click();
   URL.revokeObjectURL(url);
 }

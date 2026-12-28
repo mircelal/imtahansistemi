@@ -301,12 +301,21 @@ export async function downloadCourseSoldExcel(courseId: number, params?: CourseS
 }
 
 export async function downloadCourseSoldCovers(courseId: number, params?: CourseSalesListParams) {
-  await saveGet(`/api/courses/${courseId}/sales/covers.pdf`, params, "kitabca-uzlukleri.pdf", "application/pdf");
+  await saveGet(`/api/courses/${courseId}/sales/covers.pdf`, params, "kitabca-ve-cavab-karti.pdf", "application/pdf");
 }
 
 export async function fetchCourseCoverUrl(courseId: number, orderId: number) {
   const res = await api.get(`/api/courses/${courseId}/sales/${orderId}/cover.jpg`, { responseType: "blob" });
   return URL.createObjectURL(res.data);
+}
+
+export async function downloadCourseSalePack(courseId: number, orderId: number, name: string) {
+  await saveGet(
+    `/api/courses/${courseId}/sales/${orderId}/cover.pdf`,
+    undefined,
+    `${name} — kitabça və cavab kartı.pdf`,
+    "application/pdf"
+  );
 }
 
 export async function listCourseSales(courseId: number, params?: CourseSalesListParams) {

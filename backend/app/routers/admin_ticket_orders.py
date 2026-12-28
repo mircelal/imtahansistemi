@@ -252,7 +252,7 @@ async def admin_sales_covers(
     db: AsyncSession = Depends(get_db),
     _user: User = Depends(require_admin),
 ):
-    from app.services.exam_booklet_face import load_cover_backgrounds, render_covers_pdf
+    from app.services.ticket_answer_pack import render_ticket_packs_pdf
 
     cards = await _admin_cards(
         db,
@@ -269,10 +269,14 @@ async def admin_sales_covers(
     )
     if not cards:
         raise HTTPException(status_code=404, detail="Bu filtrə uyğun bilet tapılmadı")
+    try:
+        pdf = await render_ticket_packs_pdf(db, cards)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return Response(
-        content=render_covers_pdf(cards, await load_cover_backgrounds(db, cards)),
+        content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": 'attachment; filename="kitabca-uzlukleri.pdf"'},
+        headers={"Content-Disposition": 'attachment; filename="kitabca-ve-cavab-karti.pdf"'},
     )
 
 
