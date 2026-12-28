@@ -441,8 +441,8 @@ function KassaPosSheet({
       setFormError("Bölməni seçin");
       return;
     }
-    if (!foreignLanguage) {
-      setFormError("Xarici dili seçin");
+    if (examType === "buraxilis" && !foreignLanguage) {
+      setFormError("Buraxılış üçün xarici dili seçin");
       return;
     }
     const [block, subblock] = examType === "blok" ? blockChoice.split("|") : ["", ""];
@@ -459,7 +459,7 @@ function KassaPosSheet({
         full_name: fullName,
         grade_level: grade,
         language_section: section,
-        foreign_language: foreignLanguage,
+        foreign_language: foreignLanguage || undefined,
         sale_exam_type: examType,
         sale_block: examType === "blok" ? (block as "1" | "2" | "3" | "4") : undefined,
         sale_subblock: subblock === "informatika" || subblock === "cografiya" ? subblock : undefined,
@@ -687,16 +687,16 @@ function KassaPosSheet({
               </label>
             </div>
             <label>
-              <span className={hig.kicker}>Xarici dil</span>
+              <span className={hig.kicker}>Xarici dil{examType === "buraxilis" ? "" : " (istəyə bağlı)"}</span>
               <select
                 className={`${fieldClass} mt-1`}
                 value={foreignLanguage}
-                required
+                required={examType === "buraxilis"}
                 onChange={(e) =>
                   setForeignLanguage(e.target.value as "" | "ingilis" | "alman" | "fransiz" | "rus")
                 }
               >
-                <option value="">Xarici dil seçin</option>
+                <option value="">{examType === "buraxilis" ? "Xarici dil seçin" : "Seçilməyib"}</option>
                 {FOREIGN_LANGUAGE_OPTIONS.map((o) => (
                   <option key={o.value} value={o.value}>
                     {o.label}

@@ -371,7 +371,7 @@ class KassaSaleCreate(InPersonTicketSaleCreate):
     exam_id: int
     price_amount: float | None = Field(default=None, ge=0)
     language_section: str = Field(pattern="^(az|rus)$")
-    foreign_language: str = Field(pattern="^(ingilis|alman|fransiz|rus)$")
+    foreign_language: str | None = Field(default=None, pattern="^(ingilis|alman|fransiz|rus)$")
     sale_exam_type: str = Field(pattern="^(sinif_1_8|monitorinq_4|monitorinq_6|buraxilis|blok)$")
     sale_block: str | None = Field(default=None, pattern="^(1|2|3|4)$")
     sale_subblock: str | None = Field(default=None, pattern="^(informatika|cografiya)$")
@@ -381,6 +381,8 @@ class KassaSaleCreate(InPersonTicketSaleCreate):
         grade = self.grade_level
         if grade is None:
             raise ValueError("Sinif seçin")
+        if self.sale_exam_type == "buraxilis" and not self.foreign_language:
+            raise ValueError("Buraxılış üçün xarici dili seçin")
         if self.sale_exam_type == "sinif_1_8" and not 1 <= grade <= 8:
             raise ValueError("1–8 sinif imtahanı üçün sinif 1–8 olmalıdır")
         if self.sale_exam_type == "blok":
