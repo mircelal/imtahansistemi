@@ -193,68 +193,43 @@ def _draw_cover(
     cx = pw * 0.75
 
     # ——— Arxa üz (sol): təsvir, tətbiq QR, əlaqə ———
-    desc_w = X(595) - X(114)
-    desc = _wrap_lines(c, card.course_description or "", regular, 11, desc_w, 6)
+    half = pw / 2
+    desc_w = half - 20 * mm
+    desc = _wrap_lines(c, card.course_description or "", regular, 33, desc_w, 6)
     if desc:
         c.setFillColorRGB(*ink)
-        c.setFont(regular, 11)
-        y = Y(52)
+        c.setFont(regular, 33)
+        y = ph - 16 * mm
         for line in desc:
-            c.drawString(X(114), y, line)
-            y -= 5.4 * mm
+            c.drawString(10 * mm, y, line)
+            y -= 14 * mm
 
     qbox = 40 * mm
     qx = X(286) - qbox / 2
-    qy = Y(700)
+    qy = 108 * mm
     c.drawImage(qr, qx, qy, width=qbox, height=qbox, mask="auto")
     c.setFillColorRGB(*ink)
     if card.fin_code:
-        c.setFont(regular, 8)
+        c.setFont(regular, 24)
         cred = f"FIN: {card.fin_code}"
         if card.app_password:
             cred += f"    Şifrə: {card.app_password}"
-        c.drawCentredString(qx + qbox / 2, qy - 5 * mm, cred)
+        c.drawCentredString(qx + qbox / 2, qy - 10 * mm, cred)
 
     contact = [x for x in (card.course_name, card.course_address, card.course_phone, card.course_email) if x]
     if contact:
-        lines = [ln for item in contact for ln in _wrap_lines(c, item, regular, 10, X(629) - X(70), 2)][:5]
+        lines = [ln for item in contact for ln in _wrap_lines(c, item, regular, 30, half - 20 * mm, 2)][:5]
         c.setFillColorRGB(*ink)
-        c.setFont(bold, 10)
-        y = Y(948)
-        c.drawString(X(70), y, "Əlaqə")
-        c.setFont(regular, 10)
-        y -= 5.2 * mm
+        c.setFont(bold, 30)
+        y = 12 * mm + len(lines) * 12 * mm + 12 * mm
+        c.drawString(10 * mm, y, "Əlaqə")
+        c.setFont(regular, 30)
+        y -= 12 * mm
         for line in lines:
-            c.drawString(X(70), y, line)
-            y -= 5 * mm
+            c.drawString(10 * mm, y, line)
+            y -= 12 * mm
 
     # ——— Ön üz (sağ): loqo, cədvəl, nəticə QR ———
-    if card.logo:
-        try:
-            size = 32 * mm
-            c.drawImage(
-                ImageReader(io.BytesIO(card.logo)),
-                cx - size / 2,
-                Y(250),
-                size,
-                size,
-                preserveAspectRatio=True,
-                mask="auto",
-            )
-        except Exception:  # noqa: BLE001
-            pass
-    elif card.course_name:
-        c.setFillColorRGB(*ink)
-        c.setFont(bold, 13)
-        c.drawCentredString(cx, Y(200), _clip_to(c, card.course_name, bold, 13, pw * 0.42))
-
-    c.setFillColorRGB(*ink)
-    c.setFont(bold, 20)
-    c.drawCentredString(cx, Y(476), "SUAL KİTABÇASI")
-    c.setStrokeColorRGB(0.27, 0.56, 0.76)
-    c.setLineWidth(1.6)
-    c.line(X(816), Y(512), X(1588), Y(512))
-
     rows = [
         ("Ad Soyad", card.student_name),
         ("İş nömrəsi", card.work_number),
@@ -265,28 +240,61 @@ def _draw_cover(
         ("İmtahan tarixi", card.exam_date),
         ("İmtahan ünvanı", card.exam_place),
     ]
+    rbox = 32 * mm
+    pitch = 15 * mm
+    logo_size = 160 * mm
+    below = 10 * mm + 22 * mm + 8 * mm + len(rows) * pitch + rbox + 16 * mm
+    logo_size = min(logo_size, ph - 8 * mm - below, half - 16 * mm)
+    logo_bottom = ph - 6 * mm - logo_size
+    if card.logo:
+        try:
+            c.drawImage(
+                ImageReader(io.BytesIO(card.logo)),
+                cx - logo_size / 2,
+                logo_bottom,
+                logo_size,
+                logo_size,
+                preserveAspectRatio=True,
+                mask="auto",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    elif card.course_name:
+        c.setFillColorRGB(*ink)
+        c.setFont(bold, 39)
+        c.drawCentredString(cx, logo_bottom + logo_size / 2, _clip_to(c, card.course_name, bold, 39, half - 16 * mm))
+
+    title_y = logo_bottom - 18 * mm
+    c.setFillColorRGB(*ink)
+    c.setFont(bold, 60)
+    c.drawCentredString(cx, title_y, "SUAL KİTABÇASI")
+    c.setStrokeColorRGB(0.27, 0.56, 0.76)
+    c.setLineWidth(2.4)
+    c.line(X(816), title_y - 6 * mm, X(1588), title_y - 6 * mm)
+
     label_x = X(826)
-    value_x = X(1005)
+    c.setFont(regular, 33)
+    label_w = max(c.stringWidth(f"{label}:", regular, 33) for label, _ in rows)
+    value_x = label_x + label_w + 4 * mm
     line_r = X(1585)
-    pitch = 26.5 / 1131 * ph
-    base = Y(552)
+    base = title_y - 16 * mm
     c.setStrokeColorRGB(0.72, 0.72, 0.72)
-    c.setLineWidth(0.6)
+    c.setLineWidth(0.8)
     for i, (label, value) in enumerate(rows):
         y = base - i * pitch
         c.setFillColorRGB(*ink)
-        c.setFont(regular, 11)
+        c.setFont(regular, 33)
         c.drawString(label_x, y, f"{label}:")
-        c.drawString(value_x, y, _clip_to(c, value or "", regular, 11, line_r - value_x - 2 * mm))
-        c.line(X(818), y - 1.6 * mm, line_r, y - 1.6 * mm)
+        c.drawString(value_x, y, _clip_to(c, value or "", regular, 33, line_r - value_x - 2 * mm))
+        c.line(X(818), y - 3 * mm, line_r, y - 3 * mm)
 
-    rbox = 32 * mm
     rx = X(1222) - rbox / 2
-    ry = Y(1048)
-    c.drawImage(_qr_reader_for(booklet_result_url(card.order_id)), rx, ry, width=rbox, height=rbox, mask="auto")
+    ry = 8 * mm
+    c.drawImage(_qr_reader_for(booklet_result_url(card.order_id)), rx, ry + 8 * mm, width=rbox, height=rbox, mask="auto")
     c.setFillColorRGB(*ink)
-    c.setFont(bold, 9)
-    c.drawCentredString(rx + rbox / 2, ry - 4.5 * mm, "Nəticəniz")
+    c.setFont(bold, 27)
+    c.drawCentredString(rx + rbox / 2, ry, "Nəticəniz")
+
 
 
 def sales_excel(cards: list[AdmitCard]) -> bytes:
