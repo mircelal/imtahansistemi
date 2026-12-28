@@ -38,8 +38,12 @@ def test_cover_renders_with_result_qr():
         foreign_language_label=None, exam_type_label="6 monitorinq", block_label=None, subblock_label=None,
         exam_title="Payız imtahanı", sitting="10.01.2027 10:00", checked_in=False, status="confirmed",
         qr_url="https://bilik.sayt.cam/bilet/x", course_id=1, buyer_phone=None, buyer_email=None, price_label=None,
-        created_label=None, ticket_title=None, work_number="2460582",
+        created_label=None, ticket_title=None, work_number="2460582", app_password="2460582",
+        course_description="ARZUM Tədris İmtahan Mərkəzi 2015-ci ildən şagirdləri buraxılış, blok və monitorinq imtahanlarına hazırlayır. "
+        "Hər ay sınaq imtahanları keçirilir və nəticələr valideynlərə təqdim olunur.",
+        course_email="info@arzum.az", exam_date="10.01.2027 10:00", exam_place="ARZUM binası · Bakı",
     )
+    card.course_address, card.course_phone = "Bakı, Nərimanov r., Atatürk pr. 45", "+994 50 000 00 00"
     jpeg = render_cover_jpeg(card)
     assert jpeg[:3] == b"\xff\xd8\xff"
 

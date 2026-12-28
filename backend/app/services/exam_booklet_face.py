@@ -117,6 +117,50 @@ def _draw_background(c: canvas.Canvas, path: str | io.BytesIO, pw: float, ph: fl
     c.restoreState()
 
 
+def _qr_reader_for(url: str) -> ImageReader:
+    img = qrcode.make(url, box_size=8, border=1)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+    return ImageReader(buf)
+
+
+def _wrap_lines(c: canvas.Canvas, text: str, font: str, size: float, width: float, limit: int) -> list[str]:
+    lines: list[str] = []
+    for para in (text or "").splitlines():
+        cur = ""
+        for word in para.split():
+            trial = f"{cur} {word}".strip()
+            if c.stringWidth(trial, font, size) <= width:
+                cur = trial
+            else:
+                if cur:
+                    lines.append(cur)
+                cur = word
+        if cur:
+            lines.append(cur)
+    if len(lines) > limit:
+        lines = lines[:limit]
+        lines[-1] = lines[-1].rstrip("…") + "…"
+    return lines
+
+
+def _clip_to(c: canvas.Canvas, text: str, font: str, size: float, width: float) -> str:
+    t = (text or "").strip()
+    while t and c.stringWidth(t, font, size) > width:
+        t = t[:-2].rstrip() + "…" if not t.endswith("…") else t[:-2] + "…"
+    return t
+
+
+def _panel(c: canvas.Canvas, x: float, y: float, w: float, h: float) -> None:
+    """Fon naxışlı olsa da yazı oxunsun deyə yarımşəffaf ağ zolaq."""
+    c.saveState()
+    c.setFillColorRGB(1, 1, 1)
+    c.setFillAlpha(0.78)
+    c.roundRect(x, y, w, h, 3 * mm, fill=1, stroke=0)
+    c.restoreState()
+
+
 def _draw_cover(
     c: canvas.Canvas,
     card: AdmitCard,
@@ -128,72 +172,121 @@ def _draw_cover(
     qr: ImageReader,
     custom_bg: bytes | None = None,
 ) -> None:
+    """A3 üfüqi: sol yarım arxa üz, sağ yarım ön üz. Yerlər nümunə şəklinə uyğundur."""
+    from app.services.admit_card import booklet_result_url
+
     if custom_bg:
         _draw_background(c, io.BytesIO(custom_bg), pw, ph)
     elif bg:
         _draw_background(c, bg, pw, ph)
     else:
-        c.setFillColorRGB(0.90, 0.95, 0.99)
+        c.setFillColorRGB(1, 1, 1)
         c.rect(0, 0, pw, ph, fill=1, stroke=0)
 
-    panel_w = 168 * mm
-    panel_x = pw - 16 * mm - panel_w
-    panel_bottom = 14 * mm
-    panel_top = ph - 14 * mm
-    c.setFillColorRGB(1, 1, 1)
-    c.roundRect(panel_x, panel_bottom, panel_w, panel_top - panel_bottom, 5 * mm, fill=1, stroke=0)
+    def X(px: float) -> float:
+        return pw * px / 1600
 
-    box = 36 * mm
-    right = panel_x + panel_w - 8 * mm
-    qx = right - box
-    qy = panel_top - 10 * mm - box
-    c.drawImage(qr, qx, qy, width=box, height=box, preserveAspectRatio=True, mask="auto")
-    c.setFillColorRGB(0.11, 0.11, 0.12)
-    c.setFont(bold, 8)
-    c.drawRightString(right, qy - 5 * mm, "Şagird tətbiqi")
+    def Y(py: float) -> float:
+        return ph * (1 - py / 1131)
 
-    from app.services.admit_card import booklet_result_url
+    ink = (0.10, 0.12, 0.18)
+    cx = pw * 0.75
 
-    rbox = 30 * mm
-    ry = panel_bottom + 8 * mm
-    rimg = qrcode.make(booklet_result_url(card.order_id), box_size=8, border=1)
-    rbuf = io.BytesIO()
-    rimg.save(rbuf, format="PNG")
-    rbuf.seek(0)
-    c.drawImage(ImageReader(rbuf), panel_x + 8 * mm, ry, width=rbox, height=rbox, mask="auto")
-    c.setFillColorRGB(0.11, 0.11, 0.12)
-    c.setFont(bold, 10)
-    c.drawString(panel_x + 8 * mm + rbox + 4 * mm, ry + rbox / 2 + 2 * mm, "Nəticənizi görmək üçün")
-    c.setFont(regular, 9)
-    c.drawString(panel_x + 8 * mm + rbox + 4 * mm, ry + rbox / 2 - 4 * mm, "QR kodu telefonla oxudun")
+    # ——— Arxa üz (sol): təsvir, tətbiq QR, əlaqə ———
+    desc_w = X(595) - X(114)
+    desc = _wrap_lines(c, card.course_description or "", regular, 11, desc_w, 6)
+    if desc:
+        c.setFillColorRGB(*ink)
+        c.setFont(regular, 11)
+        y = Y(52)
+        for line in desc:
+            c.drawString(X(114), y, line)
+            y -= 5.4 * mm
 
-    c.setFont(bold, 16)
-    c.drawRightString(qx - 6 * mm, panel_top - 16 * mm, "İmtahan kitabçası")
-    c.setFillColorRGB(0.32, 0.32, 0.35)
-    c.setFont(regular, 9)
-    course = (card.course_name or "").strip()
-    if course:
-        c.drawRightString(qx - 6 * mm, panel_top - 22 * mm, course[:42])
+    qbox = 40 * mm
+    qx = X(286) - qbox / 2
+    qy = Y(700)
+    c.drawImage(qr, qx, qy, width=qbox, height=qbox, mask="auto")
+    c.setFillColorRGB(*ink)
+    if card.fin_code:
+        c.setFont(regular, 8)
+        cred = f"FIN: {card.fin_code}"
+        if card.app_password:
+            cred += f"    Şifrə: {card.app_password}"
+        c.drawCentredString(qx + qbox / 2, qy - 5 * mm, cred)
 
-    y = qy - 16 * mm
-    text_right = right
-    text_w = panel_w - 16 * mm
-    for label, value in _cover_rows(card):
-        if y < ry + rbox + 6 * mm:
-            break
-        shown = value.strip()
-        size = 11
-        line = f"{label}:  {shown}"
-        while size > 8 and c.stringWidth(line, bold, size) > text_w:
-            size -= 0.5
-        if c.stringWidth(line, bold, size) > text_w:
-            while shown and c.stringWidth(f"{label}:  {shown}…", bold, size) > text_w:
-                shown = shown[:-1]
-            line = f"{label}:  {shown}…"
-        c.setFillColorRGB(0.11, 0.11, 0.12)
-        c.setFont(bold, size)
-        c.drawRightString(text_right, y, line)
-        y -= 8.2 * mm
+    contact = [x for x in (card.course_name, card.course_address, card.course_phone, card.course_email) if x]
+    if contact:
+        lines = [ln for item in contact for ln in _wrap_lines(c, item, regular, 10, X(629) - X(70), 2)][:5]
+        c.setFillColorRGB(*ink)
+        c.setFont(bold, 10)
+        y = Y(948)
+        c.drawString(X(70), y, "Əlaqə")
+        c.setFont(regular, 10)
+        y -= 5.2 * mm
+        for line in lines:
+            c.drawString(X(70), y, line)
+            y -= 5 * mm
+
+    # ——— Ön üz (sağ): loqo, cədvəl, nəticə QR ———
+    if card.logo:
+        try:
+            size = 32 * mm
+            c.drawImage(
+                ImageReader(io.BytesIO(card.logo)),
+                cx - size / 2,
+                Y(250),
+                size,
+                size,
+                preserveAspectRatio=True,
+                mask="auto",
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    elif card.course_name:
+        c.setFillColorRGB(*ink)
+        c.setFont(bold, 13)
+        c.drawCentredString(cx, Y(200), _clip_to(c, card.course_name, bold, 13, pw * 0.42))
+
+    c.setFillColorRGB(*ink)
+    c.setFont(bold, 20)
+    c.drawCentredString(cx, Y(476), "SUAL KİTABÇASI")
+    c.setStrokeColorRGB(0.27, 0.56, 0.76)
+    c.setLineWidth(1.6)
+    c.line(X(816), Y(512), X(1588), Y(512))
+
+    rows = [
+        ("Ad Soyad", card.student_name),
+        ("İş nömrəsi", card.work_number),
+        ("Sinif", card.grade_label),
+        ("Bölmə", card.section_label),
+        ("Xarici dil", card.foreign_language_label),
+        ("İmtahan növü", " · ".join(x for x in (card.exam_type_label, card.block_label, card.subblock_label) if x)),
+        ("İmtahan tarixi", card.exam_date),
+        ("İmtahan ünvanı", card.exam_place),
+    ]
+    label_x = X(826)
+    value_x = X(1005)
+    line_r = X(1585)
+    pitch = 26.5 / 1131 * ph
+    base = Y(552)
+    c.setStrokeColorRGB(0.72, 0.72, 0.72)
+    c.setLineWidth(0.6)
+    for i, (label, value) in enumerate(rows):
+        y = base - i * pitch
+        c.setFillColorRGB(*ink)
+        c.setFont(regular, 11)
+        c.drawString(label_x, y, f"{label}:")
+        c.drawString(value_x, y, _clip_to(c, value or "", regular, 11, line_r - value_x - 2 * mm))
+        c.line(X(818), y - 1.6 * mm, line_r, y - 1.6 * mm)
+
+    rbox = 32 * mm
+    rx = X(1222) - rbox / 2
+    ry = Y(1048)
+    c.drawImage(_qr_reader_for(booklet_result_url(card.order_id)), rx, ry, width=rbox, height=rbox, mask="auto")
+    c.setFillColorRGB(*ink)
+    c.setFont(bold, 9)
+    c.drawCentredString(rx + rbox / 2, ry - 4.5 * mm, "Nəticəniz")
 
 
 def sales_excel(cards: list[AdmitCard]) -> bytes:

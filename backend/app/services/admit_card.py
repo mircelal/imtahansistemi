@@ -119,6 +119,10 @@ class AdmitCard:
     ticket_title: str | None
     work_number: str | None = None
     app_password: str | None = None
+    course_description: str | None = None
+    course_email: str | None = None
+    exam_date: str | None = None
+    exam_place: str | None = None
 
     def rows(self) -> list[tuple[str, str]]:
         items = [
@@ -161,7 +165,7 @@ def card_from_joined(
     if order.unit_price_amount is not None:
         price = f"{float(order.unit_price_amount):.2f} {order.currency or 'AZN'}"
     created = order.created_at.strftime("%d.%m.%Y %H:%M") if order.created_at else None
-    return AdmitCard(
+    card = AdmitCard(
         order_id=order.id,
         course_name=course.name,
         course_address=course.address,
@@ -187,7 +191,15 @@ def card_from_joined(
         created_label=created,
         ticket_title=ticket.title,
         work_number=(student.student_number if student else None) or None,
+        course_description=(course.description or "").strip() or None,
+        course_email=(course.email or "").strip() or None,
+        exam_date=sitting_at.strftime("%d.%m.%Y %H:%M") if sitting_at else None,
+        exam_place=" · ".join(x for x in (venue, city) if x) or (course.address or None),
     )
+    if account is not None and account.fin_code and card.work_number and account.password_hash:
+        same = verify_password(card.work_number, account.password_hash)
+        card.app_password = card.work_number if same else "öz şifrəniz"
+    return card
 
 
 async def load_admit_card(db: AsyncSession, order_id: int) -> AdmitCard:
@@ -205,11 +217,7 @@ async def load_admit_card(db: AsyncSession, order_id: int) -> AdmitCard:
     if row is None:
         raise LookupError("Bilet tapılmadı")
     order, ticket, exam, student, course, account = row
-    card = card_from_joined(order, ticket, exam, student, course, account)
-    if account is not None and account.fin_code and student is not None and student.student_number:
-        same = await asyncio.to_thread(verify_password, student.student_number, account.password_hash)
-        card.app_password = student.student_number if same else "öz şifrəniz"
-    return card
+    return card_from_joined(order, ticket, exam, student, course, account)
 
 
 def _logo_bytes(course: Course) -> bytes | None:
