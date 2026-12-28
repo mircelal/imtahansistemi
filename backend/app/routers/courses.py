@@ -369,6 +369,44 @@ async def delete_course_logo(
     return {"ok": True}
 
 
+@router.post("/{course_id}/booklet-background")
+async def upload_booklet_background(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+    file: UploadFile = File(...),
+):
+    row = await ensure_course_write(course_id, user, db)
+    if file.content_type not in ("image/png", "image/jpeg"):
+        raise HTTPException(status_code=400, detail="Yalnız PNG və ya JPEG qəbul edilir")
+    raw = await file.read()
+    if len(raw) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="Şəkil çox böyükdür (max 8 MB)")
+    key = f"course-{course_id}/booklet-bg-{uuid.uuid4().hex}{'.jpg' if file.content_type == 'image/jpeg' else '.png'}"
+    StorageService().upload_bytes(_settings.minio_bucket_uploads, key, raw, file.content_type)
+    row.booklet_bg_object_key = key
+    await db.commit()
+    return {"ok": True, "has_background": True}
+
+
+@router.delete("/{course_id}/booklet-background")
+async def delete_booklet_background(
+    course_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
+):
+    row = await ensure_course_write(course_id, user, db)
+    row.booklet_bg_object_key = None
+    await db.commit()
+    return {"ok": True, "has_background": False}
+
+
+@router.get("/{course_id}/booklet-background")
+async def get_booklet_background(course_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    row = await ensure_course_access(course_id, user, db)
+    if not row.booklet_bg_object_key:
+        return {"has_background": False}
+    return {"has_background": True}
+
+
 @router.get("/{course_id}/logo")
 async def download_course_logo(course_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     row = await ensure_course_access(course_id, user, db)

@@ -1,5 +1,20 @@
 import { api } from "./client";
 
+export async function getBookletBackground(courseId: number): Promise<boolean> {
+  const { data } = await api.get<{ has_background: boolean }>(`/api/courses/${courseId}/booklet-background`);
+  return data.has_background;
+}
+
+export async function uploadBookletBackground(courseId: number, file: File): Promise<void> {
+  const form = new FormData();
+  form.append("file", file);
+  await api.post(`/api/courses/${courseId}/booklet-background`, form);
+}
+
+export async function deleteBookletBackground(courseId: number): Promise<void> {
+  await api.delete(`/api/courses/${courseId}/booklet-background`);
+}
+
 export type BookletMode = "named" | "anonymous" | "both";
 export type BookletEntryMode = "named" | "anonymous";
 export type BookletSection = "az" | "rus";

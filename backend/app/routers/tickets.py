@@ -384,7 +384,7 @@ async def course_sales_covers(
     user: User = Depends(get_current_user),
     params: dict = Depends(_sale_export_params),
 ):
-    from app.services.exam_booklet_face import render_covers_pdf
+    from app.services.exam_booklet_face import load_cover_backgrounds, render_covers_pdf
 
     require_ticket_staff(user)
     await ensure_course_access(course_id, user, db)
@@ -392,7 +392,7 @@ async def course_sales_covers(
     if not cards:
         raise HTTPException(status_code=404, detail="Bu filtrə uyğun bilet tapılmadı")
     try:
-        pdf = render_covers_pdf(cards)
+        pdf = render_covers_pdf(cards, await load_cover_backgrounds(db, cards))
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return Response(
@@ -410,7 +410,7 @@ async def course_sale_cover_jpg(
     user: User = Depends(get_current_user),
 ):
     from app.services.admit_card import load_admit_card
-    from app.services.exam_booklet_face import render_cover_jpeg
+    from app.services.exam_booklet_face import load_cover_backgrounds, render_cover_jpeg
 
     require_ticket_staff(user)
     await ensure_course_access(course_id, user, db)
@@ -420,7 +420,7 @@ async def course_sale_cover_jpg(
         raise HTTPException(status_code=404, detail="Bilet tapılmadı") from exc
     if card.course_id != course_id:
         raise HTTPException(status_code=404, detail="Bilet tapılmadı")
-    return Response(content=render_cover_jpeg(card), media_type="image/jpeg")
+    return Response(content=render_cover_jpeg(card, await load_cover_backgrounds(db, [card])), media_type="image/jpeg")
 
 
 @router.post("/courses/{course_id}/sales/booklet-covers.pdf")

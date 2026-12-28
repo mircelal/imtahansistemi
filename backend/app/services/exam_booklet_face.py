@@ -56,7 +56,27 @@ def _cover_rows(card: AdmitCard) -> list[tuple[str, str]]:
     return [(k, v) for k, v in items if v]
 
 
-def render_covers_pdf(cards: list[AdmitCard]) -> bytes:
+async def load_cover_backgrounds(db, cards: list[AdmitCard]) -> dict[int, bytes]:
+    """Kursların yüklədiyi üzlük fonları; yükləməyənlər üçün açar olmur (standart fon)."""
+    from sqlalchemy import select
+
+    from app.config import get_settings
+    from app.models.entities import Course
+    from app.services.storage import StorageService
+
+    ids = {c.course_id for c in cards}
+    rows = (await db.execute(select(Course.id, Course.booklet_bg_object_key).where(Course.id.in_(ids or {-1})))).all()
+    out: dict[int, bytes] = {}
+    for cid, key in rows:
+        if key:
+            try:
+                out[int(cid)] = StorageService().get_bytes(get_settings().minio_bucket_uploads, key)
+            except Exception:  # noqa: BLE001
+                pass
+    return out
+
+
+def render_covers_pdf(cards: list[AdmitCard], backgrounds: dict[int, bytes] | None = None) -> bytes:
     if not cards:
         raise ValueError("Bu filtrə uyğun bilet tapılmadı")
     regular, bold = register_pdf_fonts()
@@ -67,14 +87,15 @@ def render_covers_pdf(cards: list[AdmitCard]) -> bytes:
     c = canvas.Canvas(buf, pagesize=page)
     pw, ph = page
     for card in cards:
-        _draw_cover(c, card, pw, ph, regular, bold, bg, qr)
+        custom = (backgrounds or {}).get(card.course_id)
+        _draw_cover(c, card, pw, ph, regular, bold, bg, qr, custom)
         c.showPage()
     c.save()
     return buf.getvalue()
 
 
-def render_cover_jpeg(card: AdmitCard) -> bytes:
-    pdf = render_covers_pdf([card])
+def render_cover_jpeg(card: AdmitCard, backgrounds: dict[int, bytes] | None = None) -> bytes:
+    pdf = render_covers_pdf([card], backgrounds)
     doc = fitz.open(stream=pdf, filetype="pdf")
     try:
         pix = doc[0].get_pixmap(matrix=fitz.Matrix(1.4, 1.4), alpha=False)
@@ -83,7 +104,7 @@ def render_cover_jpeg(card: AdmitCard) -> bytes:
         doc.close()
 
 
-def _draw_background(c: canvas.Canvas, path: str, pw: float, ph: float) -> None:
+def _draw_background(c: canvas.Canvas, path: str | io.BytesIO, pw: float, ph: float) -> None:
     reader = ImageReader(path)
     iw, ih = reader.getSize()
     scale = max(pw / float(iw), ph / float(ih))
@@ -105,8 +126,11 @@ def _draw_cover(
     bold: str,
     bg: str | None,
     qr: ImageReader,
+    custom_bg: bytes | None = None,
 ) -> None:
-    if bg:
+    if custom_bg:
+        _draw_background(c, io.BytesIO(custom_bg), pw, ph)
+    elif bg:
         _draw_background(c, bg, pw, ph)
     else:
         c.setFillColorRGB(0.90, 0.95, 0.99)

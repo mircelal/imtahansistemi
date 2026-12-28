@@ -246,6 +246,8 @@ class Course(Base):
     manager_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     logo_object_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     logo_content_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Kitabça üzlüyünün A3 fonu (PNG/JPEG); boşdursa standart fon
+    booklet_bg_object_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     # Admin icazələri: kurs öz imtahanını / yoxlamanı / dizaynı edə bilər

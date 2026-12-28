@@ -7,7 +7,12 @@ import {
   listAdminTicketOrders,
   type AdminTicketOrder,
 } from "../../api/adminTicketOrders";
-import { listCourses } from "../../api/courses";
+import {
+  deleteBookletBackground,
+  getBookletBackground,
+  listCourses,
+  uploadBookletBackground,
+} from "../../api/courses";
 import { EXAM_TYPE_LABELS_FALLBACK, examTypeLabelsMap, listExamTypes } from "../../api/examTypes";
 import type { StudentListRow } from "../../api/studentsAdmin";
 import { getAdminStudentProfile } from "../../api/studentsAdmin";
@@ -169,6 +174,34 @@ export default function StudentsPage() {
 
   const canList = isAdmin || (filters.courseId !== "" && Number(filters.courseId) > 0);
   const allCourses = isAdmin && filters.courseId === "";
+  const bgCourseId = Number(filters.courseId) > 0 ? Number(filters.courseId) : 0;
+  const bgQ = useQuery({
+    queryKey: ["booklet-bg", bgCourseId],
+    queryFn: () => getBookletBackground(bgCourseId),
+    enabled: bgCourseId > 0,
+  });
+
+  const onBackgroundFile = async (file: File | undefined) => {
+    if (!file || !bgCourseId) return;
+    setExportError(null);
+    try {
+      await uploadBookletBackground(bgCourseId, file);
+      await qc.invalidateQueries({ queryKey: ["booklet-bg", bgCourseId] });
+    } catch (e) {
+      setExportError(await readExportError(e));
+    }
+  };
+
+  const onBackgroundDelete = async () => {
+    if (!bgCourseId) return;
+    setExportError(null);
+    try {
+      await deleteBookletBackground(bgCourseId);
+      await qc.invalidateQueries({ queryKey: ["booklet-bg", bgCourseId] });
+    } catch (e) {
+      setExportError(await readExportError(e));
+    }
+  };
 
   const examTypesQ = useQuery({
     queryKey: ["exam-types"],
@@ -418,7 +451,32 @@ export default function StudentsPage() {
         title="Şagirdlər"
         subtitle="Bilet almış şagirdlər."
         action={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {bgCourseId ? (
+              <>
+                <label className="inline-flex min-h-11 cursor-pointer items-center rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#dcdcde]">
+                  {bgQ.data ? "Fonu dəyiş" : "Fon şəkli yüklə"}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg"
+                    className="hidden"
+                    onChange={(e) => {
+                      void onBackgroundFile(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                {bgQ.data ? (
+                  <button
+                    type="button"
+                    onClick={() => void onBackgroundDelete()}
+                    className="inline-flex min-h-11 items-center rounded-[12px] px-3 text-[15px] font-semibold text-[#d70015]"
+                  >
+                    Fonu sil
+                  </button>
+                ) : null}
+              </>
+            ) : null}
             <button
               type="button"
               onClick={() => void runExport("excel")}
