@@ -118,9 +118,34 @@ def _draw_background(c: canvas.Canvas, path: str | io.BytesIO, pw: float, ph: fl
 
 
 def _logo_png(raw: bytes) -> bytes:
+    """Loqonu PNG edir; kənar fon eyni rəngdədirsə onu şəffaf edir."""
+    from collections import deque
+
     from PIL import Image
 
     img = Image.open(io.BytesIO(raw)).convert("RGBA")
+    if img.getchannel("A").getextrema()[0] >= 250:
+        px = img.load()
+        w, h = img.size
+        corners = [px[0, 0], px[w - 1, 0], px[0, h - 1], px[w - 1, h - 1]]
+        bg = corners[0]
+
+        def close(c: tuple[int, ...]) -> bool:
+            return all(abs(c[i] - bg[i]) <= 32 for i in range(3))
+
+        if all(close(c) for c in corners):
+            seen: set[tuple[int, int]] = set()
+            q = deque([(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)])
+            while q:
+                x, y = q.popleft()
+                if (x, y) in seen or not (0 <= x < w and 0 <= y < h):
+                    continue
+                seen.add((x, y))
+                if not close(px[x, y]):
+                    continue
+                r, g, b, _a = px[x, y]
+                px[x, y] = (r, g, b, 0)
+                q.extend(((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)))
     buf = io.BytesIO()
     img.save(buf, format="PNG")
     return buf.getvalue()
