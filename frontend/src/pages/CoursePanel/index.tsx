@@ -114,16 +114,16 @@ export default function CoursePanelPage({ courseIdOverride }: { courseIdOverride
         courseId={courseId}
         dashboard={dashboard}
         isLoading={dashboardQ.isLoading}
-        canEdit={isAdmin}
+        canEdit={isAdmin || isManager}
         onEdit={() => setEditOpen(true)}
-        canEditLocation={isManager}
+        canEditLocation={false}
         onEditLocation={() => setLocationOpen(true)}
         canAddOperator={canManageOperators}
         onAddOperator={() => setAddOperatorOpen(true)}
         showBackLink={isAdmin}
       />
-      {isAdmin && editOpen && dashboard ? (
-        <CourseAdminEditSheet courseId={courseId} dashboard={dashboard} onClose={closeEdit} />
+      {(isAdmin || isManager) && editOpen && dashboard ? (
+        <CourseAdminEditSheet courseId={courseId} dashboard={dashboard} adminTools={isAdmin} onClose={closeEdit} />
       ) : null}
       {isManager && locationOpen && dashboard ? (
         <CourseLocationEditSheet

@@ -4,6 +4,7 @@ import { listOperators } from "../../api/auth";
 import {
   deleteCourseLogo,
   updateCourse,
+  updateCourseStaff,
   uploadCourseLogo,
   type CourseDashboard,
 } from "../../api/courses";
@@ -17,6 +18,7 @@ const fieldClass =
 type Props = {
   courseId: number;
   dashboard: CourseDashboard;
+  adminTools?: boolean;
   onClose: () => void;
 };
 
@@ -34,6 +36,7 @@ type FormState = {
   map_url: string;
   region_id: number | "";
   area_id: number | "";
+  manager_name: string;
 };
 
 function fromDashboard(d: CourseDashboard): FormState {
@@ -51,6 +54,7 @@ function fromDashboard(d: CourseDashboard): FormState {
     map_url: d.map_url ?? "",
     region_id: d.region_id ?? "",
     area_id: d.area_id ?? "",
+    manager_name: d.manager_name ?? "",
   };
 }
 
@@ -66,7 +70,7 @@ function errMsg(e: unknown): string {
   return "Saxlanılmadı";
 }
 
-export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: Props) {
+export default function CourseAdminEditSheet({ courseId, dashboard, adminTools = true, onClose }: Props) {
   const qc = useQueryClient();
   const [form, setForm] = useState<FormState>(() => fromDashboard(dashboard));
   const [error, setError] = useState<string | null>(null);
@@ -84,17 +88,19 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
   const staffQ = useQuery({
     queryKey: ["auth-operators"],
     queryFn: listOperators,
+    enabled: adminTools,
   });
 
   const saveMut = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const name = form.name.trim();
       if (!name) throw new Error("Kurs adı boş ola bilməz");
-      return updateCourse(courseId, {
+      const managerName = form.manager_name.trim();
+      if (managerName.length < 2) throw new Error("Menecer adı ən azı 2 simvol olmalıdır");
+      await updateCourse(courseId, {
         name,
         description: form.description.trim() || null,
-        is_active: form.is_active,
-        manager_id: form.manager_id,
+        ...(adminTools ? { is_active: form.is_active, manager_id: form.manager_id } : {}),
         address: form.address.trim() || null,
         phone: form.phone.trim() || null,
         email: form.email.trim() || null,
@@ -102,6 +108,9 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
         region_id: form.region_id === "" ? null : Number(form.region_id),
         area_id: form.area_id === "" ? null : Number(form.area_id),
       });
+      if (managerName !== (dashboard.manager_name ?? "").trim()) {
+        await updateCourseStaff(courseId, form.manager_id, { full_name: managerName });
+      }
     },
     onSuccess: async () => {
       await Promise.all([
@@ -215,7 +224,7 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
-            <p className={hig.kicker}>Admin</p>
+            <p className={hig.kicker}>{adminTools ? "Admin" : "Kurs"}</p>
             <h2 id="course-edit-title" className="text-[22px] font-semibold text-[#1d1d1f]">
               Kursu redaktə et
             </h2>
@@ -285,42 +294,62 @@ export default function CourseAdminEditSheet({ courseId, dashboard, onClose }: P
             />
           </label>
 
-          <label className="flex min-h-11 items-center justify-between gap-3 rounded-[12px] bg-[#f2f2f7] px-3.5">
-            <span className="text-[15px] font-medium text-[#1d1d1f]">Aktiv kurs</span>
-            <input
-              type="checkbox"
-              className="h-5 w-5 accent-[#007aff]"
-              checked={form.is_active}
-              disabled={capBusy}
-              onChange={(e) => void saveFlag("is_active", e.target.checked)}
-            />
-          </label>
+          {adminTools ? (
+            <label className="flex min-h-11 items-center justify-between gap-3 rounded-[12px] bg-[#f2f2f7] px-3.5">
+              <span className="text-[15px] font-medium text-[#1d1d1f]">Aktiv kurs</span>
+              <input
+                type="checkbox"
+                className="h-5 w-5 accent-[#007aff]"
+                checked={form.is_active}
+                disabled={capBusy}
+                onChange={(e) => void saveFlag("is_active", e.target.checked)}
+              />
+            </label>
+          ) : null}
+
+          {adminTools ? (
+            <label className="block">
+              <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">Menecer</span>
+              <select
+                className={fieldClass}
+                value={form.manager_id}
+                onChange={(e) => {
+                  const id = Number(e.target.value);
+                  patch("manager_id", id);
+                  const picked = managers.find((u) => u.id === id);
+                  if (picked) patch("manager_name", picked.full_name);
+                }}
+              >
+                {managers.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.full_name} ({u.role}) — {u.email}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
 
           <label className="block">
-            <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">Menecer</span>
-            <select
+            <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">Menecer adı</span>
+            <input
               className={fieldClass}
-              value={form.manager_id}
-              onChange={(e) => patch("manager_id", Number(e.target.value))}
-            >
-              {managers.map((u) => (
-                <option key={u.id} value={u.id}>
-                  {u.full_name} ({u.role}) — {u.email}
-                </option>
-              ))}
-            </select>
+              value={form.manager_name}
+              onChange={(e) => patch("manager_name", e.target.value)}
+            />
           </label>
 
-          <fieldset className="space-y-2">
-            <legend className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[#6e6e73]">
-              Menyu icazələri
-            </legend>
-            <CourseMenuPermissionsField
-              value={menuPerms}
-              disabled={capBusy}
-              onChange={(next) => void saveMenuPermissions(next)}
-            />
-          </fieldset>
+          {adminTools ? (
+            <fieldset className="space-y-2">
+              <legend className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[#6e6e73]">
+                Menyu icazələri
+              </legend>
+              <CourseMenuPermissionsField
+                value={menuPerms}
+                disabled={capBusy}
+                onChange={(next) => void saveMenuPermissions(next)}
+              />
+            </fieldset>
+          ) : null}
 
           <fieldset className="space-y-3">
             <legend className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[#6e6e73]">
