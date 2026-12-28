@@ -31,6 +31,9 @@ export const BLOCK_OPTIONS = [
 
 export function gradesForSaleType(type: string): number[] {
   if (type === "sinif_1_8") return [1, 2, 3, 4, 5, 6, 7, 8];
+  if (type === "monitorinq_4") return [4];
+  if (type === "monitorinq_6") return [6];
+  if (type === "buraxilis") return [9, 10, 11];
   if (type === "blok") return [8, 9, 10, 11];
   return [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 }

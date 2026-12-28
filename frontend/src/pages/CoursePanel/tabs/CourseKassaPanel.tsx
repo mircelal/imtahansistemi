@@ -639,7 +639,8 @@ function KassaPosSheet({
                   const next = e.target.value as "" | SaleExamType;
                   setExamType(next);
                   const allowed = gradesForSaleType(next);
-                  if (gradeLevel && !allowed.includes(Number(gradeLevel))) setGradeLevel("");
+                  if (next && allowed.length === 1) setGradeLevel(String(allowed[0]));
+                  else if (gradeLevel && !allowed.includes(Number(gradeLevel))) setGradeLevel("");
                   if (next !== "blok") setBlockChoice("");
                 }}
               >

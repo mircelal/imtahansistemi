@@ -463,7 +463,10 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
                 const next = e.target.value as "" | SaleExamType;
                 setExamType(next);
                 const allowed = gradesForSaleType(next);
-                if (gradeLevel && !allowed.includes(Number(gradeLevel))) {
+                if (next && allowed.length === 1) {
+                  if (gradeLevel !== String(allowed[0])) setSelectedExamId(null);
+                  setGradeLevel(String(allowed[0]));
+                } else if (gradeLevel && !allowed.includes(Number(gradeLevel))) {
                   setGradeLevel("");
                   setSelectedExamId(null);
                 }
