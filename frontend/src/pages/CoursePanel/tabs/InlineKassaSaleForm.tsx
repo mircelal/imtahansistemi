@@ -21,6 +21,7 @@ import {
   type SaleExamType,
 } from "../../../components/tickets/saleProfile";
 import { formatExamDt } from "../coursePanelUtils";
+import KassaSittingEditor from "./KassaSittingEditor";
 
 const FIN_RE = /^[A-Za-z0-9]{7}$/;
 const fieldClass =
@@ -560,6 +561,7 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
                   })}
                 </div>
               )}
+              {selectedExam ? <KassaSittingEditor courseId={courseId} exam={selectedExam} /> : null}
             </div>
           ) : null}
 
