@@ -119,7 +119,7 @@ export default function Sidebar({
           </div>
 
           {/* User card */}
-          {user ? <SidebarUserCard fullName={user.full_name} role={user.role} collapsed={collapsed} /> : null}
+          {user ? <SidebarUserCard fullName={user.full_name} role={user.role} collapsed={collapsed} onExpand={onToggleCollapsed} /> : null}
 
           {/* Navigation */}
           <nav className="sidebar-nav-scroll mt-3 min-h-0 flex-1 space-y-px overflow-x-hidden overflow-y-auto overscroll-y-contain px-2">

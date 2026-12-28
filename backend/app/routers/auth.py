@@ -16,6 +16,7 @@ from app.schemas.auth import (
     BootstrapAdminRequest,
     ChangePasswordRequest,
     LoginRequest,
+    ProfileUpdateRequest,
     RefreshRequest,
     StudentRegisterRequest,
     TokenResponse,
@@ -309,6 +310,34 @@ async def change_password(
 async def me(current_user: User = Depends(get_current_user)):
     if current_user.deleted_at is not None:
         raise HTTPException(status_code=401, detail="Account deleted")
+    return user_out(current_user)
+
+
+@router.patch("/me", response_model=UserOut)
+async def update_me(
+    payload: ProfileUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    if current_user.deleted_at is not None:
+        raise HTTPException(status_code=401, detail="Account deleted")
+    name = payload.full_name.strip()
+    if len(name) < 2:
+        raise HTTPException(status_code=400, detail="Ad ən azı 2 simvol olmalıdır")
+    email = str(payload.email).strip().lower()
+    taken = await db.scalar(select(User.id).where(User.email == email, User.id != current_user.id))
+    if taken is not None:
+        raise HTTPException(status_code=400, detail="Bu e-poçt artıq istifadə olunur")
+    phone = (payload.phone or "").strip() or None
+    current_user.full_name = name
+    current_user.email = email
+    current_user.phone = phone
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=400, detail="Bu e-poçt artıq istifadə olunur") from exc
+    await db.refresh(current_user)
     return user_out(current_user)
 
 

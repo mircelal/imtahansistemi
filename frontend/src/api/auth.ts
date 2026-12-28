@@ -28,9 +28,22 @@ export async function me() {
     email: string;
     full_name: string;
     role: string;
+    phone?: string | null;
     fin_code?: string | null;
     linked_student_id?: number | null;
   }>("/api/auth/me");
+  return data;
+}
+
+export async function updateMe(payload: { full_name: string; email: string; phone?: string | null }) {
+  const { data } = await api.patch<{
+    id: number;
+    email: string;
+    full_name: string;
+    role: string;
+    phone?: string | null;
+    linked_student_id?: number | null;
+  }>("/api/auth/me", payload);
   return data;
 }
 
