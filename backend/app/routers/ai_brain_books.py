@@ -7,14 +7,14 @@ import json
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import get_db
-from app.deps import require_admin
-from app.models.entities import AiBrainAsset, AiBrainBook, AiBrainBookPage, AiBrainBookTopic, User
+from app.deps import require_admin, require_roles
+from app.models.entities import AiBrainAsset, AiBrainBook, AiBrainBookPage, AiBrainBookTopic, Course, User, UserRole
 from app.schemas.ai_brain import (
     AiBrainAssetOut,
     AiBrainAssetUpdate,
@@ -40,7 +40,11 @@ from app.services.ai_brain_books import (
     summary_message,
 )
 from app.services.ai_brain_topics import TopicRow, save_topics
+from app.services.audit import write_audit
+from app.services.book_page_view import load_book_pdf_sync, render_page_png
+from app.services.brain_set_command import BRAIN_ROLES
 from app.services.storage import StorageService
+from app.services.voice_brain_tools import scoped_course_ids
 
 router = APIRouter(prefix="/api/ai-brain/books", tags=["ai-brain"])
 
@@ -398,6 +402,46 @@ async def get_page(
         page_no=r.page_no, method=r.method, quality=r.quality, weak=r.weak, cost_usd=r.cost_usd,
         chars=len(r.content or ""), content=r.content,
     )
+
+
+@router.get("/{book_id}/pages/{page_no}/image")
+async def page_image(
+    book_id: int,
+    page_no: int,
+    request: Request,
+    dpi: int = Query(default=130, ge=96, le=200),
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_roles(*BRAIN_ROLES)),
+):
+    """Ümumi beyin: dərslik səhifəsi PNG kimi; kurs işçilərinə kurs + istifadəçi + vaxt su nişanı ilə."""
+    book = await db.get(AiBrainBook, book_id)
+    if book is None or not book.object_key:
+        raise HTTPException(status_code=404, detail="Kitab tapılmadı")
+    course_name = user_label = None
+    if user.role != UserRole.ADMIN:
+        cids = await scoped_course_ids(db, user) or []
+        names = list(await db.scalars(select(Course.name).where(Course.id.in_(cids or [-1])).order_by(Course.id).limit(2)))
+        course_name = ", ".join(names) or "Kurs"
+        user_label = user.full_name or user.email or f"user-{user.id}"
+    try:
+        pdf = await asyncio.to_thread(load_book_pdf_sync, book.object_key, book.original_filename or "")
+        png = await asyncio.to_thread(render_page_png, pdf, page_no, course_name=course_name, user_label=user_label, dpi=dpi)
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=404, detail="Səhifə açılmadı") from exc
+    if course_name is not None:
+        await write_audit(
+            db,
+            action="ai_book.page_view",
+            actor_user_id=user.id,
+            resource_type="ai_brain_book",
+            resource_id=book.id,
+            ip_address=request.client.host if request.client else None,
+            meta={"page_no": page_no},
+        )
+        await db.commit()
+    return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @router.post("/{book_id}/pages/{page_no}/reread", response_model=AiBrainBookPageOut)

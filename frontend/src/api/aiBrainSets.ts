@@ -101,6 +101,9 @@ export type SetItem = {
   status: SetItemStatus;
   flag_reason: string | null;
   book_title?: string | null;
+  book_id?: number | null;
+  topic_start_page?: number | null;
+  topic_end_page?: number | null;
 };
 
 export const ORIGIN_LABELS: Record<SetItem["origin"], string> = { bank: "Bankdan", variant: "Variant", ai: "Yeni" };
@@ -157,6 +160,11 @@ export async function createSet(body: {
 
 export async function getSet(id: number): Promise<{ set: AiBrainSet; items: SetItem[] }> {
   const { data } = await api.get<{ set: AiBrainSet; items: SetItem[] }>(`/api/ai-brain/sets/${id}`);
+  return data;
+}
+
+export async function getBookPageImage(bookId: number, page: number): Promise<Blob> {
+  const { data } = await api.get<Blob>(`/api/ai-brain/books/${bookId}/pages/${page}/image`, { responseType: "blob" });
   return data;
 }
 

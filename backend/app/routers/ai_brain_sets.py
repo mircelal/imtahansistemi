@@ -19,6 +19,7 @@ from app.database import AsyncSessionLocal, get_db
 from app.deps import ensure_exam_content_write, require_admin, require_roles
 from app.models.entities import (
     AiBrainAsset,
+    AiBrainBookTopic,
     AiBrainSample,
     AiBrainSampleQuestion,
     AiBrainSet,
@@ -256,8 +257,17 @@ async def items_by_ids(
     """Ümumi beyin kartı: kurs işçiləri də hazır sualı, cavabı, izahı və dərsliyi görür."""
     wanted = [int(x) for x in ids.split(",") if x.strip().isdigit()][:50]
     rows = (await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.id.in_(wanted or [-1])))).all()
-    books = await book_titles(db, {r.topic_id for r in rows if r.topic_id})
-    by_id = {r.id: AiBrainSetItemOut.model_validate(r).model_copy(update={"book_title": books.get(r.topic_id or 0)}) for r in rows}
+    tids = {r.topic_id for r in rows if r.topic_id}
+    books = await book_titles(db, tids)
+    topics = {t.id: t for t in (await db.scalars(select(AiBrainBookTopic).where(AiBrainBookTopic.id.in_(tids or {-1})))).all()}
+
+    def extra(r: AiBrainSetItem) -> dict:
+        t = topics.get(r.topic_id or 0)
+        if t is None:
+            return {"book_title": None}
+        return {"book_title": books.get(t.id), "book_id": t.book_id, "topic_start_page": t.start_page, "topic_end_page": t.end_page}
+
+    by_id = {r.id: AiBrainSetItemOut.model_validate(r).model_copy(update=extra(r)) for r in rows}
     return [by_id[i] for i in wanted if i in by_id]
 
 

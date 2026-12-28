@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { difficultyTone } from "../../api/aiBrainBooks";
 import { getSetItems, ORIGIN_LABELS, QTYPE_LABELS, TARGET_LABELS, type SetItem } from "../../api/aiBrainSets";
 import type { BrainCard } from "../../api/systemBrain";
 import { useAuthStore } from "../../store/authStore";
+import BookPageViewer from "./BookPageViewer";
 
 const BLOOM = ["xatırlama", "anlama", "tətbiq", "təhlil", "qiymətləndirmə", "yaratma"];
 
@@ -15,10 +17,20 @@ const itemIdsOf = (card: BrainCard) =>
     .map(Number)
     .filter((n) => n > 0);
 
+function pageRange(it: SetItem) {
+  const page = it.source_page ?? it.topic_start_page;
+  if (!it.book_id || !page) return null;
+  const from = Math.min(page, it.topic_start_page ?? page);
+  const to = Math.max(page, it.topic_end_page ?? it.topic_start_page ?? page);
+  return to - from > 20 ? { page, from: page, to: page } : { page, from, to };
+}
+
 function ItemBlock({ it, onOpenFull }: { it: SetItem; onOpenFull: (to: string) => void }) {
   const isAdmin = useAuthStore((s) => s.user?.role) === "admin";
   const answer = it.options?.correct_key ?? it.answer_1 ?? "—";
   const tone = it.difficulty != null ? difficultyTone(it.difficulty) : null;
+  const [viewer, setViewer] = useState(false);
+  const pages = pageRange(it);
   return (
     <div className="space-y-1.5 rounded-xl border border-slate-200 bg-white p-3 text-[13px] text-[#1d1d1f]">
       <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
@@ -39,7 +51,24 @@ function ItemBlock({ it, onOpenFull }: { it: SetItem; onOpenFull: (to: string) =
             {it.source_page ? `, s. ${it.source_page}` : ""}
           </span>
         ) : null}
+        {pages ? (
+          <button
+            type="button"
+            onClick={() => setViewer(true)}
+            className="rounded-md bg-violet-100 px-1.5 py-0.5 font-semibold text-violet-800 hover:bg-violet-200"
+          >
+            📖 Səhifəyə bax
+          </button>
+        ) : null}
       </div>
+      {viewer && pages ? (
+        <BookPageViewer
+          bookId={it.book_id!}
+          title={`${it.book_title ?? "Dərslik"} — ${it.topic_title ?? ""}`}
+          {...pages}
+          onClose={() => setViewer(false)}
+        />
+      ) : null}
       {it.passage ? <p className="whitespace-pre-wrap rounded-lg bg-amber-50 p-2 text-[12px]">{plain(it.passage)}</p> : null}
       <p className="whitespace-pre-wrap font-medium">{plain(it.stem) || "—"}</p>
       {it.options?.choices?.length ? (

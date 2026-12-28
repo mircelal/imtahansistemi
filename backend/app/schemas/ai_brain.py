@@ -272,6 +272,9 @@ class AiBrainSetItemOut(BaseModel):
     status: str
     flag_reason: str | None = None
     book_title: str | None = None
+    book_id: int | None = None
+    topic_start_page: int | None = None
+    topic_end_page: int | None = None
 
 
 class AiBrainSetDetail(BaseModel):
