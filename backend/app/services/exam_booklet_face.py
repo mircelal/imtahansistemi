@@ -117,6 +117,15 @@ def _draw_background(c: canvas.Canvas, path: str | io.BytesIO, pw: float, ph: fl
     c.restoreState()
 
 
+def _logo_png(raw: bytes) -> bytes:
+    from PIL import Image
+
+    img = Image.open(io.BytesIO(raw)).convert("RGBA")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
 def _qr_reader_for(url: str) -> ImageReader:
     img = qrcode.make(url, box_size=8, border=1)
     buf = io.BytesIO()
@@ -211,7 +220,7 @@ def _draw_cover(
     if desc:
         c.setFillColorRGB(*ink)
         c.setFont(regular, 15)
-        y = ph - 20 * mm
+        y = ph - 30 * mm
         for line in desc:
             c.drawString(left, y, line)
             y -= 7.2 * mm
@@ -241,12 +250,12 @@ def _draw_cover(
             y -= 6.4 * mm
 
     # ——— Ön üz (sağ): loqo, cədvəl, nəticə QR ———
-    logo_size = 60 * mm
+    logo_size = 75 * mm
     logo_bottom = ph - 16 * mm - logo_size
     if card.logo:
         try:
             c.drawImage(
-                ImageReader(io.BytesIO(card.logo)),
+                ImageReader(io.BytesIO(_logo_png(card.logo))),
                 cx - logo_size / 2,
                 logo_bottom,
                 logo_size,
