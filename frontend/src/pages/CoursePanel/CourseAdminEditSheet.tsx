@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { listOperators } from "../../api/auth";
+import { listOperators, me, updateMe } from "../../api/auth";
+import { useAuthStore } from "../../store/authStore";
 import {
   deleteCourseLogo,
   updateCourse,
@@ -72,7 +73,12 @@ function errMsg(e: unknown): string {
 
 export default function CourseAdminEditSheet({ courseId, dashboard, adminTools = true, onClose }: Props) {
   const qc = useQueryClient();
+  const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
   const [form, setForm] = useState<FormState>(() => fromDashboard(dashboard));
+  const [accountName, setAccountName] = useState(user?.full_name ?? "");
+  const [accountEmail, setAccountEmail] = useState(user?.email ?? "");
+  const [accountPhone, setAccountPhone] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [logoBusy, setLogoBusy] = useState(false);
   const [capBusy, setCapBusy] = useState(false);
@@ -85,6 +91,23 @@ export default function CourseAdminEditSheet({ courseId, dashboard, adminTools =
     setMenuPerms(dashboard.menu_permissions ?? []);
   }, [dashboard]);
 
+  useEffect(() => {
+    let alive = true;
+    void me()
+      .then((u) => {
+        if (!alive) return;
+        setAccountName(u.full_name);
+        setAccountEmail(u.email);
+        setAccountPhone(u.phone || "");
+      })
+      .catch(() => {
+        if (alive) setError("Şəxsi məlumat yüklənmədi.");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   const staffQ = useQuery({
     queryKey: ["auth-operators"],
     queryFn: listOperators,
@@ -95,7 +118,12 @@ export default function CourseAdminEditSheet({ courseId, dashboard, adminTools =
     mutationFn: async () => {
       const name = form.name.trim();
       if (!name) throw new Error("Kurs adı boş ola bilməz");
-      const managerName = form.manager_name.trim();
+      const personalName = accountName.trim();
+      const personalEmail = accountEmail.trim();
+      if (personalName.length < 2) throw new Error("Ad ən azı 2 simvol olmalıdır");
+      if (!personalEmail) throw new Error("E-poçt lazımdır");
+      const selfIsManager = user?.id === form.manager_id;
+      const managerName = selfIsManager ? personalName : form.manager_name.trim();
       if (managerName.length < 2) throw new Error("Menecer adı ən azı 2 simvol olmalıdır");
       await updateCourse(courseId, {
         name,
@@ -108,7 +136,19 @@ export default function CourseAdminEditSheet({ courseId, dashboard, adminTools =
         region_id: form.region_id === "" ? null : Number(form.region_id),
         area_id: form.area_id === "" ? null : Number(form.area_id),
       });
-      if (managerName !== (dashboard.manager_name ?? "").trim()) {
+      const updated = await updateMe({
+        full_name: personalName,
+        email: personalEmail,
+        phone: accountPhone.trim() || null,
+      });
+      setUser({
+        id: updated.id,
+        email: updated.email,
+        full_name: updated.full_name,
+        role: updated.role,
+        linked_student_id: updated.linked_student_id,
+      });
+      if (!selfIsManager && managerName !== (dashboard.manager_name ?? "").trim()) {
         await updateCourseStaff(courseId, form.manager_id, { full_name: managerName });
       }
     },
@@ -274,8 +314,41 @@ export default function CourseAdminEditSheet({ courseId, dashboard, adminTools =
             </div>
           </div>
 
+          <fieldset className="space-y-3">
+            <legend className="text-[13px] font-semibold uppercase tracking-[0.06em] text-[#6e6e73]">
+              Şəxsi məlumat
+            </legend>
+            <label className="block">
+              <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">Ad</span>
+              <input
+                className={fieldClass}
+                value={accountName}
+                onChange={(e) => setAccountName(e.target.value)}
+                required
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">E-poçt</span>
+              <input
+                className={fieldClass}
+                type="email"
+                value={accountEmail}
+                onChange={(e) => setAccountEmail(e.target.value)}
+                required
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">Telefon</span>
+              <input
+                className={fieldClass}
+                value={accountPhone}
+                onChange={(e) => setAccountPhone(e.target.value)}
+              />
+            </label>
+          </fieldset>
+
           <label className="block">
-            <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">Ad</span>
+            <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">Kurs adı</span>
             <input
               className={fieldClass}
               value={form.name}
@@ -329,14 +402,16 @@ export default function CourseAdminEditSheet({ courseId, dashboard, adminTools =
             </label>
           ) : null}
 
-          <label className="block">
-            <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">Menecer adı</span>
-            <input
-              className={fieldClass}
-              value={form.manager_name}
-              onChange={(e) => patch("manager_name", e.target.value)}
-            />
-          </label>
+          {user?.id === form.manager_id ? null : (
+            <label className="block">
+              <span className="mb-1 block text-[13px] font-medium text-[#6e6e73]">Menecer adı</span>
+              <input
+                className={fieldClass}
+                value={form.manager_name}
+                onChange={(e) => patch("manager_name", e.target.value)}
+              />
+            </label>
+          )}
 
           {adminTools ? (
             <fieldset className="space-y-2">
