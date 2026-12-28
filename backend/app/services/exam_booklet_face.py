@@ -14,10 +14,8 @@ from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
-from app.services.admit_card import AdmitCard
+from app.services.admit_card import PLAY_STORE_URL, AdmitCard
 from app.services.pdf_fonts import register_pdf_fonts
-
-PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=az.imtahansistemi.student_app&hl=tr"
 
 _STATUS = {"confirmed": "Təsdiqlənib", "pending": "Gözləyir", "cancelled": "Ləğv"}
 

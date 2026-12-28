@@ -13,6 +13,7 @@ from app.models.entities import (
     Course,
     Exam,
     ExamTicket,
+    RefreshToken,
     Student,
     TicketOrder,
     TicketOrderStatus,
@@ -20,7 +21,7 @@ from app.models.entities import (
     UserRole,
 )
 from app.schemas.tickets import KassaExamOut, SellingCourseOut, StudentFinLookupOut
-from app.security import hash_password
+from app.security import hash_password, verify_password
 from app.services.course_wallet import amount_to_cents, credit_ticket_sale
 from app.services.fin_identity import normalize_fin, synthetic_email_for_fin
 from app.services.student_codes import allocate_course_student_number, allocate_work_number
@@ -390,6 +391,20 @@ async def _assert_no_duplicate_sale(
         )
 
 
+async def ensure_app_password(db: AsyncSession, account: User, student: Student) -> None:
+    """Kassada açılıb tətbiqə heç girilməmiş hesabın şifrəsi = iş nömrəsi (giriş biletində yazılır).
+
+    Şagird bir dəfə də giribsə (refresh token varsa) öz şifrəsinə toxunulmur.
+    """
+    code = (student.student_number or "").strip()
+    if account.role != UserRole.STUDENT or not code:
+        return
+    if await db.scalar(select(RefreshToken.id).where(RefreshToken.user_id == account.id).limit(1)) is not None:
+        return
+    if not verify_password(code, account.password_hash):
+        account.password_hash = hash_password(code)
+
+
 async def _new_student_code(db: AsyncSession, course_id: int, preferred: str | None) -> str:
     """Əl ilə kod yazılıbsa köhnə (kurs daxili 6 rəqəm) qayda, yoxsa ömürlük iş nömrəsi."""
     if preferred and preferred.strip():
@@ -630,6 +645,7 @@ async def create_in_person_order(
         language_section=language_section,
         foreign_language=foreign_language,
     )
+    await ensure_app_password(db, account, student)
     from app.services.exam_participation import guard_student_exam_participation
 
     await guard_student_exam_participation(

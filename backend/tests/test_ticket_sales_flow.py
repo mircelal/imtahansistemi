@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from app.models.entities import TicketOrderStatus, UserRole
 from app.schemas.tickets import InPersonTicketSaleCreate
+from app.security import hash_password
 from app.services.ticket_pos import (
     build_lookup_out,
     require_ticket_staff,
@@ -196,7 +197,10 @@ def test_in_person_confirm_by_fin_credits_course_share_only():
         title="Kurs bileti",
     )
     student = SimpleNamespace(id=11, full_name="Rəşad Məmmədov", student_number="111111")
-    account = SimpleNamespace(id=20, email="rashad@example.com", phone="0500000000", full_name="Rəşad Məmmədov")
+    account = SimpleNamespace(
+        id=20, email="rashad@example.com", phone="0500000000", full_name="Rəşad Məmmədov",
+        role=UserRole.STUDENT, password_hash=hash_password("111111"),
+    )
     cashier = SimpleNamespace(id=1, full_name="Kassa")
     captured: dict = {}
 

@@ -380,6 +380,28 @@ export default function StudentsPage() {
     }
   };
 
+  const saveCover = (name: string, url: string) => {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${name} — kitabça üzlüyü.jpg`;
+    a.click();
+  };
+
+  const downloadCover = async (row: SoldStudentRow) => {
+    if (!row.courseId) return;
+    setBusy("cover");
+    setExportError(null);
+    try {
+      const url = await fetchCourseCoverUrl(row.courseId, row.id);
+      saveCover(row.name, url);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (e) {
+      setExportError(await readExportError(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const closeCover = () => {
     setCover((prev) => {
       if (prev) URL.revokeObjectURL(prev.url);
@@ -547,7 +569,7 @@ export default function StudentsPage() {
                       {allCourses ? (
                         <td className="px-5 py-3 text-[13px] text-[#6e6e73]">{r.courseName || "—"}</td>
                       ) : null}
-                      <td className="px-5 py-3 text-right">
+                      <td className="whitespace-nowrap px-5 py-3 text-right">
                         <button
                           type="button"
                           className="text-[15px] font-medium text-[#007aff] disabled:opacity-40"
@@ -555,6 +577,14 @@ export default function StudentsPage() {
                           onClick={() => void openCover(r)}
                         >
                           Bax
+                        </button>
+                        <button
+                          type="button"
+                          className="ml-4 text-[15px] font-medium text-[#007aff] disabled:opacity-40"
+                          disabled={!r.courseId || busy != null}
+                          onClick={() => void downloadCover(r)}
+                        >
+                          Yüklə
                         </button>
                       </td>
                     </tr>
@@ -598,13 +628,22 @@ export default function StudentsPage() {
           >
             <div className="mb-3 flex items-center justify-between gap-3">
               <h2 className="text-[17px] font-semibold text-[#1d1d1f]">{cover.name} — kitabça üzlüyü</h2>
-              <button
-                type="button"
-                onClick={closeCover}
-                className="min-h-11 rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f]"
-              >
-                Bağla
-              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => saveCover(cover.name, cover.url)}
+                  className="min-h-11 rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white"
+                >
+                  Yüklə
+                </button>
+                <button
+                  type="button"
+                  onClick={closeCover}
+                  className="min-h-11 rounded-[12px] bg-[#e8e8ed] px-4 text-[15px] font-semibold text-[#1d1d1f]"
+                >
+                  Bağla
+                </button>
+              </div>
             </div>
             <img src={cover.url} alt={`${cover.name} kitabça üzlüyü`} className="w-full rounded-[12px]" />
           </div>

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import io
@@ -18,11 +19,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.entities import Course, Exam, ExamTicket, Student, TicketOrder, User
+from app.security import verify_password
 from app.services.pdf_fonts import _font_paths, register_pdf_fonts
 from app.services.public_app_url import resolve_public_app_base
 from app.services.storage import StorageService
 from app.services.ticket_event import ticket_sitting
 from app.services.ticket_helpers import detect_foreign_language, sale_grade_level, sale_language_section
+
+PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=az.imtahansistemi.student_app&hl=tr"
 
 _EXAM = {
     "sinif_1_8": "1–8 sinif",
@@ -93,6 +97,7 @@ class AdmitCard:
     created_label: str | None
     ticket_title: str | None
     work_number: str | None = None
+    app_password: str | None = None
 
     def rows(self) -> list[tuple[str, str]]:
         items = [
@@ -179,7 +184,11 @@ async def load_admit_card(db: AsyncSession, order_id: int) -> AdmitCard:
     if row is None:
         raise LookupError("Bilet tapılmadı")
     order, ticket, exam, student, course, account = row
-    return card_from_joined(order, ticket, exam, student, course, account)
+    card = card_from_joined(order, ticket, exam, student, course, account)
+    if account is not None and account.fin_code and student is not None and student.student_number:
+        same = await asyncio.to_thread(verify_password, student.student_number, account.password_hash)
+        card.app_password = student.student_number if same else "öz şifrəniz"
+    return card
 
 
 def _logo_bytes(course: Course) -> bytes | None:
@@ -228,7 +237,7 @@ def _wrap(draw: ImageDraw.ImageDraw, text: str, font: ImageFont.ImageFont, width
 
 def render_admit_jpeg(card: AdmitCard) -> bytes:
     w, h = 900, 1280
-    img = Image.new("RGB", (w, h), "white")
+    img = Image.new("RGB", (w, 1800), "white")
     draw = ImageDraw.Draw(img)
     title_f = _font(34, True)
     name_f = _font(26, True)
@@ -266,13 +275,32 @@ def render_admit_jpeg(card: AdmitCard) -> bytes:
         draw.text((36, y), card.sitting, fill="#555555", font=small_f)
         y += 32
     y += 8
+
+    def qr_at(payload: str, size: int, x: int, top: int, caption: str) -> int:
+        img.paste(Image.open(io.BytesIO(_qr_png(payload))).convert("RGB").resize((size, size)), (x, top))
+        draw.text((x + size // 2, top + size + 8), caption, fill="#555555", font=small_f, anchor="ma")
+        return top + size + 34
+
+    q1, q2 = 220, 240
+    qr_bottom = qr_at(card.qr_url, q1, w - 36 - q1, y, "İştirak QR")
     for label, value in card.rows():
         draw.text((36, y), label, fill="#6e6e73", font=label_f)
-        draw.text((230, y - 2), value, fill="#111111", font=value_f)
+        draw.text((210, y - 2), _clip(value, 26), fill="#111111", font=value_f)
         y += 40
-    qr = Image.open(io.BytesIO(_qr_png(card.qr_url))).convert("RGB")
-    qr = qr.resize((280, 280))
-    img.paste(qr, ((w - 280) // 2, min(y + 16, h - 360)))
+    y = max(y, qr_bottom)
+    creds = bool(card.fin_code and card.app_password)
+    bottom = q2 + 44 + (104 if creds else 0) + 60
+    app_top = max(y + 30, h - bottom)
+    qr_at(PLAY_STORE_URL, q2, (w - q2) // 2, app_top, "Bilik tətbiqini yüklə")
+    if creds:
+        by = app_top + q2 + 44
+        draw.rounded_rectangle((36, by, w - 36, by + 84), radius=14, fill="#f2f6ff")
+        draw.text((56, by + 10), "Tətbiqə giriş", fill="#007aff", font=label_f)
+        draw.text((56, by + 38), f"FIN kodu: {card.fin_code}", fill="#111111", font=value_f)
+        draw.text((w // 2 + 10, by + 38), f"Şifrə: {card.app_password}", fill="#111111", font=value_f)
+    h = app_top + bottom
+    img = img.crop((0, 0, w, h))
+    draw = ImageDraw.Draw(img)
     foot = "Bu bileti imtahana gətirin. QR oxunanda iştirak təsdiqlənir."
     draw.text((36, h - 48), foot, fill="#6e6e73", font=small_f)
     out = io.BytesIO()
@@ -315,20 +343,36 @@ def render_admit_pdf(card: AdmitCard) -> bytes:
         c.setFillColorRGB(0.33, 0.33, 0.35)
         c.drawString(14 * mm, y, _clip(card.sitting, 52))
     y -= 8 * mm
+    big, small = 32 * mm, 30 * mm
+    for size, x, qy, payload, caption in (
+        (big, w - 14 * mm - big, y + 4 * mm - big, card.qr_url, "İştirak QR"),
+        (small, (w - small) / 2, 34 * mm, PLAY_STORE_URL, "Bilik tətbiqini yüklə"),
+    ):
+        c.drawImage(ImageReader(io.BytesIO(_qr_png(payload, box=6))), x, qy, size, size, preserveAspectRatio=True, mask="auto")
+        c.setFont(font, 8)
+        c.setFillColorRGB(0.33, 0.33, 0.35)
+        c.drawCentredString(x + size / 2, qy - 4 * mm, caption)
     for label, value in card.rows():
         c.setFont(font, 9)
         c.setFillColorRGB(0.43, 0.43, 0.45)
         c.drawString(14 * mm, y, label)
         c.setFont(font_b, 11)
         c.setFillColorRGB(0.07, 0.07, 0.07)
-        c.drawString(42 * mm, y, _clip(value, 36))
+        c.drawString(42 * mm, y, _clip(value, 26))
         y -= 6.5 * mm
-    qr = ImageReader(io.BytesIO(_qr_png(card.qr_url, box=6)))
-    size = 42 * mm
-    c.drawImage(qr, (w - size) / 2, 18 * mm, size, size, preserveAspectRatio=True, mask="auto")
+    if card.fin_code and card.app_password:
+        c.setFillColorRGB(0.95, 0.96, 1)
+        c.roundRect(14 * mm, 15.5 * mm, w - 28 * mm, 12 * mm, 2 * mm, stroke=0, fill=1)
+        c.setFillColorRGB(0.0, 0.48, 1)
+        c.setFont(font, 8)
+        c.drawString(17 * mm, 23.5 * mm, "Tətbiqə giriş")
+        c.setFillColorRGB(0.07, 0.07, 0.07)
+        c.setFont(font_b, 10)
+        c.drawString(17 * mm, 18 * mm, f"FIN kodu: {card.fin_code}")
+        c.drawString(w / 2 + 2 * mm, 18 * mm, f"Şifrə: {_clip(card.app_password, 16)}")
     c.setFont(font, 8)
     c.setFillColorRGB(0.33, 0.33, 0.35)
-    c.drawCentredString(w / 2, 12 * mm, "Bu bileti imtahana gətirin. QR oxunanda iştirak təsdiqlənir.")
+    c.drawCentredString(w / 2, 11 * mm, "Bu bileti imtahana gətirin. QR oxunanda iştirak təsdiqlənir.")
     c.showPage()
     c.save()
     return buf.getvalue()
