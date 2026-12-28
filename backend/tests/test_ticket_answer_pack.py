@@ -1,5 +1,5 @@
 from app.services.admit_card import AdmitCard
-from app.services.ticket_answer_pack import _fill_pdf, _marks_for_card
+from app.services.ticket_answer_pack import _fallback_card_name, _fill_pdf, _marks_for_card
 
 
 def _card() -> AdmitCard:
@@ -95,3 +95,13 @@ def test_buraxilis_marks_match_stock_options():
     assert marks["id_lang"] == "En"
     assert marks["id_student_code1"] == "2"
     assert "id_var" not in marks
+
+
+def test_missing_exam_card_falls_back_to_monitorinq_six():
+    name = _fallback_card_name(
+        "monitorinq_6",
+        6,
+        0,
+        "Payız imtahanı — 6-monitorinq · 6-cı sinif (Azərbaycan)",
+    )
+    assert name == "Universal · A4 · 75 sual · V–VI sinif monitorinq (ARTİ)"

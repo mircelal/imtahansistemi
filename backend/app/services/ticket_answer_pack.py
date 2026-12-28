@@ -122,8 +122,72 @@ def _role_of(field: dict[str, Any]) -> str:
     return {"AD": "given", "SN": "surname", "FN": "father", "CL": "grade", "SEC": "section"}.get(fid, "")
 
 
-async def _sheet_config(db: AsyncSession, exam: Exam, sale_type: str | None) -> dict[str, Any]:
+_FALLBACK_CARDS = {
+    "monitorinq_6": "Universal · A4 · 75 sual · V–VI sinif monitorinq (ARTİ)",
+    "monitorinq_vi": "Universal · A4 · 75 sual · V–VI sinif monitorinq (ARTİ)",
+    "monitorinq_4": "Universal · A4 · 60 sual · III–IV sinif monitorinq (ARTİ)",
+    "monitorinq_iv": "Universal · A4 · 60 sual · III–IV sinif monitorinq (ARTİ)",
+    "blok": "Universal · A3 · 90 sual · Blok imtahanı (3 fənn, esse + açıq)",
+}
+
+
+def _fallback_card_name(kind: str, grade: int | None, question_count: int, title: str) -> str | None:
+    blob = f"{kind} {title}".lower()
+    key = (kind or "").strip().lower()
+    if key in _FALLBACK_CARDS:
+        return _FALLBACK_CARDS[key]
+    if "monitor" in blob or "monitorinq" in blob:
+        if grade in (5, 6) or "6" in blob:
+            return _FALLBACK_CARDS["monitorinq_6"]
+        if grade in (3, 4) or "4" in blob:
+            return _FALLBACK_CARDS["monitorinq_4"]
+    if key == "buraxilis" or "burax" in blob:
+        if grade is not None and grade >= 10:
+            return "Universal · A3 · 81 sual · 10–11-ci sinif buraxılış (esse + açıq)"
+        return "Universal · A3 · 81 sual · 9-cu sinif buraxılış (esse + açıq)"
+    if key == "blok" or "blok" in blob:
+        return _FALLBACK_CARDS["blok"]
+    caps = (
+        (30, "Universal · 30 sual · A4"),
+        (50, "Universal · 50 sual · A4"),
+        (75, "Universal · 75 sual · A4 (monitorinq)"),
+        (100, "Universal · 100 sual · A4"),
+        (125, "Universal · 125 sual · A4"),
+    )
+    need = max(1, int(question_count or 0))
+    for cap, name in caps:
+        if cap >= need:
+            return name
+    return caps[-1][1]
+
+
+async def _fallback_config(db: AsyncSession, exam: Exam, sale_type: str | None, grade_label: str | None) -> dict[str, Any] | None:
+    from app.services.universal_stock_catalog import catalog_template_config_by_name
+
+    grade_digits = "".join(ch for ch in (grade_label or "") if ch.isdigit())
+    grade = int(grade_digits) if grade_digits else None
+    kind = (sale_type or exam.exam_category or "").strip()
+    name = _fallback_card_name(kind, grade, int(exam.question_count or 0), exam.title or "")
+    if not name:
+        return None
+    stock = await db.scalar(
+        select(AnswerSheetStock)
+        .where(AnswerSheetStock.name == name, AnswerSheetStock.is_active.is_(True))
+        .order_by(AnswerSheetStock.id.desc())
+    )
+    if stock and isinstance(stock.template_config, dict) and stock.template_config:
+        return dict(stock.template_config)
+    built = catalog_template_config_by_name(name)
+    if built:
+        return dict(built[0])
+    return None
+
+
+async def _sheet_config(
+    db: AsyncSession, exam: Exam, sale_type: str | None, grade_label: str | None = None
+) -> dict[str, Any]:
     cfg: dict[str, Any] | None = None
+    assigned = False
     tpl = await db.scalar(
         select(AnswerSheetTemplate)
         .where(AnswerSheetTemplate.exam_id == exam.id, AnswerSheetTemplate.is_draft.is_(False))
@@ -131,17 +195,23 @@ async def _sheet_config(db: AsyncSession, exam: Exam, sale_type: str | None) -> 
     )
     if tpl and isinstance(tpl.template_config, dict):
         cfg = dict(tpl.template_config)
+        assigned = True
     elif exam.answer_sheet_preset_id:
         preset = await db.get(AnswerSheetLayoutPreset, int(exam.answer_sheet_preset_id))
         if preset and isinstance(preset.template_config, dict):
             cfg = dict(preset.template_config)
+            assigned = True
     elif exam.stock_sheet_id:
         stock = await db.get(AnswerSheetStock, int(exam.stock_sheet_id))
         if stock and isinstance(stock.template_config, dict):
             cfg = dict(stock.template_config)
+            assigned = True
+    if not cfg:
+        cfg = await _fallback_config(db, exam, sale_type, grade_label)
     if not cfg:
         raise ValueError(f"«{exam.title}» imtahanının cavab kartı yoxdur")
-    cfg = merge_answer_sheet_with_exam(cfg, exam)
+    if assigned:
+        cfg = merge_answer_sheet_with_exam(cfg, exam)
     kind = (sale_type or exam.exam_category or "").strip()
     if kind in _A3_TYPES and str(cfg.get("paper_size") or "A4") not in {"A3", "A3L"}:
         cfg["paper_size"] = "A3"
@@ -277,7 +347,7 @@ async def filled_answer_sheet_pdf(db: AsyncSession, card: AdmitCard) -> bytes:
     exam = await db.get(Exam, ticket.exam_id) if ticket and ticket.exam_id else None
     if exam is None:
         raise ValueError("Biletin imtahanı yoxdur")
-    cfg = await _sheet_config(db, exam, order.sale_exam_type)
+    cfg = await _sheet_config(db, exam, order.sale_exam_type, card.grade_label)
     sheet_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"ticket-sheet:{order.id}"))
     pdf, _ = generate_answer_sheet_pdf(cfg, exam.id, sheet_uuid=sheet_uuid)
     return _fill_pdf(pdf, cfg, _marks_for_card(cfg, card))
