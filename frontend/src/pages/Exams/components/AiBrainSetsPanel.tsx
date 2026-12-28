@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { getApiErrorMessage } from "../../../api/answerSheets";
 import {
   BOOK_SUBJECTS,
@@ -518,8 +519,10 @@ function CreateForm({ onCreated }: { onCreated: (id: number) => void }) {
 
 export default function AiBrainSetsPanel() {
   const qc = useQueryClient();
-  const [creating, setCreating] = useState(true);
-  const [openId, setOpenId] = useState<number | null>(null);
+  const [searchParams] = useSearchParams();
+  const linkedId = Number(searchParams.get("aiSet")) || null;
+  const [creating, setCreating] = useState(linkedId == null);
+  const [openId, setOpenId] = useState<number | null>(linkedId);
   const setsQ = useQuery({
     queryKey: ["ai-brain-sets"],
     queryFn: listSets,

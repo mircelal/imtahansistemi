@@ -244,6 +244,7 @@ class AiBrainSetItemOut(BaseModel):
     model_config = {"from_attributes": True}
 
     id: int
+    set_id: int | None = None
     number: int
     section: str
     subject: str | None = None
@@ -270,6 +271,7 @@ class AiBrainSetItemOut(BaseModel):
     source_page: int | None = None
     status: str
     flag_reason: str | None = None
+    book_title: str | None = None
 
 
 class AiBrainSetDetail(BaseModel):

@@ -8,6 +8,7 @@ import {
   type BrainChatResponse,
 } from "../../api/systemBrain";
 import MiniPagePreview from "../../components/MiniPagePreview";
+import BrainSetCard from "./BrainSetCard";
 import { useCourseMenuPermissions } from "../../components/layout/courseMenu";
 import Badge from "../../components/ui/Badge";
 import { useAuthStore } from "../../store/authStore";
@@ -41,6 +42,9 @@ const QUICK_PROMPTS_MANAGER = [
   "Son imtahanları göstər",
   "Şagirdləri göstər",
 ];
+
+/** Ayrıca çəkilən və ya gizli (dialoq vəziyyəti) kartlar. */
+const SPECIAL_CARDS = new Set(["ai_items", "reply", "pending"]);
 
 function cardMeta(kind: string): { icon: string; tone: string; metricTone: string } {
   switch (kind) {
@@ -494,9 +498,32 @@ export default function SystemBrainPage() {
             >
               {msg.content}
             </div>
-            {msg.role === "assistant" && msg.cards && msg.cards.length > 0 ? (
+            {msg.role === "assistant"
+              ? msg.cards
+                  ?.filter((c) => c.kind === "ai_items")
+                  .map((c) => <BrainSetCard key={c.to} card={c} onOpenFull={(to) => navigate(to)} />)
+              : null}
+            {msg.role === "assistant" && msg.cards?.some((c) => c.kind === "reply") ? (
+              <div className="flex flex-wrap gap-1.5">
+                {msg.cards
+                  .filter((c) => c.kind === "reply")
+                  .map((c) => (
+                    <button
+                      key={c.title}
+                      type="button"
+                      disabled={chat.isPending}
+                      onClick={() => submitMessage(c.title)}
+                      title={c.title}
+                      className="rounded-full border border-[#007aff]/40 bg-white px-3 py-1.5 text-[12.5px] font-semibold text-[#007aff] transition hover:bg-blue-50 disabled:opacity-50"
+                    >
+                      {c.subtitle || c.title}
+                    </button>
+                  ))}
+              </div>
+            ) : null}
+            {msg.role === "assistant" && msg.cards && msg.cards.some((c) => !SPECIAL_CARDS.has(c.kind)) ? (
               <MessageCardsBlock
-                cards={msg.cards}
+                cards={msg.cards.filter((c) => !SPECIAL_CARDS.has(c.kind))}
                 defaultPreview={i === lastCardMsgIdx}
                 onOpenFull={(to) => navigate(to)}
               />

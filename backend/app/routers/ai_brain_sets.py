@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.database import AsyncSessionLocal, get_db
-from app.deps import ensure_exam_content_write, require_admin
+from app.deps import ensure_exam_content_write, require_admin, require_roles
 from app.models.entities import (
     AiBrainAsset,
     AiBrainSample,
@@ -78,6 +78,7 @@ from app.services.ai_brain_sets import (
     topics_for,
 )
 from app.services.ai_brain_tests import difficulty_level
+from app.services.brain_set_command import BRAIN_ROLES, book_titles
 from app.services.answer_key_from_question import ensure_answer_key_from_question
 from app.services.course_menu import owner_clause
 from app.services.html_sanitize import sanitize_question_html
@@ -244,6 +245,20 @@ async def create_set(body: AiBrainSetCreate, db: AsyncSession = Depends(get_db),
     await db.commit()
     await db.refresh(row)
     return row
+
+
+@router.get("/items/by-ids", response_model=list[AiBrainSetItemOut])
+async def items_by_ids(
+    ids: str = Query(..., max_length=500),
+    db: AsyncSession = Depends(get_db),
+    _user: User = Depends(require_roles(*BRAIN_ROLES)),
+):
+    """Ümumi beyin kartı: kurs işçiləri də hazır sualı, cavabı, izahı və dərsliyi görür."""
+    wanted = [int(x) for x in ids.split(",") if x.strip().isdigit()][:50]
+    rows = (await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.id.in_(wanted or [-1])))).all()
+    books = await book_titles(db, {r.topic_id for r in rows if r.topic_id})
+    by_id = {r.id: AiBrainSetItemOut.model_validate(r).model_copy(update={"book_title": books.get(r.topic_id or 0)}) for r in rows}
+    return [by_id[i] for i in wanted if i in by_id]
 
 
 @router.get("/{set_id}", response_model=AiBrainSetDetail)

@@ -23,6 +23,7 @@ from app.models.entities import (
 )
 from app.services.ai_brain_books import OcrUnavailable, claude_chat
 from app.services.ai_settings_store import resolve_ai_settings
+from app.services.brain_set_command import try_set_command
 from app.services.voice_brain_tools import (
     BrainActionResult,
     get_ai_quota,
@@ -36,7 +37,7 @@ _CARDS_MARKER = "\n<<<BRAIN_CARDS>>>"
 
 
 def pack_message_content(text: str, cards: list[dict] | None) -> str:
-    clean = (text or "").strip()[:4000]
+    clean = (text or "").strip()[:12000]
     if not cards:
         return clean
     compact = [
@@ -45,7 +46,7 @@ def pack_message_content(text: str, cards: list[dict] | None) -> str:
             "title": str(c.get("title") or "")[:140],
             "subtitle": str(c.get("subtitle") or "")[:180],
             "metric": str(c.get("metric") or "")[:60],
-            "to": str(c.get("to") or "")[:200],
+            "to": str(c.get("to") or "")[:400],
         }
         for c in cards[:24]
     ]
@@ -232,7 +233,9 @@ async def answer_rich(db: AsyncSession, user: User, question: str) -> dict:
     question = " ".join(question.split())
 
     # 1) 0 AZN lokal naviqasiya və canlı baza sorğuları (şagird nəticələri, top şagirdlər, satış/balans)
-    local_res: BrainActionResult | None = await try_local_command(db, user, question)
+    local_res: BrainActionResult | None = await try_set_command(db, user, question)
+    if local_res is None:
+        local_res = await try_local_command(db, user, question)
     if local_res is not None:
         now = datetime.utcnow()
         db.add(SystemBrainMessage(user_id=user.id, role="local_user", content=question[:2000], created_at=now))
@@ -284,7 +287,7 @@ async def answer_rich(db: AsyncSession, user: User, question: str) -> dict:
     memory = "\n".join(f"- {n.content}" for n in notes) or "- hələ yaddaş yoxdur"
     process_text = "\n".join(f"- {line}" for line in processes) or "- son proses yoxdur"
     transcript = "\n".join(
-        f"{'user' if 'user' in m.role else 'assistant'}: {unpack_message_content(m.content)[0]}" for m in past[-8:]
+        f"{'user' if 'user' in m.role else 'assistant'}: {unpack_message_content(m.content)[0][:600]}" for m in past[-8:]
     )
     prompt = (
         "Sən imtahan sisteminin səsli ümumi beynisən. Azərbaycan dilində, qısa, səlis və bu istifadəçiyə uyğun cavab ver.\n"

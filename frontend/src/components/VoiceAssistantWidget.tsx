@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { brainChat, type BrainCard, type BrainChatResponse } from "../api/systemBrain";
 import MiniPagePreview from "./MiniPagePreview";
+import BrainSetCard from "../pages/SystemBrain/BrainSetCard";
 import { useAuthStore } from "../store/authStore";
 import {
   isSpeechRecognitionSupported,
@@ -31,7 +32,7 @@ export default function VoiceAssistantWidget() {
     onSuccess: (res) => {
       setErr(null);
       setLastRes(res);
-      setActiveCard(res.cards?.find((c) => Boolean(c.to)) ?? null);
+      setActiveCard(res.cards?.find((c) => Boolean(c.to) && c.kind !== "ai_items" && c.kind !== "pending") ?? null);
       setText("");
       void qc.invalidateQueries({ queryKey: ["system-brain"] });
       if (speakOn && (res.spoken_text || res.answer)) {
@@ -49,6 +50,8 @@ export default function VoiceAssistantWidget() {
   ) {
     return null;
   }
+
+  const listCards = (lastRes?.cards ?? []).filter((c) => c.kind !== "ai_items" && c.kind !== "pending");
 
   const run = (raw: string) => {
     const clean = raw.trim();
@@ -136,15 +139,32 @@ export default function VoiceAssistantWidget() {
           {lastRes ? (
             <div className="mb-3 max-h-[360px] space-y-2.5 overflow-y-auto rounded-xl bg-[#f5f5f7] p-3 text-[13px] text-[#1d1d1f]">
               <p className="whitespace-pre-wrap leading-snug">{lastRes.answer}</p>
-              {lastRes.cards && lastRes.cards.length > 1 ? (
+              {lastRes.cards
+                ?.filter((c) => c.kind === "ai_items")
+                .map((c) => (
+                  <BrainSetCard
+                    key={c.to}
+                    card={c}
+                    onOpenFull={(to) => {
+                      navigate(to);
+                      setOpen(false);
+                    }}
+                  />
+                ))}
+              {listCards.length > 1 || listCards.some((c) => c.kind === "reply") ? (
                 <div className="space-y-1.5 pt-1">
-                  {lastRes.cards.map((c, i) => {
+                  {listCards.map((c, i) => {
                     const selected = activeCard?.to === c.to && activeCard?.title === c.title;
                     return (
                       <button
                         key={i}
                         type="button"
+                        disabled={c.kind === "reply" && chatMut.isPending}
                         onClick={() => {
+                          if (c.kind === "reply") {
+                            run(c.title);
+                            return;
+                          }
                           if (!c.to) return;
                           if (selected) {
                             navigate(c.to);

@@ -73,6 +73,7 @@ export type SetItemStatus = "pending" | "checking" | "draft" | "flagged" | "appr
 
 export type SetItem = {
   id: number;
+  set_id?: number | null;
   number: number;
   section: string;
   subject: BookSubject | null;
@@ -99,6 +100,7 @@ export type SetItem = {
   source_page: number | null;
   status: SetItemStatus;
   flag_reason: string | null;
+  book_title?: string | null;
 };
 
 export const ORIGIN_LABELS: Record<SetItem["origin"], string> = { bank: "Bankdan", variant: "Variant", ai: "Yeni" };
@@ -155,6 +157,11 @@ export async function createSet(body: {
 
 export async function getSet(id: number): Promise<{ set: AiBrainSet; items: SetItem[] }> {
   const { data } = await api.get<{ set: AiBrainSet; items: SetItem[] }>(`/api/ai-brain/sets/${id}`);
+  return data;
+}
+
+export async function getSetItems(ids: number[]): Promise<SetItem[]> {
+  const { data } = await api.get<SetItem[]>("/api/ai-brain/sets/items/by-ids", { params: { ids: ids.join(",") } });
   return data;
 }
 
