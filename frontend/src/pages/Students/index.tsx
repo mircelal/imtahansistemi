@@ -421,12 +421,12 @@ export default function StudentsPage() {
     a.click();
   };
 
-  const downloadCover = async (row: SoldStudentRow) => {
+  const downloadCover = async (row: SoldStudentRow, parts: "cover" | "sheet" | "both") => {
     if (!row.courseId) return;
     setBusy("cover");
     setExportError(null);
     try {
-      await downloadCourseSalePack(row.courseId, row.id, row.name);
+      await downloadCourseSalePack(row.courseId, row.id, row.name, parts);
     } catch (e) {
       setExportError(await readExportError(e));
     } finally {
@@ -644,14 +644,23 @@ export default function StudentsPage() {
                         >
                           Bax
                         </button>
-                        <button
-                          type="button"
-                          className="ml-4 text-[15px] font-medium text-[#007aff] disabled:opacity-40"
-                          disabled={!r.courseId || busy != null}
-                          onClick={() => void downloadCover(r)}
-                        >
-                          Yüklə
-                        </button>
+                        {(
+                          [
+                            ["cover", "Üzlük"],
+                            ["sheet", "Cavab kartı"],
+                            ["both", "Hər ikisi"],
+                          ] as const
+                        ).map(([parts, label]) => (
+                          <button
+                            key={parts}
+                            type="button"
+                            className="ml-3 text-[15px] font-medium text-[#007aff] disabled:opacity-40"
+                            disabled={!r.courseId || busy != null}
+                            onClick={() => void downloadCover(r, parts)}
+                          >
+                            {label}
+                          </button>
+                        ))}
                       </td>
                     </tr>
                   ))

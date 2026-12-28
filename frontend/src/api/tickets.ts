@@ -321,11 +321,17 @@ export async function fetchCourseCoverUrl(courseId: number, orderId: number) {
   return URL.createObjectURL(res.data);
 }
 
-export async function downloadCourseSalePack(courseId: number, orderId: number, name: string) {
+export async function downloadCourseSalePack(
+  courseId: number,
+  orderId: number,
+  name: string,
+  parts: SoldPdfParts = "both"
+) {
+  const suffix = parts === "cover" ? "üzlük" : parts === "sheet" ? "cavab kartı" : "kitabça və cavab kartı";
   await saveGet(
     `/api/courses/${courseId}/sales/${orderId}/cover.pdf`,
-    undefined,
-    `${name} — kitabça və cavab kartı.pdf`,
+    { parts },
+    `${name} — ${suffix}.pdf`,
     "application/pdf"
   );
 }

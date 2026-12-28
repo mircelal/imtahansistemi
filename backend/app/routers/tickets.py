@@ -431,6 +431,7 @@ async def course_sale_cover_pdf(
     order_id: int,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
+    parts: str = Query(default="both", pattern="^(cover|sheet|both)$"),
 ):
     from app.services.admit_card import load_admit_card
     from app.services.ticket_answer_pack import render_ticket_packs_pdf
@@ -444,13 +445,14 @@ async def course_sale_cover_pdf(
     if card.course_id != course_id:
         raise HTTPException(status_code=404, detail="Bilet tapılmadı")
     try:
-        pdf = await render_ticket_packs_pdf(db, [card])
+        pdf = await render_ticket_packs_pdf(db, [card], parts)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    filename = {"cover": "kitabca-uzluyu.pdf", "sheet": "cavab-karti.pdf"}.get(parts, "kitabca-ve-cavab-karti.pdf")
     return Response(
         content=pdf,
         media_type="application/pdf",
-        headers={"Content-Disposition": 'attachment; filename="kitabca-ve-cavab-karti.pdf"'},
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
 
