@@ -5,6 +5,7 @@ from io import StringIO
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import Response
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1341,6 +1342,35 @@ async def update_course(
     await db.commit()
     await db.refresh(row)
     return _course_out(row)
+
+
+class CourseCoordinates(BaseModel):
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+
+
+@router.get("/{course_id}/coordinates", response_model=CourseCoordinates)
+async def get_course_coordinates(
+    course_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)
+):
+    row = await ensure_course_access(course_id, user, db)
+    return CourseCoordinates(latitude=row.latitude, longitude=row.longitude)
+
+
+@router.put("/{course_id}/coordinates", response_model=CourseCoordinates)
+async def set_course_coordinates(
+    course_id: int,
+    payload: CourseCoordinates,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    row = await ensure_course_manager_or_admin(course_id, user, db)
+    if (payload.latitude is None) != (payload.longitude is None):
+        raise HTTPException(status_code=400, detail="Enlik və uzunluq birlikdə verilməlidir")
+    row.latitude = payload.latitude
+    row.longitude = payload.longitude
+    await db.commit()
+    return payload
 
 
 @router.delete("/{course_id}")
