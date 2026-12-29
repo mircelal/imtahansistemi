@@ -17,6 +17,10 @@ class UserActivityItemOut(BaseModel):
     ip_address: str | None = None
 
 
+class AdminUserPasswordSet(BaseModel):
+    password: str = Field(..., min_length=6, max_length=128)
+
+
 class AdminUserCreate(BaseModel):
     email: EmailStr
     full_name: str = Field(..., min_length=1, max_length=255)

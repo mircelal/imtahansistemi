@@ -29,6 +29,10 @@ export async function deleteUser(userId: number) {
   await api.delete(`/api/users/${userId}`);
 }
 
+export async function setUserPassword(userId: number, password: string) {
+  await api.post(`/api/users/${userId}/password`, { password });
+}
+
 export async function uploadUserAvatar(userId: number, file: File) {
   const form = new FormData();
   form.append("file", file);

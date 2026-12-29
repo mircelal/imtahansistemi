@@ -13,7 +13,7 @@ from app.deps import get_current_user, require_admin, require_roles
 from app.models.entities import Student, User, UserRole
 from app.schemas.auth import UserOut
 from app.schemas.common import MessageResponse
-from app.schemas.users_admin import AdminUserCreate, UserActivityItemOut
+from app.schemas.users_admin import AdminUserCreate, AdminUserPasswordSet, UserActivityItemOut
 from app.security import hash_password
 from app.services.storage import StorageService
 from app.services.user_activity import build_user_activity_feed
@@ -104,6 +104,22 @@ async def create_user(
     await db.commit()
     await db.refresh(user)
     return UserOut.model_validate(user)
+
+
+@router.post("/{user_id}/password", response_model=MessageResponse)
+async def set_user_password(
+    user_id: int,
+    payload: AdminUserPasswordSet,
+    _: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+):
+    """Administrator yeni şifrə qoyur. Köhnə şifrə hash-də saxlanır və geri oxunmur."""
+    user = await db.get(User, user_id)
+    if user is None or user.deleted_at is not None:
+        raise HTTPException(status_code=404, detail="İstifadəçi tapılmadı")
+    user.password_hash = hash_password(payload.password)
+    await db.commit()
+    return MessageResponse(message="Şifrə yeniləndi")
 
 
 def _can_set_avatar(actor: User, target: User) -> bool:

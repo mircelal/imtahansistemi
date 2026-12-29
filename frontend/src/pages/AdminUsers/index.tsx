@@ -7,6 +7,7 @@ import {
   createAdminUser,
   deleteUser,
   listUsers,
+  setUserPassword,
   listUsersActivity,
   type AdminUser,
   type UserActivityCategory,
@@ -49,6 +50,9 @@ export default function AdminUsersPage() {
   const [activityCategory, setActivityCategory] = useState<UserActivityCategory | "all">("all");
   const [activityPeriod, setActivityPeriod] = useState<SalesPeriodRange>({ key: "7d" });
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [passwordUserId, setPasswordUserId] = useState<number | null>(null);
+  const [newPassword, setNewPassword] = useState("");
+  const [shownPassword, setShownPassword] = useState<string | null>(null);
   const { register, handleSubmit, reset } = useForm<FormValues>({
     defaultValues: { role: "operator" }
   });
@@ -79,6 +83,13 @@ export default function AdminUsersPage() {
       reset({ email: "", full_name: "", password: "", role: "operator" });
       await queryClient.invalidateQueries({ queryKey: ["admin-users"] });
     }
+  });
+  const passwordMut = useMutation({
+    mutationFn: ({ userId, password }: { userId: number; password: string }) => setUserPassword(userId, password),
+    onSuccess: (_data, vars) => {
+      setShownPassword(vars.password);
+      setNewPassword("");
+    },
   });
   const deleteMut = useMutation({
     mutationFn: deleteUser,
@@ -351,6 +362,20 @@ export default function AdminUsersPage() {
                         type="button"
                         variant="ghost"
                         size="sm"
+                        className="mr-1 text-[#007aff] hover:bg-[#007aff]/10"
+                        onClick={() => {
+                          setPasswordUserId(u.id);
+                          setNewPassword("");
+                          setShownPassword(null);
+                          passwordMut.reset();
+                        }}
+                      >
+                        Şifrə
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
                         className="text-[#ff3b30] hover:bg-[#ff3b30]/10 hover:text-[#d70015]"
                         disabled={busy}
                         onClick={() => {
@@ -377,7 +402,7 @@ export default function AdminUsersPage() {
               <Link to="/students" className="font-medium text-[#007aff]">
                 Şagirdlər
               </Link>{" "}
-              səhifəsində yaradılır; burada yalnız siyahı və silmə.
+              səhifəsində yaradılır; burada siyahı, şifrə və silmə.
             </p>
           </div>
           <div className="overflow-x-auto">
@@ -427,6 +452,20 @@ export default function AdminUsersPage() {
                       >
                         Hərəkətlər
                       </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="mr-1 text-[#007aff] hover:bg-[#007aff]/10"
+                        onClick={() => {
+                          setPasswordUserId(u.id);
+                          setNewPassword("");
+                          setShownPassword(null);
+                          passwordMut.reset();
+                        }}
+                      >
+                        Şifrə
+                      </Button>
                       {u.linked_student_id != null ? (
                         <Link
                           to={`/students?student=${u.linked_student_id}`}
@@ -455,6 +494,57 @@ export default function AdminUsersPage() {
           </div>
         </Card>
       )}
+
+      {passwordUserId != null ? (
+        <Card>
+          <p className="text-[17px] font-semibold text-[#1d1d1f]">
+            Şifrə — {(usersQuery.data ?? []).find((u) => u.id === passwordUserId)?.full_name ?? `#${passwordUserId}`}
+          </p>
+          <p className="mt-1 text-[13px] text-[#6e6e73]">
+            {(usersQuery.data ?? []).find((u) => u.id === passwordUserId)?.email}
+          </p>
+          <p className="mt-2 text-[13px] text-[#6e6e73]">Köhnə şifrə saxlanılmır. Yeni şifrə yazın, sonra onu burada görəcəksiniz.</p>
+          <form
+            className="mt-3 flex flex-col gap-3 sm:flex-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const password = newPassword.trim();
+              if (password.length < 6) return;
+              passwordMut.mutate({ userId: passwordUserId, password });
+            }}
+          >
+            <input
+              className="hig-input"
+              type="text"
+              autoComplete="new-password"
+              placeholder="Yeni şifrə (min. 6)"
+              value={newPassword}
+              onChange={(e) => setNewPassword(e.target.value)}
+              minLength={6}
+            />
+            <Button type="submit" disabled={passwordMut.isPending || newPassword.trim().length < 6}>
+              {passwordMut.isPending ? "Saxlanır…" : "Şifrəni dəyiş"}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setPasswordUserId(null);
+                setNewPassword("");
+                setShownPassword(null);
+              }}
+            >
+              Bağla
+            </Button>
+          </form>
+          {shownPassword ? (
+            <p className="mt-3 text-[15px] text-[#1d1d1f]">
+              Yeni şifrə: <span className="font-mono font-semibold">{shownPassword}</span>
+            </p>
+          ) : null}
+          {passwordMut.isError ? <p className="mt-2 text-[15px] text-[#ff3b30]">{errMsg(passwordMut.error)}</p> : null}
+        </Card>
+      ) : null}
 
       {deleteMut.isError ? (
         <p className="text-[15px] text-[#ff3b30]">{errMsg(deleteMut.error)}</p>
