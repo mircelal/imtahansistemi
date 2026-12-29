@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:student_app/features/home/login_info.dart';
+import 'package:student_app/features/home/my_rank_card.dart';
 import 'package:go_router/go_router.dart';
 import 'package:student_app/core/date_format.dart';
 import 'package:student_app/core/models.dart';
@@ -155,6 +156,16 @@ class HomeScreen extends ConsumerWidget {
                   loading: () => const SizedBox.shrink(),
                   error: (_, _) => const SizedBox.shrink(),
                 ),
+
+                if (profile.asData?.value case final p?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 14),
+                    child: MyRankCard(
+                      summaries: p.examSummaries,
+                      onOpen: (id) => context.go('/results/$id'),
+                      onAll: () => context.go('/results'),
+                    ),
+                  ),
 
                 // Feed
                 feed.when(

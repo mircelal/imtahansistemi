@@ -1072,8 +1072,10 @@ class StudentProfile {
     this.hasStudyFields = false,
     this.workNumber,
     this.passwordIsWorkNumber = false,
+    this.examSummaries = const [],
   });
 
+  final List<Map<String, dynamic>> examSummaries;
   final String? workNumber;
   final bool passwordIsWorkNumber;
   final int? gradeLevel;
@@ -1115,6 +1117,7 @@ class StudentProfile {
       hasStudyFields: student.containsKey('grade_level'),
       workNumber: student['student_number'] as String?,
       passwordIsWorkNumber: account['password_is_work_number'] == true,
+      examSummaries: ((j['exam_summaries'] as List?) ?? []).cast<Map<String, dynamic>>(),
       fullName: account['full_name'] as String? ?? '',
       email: account['email'] as String? ?? '',
       finCode: account['fin_code'] as String?,
