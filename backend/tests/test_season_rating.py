@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.database import Base
 from app.models.entities import Course, Exam, Region, ScanResult, ScanSession, Student, User, UserRole
-from app.services.season_rating import season_rating, season_window
+from app.services.season_rating import course_rating, season_rating, season_window
 from tests.test_student_course import ticket_for
 
 
@@ -58,6 +58,19 @@ def test_rating_sums_percents_across_grades():
                     "attendance": (2, 1, 4), "progress": (0, 1, 1), "course": (70, 2, 2),
                     "category": (140, 1, 4), "subject": (140, 1, 4),
                 }
+                course = await db.get(Course, 1)
+                c = await course_rating(db, course, now)
+                assert c["held_on"] == "2027-02-01"
+                assert [g["kind"] for g in c["groups"]] == ["course", "grade", "subject", "category"]
+                for g in c["groups"]:  # başqa kursların iştirakçıları və imtahanları sayılmır
+                    assert g["total"] == 2
+                    assert [(r["student_id"], r["points"], r["rank"]) for r in g["rows"]] == [(1, 90, 1), (2, 70, 2)]
+                db.add_all(ticket_for(2, 1, 2))
+                await db.commit()
+                c = await course_rating(db, course, now)
+                assert c["held_on"] == "2027-03-01"
+                g = c["groups"][0]
+                assert g["total"] == 1 and [(r["student_id"], r["points"], r["rank"]) for r in g["rows"]] == [(2, 140, 1)]
                 assert (await season_rating(db, studs[3], now))["rank"] == 4
                 r = await season_rating(db, studs[0], datetime(2027, 7, 1))
                 assert not r["active"] and r["rank"] is None and r["starts_on"] == "2028-01-10"

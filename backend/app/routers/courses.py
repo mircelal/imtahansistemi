@@ -1204,6 +1204,13 @@ async def delete_course_sheet_assignment(
     return {"message": "Deleted"}
 
 
+@router.get("/{course_id}/rating")
+async def get_course_rating(course_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
+    from app.services.season_rating import course_rating
+
+    return await course_rating(db, await ensure_course_access(course_id, user, db))
+
+
 @router.get("/{course_id}/student-results", response_model=list[CourseStudentResultOut])
 async def list_course_student_results(
     course_id: int,

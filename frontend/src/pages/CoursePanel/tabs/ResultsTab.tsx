@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { listCourseStudentResults } from "../../../api/courses";
 import EmptyState from "../../../components/ui/EmptyState";
 import { formatExamDt } from "../coursePanelUtils";
+import CourseRatingPanel from "./CourseRatingPanel";
 
 type Props = { courseId: number };
 
@@ -16,6 +17,7 @@ export default function ResultsTab({ courseId }: Props) {
 
   return (
     <section className="space-y-4">
+      <CourseRatingPanel courseId={courseId} />
       <div>
         <h2 className="text-lg font-semibold text-slate-900">Şagird nəticələri</h2>
         <p className="text-sm text-slate-600">

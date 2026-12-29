@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import defaultdict
 from datetime import datetime, timedelta
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Course, Exam, ExamTicket, ExamType, Region, ResultStatus, ScanResult, ScanSession, Student, TicketOrder, User
+from app.models.entities import Course, Exam, ExamSession, ExamTicket, ExamType, Region, ResultStatus, ScanResult, ScanSession, Student, TicketOrder, User
 from app.services.essay_grading import essay_results_released_db
 from app.services.student_analytics import _extract_subject_rows, _subject_name_map
 from app.services.student_course import ticket_links
@@ -33,23 +34,7 @@ def _place(totals: dict[int, float], sid: int) -> dict:
             "points_to_next": round(min(above) - pts, 1) if above else None}
 
 
-async def season_rating(db: AsyncSession, student: Student, now: datetime | None = None) -> dict:
-    now = now or datetime.utcnow()
-    start, end, active = season_window(now)
-    out = {
-        "active": active,
-        "starts_on": (start + _BAKU).date().isoformat(),
-        "resets_on": (end + _BAKU).date().isoformat(),
-        "points": 0.0,
-        "exam_count": 0,
-        "rank": None,
-        "total": 0,
-        "points_to_next": None,
-        "extra": [],
-    }
-    if not active:
-        return out
-
+async def _collect(db: AsyncSession, start: datetime, end: datetime):
     held = func.coalesce(Exam.scheduled_at, ScanSession.created_at)
     rows = (
         await db.execute(
@@ -84,36 +69,85 @@ async def season_rating(db: AsyncSession, student: Student, now: datetime | None
     by_student: dict[int, list[tuple[datetime, int, float]]] = defaultdict(list)
     for (sid, eid), (pct, at, _) in best.items():
         by_student[sid].append((at, eid, pct))
+    for v in by_student.values():
+        v.sort()
     totals = {sid: sum(p for *_, p in v) for sid, v in by_student.items()}
+    return exams, best, by_student, totals
+
+
+async def _groups(db: AsyncSession, exams, best, by_student, totals):
+    """Sinif, imtahan növü, fənn və kurs üzrə qruplar."""
+    grades = dict((await db.execute(
+        select(Student.id, Student.grade_level).where(Student.id.in_(list(totals))))).all())
+    by_grade: dict[int, dict[int, float]] = defaultdict(dict)
+    for sid, v in by_student.items():
+        g = grades.get(sid)
+        if g is None:
+            g = next((exams[e].grade_level for _, e, _ in reversed(v) if exams[e].grade_level), None)
+        if g is not None:
+            by_grade[g][sid] = totals[sid]
+
+    cats: dict[str, dict[int, float]] = defaultdict(lambda: defaultdict(float))
+    subj: dict[str, dict[int, float]] = defaultdict(lambda: defaultdict(float))
+    subj_label: dict[str, str] = {}
+    names = {eid: _subject_name_map(ex.grading_config) for eid, ex in exams.items()}
+    for (sid, eid), (pct, _, bd) in best.items():
+        cats[exams[eid].exam_category or "custom"][sid] += pct
+        for code, name, earned, mx in _extract_subject_rows(bd, names[eid]):
+            if mx > 0 and code != "__default__":
+                key = name.strip().casefold().replace("\u0307", "")
+                subj_label.setdefault(key, name.strip())
+                subj[key][sid] += max(0.0, 100.0 * earned / mx)
+
+    courses: dict[int, dict[int, float]] = defaultdict(lambda: defaultdict(float))
+    links = (await db.execute(
+        ticket_links(TicketOrder.student_id, ExamTicket.exam_id, ExamTicket.course_id, ExamTicket.event_starts_at)
+        .where(ExamTicket.exam_id.in_(list(exams))).distinct()
+    )).all()
+    for sid, eid, cid in {(s, e, c) for s, e, c, _ in links}:
+        if (sid, eid) in best:
+            courses[cid][sid] += best[(sid, eid)][0]
+    labels = {**_CATEGORIES, **dict((await db.execute(select(ExamType.slug, ExamType.label))).all())}
+    return {
+        "grade": [(f"{g} sinif üzrə", grp) for g, grp in sorted(by_grade.items())],
+        "category": sorted(((labels.get(k, k), grp) for k, grp in cats.items()), key=lambda x: x[0]),
+        "subject": sorted(((subj_label[k], grp) for k, grp in subj.items()), key=lambda x: x[0]),
+    }, courses, links
+
+
+def _header(now: datetime):
+    start, end, active = season_window(now)
+    return start, end, {"active": active, "starts_on": (start + _BAKU).date().isoformat(),
+                        "resets_on": (end + _BAKU).date().isoformat()}
+
+
+async def season_rating(db: AsyncSession, student: Student, now: datetime | None = None) -> dict:
+    now = now or datetime.utcnow()
+    start, end, out = _header(now)
+    out.update(points=0.0, exam_count=0, rank=None, total=0, points_to_next=None, extra=[])
+    if not out["active"]:
+        return out
+
+    exams, best, by_student, totals = await _collect(db, start, end)
     out["total"] = len(totals)
     me = student.id
     if me not in totals:
         return out
     out.update(_place(totals, me), exam_count=len(by_student[me]))
-    for v in by_student.values():
-        v.sort()
-
-    extra: list[dict] = []
+    extra: list[dict] = out["extra"]
 
     def add(kind: str, title: str, group: dict[int, float], unit: str = "xal"):
         if me in group:
             extra.append({"kind": kind, "title": title, "unit": unit, **_place(group, me)})
 
-    def grouped(kind: str, groups: dict, label):
-        for key in sorted((k for k, g in groups.items() if me in g), key=lambda k: label(k)):
-            add(kind, label(key), groups[key])
-
-    ids = list(totals)
-    grades = dict((await db.execute(select(Student.id, Student.grade_level).where(Student.id.in_(ids)))).all())
-    for sid, v in by_student.items():
-        if grades.get(sid) is None:
-            grades[sid] = next((exams[e].grade_level for _, e, _ in reversed(v) if exams[e].grade_level), None)
-    if grades.get(me) is not None:
-        add("grade", f"{grades[me]} sinif üzrə", {s: t for s, t in totals.items() if grades.get(s) == grades[me]})
+    groups, courses, _ = await _groups(db, exams, best, by_student, totals)
+    for title, grp in groups["grade"]:
+        add("grade", title, grp)
 
     regions = dict((await db.execute(
         select(User.linked_student_id, User.preferred_region_id).where(
-            User.linked_student_id.in_(ids), User.preferred_region_id.is_not(None), User.deleted_at.is_(None))
+            User.linked_student_id.in_(list(totals)), User.preferred_region_id.is_not(None),
+            User.deleted_at.is_(None))
     )).all())
     if me in regions:
         region = await db.get(Region, regions[me])
@@ -122,37 +156,70 @@ async def season_rating(db: AsyncSession, student: Student, now: datetime | None
 
     month = (now + _BAKU).month
     monthly: dict[int, float] = defaultdict(float)
-    cats: dict[str, dict[int, float]] = defaultdict(lambda: defaultdict(float))
-    subj: dict[str, dict[int, float]] = defaultdict(lambda: defaultdict(float))
-    subj_label: dict[str, str] = {}
-    names = {eid: _subject_name_map(ex.grading_config) for eid, ex in exams.items()}
-    for (sid, eid), (pct, at, bd) in best.items():
+    for (sid, _), (pct, at, _) in best.items():
         if (at + _BAKU).month == month:
             monthly[sid] += pct
-        cats[exams[eid].exam_category or "custom"][sid] += pct
-        for code, name, earned, mx in _extract_subject_rows(bd, names[eid]):
-            if mx > 0 and code != "__default__":
-                key = name.strip().casefold().replace("\u0307", "")
-                subj_label.setdefault(key, name.strip())
-                subj[key][sid] += max(0.0, 100.0 * earned / mx)
     add("month", "Bu ay", monthly)
     add("attendance", "İştirak sayına görə", {s: len(v) for s, v in by_student.items()}, "imtahan")
     add("progress", "İrəliləyiş", {s: v[-1][2] - v[0][2] for s, v in by_student.items() if len(v) > 1}, "faiz")
 
-    courses: dict[int, dict[int, float]] = defaultdict(lambda: defaultdict(float))
-    links = (await db.execute(
-        ticket_links(TicketOrder.student_id, ExamTicket.exam_id, ExamTicket.course_id)
-        .where(ExamTicket.exam_id.in_(list(exams))).distinct()
-    )).all()
-    for sid, eid, cid in links:
-        if (sid, eid) in best:
-            courses[cid][sid] += best[(sid, eid)][0]
     my_cids = [c for c, g in courses.items() if me in g]
     if my_cids:
         cnames = dict((await db.execute(select(Course.id, Course.name).where(Course.id.in_(my_cids)))).all())
-        grouped("course", courses, lambda c: cnames.get(c, "Kurs"))
-    labels = {**_CATEGORIES, **dict((await db.execute(select(ExamType.slug, ExamType.label))).all())}
-    grouped("category", cats, lambda k: labels.get(k, k))
-    grouped("subject", subj, lambda k: subj_label[k])
-    out["extra"] = extra
+        for cid in sorted(my_cids, key=lambda c: cnames.get(c, "Kurs")):
+            add("course", cnames.get(cid, "Kurs"), courses[cid])
+    for kind in ("category", "subject"):
+        for title, grp in groups[kind]:
+            add(kind, title, grp)
+    return out
+
+
+async def course_rating(db: AsyncSession, course: Course, now: datetime | None = None) -> dict:
+    """Kursun nəticəsi olan son imtahanında (sessiyasında) iştirak edənlərin mövsümi reytinqi."""
+    start, end, out = _header(now or datetime.utcnow())
+    out.update(exam_title=None, held_on=None, groups=[])
+    if not out["active"]:
+        return out
+    exams, best, by_student, totals = await _collect(db, start, end)
+    if not totals:
+        return out
+    links = (await db.execute(
+        ticket_links(TicketOrder.student_id, ExamTicket.exam_id, ExamTicket.event_starts_at)
+        .where(ExamTicket.course_id == course.id, ExamTicket.exam_id.in_(list(exams))).distinct()
+    )).all()
+    held: dict[int, datetime] = {}
+    people: dict[int, set[int]] = defaultdict(set)
+    for sid, eid, event_at in links:
+        if (sid, eid) in best:
+            at = event_at or best[(sid, eid)][1]
+            held[eid] = max(at, held.get(eid, at))
+            people[eid].add(sid)
+    if not held:
+        return out
+
+    last = max(held, key=lambda e: (held[e], e))
+    sess_id = exams[last].session_id
+    chosen = [e for e in held if e == last or (sess_id is not None and exams[e].session_id == sess_id)]
+    members = set().union(*(people[e] for e in chosen))
+    sess = await db.get(ExamSession, sess_id) if sess_id is not None else None
+    out.update(exam_title=(sess or exams[last]).title, held_on=(held[last] + _BAKU).date().isoformat())
+    studs = {s.id: s for s in (await db.scalars(select(Student).where(Student.id.in_(list(members))))).all()}
+
+    # Yalnız bu kursun iştirakçıları və bu kursdan alınan imtahanlar
+    best = {k: v for k, v in best.items() if k[0] in members and k[0] in people.get(k[1], ())}
+    by_student = {s: [x for x in by_student[s] if (s, x[1]) in best] for s in members}
+    totals = {s: sum(p for *_, p in v) for s, v in by_student.items()}
+    groups, _, _ = await _groups(db, exams, best, by_student, totals)
+
+    sections = [("course", course.name, totals)]
+    sections += [(k, t, g) for k in ("grade", "subject", "category") for t, g in groups[k]]
+    for kind, title, grp in sections:
+        mine = members & grp.keys() & studs.keys()
+        if not mine:
+            continue
+        neg = sorted(-round(t, 1) for t in grp.values())
+        rows = [{"student_id": s, "full_name": studs[s].full_name, "student_number": studs[s].student_number,
+                 "points": round(grp[s], 1), "rank": bisect_left(neg, -round(grp[s], 1)) + 1} for s in mine]
+        rows.sort(key=lambda r: (r["rank"], r["full_name"] or ""))
+        out["groups"].append({"kind": kind, "title": title, "total": len(neg), "rows": rows})
     return out

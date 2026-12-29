@@ -364,6 +364,24 @@ export async function listCourseSheetAssignments(courseId: number) {
   return data;
 }
 
+export type CourseRating = {
+  active: boolean;
+  starts_on: string;
+  exam_title: string | null;
+  held_on: string | null;
+  groups: {
+    kind: "course" | "grade" | "subject" | "category";
+    title: string;
+    total: number;
+    rows: { student_id: number; full_name: string; student_number: string | null; points: number; rank: number }[];
+  }[];
+};
+
+export async function getCourseRating(courseId: number) {
+  const { data } = await api.get<CourseRating>(`/api/courses/${courseId}/rating`);
+  return data;
+}
+
 export async function listCourseStudentResults(courseId: number, examId?: number) {
   const { data } = await api.get<CourseStudentResult[]>(`/api/courses/${courseId}/student-results`, {
     params: examId != null ? { exam_id: examId } : undefined,
