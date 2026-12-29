@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -24,6 +25,9 @@ class StudentSummaryOut(BaseModel):
     full_name: str
     course_id: int | None = None
     course_name: str = Field(description="Şagirdin əsas qeydiyyat olduğu kurs (yoxdursa —)")
+    grade_level: int | None = None
+    language_section: str | None = None
+    foreign_language: str | None = None
     courses: list[str] = Field(
         default_factory=list,
         description="Əlaqəli kurs adları (əsas + bilet/imtahan)",
@@ -114,6 +118,9 @@ class StudentProfileUpdate(BaseModel):
     bio: str | None = Field(default=None, max_length=512)
     school_name: str | None = Field(default=None, max_length=255)
     grade_label: str | None = Field(default=None, max_length=64)
+    grade_level: int | None = Field(default=None, ge=1, le=11)
+    language_section: Literal["az", "rus"] | None = None
+    foreign_language: Literal["ingilis", "alman", "fransiz", "rus"] | None = None
 
 
 class StudentDeviceRegister(BaseModel):

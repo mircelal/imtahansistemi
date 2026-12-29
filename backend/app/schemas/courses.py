@@ -248,6 +248,9 @@ class AdminStudentUpdate(BaseModel):
     bio: str | None = Field(default=None, max_length=512)
     school_name: str | None = Field(default=None, max_length=255)
     grade_label: str | None = Field(default=None, max_length=64)
+    grade_level: int | None = Field(default=None, ge=1, le=11)
+    language_section: Literal["az", "rus"] | None = None
+    foreign_language: Literal["ingilis", "alman", "fransiz", "rus"] | None = None
     preferred_region_id: int | None = None
     preferred_area_id: int | None = None
     password: str | None = Field(default=None, min_length=6, max_length=128)

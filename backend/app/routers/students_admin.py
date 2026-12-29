@@ -274,6 +274,10 @@ async def admin_update_student(
         if "password" in data and data["password"]:
             login.password_hash = hash_password(str(data["password"]))
 
+    from app.services.ticket_helpers import apply_student_study
+
+    await apply_student_study(db, st, data, login)
+
     try:
         await db.commit()
     except IntegrityError as exc:

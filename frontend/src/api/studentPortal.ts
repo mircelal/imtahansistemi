@@ -21,6 +21,9 @@ export type StudentSummary = {
   full_name: string;
   course_id: number | null;
   course_name: string;
+  grade_level?: number | null;
+  language_section?: string | null;
+  foreign_language?: string | null;
   courses?: string[];
 };
 

@@ -12,6 +12,7 @@ import 'package:student_app/core/repositories.dart';
 import 'package:student_app/design/student_avatar.dart';
 import 'package:student_app/design/theme.dart';
 import 'package:student_app/features/auth/auth_controller.dart';
+import 'package:student_app/features/profile/study_fields.dart';
 import 'package:student_app/features/results/stats_widgets.dart';
 import 'package:student_app/features/shell/student_nav.dart';
 
@@ -98,7 +99,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     final nameCtrl = TextEditingController(text: p.fullName);
     final phoneCtrl = TextEditingController(text: p.phone ?? '');
     final schoolCtrl = TextEditingController(text: p.schoolName ?? '');
-    final gradeCtrl = TextEditingController(text: p.gradeLabel ?? '');
+    final study = StudyChoice(p);
     final bioCtrl = TextEditingController(text: p.bio ?? '');
     int? regionId = p.preferredRegionId;
     int? areaId = p.preferredAreaId;
@@ -161,12 +162,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       textInputAction: TextInputAction.next,
                     ),
                     const SizedBox(height: 12),
-                    TextField(
-                      controller: gradeCtrl,
-                      decoration: const InputDecoration(labelText: 'Sinif / səviyyə'),
-                      textInputAction: TextInputAction.next,
-                    ),
-                    const SizedBox(height: 12),
+                    StudyFields(choice: study),
                     TextField(
                       controller: bioCtrl,
                       decoration: const InputDecoration(
@@ -234,11 +230,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             fullName: nameCtrl.text.trim(),
             phone: phoneCtrl.text.trim(),
             schoolName: schoolCtrl.text.trim(),
-            gradeLabel: gradeCtrl.text.trim(),
+            gradeLevel: study.grade,
+            languageSection: study.section,
+            foreignLanguage: study.language,
             bio: bioCtrl.text.trim(),
             preferredRegionId: regionId,
             preferredAreaId: areaId,
           );
+      ref.read(studyRevisionProvider.notifier).state++;
+      ref.invalidate(homeFeedProvider);
       ref.invalidate(authStateProvider);
       ref.invalidate(profileProvider);
       if (mounted) {
@@ -257,7 +257,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
       nameCtrl.dispose();
       phoneCtrl.dispose();
       schoolCtrl.dispose();
-      gradeCtrl.dispose();
       bioCtrl.dispose();
       if (mounted) setState(() => _saving = false);
     }
@@ -439,8 +438,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                             ),
                             _DetailTile(
                               label: 'Sinif',
-                              value: (p.gradeLabel ?? '').isEmpty ? 'Əlavə edilməyib' : p.gradeLabel!,
-                              muted: (p.gradeLabel ?? '').isEmpty,
+                              value: studySummary(p).isEmpty ? 'Əlavə edilməyib' : studySummary(p),
+                              muted: studySummary(p).isEmpty,
                               showDivider: true,
                             ),
                             _SettingsTile(

@@ -1066,8 +1066,16 @@ class StudentProfile {
     required this.subjectBreakdown,
     this.preferredRegionId,
     this.preferredAreaId,
+    this.gradeLevel,
+    this.languageSection,
+    this.foreignLanguage,
+    this.hasStudyFields = false,
   });
 
+  final int? gradeLevel;
+  final String? languageSection;
+  final String? foreignLanguage;
+  final bool hasStudyFields;
   final String fullName;
   final String email;
   final String? finCode;
@@ -1095,7 +1103,12 @@ class StudentProfile {
     final account = j['account'] as Map<String, dynamic>;
     final stats = j['stats'] as Map<String, dynamic>? ?? {};
     final analytics = j['analytics'] as Map<String, dynamic>? ?? {};
+    final student = j['student'] as Map<String, dynamic>? ?? {};
     return StudentProfile(
+      gradeLevel: student['grade_level'] as int?,
+      languageSection: student['language_section'] as String?,
+      foreignLanguage: student['foreign_language'] as String?,
+      hasStudyFields: student.containsKey('grade_level'),
       fullName: account['full_name'] as String? ?? '',
       email: account['email'] as String? ?? '',
       finCode: account['fin_code'] as String?,

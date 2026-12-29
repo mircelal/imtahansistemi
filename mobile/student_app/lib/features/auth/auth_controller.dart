@@ -130,7 +130,11 @@ final areasProvider = FutureProvider.family<List<Area>, int>((ref, regionId) {
   return ref.read(catalogRepositoryProvider).areas(regionId);
 });
 
+/// Sinif və ya bölmə dəyişəndə artır; ondan asılı siyahılar yenilənir.
+final studyRevisionProvider = StateProvider<int>((ref) => 0);
+
 final examsProvider = FutureProvider((ref) async {
+  ref.watch(studyRevisionProvider);
   final regionId = ref.watch(filterRegionProvider);
   final areaId = ref.watch(filterAreaProvider);
   final nearMe = ref.watch(useNearMeProvider);

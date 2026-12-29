@@ -5,9 +5,11 @@ import 'package:student_app/core/date_format.dart';
 import 'package:student_app/core/models.dart';
 import 'package:student_app/core/repositories.dart';
 import 'package:student_app/design/theme.dart';
+import 'package:student_app/features/auth/auth_controller.dart';
 import 'package:student_app/features/shell/main_shell.dart';
 
 final onlineSessionsProvider = FutureProvider.autoDispose<OnlineSessions>((ref) {
+  ref.watch(studyRevisionProvider);
   return ref.read(onlineExamRepositoryProvider).sessions();
 });
 

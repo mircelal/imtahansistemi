@@ -160,6 +160,9 @@ class PortalRepository {
     String? bio,
     String? schoolName,
     String? gradeLabel,
+    int? gradeLevel,
+    String? languageSection,
+    String? foreignLanguage,
   }) async {
     await _dio.patch('/api/me/student', data: {
       if (fullName != null) 'full_name': fullName,
@@ -169,6 +172,9 @@ class PortalRepository {
       if (bio != null) 'bio': bio,
       if (schoolName != null) 'school_name': schoolName,
       if (gradeLabel != null) 'grade_label': gradeLabel,
+      if (gradeLevel != null) 'grade_level': gradeLevel,
+      if (languageSection != null) 'language_section': languageSection,
+      if (foreignLanguage != null) 'foreign_language': foreignLanguage,
     });
   }
 

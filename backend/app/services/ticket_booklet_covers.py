@@ -76,11 +76,15 @@ async def generate_ticket_order_covers_pdf(
         for row in rows:
             contact = _course_contact(row.course)
             exam = row.exam
+            from app.services.ticket_helpers import sale_grade_level, sale_language_section
+
             student_kwargs = {
                 "student_name": row.order.buyer_name,
                 "fin_code": (row.account.fin_code if row.account else "") or "",
-                "grade_level": row.student.grade_level if row.student else None,
-                "language_section": (row.student.language_section if row.student else "") or "",
+                "grade_level": sale_grade_level(row.student, exam),
+                "language_section": getattr(row.order, "language_section", None)
+                or sale_language_section(row.student, exam)
+                or "",
                 "institution": row.course.name,
                 **contact,
             }

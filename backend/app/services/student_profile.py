@@ -207,6 +207,9 @@ async def build_student_profile(
         full_name=student.full_name,
         course_id=student.course_id,
         course_name=course_name,
+        grade_level=student.grade_level,
+        language_section=student.language_section,
+        foreign_language=student.foreign_language,
         courses=[],  # filled after registrations assembled
     )
 

@@ -271,7 +271,7 @@ async def issue_b2c_ticket_order(
         cashier_name=actor.full_name,
         cashier_user_id=actor.id,
         created_at=now,
-        language_section=student.language_section,
+        language_section=exam.language_section or student.language_section,
         foreign_language=student.foreign_language,
         sale_exam_type=None,
         unit_price_amount=unit,

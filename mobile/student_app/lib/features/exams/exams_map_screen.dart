@@ -13,6 +13,7 @@ import 'package:student_app/features/shell/student_nav.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 final mapCoursesProvider = FutureProvider.autoDispose<List<MarketplaceCourse>>((ref) async {
+  ref.watch(studyRevisionProvider);
   final settings = await ref.watch(publicSettingsProvider.future);
   if (!settings.courseExamB2cSalesEnabled) return const [];
   return ref.read(portalRepositoryProvider).marketplaceCourses();
@@ -20,6 +21,7 @@ final mapCoursesProvider = FutureProvider.autoDispose<List<MarketplaceCourse>>((
 
 final _mapListingsProvider =
     FutureProvider.autoDispose.family<List<MarketplaceListing>, int>((ref, courseId) {
+  ref.watch(studyRevisionProvider);
   return ref.read(portalRepositoryProvider).marketplaceListings(courseId);
 });
 

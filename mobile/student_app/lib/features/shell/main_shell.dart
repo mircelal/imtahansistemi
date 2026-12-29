@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import 'package:student_app/features/auth/auth_controller.dart';
 import 'package:student_app/design/app_icons.dart';
 import 'package:student_app/design/theme.dart';
+import 'package:student_app/features/profile/study_fields.dart';
 import 'package:student_app/features/shell/student_drawer.dart';
 import 'package:student_app/features/shell/student_nav.dart';
 
@@ -16,7 +17,7 @@ class MainShell extends StatelessWidget {
     return Scaffold(
       key: studentShellScaffoldKey,
       drawer: const StudentDrawer(),
-      body: shell,
+      body: StudyPrompt(child: shell),
       bottomNavigationBar: NavigationBar(
         selectedIndex: shell.currentIndex,
         onDestinationSelected: (index) {

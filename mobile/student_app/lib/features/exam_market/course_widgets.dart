@@ -12,6 +12,7 @@ import 'package:student_app/features/shell/student_nav.dart';
 
 /// Şagirdə uyğun imtahanı olan bütün kurslar.
 final studentCoursesProvider = FutureProvider.autoDispose<List<MarketplaceCourse>>((ref) async {
+  ref.watch(studyRevisionProvider);
   ref.watch(profileProvider.select((p) => p.asData?.value.email));
   final settings = await ref.watch(publicSettingsProvider.future);
   if (!settings.courseExamB2cSalesEnabled) return const [];

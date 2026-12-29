@@ -271,7 +271,7 @@ async def create_certificate(
         tier=tier,
         source=b.source if b else "manual",
         student_name=student.full_name,
-        grade_level=student.grade_level if student.grade_level is not None else exam.grade_level,
+        grade_level=exam.grade_level if exam.grade_level is not None else student.grade_level,
         exam_title=exam.title,
         score=b.score if b else None,
         max_score=b.max_score if b else None,

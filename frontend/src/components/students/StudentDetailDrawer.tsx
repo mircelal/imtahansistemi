@@ -48,6 +48,12 @@ type Tab = "info" | "results" | "stats" | "registrations";
 const inputCls =
   "w-full min-h-11 rounded-[12px] border-0 bg-[#e8e8ed] px-3.5 text-[15px] text-[#1d1d1f] outline-none placeholder:text-[#8e8e93] focus:bg-white focus:ring-4 focus:ring-[#007aff]/20";
 
+const studyFields: ["grade_level" | "language_section" | "foreign_language", string, [string, string][]][] = [
+  ["grade_level", "Sinif", Array.from({ length: 11 }, (_, i) => [String(i + 1), `${i + 1} sinif`])],
+  ["language_section", "Bölmə", [["az", "Azərbaycan"], ["rus", "Rus"]]],
+  ["foreign_language", "Xarici dil", [["ingilis", "İngilis"], ["alman", "Alman"], ["fransiz", "Fransız"], ["rus", "Rus"]]]
+];
+
 export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -68,7 +74,7 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
   const [finCode, setFinCode] = useState("");
   const [phone, setPhone] = useState("");
   const [schoolName, setSchoolName] = useState("");
-  const [gradeLabel, setGradeLabel] = useState("");
+  const [study, setStudy] = useState<Record<string, string>>({});
   const [bio, setBio] = useState("");
   const [regionId, setRegionId] = useState<number | "">("");
   const [areaId, setAreaId] = useState<number | "">("");
@@ -103,7 +109,7 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
     setFinCode(p.account.fin_code || row.fin_code || "");
     setPhone(p.account.phone || "");
     setSchoolName(p.account.school_name || "");
-    setGradeLabel(p.account.grade_label || "");
+    setStudy({});
     setBio(p.account.bio || "");
     setRegionId(p.account.preferred_region_id ?? "");
     setAreaId(p.account.preferred_area_id ?? "");
@@ -119,7 +125,9 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
         fin_code: finCode.trim() || null,
         phone: phone.trim() || null,
         school_name: schoolName.trim() || null,
-        grade_label: gradeLabel.trim() || null,
+        ...Object.fromEntries(
+          Object.entries(study).map(([k, v]) => [k, !v ? null : k === "grade_level" ? Number(v) : v])
+        ),
         bio: bio.trim() || null,
         preferred_region_id: regionId === "" ? null : Number(regionId),
         preferred_area_id: areaId === "" ? null : Number(areaId),
@@ -328,21 +336,30 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
                           placeholder="+994…"
                         />
                       </Field>
-                      <Field label="Sinif / qrup">
-                        <input
-                          className={inputCls}
-                          value={gradeLabel}
-                          onChange={(e) => setGradeLabel(e.target.value)}
-                          placeholder="məs. 11-A"
-                        />
-                      </Field>
-                      <Field label="Məktəb" className="sm:col-span-2">
+                      <Field label="Məktəb">
                         <input
                           className={inputCls}
                           value={schoolName}
                           onChange={(e) => setSchoolName(e.target.value)}
                         />
                       </Field>
+                      <div className="grid gap-3 sm:col-span-2 sm:grid-cols-3">
+                        {studyFields.map(([key, label, options]) => (
+                          <Field key={key} label={label}>
+                            <select
+                              aria-label={label}
+                              className={inputCls}
+                              value={study[key] ?? String(profile.student[key] ?? "")}
+                              onChange={(e) => setStudy({ ...study, [key]: e.target.value })}
+                            >
+                              <option value="">Seçilməyib</option>
+                              {options.map(([v, t]) => (
+                                <option key={v} value={v}>{t}</option>
+                              ))}
+                            </select>
+                          </Field>
+                        ))}
+                      </div>
                       <Field label="Haqqında" className="sm:col-span-2">
                         <textarea
                           className={`${inputCls} min-h-[72px]`}

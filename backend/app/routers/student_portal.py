@@ -92,6 +92,12 @@ async def update_my_student_profile(
         user.school_name = payload.school_name.strip() or None
     if payload.grade_label is not None:
         user.grade_label = payload.grade_label.strip() or None
+    from app.services.ticket_helpers import apply_student_study
+
+    study = payload.model_dump(
+        include={"grade_level", "language_section", "foreign_language"}, exclude_none=True
+    )
+    await apply_student_study(db, student, study, user)
     await db.commit()
     await db.refresh(user)
     await db.refresh(student)

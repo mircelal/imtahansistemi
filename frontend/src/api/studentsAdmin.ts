@@ -134,6 +134,9 @@ export type AdminStudentUpdatePayload = {
   bio?: string | null;
   school_name?: string | null;
   grade_label?: string | null;
+  grade_level?: number | null;
+  language_section?: string | null;
+  foreign_language?: string | null;
   preferred_region_id?: number | null;
   preferred_area_id?: number | null;
   password?: string;

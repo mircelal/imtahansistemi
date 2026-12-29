@@ -57,19 +57,39 @@ def detect_foreign_language(exam: Exam | None) -> str | None:
 
 
 def sale_grade_level(student: Student | None, exam: Exam | None) -> int | None:
-    if student is not None and student.grade_level is not None:
-        return student.grade_level
-    if exam is not None:
+    """Alınmış biletdə imtahanın sinfi qalır; şagird profilini sonra dəyişə bilər."""
+    if exam is not None and exam.grade_level is not None:
         return exam.grade_level
-    return None
+    return student.grade_level if student is not None else None
 
 
 def sale_language_section(student: Student | None, exam: Exam | None) -> str | None:
-    if student is not None and student.language_section:
-        return student.language_section
     if exam is not None and exam.language_section:
         return exam.language_section
-    return None
+    return (student.language_section or None) if student is not None else None
+
+
+async def apply_student_study(db, student: Student, data: dict, account=None) -> None:
+    """Sinif, bölmə və xarici dili yeniləyir; köhnə dəyərləri mövcud biletlərdə saxlayır."""
+    from sqlalchemy import update
+
+    for field in ("language_section", "foreign_language"):
+        old = getattr(student, field)
+        if field in data and old and data[field] != old:
+            col = getattr(TicketOrder, field)
+            await db.execute(
+                update(TicketOrder)
+                .where(TicketOrder.student_id == student.id, col.is_(None))
+                .values({field: old})
+                .execution_options(synchronize_session=False)
+            )
+    for field in ("grade_level", "language_section", "foreign_language"):
+        if field in data:
+            setattr(student, field, data[field])
+    if account is not None and "grade_level" in data:
+        from app.services.admit_card import _grade_label
+
+        account.grade_label = _grade_label(data["grade_level"])
 
 
 _FOREIGN_NEEDLES = {
@@ -89,11 +109,15 @@ def apply_sold_student_filters(
     foreign_language: str | None = None,
 ):
     if grade_level is not None:
-        q = q.where(func.coalesce(Student.grade_level, Exam.grade_level) == grade_level)
+        q = q.where(func.coalesce(Exam.grade_level, Student.grade_level) == grade_level)
     if language_section:
         q = q.where(
             func.lower(
-                func.coalesce(TicketOrder.language_section, Student.language_section, Exam.language_section)
+                func.coalesce(
+                    func.nullif(TicketOrder.language_section, ""),
+                    func.nullif(Exam.language_section, ""),
+                    Student.language_section,
+                )
             )
             == language_section.strip().lower()
         )

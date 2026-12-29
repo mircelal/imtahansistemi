@@ -16,6 +16,7 @@ final marketplaceListingsProvider = FutureProvider.autoDispose.family<List<Marke
   ref,
   courseId,
 ) async {
+  ref.watch(studyRevisionProvider);
   return ref.read(portalRepositoryProvider).marketplaceListings(courseId);
 });
 
