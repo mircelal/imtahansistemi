@@ -48,7 +48,7 @@ export default function StudentExamTopicsPage() {
     <div className="page-container-wide space-y-5">
       <PageHeader
         title="İmtahan mövzuları"
-        subtitle="Kursunuzun açdığı imtahan proqramı — oxuduğunuz mövzuları işarələyib hazırlıq faizinizi izləyin və posteri yükləyin."
+        subtitle="Bilet aldığınız imtahanların proqramı — oxuduğunuz mövzuları işarələyib hazırlıq faizinizi izləyin və posteri yükləyin."
       />
 
       {packsQ.isLoading ? (
@@ -58,7 +58,7 @@ export default function StudentExamTopicsPage() {
       ) : (packsQ.data ?? []).length === 0 ? (
         <Card>
           <p className="text-[14px] text-[#6e6e73]">
-            Hazırda kursunuz tərəfindən açılmış imtahan mövzusu yoxdur.
+            Hazırda bilet aldığınız imtahanlar üçün açılmış mövzu yoxdur.
           </p>
         </Card>
       ) : (

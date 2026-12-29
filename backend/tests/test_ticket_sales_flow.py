@@ -69,7 +69,7 @@ def test_lookup_found_and_not_found():
         language_section="az",
         foreign_language=None,
     )
-    course = SimpleNamespace(name="Riyaziyyat kursu")
+    course = SimpleNamespace(id=2, name="Riyaziyyat kursu")
     found = build_lookup_out("AB12CDE", account, student, course)
     assert found.found is True
     assert found.student_id == 7

@@ -44,10 +44,10 @@ def test_rules():
 def test_course_scope_covers_course_exams_and_own_students():
     prog = CertificateProgram(course_id=7)
     own_exam, other_exam = Exam(id=1, course_id=7, title="A"), Exam(id=2, course_id=None, title="B")
-    assert in_scope(prog, _best(1, 50, own_exam), {1: None})
-    assert in_scope(prog, _best(2, 50, other_exam), {2: 7})
-    assert not in_scope(prog, _best(3, 50, other_exam), {3: 9})
-    assert in_scope(CertificateProgram(course_id=None), _best(3, 50, other_exam), {3: 9})
+    assert in_scope(prog, _best(1, 50, own_exam), set())
+    assert in_scope(prog, _best(2, 50, other_exam), {(2, other_exam.id, 7)})
+    assert not in_scope(prog, _best(3, 50, other_exam), {(3, other_exam.id, 9)})
+    assert in_scope(CertificateProgram(course_id=None), _best(3, 50, other_exam), {(3, other_exam.id, 9)})
 
 
 def test_plan_action_respects_manual_decisions():

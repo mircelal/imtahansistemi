@@ -9,6 +9,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import students_of
 from app.models.entities import (
     Course,
     Exam,
@@ -332,7 +333,7 @@ def build_lookup_out(
         phone=account.phone,
         email=None if account.email.endswith("@fin.local") else account.email,
         student_number=student.student_number if student else None,
-        course_id=student.course_id if student else None,
+        course_id=course.id if course else None,
         course_name=course.name if course else None,
         grade_level=student.grade_level if student else None,
         language_section=student.language_section if student else None,
@@ -352,8 +353,6 @@ async def lookup_student_by_fin(db: AsyncSession, raw_fin: str) -> StudentFinLoo
     course = None
     if account is not None and account.linked_student_id is not None:
         student = await db.get(Student, account.linked_student_id)
-        if student is not None and student.course_id is not None:
-            course = await db.get(Course, student.course_id)
     return build_lookup_out(fin, account, student, course)
 
 
@@ -420,7 +419,7 @@ async def _student_in_course_by_number(
     if not raw:
         return None
     return await db.scalar(
-        select(Student).where(Student.course_id == course_id, Student.student_number == raw)
+        select(Student).where(students_of(course_id), Student.student_number == raw)
     )
 
 
@@ -491,7 +490,7 @@ async def ensure_student_for_fin_sale(
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
             student = Student(
-                course_id=ticket.course_id,
+                course_id=None,
                 student_number=code,
                 full_name=name,
                 grade_level=grade_level,
@@ -572,7 +571,7 @@ async def ensure_student_for_fin_sale(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     student = Student(
-        course_id=ticket.course_id,
+        course_id=None,
         student_number=code,
         full_name=name,
         grade_level=grade_level,

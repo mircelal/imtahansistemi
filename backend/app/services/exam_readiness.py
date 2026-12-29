@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import students_of
 from app.models.entities import AnswerKey, AnswerSheetStock, AnswerSheetTemplate, Exam, Question, Student
 from app.services.booklet_layout_spec import resolve_booklet_config
 from app.services.grading_config import validate_grading_config
@@ -158,7 +159,7 @@ async def compute_exam_readiness(db: AsyncSession, exam: Exam) -> dict[str, Any]
     student_count = 0
     if exam.course_id is not None:
         student_count = int(
-            await db.scalar(select(func.count()).select_from(Student).where(Student.course_id == exam.course_id))
+            await db.scalar(select(func.count()).select_from(Student).where(students_of(exam.course_id)))
             or 0
         )
 
@@ -238,7 +239,7 @@ async def compute_exam_readiness(db: AsyncSession, exam: Exam) -> dict[str, Any]
                 "Onlayn — tətbiq qeydiyyatı"
                 if pure_online
                 else (
-                    f"Kursda {student_count} şagird"
+                    f"Kursdan bilet alan {student_count} şagird"
                     if needs_students and has_course
                     else (
                         "Sessiya/ümumi imtahan — kurs şagirdi tələb olunmur"
@@ -326,7 +327,7 @@ async def compute_exam_readiness(db: AsyncSession, exam: Exam) -> dict[str, Any]
     if not answer_key_complete:
         missing.append("Cavab açarı tam deyil")
     if not pure_online and needs_students and not has_students:
-        missing.append("Kursda şagird yoxdur (kart şagird kodu tələb edir)")
+        missing.append("Kursdan bilet alan şagird yoxdur (kart şagird kodu tələb edir)")
     if not grading_valid:
         missing.append("Fənn konfiqurasiyası (grading_config) etibarsızdır")
     if is_online and not duration_ok:

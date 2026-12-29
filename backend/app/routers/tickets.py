@@ -6,6 +6,7 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import students_of
 from app.database import get_db
 from app.deps import ensure_course_access, ensure_course_write, get_current_user, require_admin
 from app.models.entities import (
@@ -910,9 +911,9 @@ async def create_order(
         raise HTTPException(status_code=404, detail="Ticket not found")
     await ensure_course_access(ticket.course_id, user, db)
     if payload.student_id is not None:
-        stu = await db.get(Student, payload.student_id)
-        if stu is None or stu.course_id != ticket.course_id:
-            raise HTTPException(status_code=400, detail="Şagird bu kursa aid deyil")
+        stu = await db.scalar(select(Student.id).where(Student.id == payload.student_id, students_of(ticket.course_id)))
+        if stu is None:
+            raise HTTPException(status_code=400, detail="Şagird bu kursdan bilet almayıb")
     now = datetime.utcnow()
     if ticket.starts_at and ticket.starts_at > now:
         raise HTTPException(status_code=400, detail="Ticket satışda deyil")
@@ -1005,7 +1006,7 @@ async def create_bulk_orders(
     ids = list(dict.fromkeys(int(x) for x in payload.student_ids))
     students = (
         await db.scalars(
-            select(Student).where(Student.course_id == ticket.course_id, Student.id.in_(ids))
+            select(Student).where(students_of(ticket.course_id), Student.id.in_(ids))
         )
     ).all()
     by_id = {s.id: s for s in students}

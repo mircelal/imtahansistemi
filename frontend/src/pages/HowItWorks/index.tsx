@@ -34,10 +34,10 @@ const STAFF_GUIDES: GuideCard[] = [
   {
     icon: "👥",
     title: "Şagirdlər və profillər",
-    desc: "Kursunuzun şagird siyahısını idarə edin, kabinet girişi və fərdi nəticə profilinə baxın.",
+    desc: "Kursunuzdan bilet almış şagirdlərə və onların nəticələrinə baxın.",
     bullets: [
-      "Yeni şagird əlavə edin və ya Excel ilə toplu yükləyin",
-      "Hər şagirdin profilində bütün skan və onlayn nəticələr toplanır",
+      "Bilet təsdiqlənən kimi şagird siyahıya avtomatik düşür",
+      "Şagirdin profilində kursunuzdan aldığı imtahanların nəticələri görünür",
     ],
     to: "/students",
     cta: "Şagirdlərə keç →",

@@ -7,6 +7,7 @@ from datetime import datetime
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import students_of
 from app.models.entities import Exam, ExamTicket, Student, TicketOrder, TicketOrderStatus
 from app.schemas.tickets import ExamTicketOut
 from app.services.ticket_split import exam_list_price
@@ -283,7 +284,7 @@ async def resolve_student_for_order(
         if len(digits) == 6:
             row = await db.scalar(
                 select(Student.id).where(
-                    Student.course_id == course_id,
+                    students_of(course_id),
                     Student.student_number == digits,
                 )
             )
@@ -294,7 +295,7 @@ async def resolve_student_for_order(
         return None
     row = await db.scalar(
         select(Student.id)
-        .where(Student.course_id == course_id, Student.full_name.ilike(name))
+        .where(students_of(course_id), Student.full_name.ilike(name))
         .limit(1)
     )
     return int(row) if row is not None else None

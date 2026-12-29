@@ -11,15 +11,19 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import ticket_links
 from app.database import get_db
 from app.deps import get_current_user
 from app.models.entities import (
     Course,
     CourseOperator,
+    Exam,
+    ExamTicket,
     ExamTopicCourseShare,
     ExamTopicPack,
     Student,
     StudentTopicProgress,
+    TicketOrder,
     User,
     UserRole,
 )
@@ -671,14 +675,62 @@ async def manager_poster_png(
 # ----- Student Endpoints -----
 
 
-async def _require_student_with_course(db: AsyncSession, user: User) -> tuple[Student, Course | None]:
+async def _student_packs(
+    db: AsyncSession, user: User, pack_id: int | None = None
+) -> tuple[Student, list[tuple[ExamTopicPack, ExamTopicCourseShare, Course]]]:
+    """Mövzular: şagirdin bilet aldığı kursun açdığı, həmin imtahanın sessiyası və sinfinə uyğun paketlər."""
     if user.role != UserRole.STUDENT or user.linked_student_id is None:
         raise HTTPException(status_code=403, detail="Yalnız şagird kabineti üçündür")
     st = await db.get(Student, user.linked_student_id)
     if st is None:
         raise HTTPException(status_code=404, detail="Şagird profili tapılmadı")
-    course = await db.get(Course, st.course_id) if st.course_id else None
-    return st, course
+
+    links = (
+        await db.execute(
+            ticket_links(ExamTicket.course_id, Exam.session_id, Exam.grade_level)
+            .outerjoin(Exam, Exam.id == ExamTicket.exam_id)
+            .where(TicketOrder.student_id == st.id)
+        )
+    ).all()
+    if not links:
+        return st, []
+
+    q = (
+        select(ExamTopicPack, ExamTopicCourseShare, Course)
+        .join(ExamTopicCourseShare, ExamTopicCourseShare.pack_id == ExamTopicPack.id)
+        .join(Course, Course.id == ExamTopicCourseShare.course_id)
+        .where(
+            ExamTopicPack.is_published_to_courses.is_(True),
+            ExamTopicCourseShare.course_id.in_({c for c, _, _ in links}),
+            ExamTopicCourseShare.is_enabled_for_course.is_(True),
+            ExamTopicCourseShare.is_open_to_students.is_(True),
+        )
+        .order_by(ExamTopicCourseShare.opened_at.desc(), ExamTopicPack.id.desc())
+    )
+    if pack_id is not None:
+        q = q.where(ExamTopicPack.id == pack_id)
+
+    def fits(pack: ExamTopicPack, cid: int) -> bool:
+        for c, session_id, grade in links:
+            grade = grade if grade is not None else st.grade_level
+            if c != cid or (pack.session_id is not None and pack.session_id != session_id):
+                continue
+            if pack.grade_level is None or grade is None or int(pack.grade_level) == int(grade):
+                return True
+        return False
+
+    seen: dict[int, tuple] = {}
+    for pack, share, course in (await db.execute(q)).all():
+        if pack.id not in seen and fits(pack, course.id):
+            seen[pack.id] = (pack, share, course)
+    return st, list(seen.values())
+
+
+async def _student_pack(db: AsyncSession, user: User, pack_id: int):
+    st, rows = await _student_packs(db, user, pack_id)
+    if not rows:
+        raise HTTPException(status_code=404, detail="Mövzu paketi tapılmadı")
+    return (st, *rows[0])
 
 
 @router.get("/student/packs", response_model=list[StudentPackOut])
@@ -686,23 +738,9 @@ async def student_list_packs(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    st, course = await _require_student_with_course(db, user)
-    if course is None:
+    st, rows = await _student_packs(db, user)
+    if not rows:
         return []
-
-    rows = (
-        await db.execute(
-            select(ExamTopicPack, ExamTopicCourseShare)
-            .join(ExamTopicCourseShare, ExamTopicCourseShare.pack_id == ExamTopicPack.id)
-            .where(
-                ExamTopicPack.is_published_to_courses.is_(True),
-                ExamTopicCourseShare.course_id == course.id,
-                ExamTopicCourseShare.is_enabled_for_course.is_(True),
-                ExamTopicCourseShare.is_open_to_students.is_(True),
-            )
-            .order_by(ExamTopicCourseShare.opened_at.desc(), ExamTopicPack.id.desc())
-        )
-    ).all()
 
     prog_rows = list(
         (await db.scalars(select(StudentTopicProgress).where(StudentTopicProgress.student_id == st.id))).all()
@@ -710,9 +748,7 @@ async def student_list_packs(
     prog_by_pack = {int(pr.pack_id): list(pr.checked_keys or []) for pr in prog_rows}
 
     out: list[StudentPackOut] = []
-    for pack, share in rows:
-        if st.grade_level is not None and pack.grade_level is not None and int(pack.grade_level) != int(st.grade_level):
-            continue
+    for pack, share, course in rows:
         norm = normalize_structured(pack.structured_json, pack.title, pack.grade_level)
         if not norm["sections"] and pack.raw_text.strip():
             norm = fallback_structure_topics(pack.raw_text, pack.title, pack.grade_level)
@@ -745,18 +781,7 @@ async def student_save_progress(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    st, course = await _require_student_with_course(db, user)
-    if course is None:
-        raise HTTPException(status_code=403, detail="Kursunuz təyin edilməyib")
-    share = await db.scalar(
-        select(ExamTopicCourseShare).where(
-            ExamTopicCourseShare.pack_id == pack_id,
-            ExamTopicCourseShare.course_id == course.id,
-            ExamTopicCourseShare.is_open_to_students.is_(True),
-        )
-    )
-    if share is None:
-        raise HTTPException(status_code=404, detail="Mövzu paketi açıq deyil")
+    st, _pack, _share, _course = await _student_pack(db, user, pack_id)
 
     cleaned = sorted({str(k).strip()[:32] for k in body.checked_keys if str(k).strip()})
     prog = await db.scalar(
@@ -783,19 +808,7 @@ async def student_poster_html(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    st, course = await _require_student_with_course(db, user)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Kurs tapılmadı")
-    pack = await db.get(ExamTopicPack, pack_id)
-    share = await db.scalar(
-        select(ExamTopicCourseShare).where(
-            ExamTopicCourseShare.pack_id == pack_id,
-            ExamTopicCourseShare.course_id == course.id,
-            ExamTopicCourseShare.is_open_to_students.is_(True),
-        )
-    )
-    if pack is None or not pack.is_published_to_courses or share is None:
-        raise HTTPException(status_code=404, detail="Mövzu paketi tapılmadı")
+    _st, pack, share, course = await _student_pack(db, user, pack_id)
     eff_theme = _clean_theme(share.poster_theme, pack.default_theme)
     logo = load_course_logo_data_uri(course)
     html = build_poster_html(
@@ -816,19 +829,7 @@ async def student_poster_png(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    st, course = await _require_student_with_course(db, user)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Kurs tapılmadı")
-    pack = await db.get(ExamTopicPack, pack_id)
-    share = await db.scalar(
-        select(ExamTopicCourseShare).where(
-            ExamTopicCourseShare.pack_id == pack_id,
-            ExamTopicCourseShare.course_id == course.id,
-            ExamTopicCourseShare.is_open_to_students.is_(True),
-        )
-    )
-    if pack is None or not pack.is_published_to_courses or share is None:
-        raise HTTPException(status_code=404, detail="Mövzu paketi tapılmadı")
+    _st, pack, share, course = await _student_pack(db, user, pack_id)
     eff_theme = _clean_theme(share.poster_theme, pack.default_theme)
     logo = load_course_logo_data_uri(course)
     html = build_poster_html(

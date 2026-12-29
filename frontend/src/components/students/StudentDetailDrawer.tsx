@@ -3,21 +3,16 @@ import { useEffect, useState, type ReactNode } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { me } from "../../api/auth";
-import { createStudentLogin, listCourses } from "../../api/courses";
 import { listAreas, listRegions } from "../../api/regions";
 import type { StudentListRow } from "../../api/studentsAdmin";
 import {
   adminStudentAvatarUrl,
-  assignStudentCourse,
   createAdminStudentLogin,
+  deleteAdminStudent,
   deleteAdminStudentLogin,
-  deleteStudent,
-  deleteStudentLogin,
   getAdminStudentProfile,
-  getCourseStudentProfile,
   impersonateStudent,
   resetAdminStudentPassword,
-  resetStudentPassword,
   updateAdminStudent
 } from "../../api/studentsAdmin";
 import { useAuthStore } from "../../store/authStore";
@@ -61,12 +56,10 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
   const setToken = useAuthStore((s) => s.setToken);
   const setUser = useAuthStore((s) => s.setUser);
   const isAdmin = user?.role === "admin";
-  const hasCourse = row.course_id != null && row.course_id > 0;
   const [tab, setTab] = useState<Tab>("info");
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [resetPassword, setResetPassword] = useState("");
-  const [assignCourseId, setAssignCourseId] = useState("");
 
   const [fullName, setFullName] = useState(row.full_name);
   const [studentNumber, setStudentNumber] = useState(row.student_number);
@@ -79,13 +72,6 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
   const [regionId, setRegionId] = useState<number | "">("");
   const [areaId, setAreaId] = useState<number | "">("");
   const [editPassword, setEditPassword] = useState("");
-  const [courseIdEdit, setCourseIdEdit] = useState<number | "">(row.course_id ?? "");
-
-  const coursesQ = useQuery({
-    queryKey: ["courses"],
-    queryFn: listCourses,
-    enabled: isAdmin
-  });
 
   const regionsQ = useQuery({ queryKey: ["regions"], queryFn: listRegions });
   const areasQ = useQuery({
@@ -96,8 +82,7 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
 
   const profileQ = useQuery({
     queryKey: ["student-profile", row.course_id, row.id],
-    queryFn: () =>
-      hasCourse ? getCourseStudentProfile(row.course_id!, row.id) : getAdminStudentProfile(row.id)
+    queryFn: () => getAdminStudentProfile(row.id)
   });
 
   useEffect(() => {
@@ -113,7 +98,6 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
     setBio(p.account.bio || "");
     setRegionId(p.account.preferred_region_id ?? "");
     setAreaId(p.account.preferred_area_id ?? "");
-    setCourseIdEdit(p.student.course_id ?? "");
   }, [profileQ.data, row]);
 
   const saveMut = useMutation({
@@ -131,8 +115,7 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
         bio: bio.trim() || null,
         preferred_region_id: regionId === "" ? null : Number(regionId),
         preferred_area_id: areaId === "" ? null : Number(areaId),
-        ...(editPassword.trim().length >= 6 ? { password: editPassword.trim() } : {}),
-        ...(isAdmin && courseIdEdit !== "" ? { course_id: Number(courseIdEdit) } : {})
+        ...(editPassword.trim().length >= 6 ? { password: editPassword.trim() } : {})
       }),
     onSuccess: async () => {
       setEditPassword("");
@@ -144,17 +127,11 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
 
   const createLoginMut = useMutation({
     mutationFn: () =>
-      hasCourse
-        ? createStudentLogin(row.course_id!, row.id, {
-            email: loginEmail.trim(),
-            password: loginPassword,
-            full_name: fullName.trim() || row.full_name
-          })
-        : createAdminStudentLogin(row.id, {
-            email: loginEmail.trim(),
-            password: loginPassword,
-            full_name: fullName.trim() || row.full_name
-          }),
+      createAdminStudentLogin(row.id, {
+        email: loginEmail.trim(),
+        password: loginPassword,
+        full_name: fullName.trim() || row.full_name
+      }),
     onSuccess: () => {
       setLoginEmail("");
       setLoginPassword("");
@@ -164,10 +141,7 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
   });
 
   const resetMut = useMutation({
-    mutationFn: () =>
-      hasCourse
-        ? resetStudentPassword(row.course_id!, row.id, resetPassword)
-        : resetAdminStudentPassword(row.id, resetPassword),
+    mutationFn: () => resetAdminStudentPassword(row.id, resetPassword),
     onSuccess: () => {
       setResetPassword("");
       window.alert("Şifrə yeniləndi.");
@@ -175,8 +149,7 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
   });
 
   const deleteLoginMut = useMutation({
-    mutationFn: () =>
-      hasCourse ? deleteStudentLogin(row.course_id!, row.id) : deleteAdminStudentLogin(row.id),
+    mutationFn: () => deleteAdminStudentLogin(row.id),
     onSuccess: () => {
       onUpdated();
       profileQ.refetch();
@@ -184,15 +157,7 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
   });
 
   const deleteMut = useMutation({
-    mutationFn: () => deleteStudent(row.course_id!, row.id),
-    onSuccess: () => {
-      onUpdated();
-      onClose();
-    }
-  });
-
-  const assignMut = useMutation({
-    mutationFn: () => assignStudentCourse(row.id, Number(assignCourseId)),
+    mutationFn: () => deleteAdminStudent(row.id),
     onSuccess: () => {
       onUpdated();
       onClose();
@@ -295,10 +260,12 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
                       )}
                     </div>
                     <p className="text-[13px] text-[#6e6e73]">
-                      Bu sahələr mobil tətbiq profili ilə uyğundur. Dəyişikliklər dərhal DB-yə yazılır.
+                      {isAdmin
+                        ? "Bu sahələr mobil tətbiq profili ilə uyğundur. Dəyişikliklər dərhal DB-yə yazılır."
+                        : "Şagird hesabını yalnız administrator idarə edir."}
                     </p>
 
-                    <div className="grid gap-3 sm:grid-cols-2">
+                    <fieldset disabled={!isAdmin} className="grid min-w-0 gap-3 sm:grid-cols-2">
                       <Field label="Ad, soyad">
                         <input className={inputCls} value={fullName} onChange={(e) => setFullName(e.target.value)} />
                       </Field>
@@ -405,36 +372,20 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
                         </select>
                       </Field>
                       {isAdmin ? (
-                        <Field label="Kurs" className="sm:col-span-2">
-                          <select
+                        <Field label="Yeni şifrə (opsional)" className="sm:col-span-2">
+                          <input
+                            type="password"
                             className={inputCls}
-                            value={courseIdEdit === "" ? "" : String(courseIdEdit)}
-                            onChange={(e) =>
-                              setCourseIdEdit(e.target.value ? Number(e.target.value) : "")
-                            }
-                          >
-                            <option value="">Kurs təyin olunmayıb</option>
-                            {(coursesQ.data ?? []).map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
-                              </option>
-                            ))}
-                          </select>
+                            value={editPassword}
+                            onChange={(e) => setEditPassword(e.target.value)}
+                            placeholder="Dəyişmək üçün min 6 simvol"
+                            autoComplete="new-password"
+                          />
                         </Field>
                       ) : null}
-                      <Field label="Yeni şifrə (opsional)" className="sm:col-span-2">
-                        <input
-                          type="password"
-                          className={inputCls}
-                          value={editPassword}
-                          onChange={(e) => setEditPassword(e.target.value)}
-                          placeholder="Dəyişmək üçün min 6 simvol"
-                          autoComplete="new-password"
-                        />
-                      </Field>
-                    </div>
+                    </fieldset>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className={isAdmin ? "flex flex-wrap items-center gap-2" : "hidden"}>
                       <Button
                         type="button"
                         disabled={saveMut.isPending || !fullName.trim()}
@@ -462,44 +413,14 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
                     />
                     {(profile.student.courses?.length ?? 0) > 0 ? (
                       <Meta
-                        label="Əlaqəli kurslar"
+                        label="Bilet aldığı kurslar"
                         value={profile.student.courses!.join(", ")}
                         className="sm:col-span-2"
                       />
                     ) : null}
                   </dl>
 
-                  {isAdmin && !hasCourse ? (
-                    <div className="rounded-[20px] bg-white p-5 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
-                      <p className="mb-3 text-[17px] font-semibold text-[#1d1d1f]">Tez kursa yaz</p>
-                      <div className="flex flex-wrap gap-2">
-                        <select
-                          className={`${inputCls} max-w-xs`}
-                          value={assignCourseId}
-                          onChange={(e) => setAssignCourseId(e.target.value)}
-                        >
-                          <option value="">Kurs seçin…</option>
-                          {(coursesQ.data ?? []).map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name}
-                            </option>
-                          ))}
-                        </select>
-                        <Button
-                          size="sm"
-                          disabled={assignMut.isPending || !assignCourseId}
-                          onClick={() => assignMut.mutate()}
-                        >
-                          Yaz
-                        </Button>
-                      </div>
-                      {assignMut.isError ? (
-                        <p className="mt-2 text-[13px] text-[#d70015]">{errMsg(assignMut.error)}</p>
-                      ) : null}
-                    </div>
-                  ) : null}
-
-                  {!row.has_login && !profile.account.user_id ? (
+                  {!isAdmin ? null : !row.has_login && !profile.account.user_id ? (
                     <div className="rounded-[20px] bg-white p-5 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
                       <p className="mb-1 text-[17px] font-semibold text-[#1d1d1f]">Kabinet yarat</p>
                       <p className="mb-3 text-[13px] text-[#6e6e73]">
@@ -586,7 +507,7 @@ export default function StudentDetailDrawer({ row, onClose, onUpdated }: Props) 
                     </div>
                   )}
 
-                  {hasCourse ? (
+                  {isAdmin ? (
                     <Button
                       variant="ghost"
                       className="text-[#d70015]"

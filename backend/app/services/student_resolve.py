@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import students_of
 from app.services.dim_identity import identity_enabled, resolve_identity_fields
 
 _STUDENT_DIGIT_GROUP: dict[str, Any] = {
@@ -183,7 +184,7 @@ def resolve_student_id_from_scan(
         return None, "student_code_incomplete"
     if exam.course_id is not None:
         st = db.scalar(
-            select(Student).where(Student.course_id == exam.course_id, Student.student_number == code)
+            select(Student).where(students_of(exam.course_id), Student.student_number == code)
         )
         if st is None:
             return None, "student_not_found"
@@ -193,7 +194,7 @@ def resolve_student_id_from_scan(
     if billing_course_id is not None:
         st = db.scalar(
             select(Student).where(
-                Student.course_id == billing_course_id, Student.student_number == code
+                students_of(billing_course_id), Student.student_number == code
             )
         )
         if st is None:
@@ -204,7 +205,7 @@ def resolve_student_id_from_scan(
         scoped = list(
             db.scalars(
                 select(Student)
-                .where(Student.course_id.in_(target_course_ids), Student.student_number == code)
+                .where(students_of(target_course_ids), Student.student_number == code)
                 .limit(5)
             ).all()
         )
@@ -244,7 +245,7 @@ async def async_resolve_student_id_from_scan(
         return None, "student_code_incomplete"
     if exam.course_id is not None:
         st = await db.scalar(
-            select(Student).where(Student.course_id == exam.course_id, Student.student_number == code)
+            select(Student).where(students_of(exam.course_id), Student.student_number == code)
         )
         if st is None:
             return None, "student_not_found"
@@ -253,7 +254,7 @@ async def async_resolve_student_id_from_scan(
     if billing_course_id is not None:
         st = await db.scalar(
             select(Student).where(
-                Student.course_id == billing_course_id, Student.student_number == code
+                students_of(billing_course_id), Student.student_number == code
             )
         )
         if st is None:
@@ -265,7 +266,7 @@ async def async_resolve_student_id_from_scan(
             (
                 await db.scalars(
                     select(Student)
-                    .where(Student.course_id.in_(target_course_ids), Student.student_number == code)
+                    .where(students_of(target_course_ids), Student.student_number == code)
                     .limit(5)
                 )
             ).all()

@@ -106,7 +106,8 @@ from app.services.course_wallet import (
     resolve_scan_price_cents_for_course,
 )
 from app.services.storage import StorageService
-from app.services.student_codes import allocate_course_student_number
+from app.services.student_codes import allocate_platform_student_number
+from app.services.student_course import NO_ENROLL, courses_of_student, require_account_admin, result_of
 from app.services.student_profile import build_student_profile
 from app.services.students_list import StudentListParams, query_students_page, query_students_summary
 from app.services.ticket_split import snapshot_or_live
@@ -1225,7 +1226,7 @@ async def list_course_student_results(
         .outerjoin(Student, ScanResult.student_id == Student.id)
         .where(
             or_(
-                Student.course_id == course_id,
+                result_of(course_id, ScanResult.student_id, Exam.id),
                 ScanSession.id.in_(shared_session_ids),
             )
         )
@@ -1389,21 +1390,16 @@ async def delete_course(course_id: int, db: AsyncSession = Depends(get_db), user
             await db.execute(delete(TicketOrder).where(TicketOrder.ticket_id.in_(ticket_ids)))
             await db.execute(delete(ExamTicket).where(ExamTicket.id.in_(ticket_ids)))
 
-        # Şagirdlər — course_id=NULL unique indeksə dəyir; sil
-        student_ids = list(
-            (await db.scalars(select(Student.id).where(Student.course_id == course_id))).all()
-        )
-        if student_ids:
-            logins = list(
-                (await db.scalars(select(User).where(User.linked_student_id.in_(student_ids)))).all()
+        # Şagirdlər və hesabları qalır; köhnə kurs bağlantısı təmizlənir.
+        legacy = list((await db.scalars(select(Student).where(Student.course_id == course_id))).all())
+        for st in legacy:
+            taken = await db.scalar(
+                select(Student.id).where(Student.course_id.is_(None), Student.student_number == st.student_number).limit(1)
             )
-            for login in logins:
-                login.linked_student_id = None
-                await db.delete(login)
-            await db.execute(
-                update(ScanResult).where(ScanResult.student_id.in_(student_ids)).values(student_id=None)
-            )
-            await db.execute(delete(Student).where(Student.id.in_(student_ids)))
+            if taken is not None:
+                st.student_number = await allocate_platform_student_number(db)
+            st.course_id = None
+            await db.flush()
 
         # Kurs imtahanları + sessiyalar
         exam_ids = list((await db.scalars(select(Exam.id).where(Exam.course_id == course_id))).all())
@@ -1506,9 +1502,9 @@ async def get_student_profile(
 ):
     await ensure_course_access(course_id, user, db)
     st = await db.get(Student, student_id)
-    if st is None or st.course_id != course_id:
+    if st is None or course_id not in await courses_of_student(db, student_id):
         raise HTTPException(status_code=404, detail="Şagird tapılmadı")
-    return await build_student_profile(db, st)
+    return await build_student_profile(db, st, scope=None if user.role == UserRole.ADMIN else [course_id])
 
 
 @router.patch("/{course_id}/students/{student_id}", response_model=StudentOut)
@@ -1519,13 +1515,18 @@ async def update_student(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await ensure_course_write(course_id, user, db)
+    require_account_admin(user)
     st = await db.get(Student, student_id)
-    if st is None or st.course_id != course_id:
+    if st is None or course_id not in await courses_of_student(db, student_id):
         raise HTTPException(status_code=404, detail="Şagird tapılmadı")
     data = payload.model_dump(exclude_unset=True)
     if not data:
         raise HTTPException(status_code=400, detail="Yenilənəcək sahə yoxdur")
+    code = data.get("student_number")
+    if code and code != st.student_number and await db.scalar(
+        select(Student.id).where(Student.student_number == code, Student.id != st.id).limit(1)
+    ):
+        raise HTTPException(status_code=400, detail="Bu kod artıq istifadə olunur")
     for key, value in data.items():
         setattr(st, key, value)
     try:
@@ -1537,7 +1538,7 @@ async def update_student(
     login_user = await db.scalar(select(User).where(User.linked_student_id == st.id))
     return StudentOut(
         id=st.id,
-        course_id=st.course_id,
+        course_id=course_id,
         student_number=st.student_number,
         full_name=st.full_name,
         created_at=st.created_at,
@@ -1553,9 +1554,9 @@ async def delete_student(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await ensure_course_write(course_id, user, db)
+    require_account_admin(user)
     st = await db.get(Student, student_id)
-    if st is None or st.course_id != course_id:
+    if st is None or course_id not in await courses_of_student(db, student_id):
         raise HTTPException(status_code=404, detail="Şagird tapılmadı")
     login_user = await db.scalar(select(User).where(User.linked_student_id == student_id))
     if login_user is not None:
@@ -1578,9 +1579,9 @@ async def delete_student_login(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await ensure_course_write(course_id, user, db)
+    require_account_admin(user)
     st = await db.get(Student, student_id)
-    if st is None or st.course_id != course_id:
+    if st is None or course_id not in await courses_of_student(db, student_id):
         raise HTTPException(status_code=404, detail="Şagird tapılmadı")
     login_user = await db.scalar(select(User).where(User.linked_student_id == student_id))
     if login_user is None:
@@ -1598,9 +1599,9 @@ async def reset_student_password(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await ensure_course_write(course_id, user, db)
+    require_account_admin(user)
     st = await db.get(Student, student_id)
-    if st is None or st.course_id != course_id:
+    if st is None or course_id not in await courses_of_student(db, student_id):
         raise HTTPException(status_code=404, detail="Şagird tapılmadı")
     login_user = await db.scalar(select(User).where(User.linked_student_id == student_id))
     if login_user is None:
@@ -1618,57 +1619,7 @@ async def add_student(
     user: User = Depends(get_current_user),
 ):
     await ensure_course_write(course_id, user, db)
-    number = payload.student_number
-    if not number:
-        try:
-            number = await allocate_course_student_number(db, course_id)
-        except RuntimeError as exc:
-            raise HTTPException(status_code=500, detail="Şagird kodu yaradıla bilmədi") from exc
-    # Kurssuz eyni kodlu şagird varsa — kursa yaz
-    orphan = await db.scalar(
-        select(Student).where(
-            Student.course_id.is_(None),
-            Student.student_number == number,
-        )
-    )
-    if orphan is not None:
-        orphan.course_id = course_id
-        orphan.student_number = number
-        if payload.full_name.strip():
-            orphan.full_name = payload.full_name.strip()
-        if payload.grade_level is not None:
-            orphan.grade_level = payload.grade_level
-        if payload.language_section is not None:
-            orphan.language_section = payload.language_section
-        try:
-            await db.commit()
-        except IntegrityError as exc:
-            await db.rollback()
-            raise HTTPException(
-                status_code=400,
-                detail="Bu kursda eyni 6 rəqəmli kod artıq mövcuddur",
-            ) from exc
-        await db.refresh(orphan)
-        return StudentOut.model_validate(orphan)
-
-    entity = Student(
-        course_id=course_id,
-        student_number=number,
-        full_name=payload.full_name,
-        grade_level=payload.grade_level,
-        language_section=payload.language_section,
-    )
-    db.add(entity)
-    try:
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise HTTPException(
-            status_code=400,
-            detail="Bu kursda eyni 6 rəqəmli kod artıq mövcuddur",
-        ) from exc
-    await db.refresh(entity)
-    return StudentOut.model_validate(entity)
+    raise HTTPException(status_code=410, detail=NO_ENROLL)
 
 
 @router.post("/{course_id}/students/{student_id}/login", response_model=UserOut)
@@ -1680,9 +1631,9 @@ async def create_student_login(
     user: User = Depends(get_current_user),
 ):
     """Kurs şagirdi üçün kabinet (login) hesabı — qeydiyyat + istifadəçi bir yerdə idarə olunur."""
-    await ensure_course_write(course_id, user, db)
+    require_account_admin(user)
     st = await db.get(Student, student_id)
-    if st is None or st.course_id != course_id:
+    if st is None or course_id not in await courses_of_student(db, student_id):
         raise HTTPException(status_code=404, detail="Şagird tapılmadı")
     taken = await db.scalar(select(User).where(User.linked_student_id == student_id))
     if taken is not None:
@@ -1716,42 +1667,4 @@ async def add_students_bulk(
     user: User = Depends(get_current_user),
 ):
     await ensure_course_write(course_id, user, db)
-    content = (await file.read()).decode("utf-8")
-    reader = csv.DictReader(StringIO(content))
-    count = 0
-    for row in reader:
-        grade_raw = (row.get("grade_level") or row.get("sinif") or "").strip()
-        lang_raw = (row.get("language_section") or row.get("bolme") or row.get("section") or "").strip()
-        grade_level = int(grade_raw) if grade_raw.isdigit() else None
-        language_section = None
-        if lang_raw:
-            s = lang_raw.lower()
-            if s in ("az", "azərbaycan", "azerbaycan", "a"):
-                language_section = "az"
-            elif s in ("rus", "ru", "r"):
-                language_section = "rus"
-        payload = StudentCreate(
-            student_number=row["student_number"],
-            full_name=row["full_name"],
-            grade_level=grade_level,
-            language_section=language_section,
-        )
-        db.add(
-            Student(
-                course_id=course_id,
-                student_number=payload.student_number,
-                full_name=payload.full_name,
-                grade_level=payload.grade_level,
-                language_section=payload.language_section,
-            )
-        )
-        count += 1
-    try:
-        await db.commit()
-    except IntegrityError as exc:
-        await db.rollback()
-        raise HTTPException(
-            status_code=400,
-            detail="CSV-də təkrarlanan və ya mövcud şagird kodu var",
-        ) from exc
-    return {"inserted": count}
+    raise HTTPException(status_code=410, detail=NO_ENROLL)

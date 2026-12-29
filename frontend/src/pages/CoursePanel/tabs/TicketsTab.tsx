@@ -500,7 +500,7 @@ export function TicketManagePanel({
                   })}
                   {(studentsQ.data ?? []).length === 0 ? (
                     <p className="p-2 text-[15px] text-[#6e6e73]">
-                      Kursda şagird yoxdur. Əvvəlcə Şagirdlər tabında əlavə edin.
+                      Bu kursdan əvvəl bilet almış şagird yoxdur. Yeni şagirdə bileti FIN ilə satın.
                     </p>
                   ) : null}
                 </div>

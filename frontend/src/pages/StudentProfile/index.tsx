@@ -76,7 +76,7 @@ export default function StudentProfilePage() {
             label="Kurs"
             value={
               (student.courses?.length ?? 0) > 1
-                ? `${student.course_name} (${student.courses!.join(", ")})`
+                ? student.courses!.join(", ")
                 : student.course_name
             }
           />

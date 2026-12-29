@@ -3,6 +3,7 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import latest_course_id
 from app.models.entities import Area, Course, CourseOperator, Region, Student, User, UserRole
 
 # Ərazilərin təxmini mərkəzləri; siyahıda olmayan ərazi bölgənin mərkəzinə düşür.
@@ -46,7 +47,7 @@ async def build_user_map(db: AsyncSession) -> dict:
 
     rows = (
         await db.execute(
-            select(User, Student.course_id)
+            select(User, latest_course_id(Student.id))
             .outerjoin(Student, Student.id == User.linked_student_id)
             .where(User.deleted_at.is_(None))
             .order_by(User.full_name, User.id)

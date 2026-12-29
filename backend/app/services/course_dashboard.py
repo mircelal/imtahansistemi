@@ -7,6 +7,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import students_of
 from app.models.entities import (
     Course,
     CourseExamGrant,
@@ -134,7 +135,7 @@ async def build_course_dashboard(
 ) -> CourseDashboardOut:
     cid = course.id
     students_count = int(
-        await db.scalar(select(func.count()).select_from(Student).where(Student.course_id == cid)) or 0
+        await db.scalar(select(func.count()).select_from(Student).where(students_of(cid))) or 0
     )
     operators_count = int(
         await db.scalar(

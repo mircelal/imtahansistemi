@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import students_of
 from app.models.entities import (
     Course,
     CourseOperator,
@@ -200,8 +201,8 @@ async def build_platform_dashboard(db: AsyncSession, user: User) -> dict:
         .join(User, User.linked_student_id == Student.id)
     )
     if course_ids is not None:
-        students_q = students_q.where(Student.course_id.in_(course_ids))
-        cabinet_q = cabinet_q.where(Student.course_id.in_(course_ids))
+        students_q = students_q.where(students_of(course_ids))
+        cabinet_q = cabinet_q.where(students_of(course_ids))
     students_total = int(await db.scalar(students_q) or 0)
     students_with_cabinet = int(await db.scalar(cabinet_q) or 0)
 

@@ -49,7 +49,7 @@ export default function ManagerExamTopicsView() {
     <div className="page-container-wide space-y-5">
       <PageHeader
         title="İmtahan mövzuları"
-        subtitle="Administratorun göndərdiyi imtahan mövzularını kursunuzun loqosu, ünvanı və nömrəsi ilə brendli foto kimi yükləyin və şagirdlərinizə açın."
+        subtitle="Administratorun göndərdiyi imtahan mövzularını kursunuzun loqosu, ünvanı və nömrəsi ilə brendli foto kimi yükləyin və kursunuzdan bilet alan şagirdlərə açın."
       />
 
       {first ? (

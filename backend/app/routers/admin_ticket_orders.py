@@ -6,6 +6,7 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import ticket_links
 from app.database import get_db
 from app.deps import require_admin
 from app.models.entities import Course, Exam, ExamTicket, Student, TicketOrder, TicketOrderStatus, User
@@ -397,7 +398,7 @@ async def admin_courses_sales_overview(
     student_counts = {
         cid: int(cnt)
         for cid, cnt in (
-            await db.execute(select(Student.course_id, func.count()).where(Student.course_id.is_not(None)).group_by(Student.course_id))
+            await db.execute(ticket_links(ExamTicket.course_id, func.count(TicketOrder.student_id.distinct())).group_by(ExamTicket.course_id))
         ).all()
     }
     q = (

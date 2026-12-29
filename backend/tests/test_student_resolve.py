@@ -80,7 +80,10 @@ def test_resolve_student_id_from_scan_db():
             )
         )
         db.add(Course(id=1, name="C", description=None, manager_id=1, is_active=True))
-        db.add(Student(course_id=1, student_number="654321", full_name="Test"))
+        from tests.test_student_course import ticket_for
+
+        db.add(Student(id=1, student_number="654321", full_name="Test"))
+        db.add_all(ticket_for(1, 1))
         db.commit()
         exam = SimpleNamespace(course_id=1)
         tc = {

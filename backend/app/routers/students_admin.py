@@ -4,19 +4,19 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import require_account_admin, staff_scope
 from app.config import get_settings
 from app.database import get_db
 from app.deps import get_current_user, require_admin
-from app.models.entities import Course, CourseOperator, Student, User, UserRole
+from app.models.entities import Course, CourseOperator, ScanResult, Student, User, UserRole
 from app.schemas.auth import TokenResponse, UserOut
 from app.schemas.courses import (
     AdminStudentCreate,
     AdminStudentUpdate,
-    StudentAssignCourse,
     StudentListPageOut,
     StudentLoginCreate,
     StudentOut,
@@ -132,18 +132,11 @@ async def admin_list_students(
     return await query_students_page(db, params)
 
 
-async def _require_student_access(student_id: int, user: User, db: AsyncSession) -> Student:
+async def _require_student_access(student_id: int, user: User, db: AsyncSession) -> tuple[Student, list[int] | None]:
     st = await db.get(Student, student_id)
     if st is None:
         raise HTTPException(status_code=404, detail="Şagird tapılmadı")
-    if st.course_id is None:
-        if user.role != UserRole.ADMIN:
-            raise HTTPException(status_code=403, detail="Kurssuz şagird yalnız admin üçün")
-    else:
-        from app.deps import ensure_course_access
-
-        await ensure_course_access(st.course_id, user, db)
-    return st
+    return st, await staff_scope(db, user, student_id)
 
 
 @router.get("/{student_id}/profile", response_model=StudentProfileOut)
@@ -152,9 +145,9 @@ async def admin_get_student_profile(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    st = await _require_student_access(student_id, user, db)
+    st, scope = await _require_student_access(student_id, user, db)
     login = await db.scalar(select(User).where(User.linked_student_id == student_id))
-    return await build_student_profile(db, st, account_user=login)
+    return await build_student_profile(db, st, account_user=login, scope=scope)
 
 
 @router.patch("/{student_id}", response_model=StudentProfileOut)
@@ -165,14 +158,8 @@ async def admin_update_student(
     user: User = Depends(get_current_user),
 ):
     """Şagird + Flutter kabinet profilini (User) birlikdə redaktə et."""
-    st = await _require_student_access(student_id, user, db)
-    if user.role != UserRole.ADMIN and user.role not in {UserRole.MANAGER, UserRole.OPERATOR}:
-        raise HTTPException(status_code=403, detail="Forbidden")
-    # Kurs yazma hüququ — kurslu şagirdlər üçün write
-    if st.course_id is not None and user.role != UserRole.ADMIN:
-        from app.deps import ensure_course_write
-
-        await ensure_course_write(st.course_id, user, db)
+    require_account_admin(user)
+    st, _ = await _require_student_access(student_id, user, db)
 
     data = payload.model_dump(exclude_unset=True)
     if not data:
@@ -187,24 +174,11 @@ async def admin_update_student(
             login.full_name = name
 
     if "student_number" in data and data["student_number"] is not None:
+        if data["student_number"] != st.student_number and await db.scalar(
+            select(Student.id).where(Student.student_number == data["student_number"], Student.id != st.id).limit(1)
+        ):
+            raise HTTPException(status_code=400, detail="Bu kod artıq istifadə olunur")
         st.student_number = data["student_number"]
-
-    if "course_id" in data and data["course_id"] is not None:
-        if user.role != UserRole.ADMIN:
-            raise HTTPException(status_code=403, detail="Kurs dəyişmək yalnız admin üçündür")
-        course = await db.get(Course, data["course_id"])
-        if course is None:
-            raise HTTPException(status_code=404, detail="Kurs tapılmadı")
-        conflict = await db.scalar(
-            select(Student.id).where(
-                Student.course_id == data["course_id"],
-                Student.student_number == st.student_number,
-                Student.id != st.id,
-            )
-        )
-        if conflict is not None:
-            raise HTTPException(status_code=400, detail="Bu kursda eyni kod artıq var")
-        st.course_id = data["course_id"]
 
     # Kabinet yoxdursa: yalnız e-poçt/FIN + şifrə ilə yaradıla bilər
     if login is None:
@@ -322,11 +296,8 @@ async def admin_reset_student_password(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    st = await _require_student_access(student_id, user, db)
-    if st.course_id is not None and user.role != UserRole.ADMIN:
-        from app.deps import ensure_course_write
-
-        await ensure_course_write(st.course_id, user, db)
+    require_account_admin(user)
+    await _require_student_access(student_id, user, db)
     login = await db.scalar(select(User).where(User.linked_student_id == student_id))
     if login is None:
         raise HTTPException(status_code=404, detail="Kabinet hesabı yoxdur")
@@ -356,40 +327,13 @@ async def admin_create_student(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin),
 ):
-    """Admin: kurssuz və ya kurs ilə şagird; istəyə bağlı e-poçt/şifrə ilə kabinet."""
-    if payload.course_id is not None:
-        course = await db.get(Course, payload.course_id)
-        if course is None:
-            raise HTTPException(status_code=404, detail="Kurs tapılmadı")
-        if not payload.student_number:
-            raise HTTPException(status_code=400, detail="Kurs ilə yaradarkən 6 rəqəmli kod lazımdır")
-        code = payload.student_number
-        # Prefer enrolling orphan with same code
-        orphan = await db.scalar(
-            select(Student).where(Student.course_id.is_(None), Student.student_number == code)
-        )
-        if orphan is not None:
-            orphan.course_id = payload.course_id
-            orphan.full_name = payload.full_name.strip()
-            entity = orphan
-        else:
-            entity = Student(
-                course_id=payload.course_id,
-                student_number=code,
-                full_name=payload.full_name.strip(),
-            )
-            db.add(entity)
-    else:
-        try:
-            code = await allocate_platform_student_number(db, payload.student_number)
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        entity = Student(
-            course_id=None,
-            student_number=code,
-            full_name=payload.full_name.strip(),
-        )
-        db.add(entity)
+    """Admin: şagird qeydi; istəyə bağlı e-poçt/şifrə ilə kabinet."""
+    try:
+        code = await allocate_platform_student_number(db, payload.student_number)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    entity = Student(course_id=None, student_number=code, full_name=payload.full_name.strip())
+    db.add(entity)
 
     create_login = bool(payload.password and (payload.email or payload.fin_code))
     if create_login:
@@ -424,36 +368,24 @@ async def admin_create_student(
     return StudentOut.model_validate(entity)
 
 
-@router.post("/{student_id}/assign-course", response_model=StudentOut)
-async def admin_assign_course(
+@router.delete("/{student_id}")
+async def admin_delete_student(
     student_id: int,
-    payload: StudentAssignCourse,
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_admin),
 ):
-    st = await db.get(Student, student_id)
-    if st is None:
-        raise HTTPException(status_code=404, detail="Şagird tapılmadı")
-    course = await db.get(Course, payload.course_id)
-    if course is None:
-        raise HTTPException(status_code=404, detail="Kurs tapılmadı")
-    conflict = await db.scalar(
-        select(Student.id).where(
-            Student.course_id == payload.course_id,
-            Student.student_number == st.student_number,
-            Student.id != st.id,
-        )
-    )
-    if conflict is not None:
-        raise HTTPException(status_code=400, detail="Bu kursda eyni kod artıq var")
-    st.course_id = payload.course_id
+    st, _ = await _require_student_access(student_id, user, db)
+    login = await db.scalar(select(User).where(User.linked_student_id == student_id))
+    if login is not None:
+        raise HTTPException(status_code=400, detail="Əvvəlcə kabineti silin")
+    await db.execute(update(ScanResult).where(ScanResult.student_id == student_id).values(student_id=None))
     try:
+        await db.delete(st)
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
-        raise HTTPException(status_code=400, detail="Kursa yazıla bilmədi") from exc
-    await db.refresh(st)
-    return StudentOut.model_validate(st)
+        raise HTTPException(status_code=409, detail="Şagird silinə bilmədi — əlaqəli qeydlər qalıb.") from exc
+    return {"ok": True}
 
 
 @router.post("/{student_id}/login", response_model=UserOut)

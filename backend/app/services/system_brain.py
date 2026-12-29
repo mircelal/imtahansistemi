@@ -9,6 +9,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import students_of
 from app.models.entities import (
     AuditLog,
     Course,
@@ -143,7 +144,7 @@ async def snapshot(db: AsyncSession, user: User) -> str:
             lines.append("Bu hesaba kurs bağlı deyil.")
             return "\n".join(lines)
         exam_q = exam_q.where(Exam.course_id.in_(course_ids))
-        student_q = student_q.where(Student.course_id.in_(course_ids))
+        student_q = student_q.where(students_of(course_ids))
         course_q = course_q.where(Course.id.in_(course_ids))
         recent_q = recent_q.where(Exam.course_id.in_(course_ids))
     lines.append(

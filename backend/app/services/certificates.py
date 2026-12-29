@@ -21,6 +21,7 @@ from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import ticket_links
 from app.models.entities import (
     Certificate,
     CertificateProgram,
@@ -208,21 +209,28 @@ async def best_results(
     return best
 
 
-async def _student_courses(db: AsyncSession, ids: set[int]) -> dict[int, int | None]:
+async def _student_courses(db: AsyncSession, ids: set[int]) -> set[tuple[int, int, int]]:
+    """(şagird, imtahan, kurs) — təsdiqlənmiş biletlər üzrə."""
+    from app.models.entities import ExamTicket, TicketOrder
+
     if not ids:
-        return {}
-    rows = await db.execute(select(Student.id, Student.course_id).where(Student.id.in_(ids)))
-    return {int(i): c for i, c in rows.all()}
+        return set()
+    rows = await db.execute(
+        ticket_links(TicketOrder.student_id, ExamTicket.exam_id, ExamTicket.course_id).where(
+            TicketOrder.student_id.in_(ids), ExamTicket.exam_id.is_not(None)
+        )
+    )
+    return {(int(s), int(e), int(c)) for s, e, c in rows.all()}
 
 
-def in_scope(program: CertificateProgram, b: _Best, student_course: dict[int, int | None]) -> bool:
+def in_scope(program: CertificateProgram, b: _Best, student_course: set[tuple[int, int, int]]) -> bool:
     if program.course_id is None:
         return True
-    return b.exam.course_id == program.course_id or student_course.get(b.student_id) == program.course_id
+    return b.exam.course_id == program.course_id or (b.student_id, b.exam.id, program.course_id) in student_course
 
 
 def placed_by_exam(
-    program: CertificateProgram, best: dict[tuple[int, int], _Best], student_course: dict[int, int | None]
+    program: CertificateProgram, best: dict[tuple[int, int], _Best], student_course: set[tuple[int, int, int]]
 ) -> dict[int, list[Placed]]:
     groups: dict[int, list[_Best]] = defaultdict(list)
     for b in best.values():
@@ -302,7 +310,7 @@ async def _sync_program(
     db: AsyncSession,
     program: CertificateProgram,
     best: dict[tuple[int, int], _Best],
-    student_course: dict[int, int | None],
+    student_course: set[tuple[int, int, int]],
     stats: dict[str, int],
 ) -> None:
     existing = {

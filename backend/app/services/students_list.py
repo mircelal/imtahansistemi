@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from sqlalchemy import asc, desc, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import latest_course_id, result_of, students_of
 from app.models.entities import Course, ResultStatus, ScanResult, ScanSession, Student, User
 from app.schemas.courses import StudentListPageOut, StudentListRowOut, StudentsSummaryOut
 from app.services.student_profile import percent_for_result
@@ -22,7 +23,15 @@ class StudentListParams:
     offset: int = 0
 
 
-def _stats_subq():
+def _scope(course_id, course_ids):
+    return [course_id] if course_id is not None else course_ids
+
+
+def _result_scope(scope):
+    return [] if scope is None else [result_of(scope, ScanResult.student_id, ScanSession.exam_id)]
+
+
+def _stats_subq(scope=None):
     return (
         select(
             ScanResult.student_id.label("student_id"),
@@ -30,11 +39,12 @@ def _stats_subq():
             func.max(ScanResult.processed_at).label("last_graded_at"),
         )
         .join(ScanSession, ScanResult.session_id == ScanSession.id)
+        .where(*_result_scope(scope))
         .group_by(ScanResult.student_id)
     ).subquery()
 
 
-def _latest_result_subq():
+def _latest_result_subq(scope=None):
     ranked = (
         select(
             ScanResult.student_id.label("student_id"),
@@ -45,6 +55,8 @@ def _latest_result_subq():
             .over(partition_by=ScanResult.student_id, order_by=ScanResult.processed_at.desc())
             .label("rn"),
         )
+        .join(ScanSession, ScanResult.session_id == ScanSession.id)
+        .where(*_result_scope(scope))
     ).subquery()
     return select(ranked).where(ranked.c.rn == 1).subquery()
 
@@ -52,12 +64,12 @@ def _latest_result_subq():
 def _student_filters(params: StudentListParams):
     clauses = []
     if params.course_id is not None:
-        clauses.append(Student.course_id == params.course_id)
+        clauses.append(students_of(params.course_id))
     elif params.course_ids is not None:
         if not params.course_ids:
             clauses.append(False)
         else:
-            clauses.append(Student.course_id.in_(params.course_ids))
+            clauses.append(students_of(params.course_ids))
 
     if params.search:
         term = f"%{params.search.strip()}%"
@@ -79,8 +91,9 @@ def _student_filters(params: StudentListParams):
 
 
 async def query_students_page(db: AsyncSession, params: StudentListParams) -> StudentListPageOut:
-    stats = _stats_subq()
-    latest = _latest_result_subq()
+    scope = _scope(params.course_id, params.course_ids)
+    stats = _stats_subq(scope)
+    latest = _latest_result_subq(scope)
     filters = _student_filters(params)
 
     count_q = (
@@ -103,11 +116,12 @@ async def query_students_page(db: AsyncSession, params: StudentListParams) -> St
             latest.c.max_score.label("last_max_score"),
             latest.c.status.label("last_status"),
             Course.name.label("course_name"),
+            Course.id.label("course_id"),
         )
         .outerjoin(User, User.linked_student_id == Student.id)
         .outerjoin(stats, stats.c.student_id == Student.id)
         .outerjoin(latest, latest.c.student_id == Student.id)
-        .outerjoin(Course, Course.id == Student.course_id)
+        .outerjoin(Course, Course.id == latest_course_id(Student.id, scope))
         .where(*filters)
     )
 
@@ -139,6 +153,7 @@ async def query_students_page(db: AsyncSession, params: StudentListParams) -> St
         last_max,
         last_status,
         course_name,
+        course_id,
     ) in rows:
         last_pct = None
         if last_score is not None and last_max is not None and last_status != ResultStatus.ERROR:
@@ -154,8 +169,8 @@ async def query_students_page(db: AsyncSession, params: StudentListParams) -> St
         items.append(
             StudentListRowOut(
                 id=st.id,
-                course_id=st.course_id,
-                course_name=course_name or ("Kurs təyin olunmayıb" if st.course_id is None else "—"),
+                course_id=course_id,
+                course_name=course_name or "Bilet yoxdur",
                 student_number=st.student_number,
                 full_name=st.full_name,
                 created_at=st.created_at,
@@ -182,11 +197,11 @@ async def query_students_summary(
         User, User.linked_student_id == Student.id
     )
     if course_id is not None:
-        st_q = st_q.where(Student.course_id == course_id)
+        st_q = st_q.where(students_of(course_id))
     elif course_ids is not None:
         if not course_ids:
             return StudentsSummaryOut()
-        st_q = st_q.where(Student.course_id.in_(course_ids))
+        st_q = st_q.where(students_of(course_ids))
 
     rows = (await db.execute(st_q)).all()
     total = len(rows)
@@ -203,7 +218,7 @@ async def query_students_summary(
                     func.count(func.distinct(ScanSession.exam_id)),
                 )
                 .join(ScanSession, ScanResult.session_id == ScanSession.id)
-                .where(ScanResult.student_id.in_(student_ids))
+                .where(ScanResult.student_id.in_(student_ids), *_result_scope(_scope(course_id, course_ids)))
                 .group_by(ScanResult.student_id)
             )
         ).all()

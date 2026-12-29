@@ -6,6 +6,7 @@ from statistics import median, pstdev
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import latest_course_id, result_of
 from app.models.entities import (
     Course,
     Exam,
@@ -56,15 +57,19 @@ async def build_student_profile(
     student: Student,
     *,
     account_user: User | None = None,
+    scope: list[int] | None = None,
 ) -> StudentProfileOut:
-    home_course = await db.get(Course, student.course_id) if student.course_id is not None else None
-    course_name = (home_course.name if home_course else "") or "Kurs təyin olunmayıb"
+    """scope: kurs işçisi baxırsa, yalnız həmin kursların biletləri və nəticələri."""
+    staff_cids = scope
+    home_course = await db.scalar(select(Course).where(Course.id == latest_course_id(student.id, scope)))
+    course_name = (home_course.name if home_course else "") or "Bilet yoxdur"
 
     stmt = (
         select(ScanResult, ScanSession, Exam)
         .join(ScanSession, ScanResult.session_id == ScanSession.id)
         .join(Exam, ScanSession.exam_id == Exam.id)
         .where(ScanResult.student_id == student.id)
+        .where(*([result_of(scope, ScanResult.student_id, Exam.id)] if scope is not None else []))
         .order_by(ScanResult.processed_at.desc())
     )
     rows = (await db.execute(stmt)).all()
@@ -205,7 +210,7 @@ async def build_student_profile(
         id=student.id,
         student_number=student.student_number,
         full_name=student.full_name,
-        course_id=student.course_id,
+        course_id=home_course.id if home_course else None,
         course_name=course_name,
         grade_level=student.grade_level,
         language_section=student.language_section,
@@ -251,6 +256,7 @@ async def build_student_profile(
         .join(Course, ExamTicket.course_id == Course.id)
         .outerjoin(Exam, ExamTicket.exam_id == Exam.id)
         .where(or_(*reg_filters))
+        .where(*([ExamTicket.course_id.in_(staff_cids)] if staff_cids is not None else []))
         .order_by(TicketOrder.created_at.desc())
     )
     reg_rows = (await db.execute(reg_stmt)).all()
@@ -258,9 +264,6 @@ async def build_student_profile(
     registrations = []
     course_names_set: list[str] = []
     seen_course_names: set[str] = set()
-    if home_course and home_course.name:
-        course_names_set.append(home_course.name)
-        seen_course_names.add(home_course.name)
     from app.services.admit_card import admit_page_url
     from app.services.seating import seats_for
     from app.services.ticket_helpers import sale_grade_level, sale_language_section
@@ -301,13 +304,9 @@ async def build_student_profile(
                 language_section=order.language_section or sale_language_section(student, exam),
             )
         )
-        if course.name and course.name not in seen_course_names:
+        if order.status.value == "confirmed" and course.name and course.name not in seen_course_names:
             seen_course_names.add(course.name)
             course_names_set.append(course.name)
-    for name in scope_names.values():
-        if name and name not in seen_course_names:
-            seen_course_names.add(name)
-            course_names_set.append(name)
 
     summary.courses = course_names_set
 

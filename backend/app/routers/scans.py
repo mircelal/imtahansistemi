@@ -12,6 +12,7 @@ from fastapi.responses import Response
 from sqlalchemy import delete, or_, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import courses_of_student, staff_scope, students_of
 from app.celery_worker import celery_app
 from app.config import get_settings
 from app.database import get_db
@@ -227,7 +228,7 @@ async def _rebind_unlinked_students_for_session(
                 await db.scalars(
                     select(Student)
                     .where(
-                        Student.course_id.in_(target_course_ids),
+                        students_of(target_course_ids),
                         Student.student_number == code,
                     )
                     .limit(2)
@@ -457,10 +458,10 @@ async def ensure_scan_result_edit_access(
         pass
     if result.student_id is None:
         raise HTTPException(status_code=403, detail="Forbidden")
-    student = await db.get(Student, result.student_id)
-    if student is None or student.course_id is None:
+    exam_id = await db.scalar(select(ScanSession.exam_id).where(ScanSession.id == result.session_id))
+    if exam_id is None:
         raise HTTPException(status_code=403, detail="Forbidden")
-    await ensure_course_access(student.course_id, user, db)
+    await staff_scope(db, user, result.student_id, exam_id)
 
 
 @router.post("/sessions", response_model=ScanSessionOut)
@@ -1371,15 +1372,15 @@ async def assign_student_to_result(
         if exam.course_id is None:
             raise HTTPException(status_code=400, detail="Kurssuz imtahanda şagird kodu təyin olunmur")
         student = await db.scalar(
-            select(Student).where(Student.course_id == exam.course_id, Student.student_number == num)
+            select(Student).where(students_of(exam.course_id), Student.student_number == num)
         )
     else:
         raise HTTPException(status_code=400, detail="student_id və ya student_number tələb olunur")
 
     if student is None:
         raise HTTPException(status_code=404, detail="Şagird tapılmadı")
-    if exam.course_id is not None and student.course_id != exam.course_id:
-        raise HTTPException(status_code=400, detail="Şagird bu imtahanın kursuna aid deyil")
+    if exam.course_id is not None and exam.course_id not in await courses_of_student(db, student.id):
+        raise HTTPException(status_code=400, detail="Şagird bu imtahanın kursundan bilet almayıb")
 
     merged = dict(row.detected_answers or {})
     num = str(student.student_number)

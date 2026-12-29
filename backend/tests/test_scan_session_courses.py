@@ -28,6 +28,7 @@ from app.services.report_analytics import (
     visible_scan_session_ids_for_exam,
 )
 from app.services.student_resolve import resolve_student_id_from_scan
+from tests.test_student_course import ticket_for
 
 
 class _AsyncSessionAdapter:
@@ -86,6 +87,9 @@ def test_resolve_student_prefers_target_course_ids():
         s2 = Student(course_id=c2.id, full_name="B Şagird", student_number="123456")
         s3 = Student(course_id=c2.id, full_name="Unikal", student_number="654321")
         db.add_all([s1, s2, s3])
+        db.flush()
+        for s in (s1, s2, s3):
+            db.add_all(ticket_for(s.id, s.course_id))
         db.commit()
 
         platform_exam = SimpleNamespace(course_id=None)
@@ -138,6 +142,8 @@ def test_scan_session_target_courses_visible_to_selected_managers_only():
                 created_by_id=admin.id,
             )
             db.add(exam)
+            await db.flush()
+            db.add_all(ticket_for(st1.id, c1.id, exam.id))
             await db.flush()
 
             sess_a = ScanSession(exam_id=exam.id, operator_id=admin.id, status=SessionStatus.DONE)

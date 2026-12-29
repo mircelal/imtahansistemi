@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import result_of, staff_scope
 from app.database import get_db
 from app.deps import ensure_exam_access, ensure_course_access, get_current_user
 from app.models.entities import AnswerKey, Exam, ResultStatus, ScanResult, ScanSession, Student, User, UserRole
@@ -184,15 +185,12 @@ async def student_history(
     student = await db.get(Student, student_id)
     if student is None:
         raise HTTPException(status_code=404, detail="Student not found")
-    if student.course_id is None:
-        if user.role != UserRole.ADMIN:
-            raise HTTPException(status_code=403, detail="Forbidden")
-    else:
-        await ensure_course_access(student.course_id, user, db)
+    scope = await staff_scope(db, user, student_id)
     stmt = (
         select(ScanResult, ScanSession)
         .join(ScanSession, ScanResult.session_id == ScanSession.id)
         .where(ScanResult.student_id == student_id)
+        .where(*([result_of(scope, ScanResult.student_id, ScanSession.exam_id)] if scope is not None else []))
         .order_by(ScanResult.processed_at.desc())
     )
     rows = (await db.execute(stmt)).all()

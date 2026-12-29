@@ -350,8 +350,6 @@ async def listing_prices_for_linked_student(
         .join(Exam, Exam.id == CourseExamListing.exam_id)
         .where(CourseExamListing.is_active.is_(True))
     )
-    if student.course_id is not None:
-        stmt = stmt.where(CourseExamListing.course_id == int(student.course_id))
     rows = (await db.execute(stmt)).all()
     listing_ids = [int(listing.id) for listing, _exam in rows]
     grade_map: dict[int, list[CourseExamListingGradePrice]] = {lid: [] for lid in listing_ids}

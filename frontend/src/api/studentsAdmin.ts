@@ -88,11 +88,8 @@ export async function createAdminStudent(payload: {
   return data;
 }
 
-export async function assignStudentCourse(studentId: number, courseId: number) {
-  const { data } = await api.post(`/api/admin/students/${studentId}/assign-course`, {
-    course_id: courseId,
-  });
-  return data;
+export async function deleteAdminStudent(studentId: number) {
+  await api.delete(`/api/admin/students/${studentId}`);
 }
 
 export async function createAdminStudentLogin(

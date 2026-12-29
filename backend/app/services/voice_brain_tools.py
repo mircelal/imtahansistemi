@@ -18,6 +18,7 @@ from typing import Any
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.student_course import latest_course_id, result_of, students_of
 from app.models.entities import (
     Course,
     CourseOperator,
@@ -334,7 +335,7 @@ async def query_courses_list(db: AsyncSession, user: User) -> BrainActionResult:
     cards: list[dict[str, Any]] = []
     for c in courses:
         st_cnt = int(
-            await db.scalar(select(func.count()).select_from(Student).where(Student.course_id == c.id)) or 0
+            await db.scalar(select(func.count()).select_from(Student).where(students_of(c.id))) or 0
         )
         cards.append({
             "kind": "course",
@@ -403,7 +404,7 @@ async def query_students_list(
     if cids is not None:
         if not cids:
             return BrainActionResult(answer="Hesabınıza bağlı kurs tapılmadı.")
-        stmt = stmt.where(Student.course_id.in_(cids))
+        stmt = stmt.where(students_of(cids))
     if grade_level is not None:
         stmt = stmt.where(Student.grade_level == grade_level)
 
@@ -491,7 +492,7 @@ async def query_student_exam_results(
     if cids is not None:
         if not cids:
             return BrainActionResult(answer="Hesabınıza bağlı kurs tapılmadı.")
-        stmt = stmt.where(Student.course_id.in_(cids))
+        stmt = stmt.where(students_of(cids))
 
     students = list((await db.scalars(stmt.order_by(Student.id.desc()).limit(3000))).all())
     q_tokens = [_fuzzy_name(strip_az_suffix(t)) for t in norm_az(student_query).split() if len(t) >= 2]
@@ -509,7 +510,7 @@ async def query_student_exam_results(
         return None
 
     st = matches[0]
-    course = await db.get(Course, st.course_id) if st.course_id else None
+    course = await db.scalar(select(Course).where(Course.id == latest_course_id(st.id, cids)))
 
     scan_rows = (
         await db.execute(
@@ -517,6 +518,7 @@ async def query_student_exam_results(
             .join(ScanSession, ScanSession.id == ScanResult.session_id)
             .join(Exam, Exam.id == ScanSession.exam_id)
             .where(ScanResult.student_id == st.id, ScanResult.status == ResultStatus.OK)
+            .where(*([result_of(cids, ScanResult.student_id, Exam.id)] if cids is not None else []))
             .order_by(desc(ScanResult.processed_at), desc(ScanResult.id))
             .limit(limit * 2)
         )
@@ -527,6 +529,7 @@ async def query_student_exam_results(
             select(ExamAttempt, Exam)
             .join(Exam, Exam.id == ExamAttempt.exam_id)
             .where(ExamAttempt.student_id == st.id, ExamAttempt.submitted_at.is_not(None))
+            .where(*([result_of(cids, ExamAttempt.student_id, Exam.id)] if cids is not None else []))
             .order_by(desc(ExamAttempt.submitted_at), desc(ExamAttempt.id))
             .limit(limit * 2)
         )
@@ -655,8 +658,8 @@ async def query_top_students(
     )
 
     if cids is not None:
-        scan_stmt = scan_stmt.where(Student.course_id.in_(cids))
-        att_stmt = att_stmt.where(Student.course_id.in_(cids))
+        scan_stmt = scan_stmt.where(result_of(cids, ScanResult.student_id, Exam.id))
+        att_stmt = att_stmt.where(result_of(cids, ExamAttempt.student_id, Exam.id))
     if grade_level is not None:
         scan_stmt = scan_stmt.where(Student.grade_level == grade_level)
         att_stmt = att_stmt.where(Student.grade_level == grade_level)
@@ -745,7 +748,7 @@ async def query_sales_and_balance(
         w_q = w_q.where(WalletTransaction.course_id.in_(cids))
         t_cnt_q = t_cnt_q.where(TicketOrder.course_id.in_(cids))
         t_sum_q = t_sum_q.where(TicketOrder.course_id.in_(cids))
-        st_q = st_q.where(Student.course_id.in_(cids))
+        st_q = st_q.where(students_of(cids))
 
     bal_azn = round(int(await db.scalar(w_q) or 0) / 100.0, 2)
     t_cnt = int(await db.scalar(t_cnt_q) or 0)

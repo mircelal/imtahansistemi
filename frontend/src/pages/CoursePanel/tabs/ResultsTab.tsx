@@ -19,7 +19,7 @@ export default function ResultsTab({ courseId }: Props) {
       <div>
         <h2 className="text-lg font-semibold text-slate-900">Şagird nəticələri</h2>
         <p className="text-sm text-slate-600">
-          Bu kursun şagirdlərinin skan nəticələri — imtahanı admin yoxlasa da burada görünür. Cavabları
+          Bu kursdan bilet almış şagirdlərin skan nəticələri — imtahanı admin yoxlasa da burada görünür. Cavabları
           skan panelində manual düzəldə bilərsiniz.
         </p>
       </div>
