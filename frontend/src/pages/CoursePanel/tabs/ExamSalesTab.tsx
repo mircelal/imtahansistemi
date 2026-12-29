@@ -25,7 +25,7 @@ import Button from "../../../components/ui/Button";
 import Badge from "../../../components/ui/Badge";
 import EmptyState from "../../../components/ui/EmptyState";
 import { examTypeLabel } from "../../bookletSales/hierarchy";
-import SeatingPanel from "./SeatingPanel";
+import SeatingPanel, { useSeatLabels } from "./SeatingPanel";
 
 type Props = { courseId: number };
 
@@ -335,6 +335,9 @@ export function ExamSaleApplicationsPanel({
     retry: false,
   });
 
+  const seats = useSeatLabels(courseId);
+  const seatOf = (orderId: number | null) => (orderId != null ? seats.get(orderId) : undefined);
+
   const refresh = async () => {
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["course-exam-applications", courseId] }),
@@ -389,6 +392,9 @@ export function ExamSaleApplicationsPanel({
               <p className="text-[13px] text-[#6e6e73]">
                 {row.grade_level}-ci sinif · {row.price_amount.toFixed(2)} {row.currency} · {cancelLabel(row)}
               </p>
+              {seatOf(row.ticket_order_id) ? (
+                <p className="text-[13px] font-semibold text-[#007aff]">{seatOf(row.ticket_order_id)}</p>
+              ) : null}
             </button>
             {row.status === "pending" ? (
               <div className="flex flex-wrap gap-2">
@@ -475,6 +481,9 @@ export function ExamSaleApplicationsPanel({
           <p className="text-[13px] text-[#6e6e73]">
             Snapshot qiymət: {selected.price_amount.toFixed(2)} {selected.currency}
           </p>
+          {seatOf(selected.ticket_order_id) ? (
+            <p className="text-[13px] font-semibold text-[#007aff]">{seatOf(selected.ticket_order_id)}</p>
+          ) : null}
           {selected.ticket_order_id ? (
             <p className="text-[13px] text-[#6e6e73]">Bilet sifarişi: #{selected.ticket_order_id}</p>
           ) : null}
@@ -547,6 +556,9 @@ export function ExamSaleApplicationsPanel({
               <p className="text-[13px] text-[#6e6e73]">
                 İmtahan #{p.exam_id} · {p.grade_level}-ci sinif · FIN {p.fin_code || "—"}
               </p>
+              {seatOf(p.ticket_order_id) ? (
+                <p className="text-[13px] font-semibold text-[#007aff]">{seatOf(p.ticket_order_id)}</p>
+              ) : null}
             </Card>
           ))
         )}

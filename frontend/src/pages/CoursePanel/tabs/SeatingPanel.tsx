@@ -52,11 +52,34 @@ section{break-after:page}section:last-child{break-after:auto}</style>${body}`);
   return true;
 }
 
+const seatingPath = (courseId: number) => `/api/course-exam-sales/courses/${courseId}/seating`;
+const seatRange = (c: string) => (validCap(c) ? (Number(c) === 1 ? "Yer 1" : `Yer 1–${Number(c)}`) : "");
+const seatNumbers = (n: number) => Array.from({ length: n }, (_, i) => i + 1);
+
+function useSeating(courseId: number) {
+  return useQuery({
+    queryKey: ["course-seating", courseId],
+    queryFn: async () => (await api.get<Seating>(seatingPath(courseId))).data,
+    retry: false,
+  });
+}
+
+/** Bilet sifarişi → «Otaq 1 · Yer 5» */
+export function useSeatLabels(courseId: number) {
+  const { data } = useSeating(courseId);
+  const names = new Map((data?.rooms ?? []).map((r) => [r.id, r.name]));
+  return new Map(
+    (data?.participants ?? [])
+      .filter((p) => p.room_id != null)
+      .map((p) => [p.order_id, `Otaq ${names.get(p.room_id!)} · Yer ${p.seat_number}`]),
+  );
+}
+
 export default function SeatingPanel({ courseId }: { courseId: number }) {
   const qc = useQueryClient();
-  const base = `/api/course-exam-sales/courses/${courseId}/seating`;
+  const base = seatingPath(courseId);
   const key = ["course-seating", courseId];
-  const { data, isError } = useQuery({ queryKey: key, queryFn: async () => (await api.get<Seating>(base)).data, retry: false });
+  const { data, isError } = useSeating(courseId);
   const [draftState, setDrafts] = useState<Draft[] | null>(null);
   const [caps, setCaps] = useState<Record<number, string>>({});
   const [scopePick, setScopePick] = useState("");
@@ -110,7 +133,7 @@ export default function SeatingPanel({ courseId }: { courseId: number }) {
   const capInput = (name: string, value: string, onChange: (v: string) => void, focus = false) => (
     <input
       aria-label={`Otaq ${name} tutumu`}
-      className={`${input} w-24 text-center`}
+      className={`${input} w-20 shrink-0 text-center`}
       inputMode="numeric"
       maxLength={4}
       placeholder="—"
@@ -136,9 +159,20 @@ export default function SeatingPanel({ courseId }: { courseId: number }) {
     if (!printRooms(scope[1], list)) setErr("Brauzer çap pəncərəsini blokladı");
   };
 
+  const startEdit = (p: Person) =>
+    setEdit({ id: p.order_id, room: p.room_id ?? data.rooms[0].id, seat: p.seat_number ? String(p.seat_number) : "" });
+  const move = async (id: number, room_id: number, seat_number: number | null) => {
+    if (await send("put", `/seats/${id}`, { room_id, seat_number })) setEdit(null);
+  };
+  const editing = people.find((p) => p.order_id === edit?.id);
+  const editRoom = blocks.find((b) => b.room.id === edit?.room);
+  const freeSeats = editRoom
+    ? seatNumbers(editRoom.room.capacity).filter((n) => !editRoom.people.some((p) => p.seat_number === n && p.order_id !== edit?.id))
+    : [];
+
   const row = (p: Person) => (
     <div key={p.order_id} className="flex flex-wrap items-center gap-3 border-t border-black/5 py-2 text-[14px]">
-      <span className="w-14 font-semibold">{p.seat_number ? `№ ${p.seat_number}` : "—"}</span>
+      <span className="w-20 font-semibold">{p.seat_number ? `Yer ${p.seat_number}` : "—"}</span>
       <span className="min-w-[140px] flex-1">
         {p.student_name} <span className="text-[12px] text-[#6e6e73]">{[p.work_number, group(p)].filter(Boolean).join(" · ")}</span>
       </span>
@@ -147,14 +181,15 @@ export default function SeatingPanel({ courseId }: { courseId: number }) {
           <select aria-label="Otaq" className={input} value={edit.room} onChange={(e) => setEdit({ ...edit, room: Number(e.target.value), seat: "" })}>
             {data.rooms.map((r) => <option key={r.id} value={r.id}>Otaq {r.name}</option>)}
           </select>
-          <input aria-label="Yer" className={`${input} w-24`} inputMode="numeric" placeholder="Yer" value={edit.seat} onChange={(e) => setEdit({ ...edit, seat: e.target.value })} />
-          <Button type="button" size="sm" disabled={busy} onClick={async () => {
-            if (await send("put", `/seats/${p.order_id}`, { room_id: edit.room, seat_number: edit.seat ? Number(edit.seat) || 0 : null })) setEdit(null);
-          }}>Saxla</Button>
+          <select aria-label="Yer" className={input} value={edit.seat} onChange={(e) => setEdit({ ...edit, seat: e.target.value })}>
+            <option value="">{freeSeats.length ? "İlk boş yer" : "Boş yer yoxdur"}</option>
+            {freeSeats.map((n) => <option key={n} value={n}>Yer {n}</option>)}
+          </select>
+          <Button type="button" size="sm" disabled={busy} onClick={() => void move(p.order_id, edit.room, edit.seat ? Number(edit.seat) : null)}>Saxla</Button>
           <Button type="button" size="sm" variant="ghost" onClick={() => setEdit(null)}>İmtina</Button>
         </span>
       ) : data.rooms.length ? (
-        <button type="button" className="font-semibold text-[#007aff]" onClick={() => setEdit({ id: p.order_id, room: p.room_id ?? data.rooms[0].id, seat: p.seat_number ? String(p.seat_number) : "" })}>
+        <button type="button" className="font-semibold text-[#007aff]" onClick={() => startEdit(p)}>
           Dəyiş
         </button>
       ) : null}
@@ -168,7 +203,7 @@ export default function SeatingPanel({ courseId }: { courseId: number }) {
         <p className="mt-1 text-[14px] text-[#6e6e73]">
           Müraciət təsdiqlənəndə şagirdə avtomatik otaq və yer verilir. Otaq yazılmayıbsa, bilet yersiz verilir.
         </p>
-        <form className="mt-4 max-w-sm" onSubmit={(e) => {
+        <form className="mt-4 max-w-md" onSubmit={(e) => {
           e.preventDefault();
           if (!busy) void saveRooms();
         }} onKeyDown={(e) => {
@@ -180,23 +215,25 @@ export default function SeatingPanel({ courseId }: { courseId: number }) {
           else if (validCap(e.target.value)) addDraft();
         }}>
           {data.rooms.length + drafts.length ? (
-            <div className="mb-1 flex gap-3 text-[13px] text-[#6e6e73]"><span className="w-28">Otaq</span><span className="w-24 text-center">Tutum</span></div>
+            <div className="mb-1 flex gap-2 px-0.5 text-[13px] text-[#6e6e73]"><span className="w-16 shrink-0">Otaq</span><span className="w-20 shrink-0 text-center">Yer sayı</span><span className="min-w-0 flex-1">Yerlər</span></div>
           ) : null}
           <div className="max-h-[420px] space-y-2 overflow-y-auto p-0.5 text-[14px]">
             {data.rooms.map((r) => (
-              <div key={r.id} className="flex items-center gap-3">
-                <strong className="w-28 truncate">Otaq {r.name}</strong>
+              <div key={r.id} className="flex items-center gap-2">
+                <strong className="w-16 shrink-0 truncate">Otaq {r.name}</strong>
                 {capInput(r.name, caps[r.id] ?? String(r.capacity), (v) => setCaps({ ...caps, [r.id]: v }))}
-                <button type="button" disabled={busy} aria-label={`Otaq ${r.name} sil`} className="px-2 font-semibold text-[#ff3b30]" onClick={() => {
+                <span className="min-w-0 flex-1 text-[#6e6e73]">{seatRange(caps[r.id] ?? String(r.capacity))}</span>
+                <button type="button" disabled={busy} aria-label={`Otaq ${r.name} sil`} className="shrink-0 px-1 font-semibold text-[#ff3b30]" onClick={() => {
                   if (window.confirm(`Otaq ${r.name} silinsin? Buradakı şagirdlərin yeri boşalacaq.`)) void send("delete", `/rooms/${r.id}`);
                 }}>Sil</button>
               </div>
             ))}
             {drafts.map((d, i) => (
-              <div key={d.name} className="flex items-center gap-3">
-                <strong className="w-28">Otaq {d.name}</strong>
+              <div key={d.name} className="flex items-center gap-2">
+                <strong className="w-16 shrink-0">Otaq {d.name}</strong>
                 {capInput(d.name, d.capacity, (v) => setDrafts(drafts.map((x, j) => (j === i ? { ...x, capacity: v } : x))), draftState != null && i === drafts.length - 1)}
-                <button type="button" disabled={busy} aria-label={`Otaq ${d.name} sil`} className="px-2 font-semibold text-[#ff3b30]" onClick={() => dropDraft(i)}>Sil</button>
+                <span className="min-w-0 flex-1 text-[#6e6e73]">{seatRange(d.capacity)}</span>
+                <button type="button" disabled={busy} aria-label={`Otaq ${d.name} sil`} className="shrink-0 px-1 font-semibold text-[#ff3b30]" onClick={() => dropDraft(i)}>Sil</button>
               </div>
             ))}
           </div>
@@ -219,15 +256,42 @@ export default function SeatingPanel({ courseId }: { courseId: number }) {
         </div>
       ) : null}
 
-      {(scope ? blocks : []).map((b) => (
-        <Card key={b.room.id} padding="none" className="p-4">
-          <div className="flex flex-wrap items-center gap-3 pb-2 text-[14px]">
-            <strong className="flex-1 text-[15px]">Otaq {b.room.name} <span className="font-normal text-[#6e6e73]">· {b.people.length}/{b.room.capacity} yer</span></strong>
-            {b.people.length ? <button type="button" className="font-semibold text-[#007aff]" onClick={() => print([b])}>Çap et</button> : null}
-          </div>
-          {b.people.map(row)}
-        </Card>
-      ))}
+      {data.rooms.length ? (
+        <p className="text-[13px] text-[#6e6e73]">
+          {editing
+            ? `${editing.student_name}: köçürmək üçün boş yerə basın.`
+            : scope
+              ? "Mavi yerlər tutulub. Şagirdin yerini dəyişmək üçün tutulan yerə basın."
+              : "Təsdiqlənmiş iştirakçı olanda yerlər avtomatik bölünəcək."}
+        </p>
+      ) : null}
+
+      {blocks.map((b) => {
+        const bySeat = new Map(b.people.map((p) => [p.seat_number, p]));
+        return (
+          <Card key={b.room.id} padding="none" className="p-4">
+            <div className="flex flex-wrap items-center gap-3 pb-2 text-[14px]">
+              <strong className="flex-1 text-[15px]">Otaq {b.room.name} <span className="font-normal text-[#6e6e73]">· {b.people.length}/{b.room.capacity} yer</span></strong>
+              {b.people.length ? <button type="button" className="font-semibold text-[#007aff]" onClick={() => print([b])}>Çap et</button> : null}
+            </div>
+            <div className="mb-3 grid max-h-64 grid-cols-[repeat(auto-fill,minmax(44px,1fr))] gap-1.5 overflow-y-auto">
+              {seatNumbers(b.room.capacity).map((n) => {
+                const who = bySeat.get(n);
+                const label = `Otaq ${b.room.name}, yer ${n}: ${who ? who.student_name : "boş"}`;
+                const tone = who ? (who.order_id === editing?.order_id ? "bg-[#1d1d1f] text-white" : "bg-[#007aff] text-white") : "bg-[#f2f2f7] text-[#6e6e73]";
+                return (
+                  <button key={n} type="button" title={label} aria-label={label} disabled={busy || (!who && !editing)}
+                    className={`h-10 rounded-[8px] text-[13px] font-semibold ${tone} ${!who && editing ? "ring-1 ring-inset ring-[#007aff]" : ""}`}
+                    onClick={() => (who ? startEdit(who) : editing && void move(editing.order_id, b.room.id, n))}>
+                    {n}
+                  </button>
+                );
+              })}
+            </div>
+            {b.people.map(row)}
+          </Card>
+        );
+      })}
 
       {data.rooms.length && unseated.length ? (
         <Card padding="none" className="p-4">
