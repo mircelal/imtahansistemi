@@ -18,6 +18,11 @@ type Person = {
   seat_number: number | null;
 };
 type Seating = { rooms: Room[]; participants: Person[] };
+type Draft = { name: string; capacity: string };
+
+const validCap = (c: string) => Number.isInteger(Number(c)) && Number(c) >= 1 && Number(c) <= 1000;
+const nextName = (rooms: { name: string }[]) =>
+  String(Math.max(0, ...rooms.map((r) => (/^\d+$/.test(r.name) ? Number(r.name) : 0))) + 1);
 
 const input = "min-h-10 rounded-[10px] border-0 bg-[#e8e8ed] px-3 text-[14px] text-[#1d1d1f]";
 const group = (p: Person) =>
@@ -52,8 +57,8 @@ export default function SeatingPanel({ courseId }: { courseId: number }) {
   const base = `/api/course-exam-sales/courses/${courseId}/seating`;
   const key = ["course-seating", courseId];
   const { data, isError } = useQuery({ queryKey: key, queryFn: async () => (await api.get<Seating>(base)).data, retry: false });
-  const [name, setName] = useState("");
-  const [capacity, setCapacity] = useState("20");
+  const [draftState, setDrafts] = useState<Draft[] | null>(null);
+  const [caps, setCaps] = useState<Record<number, string>>({});
   const [scopePick, setScopePick] = useState("");
   const [edit, setEdit] = useState<{ id: number; room: number; seat: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -74,15 +79,50 @@ export default function SeatingPanel({ courseId }: { courseId: number }) {
     }
   }
 
-  const valid = (n: string, c: string) => {
-    const ok = n.trim() && Number.isInteger(Number(c)) && Number(c) >= 1 && Number(c) <= 1000;
-    if (!ok) setErr("Otağın adını və 1–1000 arası tutumu yazın");
-    return Boolean(ok);
-  };
-
   if (isError) return <p className="text-[14px] text-[#ff3b30]">Otaqlar yüklənmədi</p>;
   if (!data) return null;
 
+  const drafts = draftState ?? (data.rooms.length ? [] : [{ name: "1", capacity: "" }]);
+  const changed = data.rooms.filter((r) => caps[r.id] != null && caps[r.id] !== String(r.capacity));
+  const dirty = changed.length > 0 || drafts.length > 0;
+  const total = [...data.rooms.map((r) => caps[r.id] ?? String(r.capacity)), ...drafts.map((d) => d.capacity)]
+    .reduce((sum, c) => sum + (validCap(c) ? Number(c) : 0), 0);
+  const addDraft = () => setDrafts([...drafts, { name: nextName([...data.rooms, ...drafts]), capacity: "" }]);
+  const dropDraft = (i: number) => {
+    const start = Number(nextName(data.rooms));
+    setDrafts(drafts.filter((_, j) => j !== i).map((d, j) => ({ ...d, name: String(start + j) })));
+  };
+
+  async function saveRooms() {
+    const bad = [...changed.map((r) => ({ name: r.name, capacity: caps[r.id] })), ...drafts].find((r) => !validCap(r.capacity));
+    if (bad) return setErr(`Otaq ${bad.name}: 1–1000 arası tutum yazın`);
+    setDrafts(drafts);
+    for (const r of changed) {
+      if (!(await send("put", `/rooms/${r.id}`, { name: r.name, capacity: Number(caps[r.id]) }))) return;
+    }
+    setCaps({});
+    for (let i = 0; i < drafts.length; i++) {
+      if (!(await send("post", "/rooms", { name: drafts[i].name, capacity: Number(drafts[i].capacity) }))) return;
+      setDrafts(drafts.slice(i + 1));
+    }
+  }
+
+  const capInput = (name: string, value: string, onChange: (v: string) => void, focus = false) => (
+    <input
+      aria-label={`Otaq ${name} tutumu`}
+      className={`${input} w-24 text-center`}
+      inputMode="numeric"
+      maxLength={4}
+      placeholder="—"
+      autoFocus={focus}
+      disabled={busy}
+      value={value}
+      onChange={(e) => {
+        setErr(null);
+        onChange(e.target.value.replace(/\D/g, ""));
+      }}
+    />
+  );
   const scopes = [...new Map([...data.participants].reverse().map((p) => [p.scope, p.scope_title])).entries()];
   const scope = scopes.find(([s]) => s === scopePick) ?? scopes[0];
   const people = data.participants.filter((p) => p.scope === scope?.[0]);
@@ -128,17 +168,43 @@ export default function SeatingPanel({ courseId }: { courseId: number }) {
         <p className="mt-1 text-[14px] text-[#6e6e73]">
           Müraciət təsdiqlənəndə şagirdə avtomatik otaq və yer verilir. Otaq yazılmayıbsa, bilet yersiz verilir.
         </p>
-        <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={async (e) => {
+        <form className="mt-4 max-w-sm" onSubmit={(e) => {
           e.preventDefault();
-          if (valid(name, capacity) && (await send("post", "/rooms", { name, capacity: Number(capacity) }))) setName("");
+          if (!busy) void saveRooms();
+        }} onKeyDown={(e) => {
+          if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
+          e.preventDefault();
+          const fields = [...e.currentTarget.querySelectorAll("input")];
+          const next = fields[fields.indexOf(e.target) + 1];
+          if (next) next.focus();
+          else if (validCap(e.target.value)) addDraft();
         }}>
-          <label className="text-[13px] text-[#6e6e73]">Otaq nömrəsi
-            <input className={`${input} mt-1 block w-36`} maxLength={32} placeholder="3" value={name} onChange={(e) => setName(e.target.value)} />
-          </label>
-          <label className="text-[13px] text-[#6e6e73]">Yer sayı
-            <input className={`${input} mt-1 block w-24`} inputMode="numeric" value={capacity} onChange={(e) => setCapacity(e.target.value)} />
-          </label>
-          <Button type="submit" size="sm" disabled={busy}>Otaq əlavə et</Button>
+          {data.rooms.length + drafts.length ? (
+            <div className="mb-1 flex gap-3 text-[13px] text-[#6e6e73]"><span className="w-28">Otaq</span><span className="w-24 text-center">Tutum</span></div>
+          ) : null}
+          <div className="max-h-[420px] space-y-2 overflow-y-auto p-0.5 text-[14px]">
+            {data.rooms.map((r) => (
+              <div key={r.id} className="flex items-center gap-3">
+                <strong className="w-28 truncate">Otaq {r.name}</strong>
+                {capInput(r.name, caps[r.id] ?? String(r.capacity), (v) => setCaps({ ...caps, [r.id]: v }))}
+                <button type="button" disabled={busy} aria-label={`Otaq ${r.name} sil`} className="px-2 font-semibold text-[#ff3b30]" onClick={() => {
+                  if (window.confirm(`Otaq ${r.name} silinsin? Buradakı şagirdlərin yeri boşalacaq.`)) void send("delete", `/rooms/${r.id}`);
+                }}>Sil</button>
+              </div>
+            ))}
+            {drafts.map((d, i) => (
+              <div key={d.name} className="flex items-center gap-3">
+                <strong className="w-28">Otaq {d.name}</strong>
+                {capInput(d.name, d.capacity, (v) => setDrafts(drafts.map((x, j) => (j === i ? { ...x, capacity: v } : x))), draftState != null && i === drafts.length - 1)}
+                <button type="button" disabled={busy} aria-label={`Otaq ${d.name} sil`} className="px-2 font-semibold text-[#ff3b30]" onClick={() => dropDraft(i)}>Sil</button>
+              </div>
+            ))}
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={addDraft}>+ Otaq əlavə et</Button>
+            {dirty ? <Button type="submit" size="sm" disabled={busy}>Saxla</Button> : null}
+            {total ? <span className="text-[13px] text-[#6e6e73]">Cəmi: {total} yer</span> : null}
+          </div>
         </form>
         {err ? <p role="alert" className="mt-3 rounded-[12px] bg-[#ff3b30]/10 px-3 py-2 text-[14px]">{err}</p> : null}
       </div>
@@ -153,18 +219,11 @@ export default function SeatingPanel({ courseId }: { courseId: number }) {
         </div>
       ) : null}
 
-      {blocks.map((b) => (
+      {(scope ? blocks : []).map((b) => (
         <Card key={b.room.id} padding="none" className="p-4">
           <div className="flex flex-wrap items-center gap-3 pb-2 text-[14px]">
             <strong className="flex-1 text-[15px]">Otaq {b.room.name} <span className="font-normal text-[#6e6e73]">· {b.people.length}/{b.room.capacity} yer</span></strong>
             {b.people.length ? <button type="button" className="font-semibold text-[#007aff]" onClick={() => print([b])}>Çap et</button> : null}
-            <button type="button" className="font-semibold text-[#007aff]" onClick={() => {
-              const c = window.prompt(`Otaq ${b.room.name}: yer sayı`, String(b.room.capacity));
-              if (c != null && valid(b.room.name, c)) void send("put", `/rooms/${b.room.id}`, { name: b.room.name, capacity: Number(c) });
-            }}>Tutum</button>
-            <button type="button" className="font-semibold text-[#ff3b30]" onClick={() => {
-              if (window.confirm(`Otaq ${b.room.name} silinsin? Buradakı şagirdlərin yeri boşalacaq.`)) void send("delete", `/rooms/${b.room.id}`);
-            }}>Sil</button>
           </div>
           {b.people.map(row)}
         </Card>
