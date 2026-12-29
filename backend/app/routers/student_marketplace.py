@@ -6,14 +6,17 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.deps import get_current_user
 from app.models.entities import (
     Area,
+    Course,
+    CourseExamListing,
     Exam,
+    ExamB2cSaleCourse,
     ExamTicket,
     ExamVenue,
     Region,
@@ -112,6 +115,44 @@ async def _active_tickets_for_exam(db: AsyncSession, exam_id: int) -> list[ExamT
     return list(rows)
 
 
+def _location_filter(region_id: int | None, area_id: int | None):
+    """İmtahanın öz yeri və ya onu satan kursun yeri uyğun gəlməlidir."""
+
+    def match(model):
+        conds = []
+        if region_id is not None:
+            conds.append(model.region_id == region_id)
+        if area_id is not None:
+            conds.append(model.area_id == area_id)
+        return and_(*conds)
+
+    local_courses = select(Course.id).where(Course.is_active.is_(True), match(Course))
+    listed = select(CourseExamListing.id).where(
+        CourseExamListing.exam_id == Exam.id,
+        CourseExamListing.is_active.is_(True),
+        CourseExamListing.course_id.in_(local_courses),
+        or_(
+            Exam.b2c_sale_all_courses.is_(True),
+            select(ExamB2cSaleCourse.exam_id)
+            .where(
+                ExamB2cSaleCourse.exam_id == CourseExamListing.exam_id,
+                ExamB2cSaleCourse.course_id == CourseExamListing.course_id,
+            )
+            .exists(),
+        ),
+    )
+    ticketed = select(ExamTicket.exam_id).where(
+        ExamTicket.is_active.is_(True),
+        ExamTicket.exam_id.isnot(None),
+        ExamTicket.course_id.in_(local_courses),
+    )
+    return or_(
+        match(Exam),
+        and_(Exam.b2c_sale_published.is_(True), listed.exists()),
+        Exam.id.in_(ticketed),
+    )
+
+
 @router.get("/exams", response_model=list[StudentExamListItem])
 async def list_student_exams(
     region_id: int | None = Query(default=None),
@@ -142,10 +183,8 @@ async def list_student_exams(
                 Exam.language_section == student.language_section,
             )
         )
-    if region_id is not None:
-        q = q.where(Exam.region_id == region_id)
-    if area_id is not None:
-        q = q.where(Exam.area_id == area_id)
+    if region_id is not None or area_id is not None:
+        q = q.where(_location_filter(region_id, area_id))
     if from_dt is not None:
         q = q.where(or_(Exam.scheduled_at.is_(None), Exam.scheduled_at >= from_dt))
     if to_dt is not None:
