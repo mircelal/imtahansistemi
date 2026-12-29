@@ -163,6 +163,8 @@ async def register_student(
         course_id=None,
         student_number=code,
         full_name=payload.full_name.strip(),
+        grade_level=payload.grade_level,
+        language_section=payload.language_section,
     )
     db.add(student)
     try:

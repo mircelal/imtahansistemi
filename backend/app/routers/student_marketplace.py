@@ -17,6 +17,7 @@ from app.models.entities import (
     ExamTicket,
     ExamVenue,
     Region,
+    Student,
     User,
     UserRole,
 )
@@ -130,6 +131,17 @@ async def list_student_exams(
         Exam.course_id.is_(None),
         Exam.is_active.is_(True),
     )
+    student = await db.get(Student, user.linked_student_id) if user.linked_student_id else None
+    if student is not None and student.grade_level is not None:
+        q = q.where(or_(Exam.grade_level.is_(None), Exam.grade_level == student.grade_level))
+    if student is not None and student.language_section:
+        q = q.where(
+            or_(
+                Exam.language_section.is_(None),
+                Exam.language_section == "",
+                Exam.language_section == student.language_section,
+            )
+        )
     if region_id is not None:
         q = q.where(Exam.region_id == region_id)
     if area_id is not None:

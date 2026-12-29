@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
@@ -54,6 +55,9 @@ class StudentRegisterRequest(BaseModel):
     )
     preferred_region_id: int | None = None
     preferred_area_id: int | None = None
+    # Köhnə tətbiq və veb forması üçün API-də istəyə bağlıdır
+    grade_level: int | None = Field(default=None, ge=1, le=11)
+    language_section: Literal["az", "rus"] | None = None
 
     @field_validator("fin_code")
     @classmethod
