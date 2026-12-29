@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:student_app/features/home/login_info.dart';
 import 'package:go_router/go_router.dart';
 import 'package:student_app/core/date_format.dart';
 import 'package:student_app/core/models.dart';
@@ -85,6 +86,13 @@ class HomeScreen extends ConsumerWidget {
                 BrandHeroCard(
                   title: _greeting(user?.fullName),
                   subtitle: 'İmtahanları kəşf edin, bilet alın və nəticələrinizi izləyin.',
+                  footer: (profile.asData?.value.workNumber ?? '').isEmpty
+                      ? null
+                      : LoginInfo(
+                          fin: profile.asData!.value.finCode ?? user?.finCode,
+                          workNumber: profile.asData!.value.workNumber!,
+                          isPassword: profile.asData!.value.passwordIsWorkNumber,
+                        ),
                 ).animate().fadeIn().slideY(begin: 0.06, end: 0, curve: Curves.easeOutCubic),
                 const SizedBox(height: 20),
 

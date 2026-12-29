@@ -17,6 +17,8 @@ class StudentAccountOut(BaseModel):
     school_name: str | None = None
     grade_label: str | None = None
     member_since: datetime
+    # Yalnız şagirdin öz profilində: giriş şifrəsi iş nömrəsi ilə eynidirmi.
+    password_is_work_number: bool = False
 
 
 class StudentSummaryOut(BaseModel):

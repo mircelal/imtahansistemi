@@ -31,6 +31,11 @@ def test_register_without_password_uses_work_number():
                 await register(req, StudentRegisterRequest(fin_code="AB12CDF", full_name="C D", password="secret1"), db=db)
                 old = await db.scalar(select(User).where(User.fin_code == "AB12CDF"))
                 assert verify_password("secret1", old.password_hash)
+
+                from app.routers.student_portal import my_student_profile
+
+                assert (await my_student_profile(user=user, db=db)).account.password_is_work_number
+                assert not (await my_student_profile(user=old, db=db)).account.password_is_work_number
         finally:
             await engine.dispose()
 

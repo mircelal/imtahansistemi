@@ -63,10 +63,25 @@ async def _require_linked_student(user: User, db: AsyncSession) -> Student:
     return student
 
 
+async def _own_profile(db: AsyncSession, student, user: User):
+    import asyncio
+
+    from app.security import verify_password
+
+    profile = await build_student_profile(db, student, account_user=user)
+    try:
+        profile.account.password_is_work_number = await asyncio.to_thread(
+            verify_password, student.student_number, user.password_hash
+        )
+    except (ValueError, TypeError, AttributeError):
+        pass
+    return profile
+
+
 @router.get("", response_model=StudentProfileOut)
 async def my_student_profile(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     student = await _require_linked_student(user, db)
-    return await build_student_profile(db, student, account_user=user)
+    return await _own_profile(db, student, user)
 
 
 @router.patch("", response_model=StudentProfileOut)
@@ -101,7 +116,7 @@ async def update_my_student_profile(
     await db.commit()
     await db.refresh(user)
     await db.refresh(student)
-    return await build_student_profile(db, student, account_user=user)
+    return await _own_profile(db, student, user)
 
 
 @router.post("/avatar", response_model=MessageResponse)

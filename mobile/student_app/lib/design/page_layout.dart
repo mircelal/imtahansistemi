@@ -47,11 +47,13 @@ class BrandHeroCard extends StatelessWidget {
     required this.title,
     required this.subtitle,
     this.trailing,
+    this.footer,
   });
 
   final String title;
   final String subtitle;
   final Widget? trailing;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -114,6 +116,7 @@ class BrandHeroCard extends StatelessWidget {
                         height: 1.4,
                       ),
                 ),
+                if (footer != null) ...[const SizedBox(height: 16), footer!],
               ],
             ),
           ),

@@ -1070,8 +1070,12 @@ class StudentProfile {
     this.languageSection,
     this.foreignLanguage,
     this.hasStudyFields = false,
+    this.workNumber,
+    this.passwordIsWorkNumber = false,
   });
 
+  final String? workNumber;
+  final bool passwordIsWorkNumber;
   final int? gradeLevel;
   final String? languageSection;
   final String? foreignLanguage;
@@ -1109,6 +1113,8 @@ class StudentProfile {
       languageSection: student['language_section'] as String?,
       foreignLanguage: student['foreign_language'] as String?,
       hasStudyFields: student.containsKey('grade_level'),
+      workNumber: student['student_number'] as String?,
+      passwordIsWorkNumber: account['password_is_work_number'] == true,
       fullName: account['full_name'] as String? ?? '',
       email: account['email'] as String? ?? '',
       finCode: account['fin_code'] as String?,
