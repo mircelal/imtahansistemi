@@ -15,6 +15,7 @@ import {
 import SalesPeriodPicker from "../../components/sales/SalesPeriodPicker";
 import { periodToApiParams, type SalesPeriodRange } from "../../components/sales/salesPeriod";
 import UserActivityTimeline from "../../components/UserActivityTimeline";
+import UsersMap from "./UsersMap";
 import Badge from "../../components/ui/Badge";
 import Button from "../../components/ui/Button";
 import Card from "../../components/ui/Card";
@@ -45,7 +46,7 @@ function toUserRole(role: string): UserRole {
 export default function AdminUsersPage() {
   const queryClient = useQueryClient();
   const currentUserId = useAuthStore((s) => s.user?.id);
-  const [viewTab, setViewTab] = useState<"users" | "activity">("users");
+  const [viewTab, setViewTab] = useState<"users" | "activity" | "map">("users");
   const [activityUserId, setActivityUserId] = useState<string>("");
   const [activityCategory, setActivityCategory] = useState<UserActivityCategory | "all">("all");
   const [activityPeriod, setActivityPeriod] = useState<SalesPeriodRange>({ key: "7d" });
@@ -192,9 +193,20 @@ export default function AdminUsersPage() {
         >
           Fəaliyyət jurnalı
         </button>
+        <button
+          type="button"
+          onClick={() => setViewTab("map")}
+          className={`min-h-10 rounded-[9px] px-4 transition ${
+            viewTab === "map" ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
+          }`}
+        >
+          Xəritə
+        </button>
       </div>
 
-      {viewTab === "activity" ? (
+      {viewTab === "map" ? (
+        <UsersMap onOpenUser={openUserActivity} />
+      ) : viewTab === "activity" ? (
         <div className="space-y-4">
           <SalesPeriodPicker value={activityPeriod} onChange={setActivityPeriod} />
           <div className="flex flex-wrap items-center gap-3">

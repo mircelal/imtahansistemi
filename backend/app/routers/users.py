@@ -17,6 +17,7 @@ from app.schemas.users_admin import AdminUserCreate, AdminUserPasswordSet, UserA
 from app.security import hash_password
 from app.services.storage import StorageService
 from app.services.user_activity import build_user_activity_feed
+from app.services.user_map import build_user_map
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 _settings = get_settings()
@@ -29,6 +30,11 @@ _AVATAR_TYPES = frozenset({"image/png", "image/jpeg", "image/webp"})
 async def list_users(_: User = Depends(require_admin), db: AsyncSession = Depends(get_db)):
     rows = (await db.scalars(select(User).where(User.deleted_at.is_(None)).order_by(User.id.desc()))).all()
     return [UserOut.model_validate(u) for u in rows]
+
+
+@router.get("/map")
+async def users_map(_: User = Depends(require_admin), db: AsyncSession = Depends(get_db)) -> dict:
+    return await build_user_map(db)
 
 
 @router.get("/activity", response_model=list[UserActivityItemOut])
