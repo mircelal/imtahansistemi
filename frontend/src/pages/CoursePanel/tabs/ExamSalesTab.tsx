@@ -25,6 +25,7 @@ import Button from "../../../components/ui/Button";
 import Badge from "../../../components/ui/Badge";
 import EmptyState from "../../../components/ui/EmptyState";
 import { examTypeLabel } from "../../bookletSales/hierarchy";
+import SeatingPanel from "./SeatingPanel";
 
 type Props = { courseId: number };
 
@@ -281,6 +282,8 @@ export default function ExamSalesTab({ courseId }: Props) {
         </section>
       )}
 
+      <SeatingPanel courseId={courseId} />
+
       <ExamSaleApplicationsPanel
         courseId={courseId}
         onMessage={(text) => {
@@ -336,6 +339,7 @@ export function ExamSaleApplicationsPanel({
     await Promise.all([
       qc.invalidateQueries({ queryKey: ["course-exam-applications", courseId] }),
       qc.invalidateQueries({ queryKey: ["course-exam-participants", courseId] }),
+      qc.invalidateQueries({ queryKey: ["course-seating", courseId] }),
     ]);
   };
 

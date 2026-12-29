@@ -17,6 +17,7 @@ type AdmitTicket = {
   subblock_label: string | null;
   exam_title: string | null;
   sitting: string | null;
+  seat_label?: string | null;
   checked_in: boolean;
   status: string;
 };
@@ -162,6 +163,7 @@ export default function TicketCheckPage() {
 
   const rows = ticket
     ? [
+        ["Otaq və yer", ticket.seat_label],
         ["Kurs", ticket.course_name],
         ["Ünvan", ticket.course_address],
         ["Telefon", ticket.course_phone],

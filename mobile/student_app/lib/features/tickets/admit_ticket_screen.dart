@@ -90,6 +90,25 @@ class _AdmitTicketScreenState extends ConsumerState<AdmitTicketScreen> {
           );
         }
         final confirmed = reg.status == 'confirmed' && (reg.admitQrPayload ?? '').isNotEmpty;
+        final details = [
+          if (reg.gradeLevel != null) '${reg.gradeLevel} sinif',
+          if (reg.languageSection == 'az') 'Azərbaycan bölməsi',
+          if (reg.languageSection == 'rus') 'Rus bölməsi',
+          if ((reg.workNumber ?? '').isNotEmpty) 'İş № ${reg.workNumber}',
+        ].join(' · ');
+        Widget seatBox(String label, String value) => Expanded(
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+                decoration: BoxDecoration(color: c.brandSoft, borderRadius: BorderRadius.circular(16)),
+                child: Column(children: [
+                  Text(label, style: TextStyle(color: c.onSoft, fontWeight: FontWeight.w700, fontSize: 12)),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(value, style: TextStyle(color: c.onSoft, fontWeight: FontWeight.w800, fontSize: 30)),
+                  ),
+                ]),
+              ),
+            );
         return Scaffold(
           backgroundColor: c.surface,
           appBar: studentDetailAppBar(context, 'Giriş bileti'),
@@ -107,6 +126,8 @@ class _AdmitTicketScreenState extends ConsumerState<AdmitTicketScreen> {
               const SizedBox(height: 8),
               if (p.fullName.isNotEmpty)
                 Text(p.fullName, textAlign: TextAlign.center, style: TextStyle(color: c.ink, fontWeight: FontWeight.w700)),
+              if (details.isNotEmpty)
+                Text(details, textAlign: TextAlign.center, style: TextStyle(color: c.muted)),
               if ((reg.courseName ?? '').isNotEmpty)
                 Text(reg.courseName!, textAlign: TextAlign.center, style: TextStyle(color: c.muted)),
               if (reg.scheduledAt != null)
@@ -123,6 +144,18 @@ class _AdmitTicketScreenState extends ConsumerState<AdmitTicketScreen> {
                 ),
               const SizedBox(height: 24),
               if (confirmed) ...[
+                if (reg.roomName != null)
+                  Center(
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 420),
+                      margin: const EdgeInsets.only(bottom: 20),
+                      child: Row(children: [
+                        seatBox('OTAQ', reg.roomName!),
+                        const SizedBox(width: 12),
+                        seatBox('YER', '${reg.seatNumber}'),
+                      ]),
+                    ),
+                  ),
                 Center(
                   child: Container(
                     padding: const EdgeInsets.all(16),
@@ -152,7 +185,7 @@ class _AdmitTicketScreenState extends ConsumerState<AdmitTicketScreen> {
                 ),
                 const SizedBox(height: 16),
                 Text(
-                  'Zalda bu QR-ı göstərin və ya PDF çap edin.\nTelefonsuz imtahan üçün çap tövsiyə olunur.',
+                  'İmtahana 15 dəqiqə əvvəl gəlin və bu bileti göstərin.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: c.muted, height: 1.4),
                 ),

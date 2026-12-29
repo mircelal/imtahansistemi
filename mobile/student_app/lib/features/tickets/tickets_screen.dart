@@ -69,6 +69,7 @@ class _TicketRow extends StatelessWidget {
       _ => reg.status,
     };
     final subtitle = [
+      if (confirmed && reg.roomName != null) 'Otaq ${reg.roomName}, yer ${reg.seatNumber}',
       if ((reg.courseName ?? '').isNotEmpty) reg.courseName!,
       if (reg.scheduledAt != null) formatDateTime(reg.scheduledAt),
       if (reg.city != null) reg.city!,

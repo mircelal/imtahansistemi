@@ -44,6 +44,7 @@ from app.schemas.exam_sale_marketplace import (
 from app.services import course_exam_listings as svc
 from app.services import exam_sale_applications as app_svc
 from app.services import exam_sale_marketplace as market_svc
+from app.services import seating
 from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/course-exam-sales", tags=["course-exam-sales"])
@@ -460,6 +461,7 @@ async def confirm_application(
     await _staff_course_write(int(row.course_id), user, db)
     try:
         row = await app_svc.confirm_application(db, application_id=application_id, actor=user)
+        await seating.auto_assign(db, int(row.course_id), order_id=int(row.ticket_order_id))
         await db.commit()
     except Exception:
         await db.rollback()

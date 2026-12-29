@@ -209,6 +209,7 @@ class AdmitTicketOut(BaseModel):
     subblock_label: str | None = None
     exam_title: str | None = None
     sitting: str | None = None
+    seat_label: str | None = None
     checked_in: bool = False
     status: str
 

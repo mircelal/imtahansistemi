@@ -25,6 +25,7 @@ from app.routers import (
     certificates,
     course_booklets,
     course_exam_sales,
+    course_rooms,
     answer_sheet_presets,
     answer_sheet_stocks,
     answer_sheets,
@@ -105,6 +106,7 @@ app.include_router(ai_brain_sets.router)
 app.include_router(system_brain.router)
 app.include_router(booklet_sales.router)
 app.include_router(course_exam_sales.router)
+app.include_router(course_rooms.router)
 app.include_router(admin_course_exam_sales.router)
 app.include_router(exams.router)
 app.include_router(essay_grading.admin_router)

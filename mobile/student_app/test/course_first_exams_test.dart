@@ -61,6 +61,7 @@ void main() {
                   <String, dynamic>{
                     'order_id': 7, 'ticket_title': 'B', 'status': 'confirmed', 'exam_id': 10,
                     'course_name': 'Yaxın kurs', 'admit_qr_payload': 'IMT|7',
+                    'room_name': '3', 'seat_number': 12,
                   },
               ],
             })),
@@ -82,6 +83,7 @@ void main() {
     expect(find.text('Giriş bileti'), findsOneWidget);
     expect(find.text('Aysel'), findsOneWidget);
     expect(find.text('Yaxın kurs'), findsOneWidget);
+    expect(find.text('12'), findsOneWidget);
     expect(find.text('PDF endir'), findsOneWidget);
     expect(find.text('JPG endir'), findsOneWidget);
   });

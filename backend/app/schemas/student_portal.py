@@ -99,6 +99,11 @@ class StudentRegistrationOut(BaseModel):
         default=None,
         description="Offline admit QR: order|student|exam compact payload",
     )
+    room_name: str | None = None
+    seat_number: int | None = None
+    work_number: str | None = None
+    grade_level: int | None = None
+    language_section: str | None = None
 
 
 class StudentProfileUpdate(BaseModel):

@@ -258,15 +258,22 @@ async def build_student_profile(
     if home_course and home_course.name:
         course_names_set.append(home_course.name)
         seen_course_names.add(home_course.name)
+    from app.services.admit_card import admit_page_url
+    from app.services.seating import seats_for
+    from app.services.ticket_helpers import sale_grade_level, sale_language_section
+
+    seats = await seats_for(db, [r[0].id for r in reg_rows])
     for order, ticket, exam, course in reg_rows:
         reg_exam_id = exam.id if exam else ticket.exam_id
         sitting_at, sitting_venue, sitting_city = ticket_sitting(ticket, exam)
-        venue_label = sitting_venue
+        venue_label = sitting_venue or course.address
         city = sitting_city
         scheduled_at = sitting_at
+        room_name, seat_number = seats.get(order.id, (None, None))
         qr = None
         if order.status.value == "confirmed":
-            qr = f"IMT|{order.id}|{student.id}|{reg_exam_id or 0}|{student.student_number}"
+            # İmzalı link: həm veb «Bilet yoxla», həm operator tətbiqi oxuyur.
+            qr = admit_page_url(order.id)
         registrations.append(
             StudentRegistrationOut(
                 order_id=order.id,
@@ -282,6 +289,11 @@ async def build_student_profile(
                 venue_label=venue_label,
                 city=city,
                 admit_qr_payload=qr,
+                room_name=room_name,
+                seat_number=seat_number,
+                work_number=student.student_number,
+                grade_level=sale_grade_level(student, exam),
+                language_section=order.language_section or sale_language_section(student, exam),
             )
         )
         if course.name and course.name not in seen_course_names:

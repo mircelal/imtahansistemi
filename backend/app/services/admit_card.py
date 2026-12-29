@@ -123,9 +123,16 @@ class AdmitCard:
     course_email: str | None = None
     exam_date: str | None = None
     exam_place: str | None = None
+    room_name: str | None = None
+    seat_number: int | None = None
+
+    @property
+    def seat_label(self) -> str | None:
+        return f"Otaq {self.room_name}, yer {self.seat_number}" if self.room_name else None
 
     def rows(self) -> list[tuple[str, str]]:
         items = [
+            ("Yer", self.seat_label),
             ("FIN", self.fin_code),
             ("İş nömrəsi", self.work_number),
             ("Ad soyad", self.student_name),
@@ -217,7 +224,11 @@ async def load_admit_card(db: AsyncSession, order_id: int) -> AdmitCard:
     if row is None:
         raise LookupError("Bilet tapılmadı")
     order, ticket, exam, student, course, account = row
-    return card_from_joined(order, ticket, exam, student, course, account)
+    from app.services.seating import seats_for
+
+    card = card_from_joined(order, ticket, exam, student, course, account)
+    card.room_name, card.seat_number = (await seats_for(db, [order.id])).get(order.id, (None, None))
+    return card
 
 
 def _logo_bytes(course: Course) -> bytes | None:

@@ -63,7 +63,7 @@ class _OperatorScanScreenState extends ConsumerState<OperatorScanScreen> {
     if (_busy) return;
     final raw = capture.barcodes.firstOrNull?.rawValue;
     if (raw == null || raw.isEmpty) return;
-    if (!raw.toUpperCase().startsWith('IMT|')) return;
+    if (!raw.toUpperCase().startsWith('IMT|') && !raw.contains('/bilet/')) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -334,6 +334,9 @@ class _VerifyResultCard extends StatelessWidget {
           const SizedBox(height: 12),
           Text(data['student_name'] as String? ?? '—', style: TextStyle(fontWeight: FontWeight.w800, color: c.ink, fontSize: 18)),
           Text('Kod: ${data['student_number'] ?? '—'}', style: TextStyle(color: c.muted)),
+          if (data['room_name'] != null)
+            Text('Otaq ${data['room_name']} · Yer ${data['seat_number']}',
+                style: TextStyle(fontWeight: FontWeight.w800, color: c.brand, fontSize: 18)),
           const SizedBox(height: 8),
           Text(data['exam_title'] as String? ?? '', style: TextStyle(color: c.ink, fontWeight: FontWeight.w600)),
           if (scheduled != null) Text(formatDateTime(scheduled), style: TextStyle(color: c.muted)),

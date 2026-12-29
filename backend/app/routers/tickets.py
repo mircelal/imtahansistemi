@@ -1243,6 +1243,7 @@ def _admit_out(card) -> AdmitTicketOut:
         subblock_label=card.subblock_label,
         exam_title=card.exam_title,
         sitting=card.sitting,
+        seat_label=getattr(card, "seat_label", None),
         checked_in=card.checked_in,
         status=card.status,
     )

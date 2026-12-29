@@ -996,9 +996,19 @@ class Registration {
     this.admitQrPayload,
     this.hasResult = false,
     this.courseName,
+    this.roomName,
+    this.seatNumber,
+    this.workNumber,
+    this.gradeLevel,
+    this.languageSection,
   });
 
   final String? courseName;
+  final String? roomName;
+  final int? seatNumber;
+  final String? workNumber;
+  final int? gradeLevel;
+  final String? languageSection;
   final int orderId;
   final String ticketTitle;
   final String status;
@@ -1022,6 +1032,11 @@ class Registration {
         admitQrPayload: j['admit_qr_payload'] as String?,
         hasResult: (j['has_result'] as bool?) ?? false,
         courseName: j['course_name'] as String?,
+        roomName: j['room_name'] as String?,
+        seatNumber: j['seat_number'] as int?,
+        workNumber: j['work_number'] as String?,
+        gradeLevel: j['grade_level'] as int?,
+        languageSection: j['language_section'] as String?,
       );
 }
 

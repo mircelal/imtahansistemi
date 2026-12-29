@@ -675,6 +675,11 @@ def _http(db: AppDb, user, monkeypatch, *, flag: bool):
 
     monkeypatch.setattr(mod, "get_settings", lambda: _settings(course_exam_b2c_sales_enabled=flag))
 
+    async def _no_rooms(*_a, **_k):
+        return 0
+
+    monkeypatch.setattr(mod.seating, "auto_assign", _no_rooms)
+
     async def _override_db():
         yield db
 

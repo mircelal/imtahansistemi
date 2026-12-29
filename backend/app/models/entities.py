@@ -1155,6 +1155,27 @@ class TicketOrder(Base):
     sale_subblock: Mapped[str | None] = mapped_column(String(32), nullable=True)
 
 
+class CourseRoom(Base):
+    """Kursun imtahan otağı."""
+
+    __tablename__ = "course_rooms"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    course_id: Mapped[int] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(32))
+    capacity: Mapped[int] = mapped_column(Integer)
+
+
+class TicketSeat(Base):
+    """Biletin otağı və yeri. scope_key = sessiya (s:ID) və ya tək imtahan (e:ID)."""
+
+    __tablename__ = "ticket_seats"
+    __table_args__ = (UniqueConstraint("room_id", "scope_key", "seat_number", name="uq_ticket_seats_room_scope_seat"),)
+    order_id: Mapped[int] = mapped_column(ForeignKey("ticket_orders.id", ondelete="CASCADE"), primary_key=True)
+    room_id: Mapped[int] = mapped_column(ForeignKey("course_rooms.id", ondelete="CASCADE"), index=True)
+    scope_key: Mapped[str] = mapped_column(String(32))
+    seat_number: Mapped[int] = mapped_column(Integer)
+
+
 class PaymentIntent(Base):
     """Online ödəniş — wallet top-up və ya bilet sifarişi."""
 

@@ -69,6 +69,15 @@ class VerifyOut(BaseModel):
     checked_in_at: datetime | None = None
     already_checked_in: bool = False
     admit_qr_payload: str | None = None
+    room_name: str | None = None
+    seat_number: int | None = None
+
+
+async def _with_seat(db: AsyncSession, out: VerifyOut) -> VerifyOut:
+    from app.services.seating import seats_for
+
+    out.room_name, out.seat_number = (await seats_for(db, [out.order_id])).get(out.order_id, (None, None))
+    return out
 
 
 class CheckInBody(BaseModel):
@@ -86,7 +95,14 @@ async def _load_order_context(
     expected_student_id: int | None = None
     expected_exam_id: int | None = None
     expected_number: str | None = None
-    if qr_payload:
+    if qr_payload and "/bilet/" in qr_payload:
+        from app.services.admit_card import parse_admit_token
+
+        try:
+            order_id = parse_admit_token(qr_payload.split("/bilet/", 1)[1].split("?")[0].strip("/ "))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+    elif qr_payload:
         order_id, expected_student_id, expected_exam_id, expected_number = parse_admit_qr(qr_payload)
     if order_id is None:
         raise HTTPException(status_code=400, detail="order_id və ya qr_payload lazımdır")
@@ -161,7 +177,7 @@ async def verify_ticket(
         db, order_id=payload.order_id, qr_payload=payload.qr_payload
     )
     await ensure_course_access(ticket.course_id, user, db)
-    return _verify_out(order, ticket, exam, student, qr)
+    return await _with_seat(db, _verify_out(order, ticket, exam, student, qr))
 
 
 @router.post("/check-in", response_model=VerifyOut)
@@ -178,12 +194,12 @@ async def check_in_ticket(
     if order.status != TicketOrderStatus.CONFIRMED:
         raise HTTPException(status_code=409, detail="Yalnız təsdiqlənmiş biletlər daxil edilə bilər")
     if order.checked_in_at is not None and not payload.force:
-        return _verify_out(order, ticket, exam, student, qr)
+        return await _with_seat(db, _verify_out(order, ticket, exam, student, qr))
     order.checked_in_at = datetime.utcnow()
     order.checked_in_by_id = user.id
     await db.commit()
     await db.refresh(order)
-    out = _verify_out(order, ticket, exam, student, qr)
+    out = await _with_seat(db, _verify_out(order, ticket, exam, student, qr))
     out.message = "Giriş qeydə alındı"
     out.already_checked_in = True
     return out
