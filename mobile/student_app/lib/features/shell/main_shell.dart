@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:student_app/features/auth/auth_controller.dart';
 import 'package:student_app/design/app_icons.dart';
 import 'package:student_app/design/theme.dart';
 import 'package:student_app/features/shell/student_drawer.dart';
@@ -18,6 +20,9 @@ class MainShell extends StatelessWidget {
       bottomNavigationBar: NavigationBar(
         selectedIndex: shell.currentIndex,
         onDestinationSelected: (index) {
+          // Kursun yeni təsdiqlədiyi biletlər görünsün.
+          if (index == 5) ProviderScope.containerOf(context, listen: false).invalidate(profileProvider);
+
           // Apple: tap active tab → jump to that tab’s root.
           shell.goBranch(
             index,

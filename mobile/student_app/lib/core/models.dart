@@ -995,8 +995,10 @@ class Registration {
     this.city,
     this.admitQrPayload,
     this.hasResult = false,
+    this.courseName,
   });
 
+  final String? courseName;
   final int orderId;
   final String ticketTitle;
   final String status;
@@ -1019,6 +1021,7 @@ class Registration {
         city: j['city'] as String?,
         admitQrPayload: j['admit_qr_payload'] as String?,
         hasResult: (j['has_result'] as bool?) ?? false,
+        courseName: j['course_name'] as String?,
       );
 }
 

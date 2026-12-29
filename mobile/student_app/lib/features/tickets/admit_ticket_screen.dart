@@ -13,6 +13,7 @@ import 'package:student_app/core/repositories.dart';
 import 'package:student_app/design/theme.dart';
 import 'package:student_app/features/auth/auth_controller.dart';
 import 'package:student_app/features/shell/student_nav.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 class AdmitTicketScreen extends ConsumerStatefulWidget {
   const AdmitTicketScreen({super.key, required this.orderId});
@@ -32,16 +33,34 @@ class _AdmitTicketScreenState extends ConsumerState<AdmitTicketScreen> {
     return null;
   }
 
-  Future<void> _sharePdf(Registration reg) async {
+  Future<void> _download(Registration reg, String format) async {
     setState(() => _sharing = true);
     try {
-      final bytes = await ref.read(portalRepositoryProvider).admitPdf(reg.orderId);
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/bilet-${reg.orderId}.pdf');
+      final bytes = await ref.read(portalRepositoryProvider).admitPdf(reg.orderId, format: format);
+      final name = 'bilet-${reg.orderId}.$format';
+      final downloads = Platform.isWindows || Platform.isMacOS || Platform.isLinux
+          ? await getDownloadsDirectory()
+          : null;
+      final dir = downloads ?? await getTemporaryDirectory();
+      final file = File('${dir.path}${Platform.pathSeparator}$name');
       await file.writeAsBytes(Uint8List.fromList(bytes), flush: true);
+      if (downloads != null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Yükləmələr qovluğuna endirildi: $name'),
+              action: SnackBarAction(
+                label: 'Aç',
+                onPressed: () => launchUrl(Uri.file(file.path)),
+              ),
+            ),
+          );
+        }
+        return;
+      }
       await SharePlus.instance.share(
         ShareParams(
-          files: [XFile(file.path, mimeType: 'application/pdf')],
+          files: [XFile(file.path, mimeType: format == 'jpg' ? 'image/jpeg' : 'application/pdf')],
           subject: 'İmtahan giriş bileti',
           text: 'Çap edin və imtahana gətirin (telefonsuz giriş).',
         ),
@@ -49,7 +68,7 @@ class _AdmitTicketScreenState extends ConsumerState<AdmitTicketScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(apiErrorMessage(e, fallback: 'PDF hazırlanmadı'))),
+          SnackBar(content: Text(apiErrorMessage(e, fallback: 'Bilet hazırlanmadı'))),
         );
       }
     } finally {
@@ -73,24 +92,7 @@ class _AdmitTicketScreenState extends ConsumerState<AdmitTicketScreen> {
         final confirmed = reg.status == 'confirmed' && (reg.admitQrPayload ?? '').isNotEmpty;
         return Scaffold(
           backgroundColor: c.surface,
-          appBar: studentDetailAppBar(
-            context,
-            'Giriş bileti',
-            actions: [
-              if (confirmed)
-                IconButton(
-                  tooltip: 'PDF paylaş / çap',
-                  onPressed: _sharing ? null : () => _sharePdf(reg),
-                  icon: _sharing
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.picture_as_pdf_outlined),
-                ),
-            ],
-          ),
+          appBar: studentDetailAppBar(context, 'Giriş bileti'),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
             children: [
@@ -103,6 +105,10 @@ class _AdmitTicketScreenState extends ConsumerState<AdmitTicketScreen> {
                     ),
               ),
               const SizedBox(height: 8),
+              if (p.fullName.isNotEmpty)
+                Text(p.fullName, textAlign: TextAlign.center, style: TextStyle(color: c.ink, fontWeight: FontWeight.w700)),
+              if ((reg.courseName ?? '').isNotEmpty)
+                Text(reg.courseName!, textAlign: TextAlign.center, style: TextStyle(color: c.muted)),
               if (reg.scheduledAt != null)
                 Text(
                   formatDateTime(reg.scheduledAt),
@@ -134,7 +140,7 @@ class _AdmitTicketScreenState extends ConsumerState<AdmitTicketScreen> {
                     ),
                     child: QrImageView(
                       data: reg.admitQrPayload!,
-                      size: MediaQuery.sizeOf(context).shortestSide * 0.62,
+                      size: (MediaQuery.sizeOf(context).shortestSide * 0.62).clamp(160.0, 320.0),
                       backgroundColor: Colors.white,
                       eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: Colors.black),
                       dataModuleStyle: const QrDataModuleStyle(
@@ -151,11 +157,28 @@ class _AdmitTicketScreenState extends ConsumerState<AdmitTicketScreen> {
                   style: TextStyle(color: c.muted, height: 1.4),
                 ),
                 const SizedBox(height: 20),
-                FilledButton.icon(
-                  onPressed: _sharing ? null : () => _sharePdf(reg),
-                  icon: const Icon(Icons.print_outlined),
-                  label: const Text('PDF paylaş / çap et'),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _sharing ? null : () => _download(reg, 'pdf'),
+                      icon: const Icon(Icons.picture_as_pdf_outlined),
+                      label: const Text('PDF endir'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _sharing ? null : () => _download(reg, 'jpg'),
+                      icon: const Icon(Icons.image_outlined),
+                      label: const Text('JPG endir'),
+                    ),
+                  ],
                 ),
+                if (_sharing)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 12),
+                    child: Center(child: CircularProgressIndicator()),
+                  ),
               ] else
                 Container(
                   padding: const EdgeInsets.all(20),

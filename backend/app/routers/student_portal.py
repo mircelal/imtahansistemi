@@ -403,12 +403,13 @@ async def post_question_ai_chat(
 @router.get("/orders/{order_id}/admit-pdf")
 async def download_admit_pdf(
     order_id: int,
+    format: str = Query("pdf", pattern="^(pdf|jpg)$"),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Çap üçün A5 giriş bileti (QR + məlumat) — telefonsuz imtahan üçün."""
     await _require_linked_student(user, db)
-    from app.services.admit_ticket_pdf import build_admit_pdf_bytes
+    from app.services.admit_ticket_pdf import admit_pdf_to_jpg, build_admit_pdf_bytes
 
     try:
         pdf = await build_admit_pdf_bytes(db, user=user, order_id=order_id)
@@ -416,6 +417,12 @@ async def download_admit_pdf(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if format == "jpg":
+        return Response(
+            content=admit_pdf_to_jpg(pdf),
+            media_type="image/jpeg",
+            headers={"Content-Disposition": f'attachment; filename="bilet-{order_id}.jpg"'},
+        )
     return Response(
         content=pdf,
         media_type="application/pdf",

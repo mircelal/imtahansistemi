@@ -4,6 +4,7 @@ import 'package:student_app/core/api_errors.dart';
 import 'package:student_app/core/models.dart';
 import 'package:student_app/core/repositories.dart';
 import 'package:student_app/design/theme.dart';
+import 'package:student_app/features/exam_market/open_ticket_button.dart';
 import 'package:student_app/features/shell/student_nav.dart';
 
 final myExamSaleApplicationsProvider =
@@ -91,6 +92,11 @@ class ExamMarketApplicationsScreen extends ConsumerWidget {
                             ),
                           ),
                         ],
+                        if (a.status == 'confirmed')
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: OpenTicketButton(examId: a.examId),
+                          ),
                         if (a.status == 'confirmed')
                           Padding(
                             padding: const EdgeInsets.only(top: 6),

@@ -10,6 +10,7 @@ import 'package:student_app/features/auth/auth_controller.dart';
 import 'package:student_app/features/exam_market/exam_market_course_screen.dart';
 import 'package:student_app/features/exams/exams_screen.dart';
 import 'package:student_app/features/shell/student_nav.dart';
+import 'package:student_app/features/tickets/admit_ticket_screen.dart';
 
 final _far = MarketplaceCourse(courseId: 1, courseName: 'A uzaq', latitude: 40.68, longitude: 46.36, examIds: [10], activeListingCount: 1);
 final _near = MarketplaceCourse.fromJson({
@@ -24,6 +25,8 @@ final _near = MarketplaceCourse.fromJson({
   'active_listing_count': 1,
 });
 
+String? _status;
+
 class _FakeRepo extends PortalRepository {
   _FakeRepo(super.ref);
 
@@ -35,11 +38,54 @@ class _FakeRepo extends PortalRepository {
 
   @override
   Future<List<MarketplaceListing>> marketplaceListings(int courseId) async => [
-        MarketplaceListing.fromJson({'listing_id': 1, 'course_id': courseId, 'exam_id': 10, 'exam_title': 'Monitorinq', 'price_amount': 10}),
+        MarketplaceListing.fromJson({'listing_id': 1, 'course_id': courseId, 'exam_id': 10, 'exam_title': 'Monitorinq', 'price_amount': 10, 'application_status': _status}),
       ];
 }
 
 void main() {
+  tearDown(() => _status = null);
+
+  testWidgets('Confirmed application opens the freshly issued ticket', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    _status = 'confirmed';
+    var loads = 0;
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        portalRepositoryProvider.overrideWith(_FakeRepo.new),
+        userLocationProvider.overrideWith((ref) async => null),
+        profileProvider.overrideWith((ref) async => StudentProfile.fromJson({
+              'account': <String, dynamic>{'full_name': 'Aysel'},
+              'registrations': [
+                if (loads++ > 0)
+                  <String, dynamic>{
+                    'order_id': 7, 'ticket_title': 'B', 'status': 'confirmed', 'exam_id': 10,
+                    'course_name': 'Yaxın kurs', 'admit_qr_payload': 'IMT|7',
+                  },
+              ],
+            })),
+      ],
+      child: MaterialApp.router(
+        theme: AppTheme.light,
+        routerConfig: GoRouter(routes: [
+          GoRoute(path: '/', builder: (_, _) => const ExamMarketCourseScreen(courseId: 2)),
+          GoRoute(path: '/tickets/:id', builder: (_, s) => AdmitTicketScreen(orderId: int.parse(s.pathParameters['id']!))),
+        ]),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    // Köhnə (boş) siyahı yaddaşda olsun.
+    await ProviderScope.containerOf(tester.element(find.byType(ExamMarketCourseScreen))).read(profileProvider.future);
+
+    await tester.tap(find.text('Biletə bax'));
+    await tester.pumpAndSettle();
+    expect(find.text('Giriş bileti'), findsOneWidget);
+    expect(find.text('Aysel'), findsOneWidget);
+    expect(find.text('Yaxın kurs'), findsOneWidget);
+    expect(find.text('PDF endir'), findsOneWidget);
+    expect(find.text('JPG endir'), findsOneWidget);
+  });
+
   testWidgets('Exams tab shows nearest course first and opens its profile', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));

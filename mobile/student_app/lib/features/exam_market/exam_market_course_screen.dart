@@ -8,6 +8,7 @@ import 'package:student_app/core/repositories.dart';
 import 'package:student_app/design/theme.dart';
 import 'package:student_app/features/auth/auth_controller.dart';
 import 'package:student_app/features/exam_market/course_widgets.dart';
+import 'package:student_app/features/exam_market/open_ticket_button.dart';
 import 'package:student_app/features/shell/student_nav.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -229,6 +230,13 @@ class _ListingCard extends ConsumerWidget {
               const SizedBox(height: 4),
               Text(item.venue!, style: TextStyle(color: c.muted, fontSize: 12)),
             ],
+            if (item.applicationStatus == 'confirmed') ...[
+              const SizedBox(height: 6),
+              Text(
+                '✓ Təsdiqlənib',
+                style: TextStyle(color: c.success, fontWeight: FontWeight.w700, fontSize: 13),
+              ),
+            ],
             const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
@@ -249,28 +257,31 @@ class _ListingCard extends ConsumerWidget {
                         onPressed: () => context.push('$examMarketPath/listings/${item.listingId}/compare'),
                         child: const Text('Müqayisə'),
                       ),
-                      FilledButton(
-                        onPressed: busy
-                            ? null
-                            : () async {
-                                try {
-                                  await ref.read(portalRepositoryProvider).createExamSaleApplication(item.listingId);
-                                  ref.invalidate(marketplaceListingsProvider(item.courseId));
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(
-                                      context,
-                                    ).showSnackBar(const SnackBar(content: Text('Müraciət göndərildi')));
+                      if (item.applicationStatus == 'confirmed')
+                        OpenTicketButton(examId: item.examId)
+                      else
+                        FilledButton(
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  try {
+                                    await ref.read(portalRepositoryProvider).createExamSaleApplication(item.listingId);
+                                    ref.invalidate(marketplaceListingsProvider(item.courseId));
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(const SnackBar(content: Text('Müraciət göndərildi')));
+                                    }
+                                  } catch (e) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(SnackBar(content: Text(apiErrorMessage(e))));
+                                    }
                                   }
-                                } catch (e) {
-                                  if (context.mounted) {
-                                    ScaffoldMessenger.of(
-                                      context,
-                                    ).showSnackBar(SnackBar(content: Text(apiErrorMessage(e))));
-                                  }
-                                }
-                              },
-                        child: Text(_statusLabel),
-                      ),
+                                },
+                          child: Text(_statusLabel),
+                        ),
                     ],
                   ),
                 ],

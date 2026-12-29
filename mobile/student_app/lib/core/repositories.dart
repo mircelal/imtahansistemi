@@ -238,9 +238,10 @@ class PortalRepository {
     return res.data as Map<String, dynamic>;
   }
 
-  Future<List<int>> admitPdf(int orderId) async {
+  Future<List<int>> admitPdf(int orderId, {String format = 'pdf'}) async {
     final res = await _dio.get<List<int>>(
       '/api/me/student/orders/$orderId/admit-pdf',
+      queryParameters: {'format': format},
       options: Options(responseType: ResponseType.bytes),
     );
     return res.data ?? <int>[];

@@ -12,7 +12,7 @@ from reportlab.pdfgen import canvas
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import Exam, ExamTicket, Student, TicketOrder, TicketOrderStatus, User
+from app.models.entities import Course, Exam, ExamTicket, Student, TicketOrder, TicketOrderStatus, User
 from app.services.pdf_fonts import register_pdf_fonts
 from app.services.ticket_event import ticket_sitting
 
@@ -87,6 +87,9 @@ async def build_admit_pdf_bytes(
         f"Sifariş №: {order.id}",
         f"Status: Təsdiqlənib",
     ]
+    course = await db.get(Course, ticket.course_id)
+    if course is not None and course.name:
+        lines.append(f"Kurs: {course.name}")
     if sitting_at:
         lines.append(f"Tarix: {sitting_at.strftime('%d.%m.%Y %H:%M')}")
     place = " · ".join(x for x in [sitting_venue, sitting_city] if x)
@@ -122,6 +125,13 @@ async def build_admit_pdf_bytes(
     c.showPage()
     c.save()
     return buf.getvalue()
+
+
+def admit_pdf_to_jpg(pdf: bytes) -> bytes:
+    import fitz
+
+    with fitz.open(stream=pdf, filetype="pdf") as doc:
+        return doc[0].get_pixmap(dpi=200, alpha=False).tobytes("jpeg", jpg_quality=92)
 
 
 def _clip(text: str, n: int) -> str:
