@@ -318,6 +318,19 @@ class PortalRepository {
         .toList();
   }
 
+  Future<MarketplaceCourse> marketplaceCourse(int courseId) async {
+    final res = await _dio.get('/api/course-exam-sales/marketplace/courses/$courseId');
+    return MarketplaceCourse.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<List<int>> marketplaceCourseLogo(int courseId) async {
+    final res = await _dio.get<List<int>>(
+      '/api/course-exam-sales/marketplace/courses/$courseId/logo',
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return res.data ?? <int>[];
+  }
+
   Future<List<MarketplaceListing>> marketplaceListings(int courseId) async {
     final res = await _dio.get('/api/course-exam-sales/marketplace/courses/$courseId/listings');
     final list = res.data as List<dynamic>? ?? const [];

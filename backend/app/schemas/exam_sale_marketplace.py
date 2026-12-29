@@ -19,17 +19,14 @@ class MarketplaceCourseOut(BaseModel):
     active_listing_count: int = 0
     latitude: float | None = None
     longitude: float | None = None
+    description: str | None = None
+    has_logo: bool = False
+    # Şagirdin sinfinə və bölməsinə uyğun imtahanlar
+    exam_ids: list[int] = []
 
 
-class MarketplaceCourseDetailOut(BaseModel):
-    course_id: int
-    course_name: str
-    address: str | None = None
-    phone: str | None = None
-    region_id: int | None = None
-    region_name: str | None = None
-    area_id: int | None = None
-    area_name: str | None = None
+class MarketplaceCourseDetailOut(MarketplaceCourseOut):
+    pass
 
 
 class MarketplaceListingOut(BaseModel):

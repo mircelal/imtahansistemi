@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import HTTPException
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
@@ -65,12 +65,62 @@ def _active_listing_exists_subq():
     )
 
 
+def _section_matches(exam: Exam, student: Student) -> bool:
+    want = getattr(student, "language_section", None)
+    have = getattr(exam, "language_section", None)
+    return not want or not have or want == have
+
+
+async def _course_exam_ids(db: AsyncSession, course_id: int, student: Student | None) -> list[int]:
+    stmt = (
+        select(Exam.id)
+        .join(CourseExamListing, CourseExamListing.exam_id == Exam.id)
+        .where(
+            CourseExamListing.course_id == int(course_id),
+            CourseExamListing.is_active.is_(True),
+            Exam.is_active.is_(True),
+            Exam.b2c_sale_published.is_(True),
+            _listing_offered_to_course(),
+        )
+    )
+    if student is not None:
+        if student.grade_level is None:
+            return []
+        stmt = stmt.where(Exam.session_id.isnot(None), Exam.grade_level == int(student.grade_level))
+        section = getattr(student, "language_section", None)
+        if section:
+            stmt = stmt.where(
+                or_(Exam.language_section.is_(None), Exam.language_section == "", Exam.language_section == section)
+            )
+    return [int(i) for i in (await db.scalars(stmt)).all()]
+
+
+async def _course_out(db: AsyncSession, c: Course, exam_ids: list[int]) -> dict:
+    return {
+        "course_id": int(c.id),
+        "course_name": c.name,
+        "address": c.address,
+        "phone": c.phone,
+        "region_id": c.region_id,
+        "region_name": await _region_name(db, c.region_id),
+        "area_id": c.area_id,
+        "area_name": await _area_name(db, c.area_id),
+        "active_listing_count": len(exam_ids),
+        "latitude": c.latitude,
+        "longitude": c.longitude,
+        "description": c.description,
+        "has_logo": bool(c.logo_object_key),
+        "exam_ids": sorted(set(exam_ids)),
+    }
+
+
 async def list_marketplace_courses(
     db: AsyncSession,
     *,
     q: str | None,
     region_id: int | None,
     area_id: int | None,
+    student: Student | None = None,
 ) -> list[dict]:
     """Ad axtarışı ərazi filtrini keçir; region seçilibsə regiona görə, seçilməyibsə bütün aktiv kurslar."""
     search = (q or "").strip()
@@ -102,50 +152,31 @@ async def list_marketplace_courses(
     courses = list((await db.scalars(stmt.limit(100))).all())
     out: list[dict] = []
     for c in courses:
-        listing_count = await db.scalar(
-            select(func.count())
-            .select_from(CourseExamListing)
-            .join(Exam, Exam.id == CourseExamListing.exam_id)
-            .where(
-                CourseExamListing.course_id == int(c.id),
-                CourseExamListing.is_active.is_(True),
-                Exam.is_active.is_(True),
-                Exam.b2c_sale_published.is_(True),
-                _listing_offered_to_course(),
-            )
-        )
-        out.append(
-            {
-                "course_id": int(c.id),
-                "course_name": c.name,
-                "address": c.address,
-                "phone": c.phone,
-                "region_id": c.region_id,
-                "region_name": await _region_name(db, c.region_id),
-                "area_id": c.area_id,
-                "area_name": await _area_name(db, c.area_id),
-                "active_listing_count": int(listing_count or 0),
-                "latitude": c.latitude,
-                "longitude": c.longitude,
-            }
-        )
+        exam_ids = await _course_exam_ids(db, int(c.id), student)
+        if student is not None and student.grade_level is not None and not exam_ids:
+            continue
+        out.append(await _course_out(db, c, exam_ids))
     return out
 
 
-async def get_marketplace_course(db: AsyncSession, course_id: int) -> dict:
+async def get_marketplace_course(db: AsyncSession, course_id: int, student: Student | None = None) -> dict:
     course = await db.get(Course, int(course_id))
     if course is None or not course.is_active:
         raise HTTPException(status_code=404, detail="Kurs tapılmadı")
-    return {
-        "course_id": int(course.id),
-        "course_name": course.name,
-        "address": course.address,
-        "phone": course.phone,
-        "region_id": course.region_id,
-        "region_name": await _region_name(db, course.region_id),
-        "area_id": course.area_id,
-        "area_name": await _area_name(db, course.area_id),
-    }
+    return await _course_out(db, course, await _course_exam_ids(db, int(course.id), student))
+
+
+async def get_marketplace_course_logo(db: AsyncSession, course_id: int) -> tuple[str, str]:
+    course = await db.scalar(
+        select(Course).where(
+            Course.id == int(course_id),
+            Course.is_active.is_(True),
+            Course.id.in_(_active_listing_exists_subq()),
+        )
+    )
+    if course is None or not course.logo_object_key:
+        raise HTTPException(status_code=404, detail="Logo yoxdur")
+    return course.logo_object_key, course.logo_content_type or "image/png"
 
 
 async def _student_app_status(
@@ -195,7 +226,7 @@ async def list_marketplace_listings(
         if not exam_is_b2c_sellable(exam) or not await exam_offered_to_course(db, exam, int(course_id)):
             continue
         # Şagird yalnız öz sinfinə uyğun listing görür
-        if int(exam.grade_level) != int(student.grade_level):
+        if int(exam.grade_level) != int(student.grade_level) or not _section_matches(exam, student):
             continue
         grades = await list_grade_prices(db, int(listing.id))
         price, source = resolve_listing_price(

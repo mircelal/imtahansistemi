@@ -6,8 +6,10 @@ import 'package:student_app/core/az_geo.dart';
 import 'package:student_app/core/date_format.dart';
 import 'package:student_app/design/page_layout.dart';
 import 'package:student_app/design/theme.dart';
+import 'package:student_app/core/models.dart';
 import 'package:student_app/core/repositories.dart';
 import 'package:student_app/features/auth/auth_controller.dart';
+import 'package:student_app/features/exam_market/course_widgets.dart';
 import 'package:student_app/features/shell/main_shell.dart';
 import 'package:student_app/features/shell/student_nav.dart';
 
@@ -24,12 +26,21 @@ class ExamsScreen extends ConsumerWidget {
     final exams = ref.watch(examsProvider);
     final areas = regionId == null ? null : ref.watch(areasProvider(regionId));
     final b2cOn = ref.watch(publicSettingsProvider).asData?.value.courseExamB2cSalesEnabled ?? false;
+    final courses = ref.watch(studentCoursesProvider);
+    final me = ref.watch(userLocationProvider).asData?.value;
+    final profile = ref.watch(profileProvider).asData?.value;
 
     return Scaffold(
       appBar: studentAppBar(
         context,
         'İmtahanlar',
         actions: [
+          if (b2cOn)
+            IconButton(
+              tooltip: 'Müraciətlərim',
+              onPressed: () => context.push('$examMarketPath/applications'),
+              icon: const Icon(Icons.assignment_outlined),
+            ),
           IconButton(
             tooltip: 'Xəritə',
             onPressed: () => context.go('/map'),
@@ -39,32 +50,6 @@ class ExamsScreen extends ConsumerWidget {
       ),
       body: Column(
         children: [
-          if (b2cOn)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: Material(
-                color: c.brandSoft,
-                borderRadius: BorderRadius.circular(12),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => context.push(examMarketPath),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Kurs imtahanları — qiymət müqayisəsi və müraciət',
-                            style: TextStyle(color: c.brand, fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        Icon(Icons.chevron_right, color: c.brand, size: 20),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
             child: Column(
@@ -165,9 +150,42 @@ class ExamsScreen extends ConsumerWidget {
             ),
           ),
           Expanded(
-            child: exams.when(
-              data: (list) {
-                if (list.isEmpty) {
+            child: courses.isLoading && !courses.hasValue
+                ? const Center(child: CircularProgressIndicator())
+                : exams.when(
+              data: (all) {
+                final offered = courses.asData?.value ?? const <MarketplaceCourse>[];
+                final shown = sortCourses(
+                  [
+                    for (final x in offered)
+                      if ((regionId == null || x.regionId == regionId) &&
+                          (areaId == null || x.areaId == areaId) &&
+                          (!nearMe || (courseMeters(x, me) ?? 0) <= 80000))
+                        x,
+                  ],
+                  me,
+                  profile,
+                );
+                final covered = {for (final x in shown) ...x.examIds};
+                // Onlayn imtahana giriş köhnə kartdan qalır.
+                final list = all.where((e) => e.isOnline || !covered.contains(e.id)).toList();
+                final retry = courses.hasError
+                    ? TextButton(
+                        onPressed: () => ref.invalidate(studentCoursesProvider),
+                        child: const Text('Kurslar yüklənmədi. Yenidən yoxla'),
+                      )
+                    : null;
+                final head = <Widget>[
+                  if (retry != null) retry,
+                  for (final x in shown) CourseCard(course: x, meters: courseMeters(x, me)),
+                  if (shown.isNotEmpty && list.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text('Digər imtahanlar',
+                          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+                    ),
+                ];
+                if (list.isEmpty && head.isEmpty) {
                   return EmptyStatePanel(
                     icon: Icons.menu_book_outlined,
                     title: 'Açıq imtahan yoxdur',
@@ -176,11 +194,19 @@ class ExamsScreen extends ConsumerWidget {
                     onAction: () => context.go('/map'),
                   );
                 }
-                return ListView.separated(
+                return RefreshIndicator(
+                  onRefresh: () async {
+                    ref.invalidate(studentCoursesProvider);
+                    ref.invalidate(examsProvider);
+                  },
+                  child: ListView.separated(
+                  physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
-                  itemCount: list.length,
+                  itemCount: head.length + list.length,
                   separatorBuilder: (_, _) => const SizedBox(height: 12),
-                  itemBuilder: (context, i) {
+                  itemBuilder: (context, index) {
+                    if (index < head.length) return head[index];
+                    final i = index - head.length;
                     final e = list[i];
                     final price = e.minTicketPrice ?? e.listPriceAmount;
                     final place = [e.venueName ?? e.city, e.areaName, e.regionName]
@@ -354,6 +380,7 @@ class ExamsScreen extends ConsumerWidget {
                       ),
                     ).animate().fadeIn(duration: 280.ms, delay: (40 * i).ms).slideY(begin: 0.06, end: 0);
                   },
+                  ),
                 );
               },
               loading: () => const Center(child: CircularProgressIndicator()),

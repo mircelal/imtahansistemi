@@ -76,12 +76,6 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
             gradeLevel: _grade,
             languageSection: _section,
           );
-      if (_regionId != null) {
-        ref.read(filterRegionProvider.notifier).state = _regionId;
-      }
-      if (_areaId != null) {
-        ref.read(filterAreaProvider.notifier).state = _areaId;
-      }
       if (mounted) context.go('/home');
     } catch (e) {
       if (mounted) {

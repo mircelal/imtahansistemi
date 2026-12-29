@@ -1,0 +1,85 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:student_app/core/models.dart';
+import 'package:student_app/core/repositories.dart';
+import 'package:student_app/design/theme.dart';
+import 'package:student_app/features/auth/auth_controller.dart';
+import 'package:student_app/features/exam_market/exam_market_course_screen.dart';
+import 'package:student_app/features/exams/exams_screen.dart';
+import 'package:student_app/features/shell/student_nav.dart';
+
+final _far = MarketplaceCourse(courseId: 1, courseName: 'A uzaq', latitude: 40.68, longitude: 46.36, examIds: [10], activeListingCount: 1);
+final _near = MarketplaceCourse.fromJson({
+  'course_id': 2,
+  'course_name': 'Yaxın kurs',
+  'address': 'Heydər Əliyev 5',
+  'phone': '+994 50 000 00 00',
+  'description': 'Kurs haqqında',
+  'latitude': 40.46,
+  'longitude': 49.76,
+  'exam_ids': [10],
+  'active_listing_count': 1,
+});
+
+class _FakeRepo extends PortalRepository {
+  _FakeRepo(super.ref);
+
+  @override
+  Future<List<MarketplaceCourse>> marketplaceCourses({String? q, int? regionId, int? areaId}) async => [_far, _near];
+
+  @override
+  Future<MarketplaceCourse> marketplaceCourse(int courseId) async => _near;
+
+  @override
+  Future<List<MarketplaceListing>> marketplaceListings(int courseId) async => [
+        MarketplaceListing.fromJson({'listing_id': 1, 'course_id': courseId, 'exam_id': 10, 'exam_title': 'Monitorinq', 'price_amount': 10}),
+      ];
+}
+
+void main() {
+  testWidgets('Exams tab shows nearest course first and opens its profile', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(390, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        portalRepositoryProvider.overrideWith(_FakeRepo.new),
+        publicSettingsProvider.overrideWith((ref) async =>
+            PublicSettings(systemName: 'B', hasLogo: false, aboutText: '', courseExamB2cSalesEnabled: true)),
+        profileProvider.overrideWith((ref) async => StudentProfile.fromJson({'account': <String, dynamic>{'email': 'a@b.c'}})),
+        userLocationProvider.overrideWith((ref) async => const LatLng(40.45, 49.75)),
+        regionsProvider.overrideWith((ref) async => <Region>[]),
+        examsProvider.overrideWith((ref) async => [
+              CatalogExam(id: 10, title: 'Monitorinq'),
+              CatalogExam(id: 11, title: 'Sərbəst imtahan'),
+            ]),
+      ],
+      child: MaterialApp.router(
+        theme: AppTheme.light,
+        routerConfig: GoRouter(routes: [
+          GoRoute(path: '/', builder: (_, _) => const ExamsScreen()),
+          GoRoute(
+            path: '$examMarketPath/courses/:id',
+            builder: (_, s) => ExamMarketCourseScreen(courseId: int.parse(s.pathParameters['id']!)),
+          ),
+        ]),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(find.text('Yaxın kurs')).dy, lessThan(tester.getTopLeft(find.text('A uzaq')).dy));
+    expect(find.text('Monitorinq'), findsNothing);
+    expect(find.text('Digər imtahanlar'), findsOneWidget);
+    expect(find.text('Sərbəst imtahan'), findsOneWidget);
+
+    await tester.tap(find.text('Yaxın kurs'));
+    await tester.pumpAndSettle();
+
+    for (final t in ['Kurs haqqında', 'Heydər Əliyev 5', 'Zəng et', 'Yol göstər', 'Monitorinq', 'Müraciət et']) {
+      expect(find.text(t), findsOneWidget);
+    }
+  });
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -43,6 +44,7 @@ from app.schemas.exam_sale_marketplace import (
 from app.services import course_exam_listings as svc
 from app.services import exam_sale_applications as app_svc
 from app.services import exam_sale_marketplace as market_svc
+from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/course-exam-sales", tags=["course-exam-sales"])
 
@@ -279,10 +281,10 @@ async def marketplace_courses(
     user: User = Depends(get_current_user),
 ):
     """Şagird: region/ərazi və ya ad axtarışı ilə kurslar."""
-    await _require_student(user, db)
+    student = await _require_student(user, db)
     # Profil default-ları: caller preferred_* göndərir; boş q axtarışında region məcburi deyil
     rows = await market_svc.list_marketplace_courses(
-        db, q=q, region_id=region_id, area_id=area_id
+        db, q=q, region_id=region_id, area_id=area_id, student=student
     )
     return [MarketplaceCourseOut(**r) for r in rows]
 
@@ -293,8 +295,23 @@ async def marketplace_course_detail(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    student = await _require_student(user, db)
+    return MarketplaceCourseDetailOut(**await market_svc.get_marketplace_course(db, course_id, student))
+
+
+@router.get("/marketplace/courses/{course_id}/logo")
+async def marketplace_course_logo(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
     await _require_student(user, db)
-    return MarketplaceCourseDetailOut(**await market_svc.get_marketplace_course(db, course_id))
+    key, content_type = await market_svc.get_marketplace_course_logo(db, course_id)
+    try:
+        data = StorageService().get_bytes(get_settings().minio_bucket_uploads, key)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail="Logo oxuna bilmədi") from exc
+    return Response(content=data, media_type=content_type)
 
 
 @router.get(
