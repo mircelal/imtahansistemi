@@ -133,6 +133,17 @@ class HomeScreen extends ConsumerWidget {
                   ],
                 ).animate().fadeIn(delay: 40.ms),
 
+                if (profile.asData?.value case final p?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 20),
+                    child: MyRankCard(
+                      summaries: p.examSummaries,
+                      season: ref.watch(seasonRatingProvider).asData?.value,
+                      onOpen: (id) => context.go('/results/$id'),
+                      onAll: () => context.go('/results'),
+                    ),
+                  ),
+
                 // Personal snapshot
                 profile.when(
                   data: (p) {
@@ -156,16 +167,6 @@ class HomeScreen extends ConsumerWidget {
                   loading: () => const SizedBox.shrink(),
                   error: (_, _) => const SizedBox.shrink(),
                 ),
-
-                if (profile.asData?.value case final p?)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 14),
-                    child: MyRankCard(
-                      summaries: p.examSummaries,
-                      onOpen: (id) => context.go('/results/$id'),
-                      onAll: () => context.go('/results'),
-                    ),
-                  ),
 
                 // Feed
                 feed.when(

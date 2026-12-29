@@ -155,6 +155,11 @@ final examsProvider = FutureProvider((ref) async {
       );
 });
 
+final seasonRatingProvider = FutureProvider((ref) async {
+  await ref.watch(profileProvider.future);
+  return ref.read(portalRepositoryProvider).seasonRating();
+});
+
 final profileProvider = FutureProvider((ref) async {
   final auth = ref.watch(authStateProvider);
   final user = auth.asData?.value;

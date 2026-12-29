@@ -147,6 +147,11 @@ class PortalRepository {
   final Ref _ref;
   Dio get _dio => _ref.read(dioProvider);
 
+  Future<Map<String, dynamic>> seasonRating() async {
+    final res = await _dio.get('/api/me/student/rating');
+    return res.data as Map<String, dynamic>;
+  }
+
   Future<StudentProfile> profile() async {
     final res = await _dio.get('/api/me/student');
     return StudentProfile.fromJson(res.data as Map<String, dynamic>);

@@ -84,6 +84,13 @@ async def my_student_profile(user: User = Depends(get_current_user), db: AsyncSe
     return await _own_profile(db, student, user)
 
 
+@router.get("/rating")
+async def my_season_rating(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    from app.services.season_rating import season_rating
+
+    return await season_rating(db, await _require_linked_student(user, db))
+
+
 @router.patch("", response_model=StudentProfileOut)
 async def update_my_student_profile(
     payload: StudentProfileUpdate,

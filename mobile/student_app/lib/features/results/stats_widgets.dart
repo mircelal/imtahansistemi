@@ -350,8 +350,7 @@ class SectionCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text(title, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: c.ink)),
-              const Spacer(),
+              Expanded(child: Text(title, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: c.ink))),
               if (trailing != null) trailing!,
             ],
           ),
