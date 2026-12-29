@@ -37,6 +37,7 @@ import {
 } from "./salesFeePlan";
 import SessionCoursesPanel from "./SessionCoursesPanel";
 import CoursePricingSummaryCard from "./CoursePricingSummaryCard";
+import CourseExamTime from "./CourseExamTime";
 
 export type { SalesFeeMode, SalesFeePlan };
 
@@ -95,6 +96,7 @@ type ManagerSalesTab = "prices" | "applications" | "finance";
 
 function ManagerSalesPage() {
   const qc = useQueryClient();
+  const isManager = useAuthStore((s) => s.user?.role === "manager");
   const [params, setParams] = useSearchParams();
   const rawTab = params.get("tab");
   const tab: ManagerSalesTab =
@@ -374,6 +376,23 @@ function ManagerSalesPage() {
                         >
                           Qiyməti saxla
                         </Button>
+                        {courseId != null ? (
+                          <CourseExamTime
+                            key={courseId}
+                            courseId={courseId}
+                            examId={exam.exam_id}
+                            startsAt={exam.starts_at}
+                            canEdit={isManager}
+                            onSaved={(text) => {
+                              setMsg(text);
+                              setErr(null);
+                            }}
+                            onError={(text) => {
+                              setErr(text);
+                              setMsg(null);
+                            }}
+                          />
+                        ) : null}
                       </div>
                     </li>
                   );
