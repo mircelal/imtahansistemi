@@ -11,6 +11,7 @@ import {
 } from "../../api/courses";
 import { hig } from "../../design/tokens";
 import CourseLocationFields from "./CourseLocationFields";
+import CourseMapPicker, { getCourseCoords, saveCourseCoords, type CourseCoords } from "./CourseMapPicker";
 import CourseMenuPermissionsField from "./CourseMenuPermissionsField";
 
 const fieldClass =
@@ -114,6 +115,12 @@ export default function CourseAdminEditSheet({ courseId, dashboard, adminTools =
     enabled: adminTools,
   });
 
+  const coordsQ = useQuery({
+    queryKey: ["course-coords", courseId],
+    queryFn: () => getCourseCoords(courseId),
+  });
+  const [coords, setCoords] = useState<CourseCoords | null>(null);
+
   const saveMut = useMutation({
     mutationFn: async () => {
       const name = form.name.trim();
@@ -136,6 +143,10 @@ export default function CourseAdminEditSheet({ courseId, dashboard, adminTools =
         region_id: form.region_id === "" ? null : Number(form.region_id),
         area_id: form.area_id === "" ? null : Number(form.area_id),
       });
+      if (coords) {
+        await saveCourseCoords(courseId, coords);
+        qc.setQueryData(["course-coords", courseId], coords);
+      }
       const updated = await updateMe({
         full_name: personalName,
         email: personalEmail,
@@ -475,6 +486,11 @@ export default function CourseAdminEditSheet({ courseId, dashboard, adminTools =
               }}
               onAreaChange={(id) => patch("area_id", id)}
             />
+            {coordsQ.data ? (
+              <CourseMapPicker value={coords ?? coordsQ.data} disabled={saveMut.isPending} onChange={setCoords} />
+            ) : coordsQ.isError ? (
+              <p className="text-[13px] text-[#ff3b30]">Xəritə yüklənmədi.</p>
+            ) : null}
           </fieldset>
 
           {error ? <p className="text-[14px] text-[#ff3b30]">{error}</p> : null}
