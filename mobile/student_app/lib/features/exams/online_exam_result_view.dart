@@ -241,11 +241,11 @@ class OnlineExamResultView extends StatelessWidget {
                   avg: (cohort['average_percent'] as num?)?.toDouble(),
                   median: (cohort['median_percent'] as num?)?.toDouble(),
                 ),
-                if (cohort['percentile'] != null) ...[
+                if (topPercent(cohort['rank'], cohort['total_participants']) case final top?) ...[
                   const SizedBox(height: 12),
                   Text(
-                    'Siz iştirakçıların top ${(_asDouble(cohort['percentile']) ?? 0).toStringAsFixed(0)}%-indəsiniz'
-                    '${cohort['rank'] != null ? ' (yer: ${cohort['rank']}/${cohort['total_participants']})' : ''}.',
+                    'Siz iştirakçıların ilk $top faizinə daxilsiniz'
+                    ' (yer: ${cohort['rank']}/${cohort['total_participants']}).',
                     style: TextStyle(color: c.muted, height: 1.35),
                   ),
                 ],

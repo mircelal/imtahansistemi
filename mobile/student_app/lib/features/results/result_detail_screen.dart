@@ -37,7 +37,7 @@ class ResultDetailScreen extends ConsumerWidget {
         final cohortMed = (d['cohort_median_percent'] as num?)?.toDouble();
         final rank = d['rank'];
         final total = d['total_participants'];
-        final percentile = (d['percentile'] as num?)?.toDouble();
+        final top = topPercent(rank, total);
         final subjectSource = attempts.isNotEmpty ? attempts.first : <String, dynamic>{};
         final subjects = ((subjectSource['subjects'] as List?) ?? [])
             .cast<Map<String, dynamic>>()
@@ -69,7 +69,7 @@ class ResultDetailScreen extends ConsumerWidget {
               ResultsHeroHeader(
                 percent: best,
                 title: 'Ən yaxşı',
-                subtitle: percentile != null ? 'Top ${percentile.toStringAsFixed(0)}%' : null,
+                subtitle: top != null ? 'Top $top%' : null,
                 band: best == null
                     ? null
                     : best >= 85

@@ -4,6 +4,12 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:student_app/design/theme.dart';
 
+/// Şagird iştirakçıların ilk neçə faizindədir (1/100 → 1).
+int? topPercent(Object? rank, Object? total) {
+  if (rank is! num || total is! num || rank < 1 || total < 1) return null;
+  return (100 * rank / total - 1e-9).ceil().clamp(1, 100);
+}
+
 /// Score color bands — readable on both light cards and dark surfaces.
 Color scoreTone(AppPalette c, double? percent) {
   if (percent == null) return c.muted;
