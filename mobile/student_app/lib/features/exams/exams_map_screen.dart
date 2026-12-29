@@ -4,11 +4,32 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:student_app/core/az_geo.dart';
-import 'package:student_app/core/date_format.dart';
 import 'package:student_app/core/models.dart';
+import 'package:student_app/core/repositories.dart';
 import 'package:student_app/design/theme.dart';
 import 'package:student_app/features/auth/auth_controller.dart';
 import 'package:student_app/features/shell/main_shell.dart';
+import 'package:student_app/features/shell/student_nav.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+final mapCoursesProvider = FutureProvider.autoDispose<List<MarketplaceCourse>>((ref) async {
+  final settings = await ref.watch(publicSettingsProvider.future);
+  if (!settings.courseExamB2cSalesEnabled) return const [];
+  return ref.read(portalRepositoryProvider).marketplaceCourses();
+});
+
+final _mapListingsProvider =
+    FutureProvider.autoDispose.family<List<MarketplaceListing>, int>((ref, courseId) {
+  return ref.read(portalRepositoryProvider).marketplaceListings(courseId);
+});
+
+LatLng? _pointOf(MarketplaceCourse c) =>
+    c.latitude == null || c.longitude == null ? null : LatLng(c.latitude!, c.longitude!);
+
+double _meters(LatLng a, LatLng b) => const Distance().as(LengthUnit.Meter, a, b);
+
+String _distanceLabel(double m) =>
+    m < 1000 ? '${m.round()} m' : '${(m / 1000).toStringAsFixed(1)} km';
 
 class ExamsMapScreen extends ConsumerStatefulWidget {
   const ExamsMapScreen({super.key});
@@ -19,59 +40,144 @@ class ExamsMapScreen extends ConsumerStatefulWidget {
 
 class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
   final _mapController = MapController();
-  CatalogExam? _selected;
+  MarketplaceCourse? _selected;
   bool _locating = false;
+  bool _mapReady = false;
+  bool _centered = false;
+
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
+  }
+
+  /// Şagirdi və ən yaxın kursu birlikdə göstərir.
+  void _focusOn(LatLng me) {
+    final courses = ref.read(mapCoursesProvider).asData?.value ?? const [];
+    LatLng? nearest;
+    var best = 30000.0;
+    for (final course in courses) {
+      final p = _pointOf(course);
+      if (p == null) continue;
+      final d = _meters(me, p);
+      if (d < best) {
+        best = d;
+        nearest = p;
+      }
+    }
+    if (nearest == null || best < 300) {
+      _mapController.move(me, 14);
+      return;
+    }
+    _mapController.fitCamera(
+      CameraFit.coordinates(
+        coordinates: [me, nearest],
+        padding: const EdgeInsets.fromLTRB(70, 110, 70, 110),
+        maxZoom: 15,
+      ),
+    );
+  }
+
+  Future<void> _autoCenter() async {
+    if (_centered || !_mapReady) return;
+    final loc = ref.read(userLocationProvider);
+    if (loc.isLoading) return;
+    _centered = true;
+    final me = loc.asData?.value;
+    if (me != null) {
+      _focusOn(me);
+      return;
+    }
+    try {
+      final profile = await ref.read(profileProvider.future);
+      final regionId = profile.preferredRegionId;
+      if (regionId == null) return;
+      final regions = await ref.read(regionsProvider.future);
+      final region = regions.where((r) => r.id == regionId).firstOrNull;
+      final areas = profile.preferredAreaId == null
+          ? const <Area>[]
+          : await ref.read(areasProvider(regionId).future);
+      final area = areas.where((a) => a.id == profile.preferredAreaId).firstOrNull;
+      final p = AzGeo.resolve(regionName: region?.name, areaName: area?.name);
+      if (p != null && mounted && _mapReady) _mapController.move(p, 12);
+    } catch (_) {
+      // Profil yüklənməsə ümumi görünüş qalır.
+    }
+  }
 
   Future<void> _goToMe() async {
     setState(() => _locating = true);
-    ref.read(useNearMeProvider.notifier).state = true;
     ref.invalidate(userLocationProvider);
     final pos = await ref.read(userLocationProvider.future);
+    if (!mounted) return;
     setState(() => _locating = false);
     if (pos == null) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('GPS icazəsi və ya siqnal yoxdur. Parametrlərdən məkanı açın.')),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('GPS icazəsi və ya siqnal yoxdur. Parametrlərdən məkanı açın.')),
+      );
       return;
     }
-    _mapController.move(pos, 12.5);
-  }
-
-  LatLng _pointFor(CatalogExam e) {
-    return AzGeo.resolve(
-          latitude: e.latitude,
-          longitude: e.longitude,
-          regionName: e.regionName,
-          areaName: e.areaName,
-          city: e.city,
-          venueName: e.venueName,
-        ) ??
-        AzGeo.baku;
+    if (_mapReady) _focusOn(pos);
   }
 
   @override
   Widget build(BuildContext context) {
     final c = AppPalette.of(context);
-    final exams = ref.watch(examsProvider);
-    final myLoc = ref.watch(userLocationProvider);
+    final courses = ref.watch(mapCoursesProvider);
+    final me = ref.watch(userLocationProvider).asData?.value;
+    ref.listen(userLocationProvider, (_, __) => _autoCenter());
     return Scaffold(
       appBar: studentAppBar(context, 'Xəritə'),
-      body: exams.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (e, _) => Center(child: Text('Xəritə yüklənmədi: $e')),
-        data: (list) {
+      body: courses.when(
+        skipLoadingOnRefresh: false,
+        loading: () {
+          _mapReady = false;
+          _centered = false;
+          return const Center(child: CircularProgressIndicator());
+        },
+        error: (e, _) {
+          _mapReady = false;
+          _centered = false;
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('Xəritə yüklənmədi'),
+                TextButton(
+                  onPressed: () => ref.invalidate(mapCoursesProvider),
+                  child: const Text('Yenidən yoxla'),
+                ),
+              ],
+            ),
+          );
+        },
+        data: (all) {
+          final pinned = all.where((x) => _pointOf(x) != null).toList();
+          final unpinned = all.length - pinned.length;
+          final points = pinned.map((x) => _pointOf(x)!).toList();
           final markers = <Marker>[
-            ...list.map((e) {
-              final p = _pointFor(e);
-              final selected = _selected?.id == e.id;
+            if (me != null)
+              Marker(
+                point: me,
+                width: 36,
+                height: 36,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: c.info,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: c.card, width: 3),
+                  ),
+                  child: Icon(Icons.person, color: c.onBrand, size: 18),
+                ),
+              ),
+            ...pinned.map((course) {
+              final selected = _selected?.courseId == course.courseId;
               return Marker(
-                point: p,
+                point: _pointOf(course)!,
                 width: selected ? 56 : 44,
                 height: selected ? 56 : 44,
                 child: GestureDetector(
-                  onTap: () => setState(() => _selected = e),
+                  onTap: () => setState(() => _selected = course),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 220),
                     decoration: BoxDecoration(
@@ -86,40 +192,37 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
                         ),
                       ],
                     ),
-                    child: Icon(
-                      Icons.school_rounded,
-                      color: c.onBrand,
-                      size: selected ? 24 : 18,
-                    ),
+                    child: Icon(Icons.school_rounded, color: c.onBrand, size: selected ? 24 : 18),
                   ),
                 ),
               );
             }),
-            if (myLoc.asData?.value != null)
-              Marker(
-                point: myLoc.asData!.value!,
-                width: 40,
-                height: 40,
-                child: Container(
-                  decoration: BoxDecoration(
-                    color: c.info,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: c.card, width: 3),
-                  ),
-                  child: Icon(Icons.my_location, color: c.onBrand, size: 18),
-                ),
-              ),
           ];
+
+          final headline = pinned.isEmpty
+              ? 'Xəritədə hələ kurs yoxdur'
+              : '${pinned.length} kurs · işarəyə toxunun';
 
           return Stack(
             children: [
               FlutterMap(
                 mapController: _mapController,
                 options: MapOptions(
-                  initialCenter: myLoc.asData?.value ?? AzGeo.mapCenter,
-                  initialZoom: 7.2,
+                  initialCenter: me ?? (points.isNotEmpty ? points.first : AzGeo.mapCenter),
+                  initialZoom: me != null || points.isNotEmpty ? 13 : 7.2,
+                  initialCameraFit: me == null && points.length > 1
+                      ? CameraFit.coordinates(
+                          coordinates: points,
+                          padding: const EdgeInsets.all(80),
+                          maxZoom: 14,
+                        )
+                      : null,
                   minZoom: 5.5,
-                  maxZoom: 17,
+                  maxZoom: 18,
+                  onMapReady: () {
+                    _mapReady = true;
+                    _autoCenter();
+                  },
                   onTap: (_, __) => setState(() => _selected = null),
                 ),
                 children: [
@@ -146,9 +249,7 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            list.isEmpty
-                                ? 'Açıq imtahan mərkəzi yoxdur'
-                                : '${list.length} imtahan mərkəzi · pinə toxunun',
+                            unpinned > 0 ? '$headline · $unpinned kurs yalnız siyahıda' : headline,
                             style: TextStyle(fontWeight: FontWeight.w600, color: c.ink),
                           ),
                         ),
@@ -158,9 +259,12 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
                 ),
               ),
               Positioned(
-                right: 14,
-                bottom: _selected == null ? 24 : 210,
+                left: 12,
+                right: 12,
+                bottom: 16,
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
                     FloatingActionButton.small(
                       heroTag: 'gps',
@@ -180,26 +284,20 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
                       heroTag: 'list',
                       backgroundColor: c.brand,
                       foregroundColor: c.onBrand,
-                      onPressed: () => context.go('/exams'),
+                      onPressed: () => context.go(examMarketPath),
                       child: const Icon(Icons.view_list_rounded),
                     ),
+                    if (_selected != null) ...[
+                      const SizedBox(height: 10),
+                      _CourseMapCard(
+                        course: _selected!,
+                        meters: me == null ? null : _meters(me, _pointOf(_selected!)!),
+                        onClose: () => setState(() => _selected = null),
+                      ),
+                    ],
                   ],
                 ),
               ),
-              if (_selected != null)
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  bottom: 16,
-                  child: _ExamMapCard(
-                    exam: _selected!,
-                    dateLabel: _selected!.scheduledAt != null
-                        ? formatDateTimeShort(_selected!.scheduledAt)
-                        : 'Tarix açıqlanacaq',
-                    onOpen: () => context.push('/exams/${_selected!.id}'),
-                    onClose: () => setState(() => _selected = null),
-                  ),
-                ),
             ],
           );
         },
@@ -208,27 +306,37 @@ class _ExamsMapScreenState extends ConsumerState<ExamsMapScreen> {
   }
 }
 
-class _ExamMapCard extends StatelessWidget {
-  const _ExamMapCard({
-    required this.exam,
-    required this.dateLabel,
-    required this.onOpen,
-    required this.onClose,
-  });
+class _CourseMapCard extends ConsumerWidget {
+  const _CourseMapCard({required this.course, required this.meters, required this.onClose});
 
-  final CatalogExam exam;
-  final String dateLabel;
-  final VoidCallback onOpen;
+  final MarketplaceCourse course;
+  final double? meters;
   final VoidCallback onClose;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final c = AppPalette.of(context);
-    final place = [exam.venueName ?? exam.city, exam.areaName, exam.regionName]
+    final listings = ref.watch(_mapListingsProvider(course.courseId));
+    final place = [course.address, course.placeLabel]
         .whereType<String>()
-        .where((e) => e.isNotEmpty)
+        .where((e) => e.trim().isNotEmpty)
         .join(' · ');
-    final price = exam.minTicketPrice ?? exam.listPriceAmount;
+    final items = listings.asData?.value;
+
+    String info;
+    if (listings.isLoading) {
+      info = 'Qiymət yüklənir…';
+    } else if (items == null) {
+      info = 'İmtahanlara kurs səhifəsində baxın';
+    } else if (items.isEmpty) {
+      info = 'Sinfinizə uyğun imtahan yoxdur';
+    } else {
+      final cheapest = items.reduce((a, b) => a.priceAmount <= b.priceAmount ? a : b);
+      final price = cheapest.priceAmount.toStringAsFixed(0);
+      info = items.length == 1
+          ? '${cheapest.examTitle} · $price ${cheapest.currency}'
+          : '${items.length} imtahan · $price ${cheapest.currency}-dən';
+    }
 
     return Material(
       color: c.card,
@@ -236,61 +344,48 @@ class _ExamMapCard extends StatelessWidget {
       shadowColor: c.ink.withValues(alpha: 0.15),
       borderRadius: BorderRadius.circular(22),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
+        padding: const EdgeInsets.fromLTRB(16, 8, 12, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: c.brandSoft,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
+                Expanded(
                   child: Text(
-                    exam.lifecycleStatus == 'live' ? 'Canlı qeydiyyat' : 'Planlaşdırılıb',
-                    style: TextStyle(
-                      color: exam.lifecycleStatus == 'live' ? c.onSoft : c.warning,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12,
-                    ),
+                    course.courseName,
+                    style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
                   ),
                 ),
-                const Spacer(),
                 IconButton(onPressed: onClose, icon: Icon(Icons.close, size: 20, color: c.ink)),
               ],
             ),
-            Text(
-              exam.title,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 4),
-            Text(dateLabel, style: TextStyle(color: c.muted)),
-            if (place.isNotEmpty) ...[
-              const SizedBox(height: 2),
-              Text(place, style: TextStyle(color: c.muted, fontSize: 13)),
-            ],
-            if (exam.distanceKm != null) ...[
-              const SizedBox(height: 4),
+            if (place.isNotEmpty) Text(place, style: TextStyle(color: c.muted, fontSize: 13)),
+            if (meters != null)
               Text(
-                'Sizdən ~${exam.distanceKm!.toStringAsFixed(1)} km',
+                'Sizdən ~${_distanceLabel(meters!)}',
                 style: TextStyle(color: c.info, fontWeight: FontWeight.w600, fontSize: 13),
               ),
-            ],
+            const SizedBox(height: 6),
+            Text(info, style: TextStyle(fontWeight: FontWeight.w700, color: c.ink)),
             const SizedBox(height: 12),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
-                if (price != null)
-                  Text(
-                    '${price.toStringAsFixed(0)} ${exam.listPriceCurrency}',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18, color: c.ink),
-                  ),
-                const Spacer(),
                 FilledButton(
-                  onPressed: onOpen,
-                  child: const Text('Detallar və bilet'),
+                  onPressed: () => context.go('$examMarketPath/courses/${course.courseId}'),
+                  child: const Text('Müraciət et'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => launchUrl(
+                    Uri.parse(
+                      'https://www.google.com/maps/dir/?api=1&destination=${course.latitude},${course.longitude}',
+                    ),
+                    mode: LaunchMode.externalApplication,
+                  ),
+                  icon: const Icon(Icons.directions_outlined, size: 18),
+                  label: const Text('Yol göstər'),
                 ),
               ],
             ),

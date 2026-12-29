@@ -815,6 +815,8 @@ class MarketplaceCourse {
     this.areaId,
     this.areaName,
     this.activeListingCount = 0,
+    this.latitude,
+    this.longitude,
   });
 
   final int courseId;
@@ -825,6 +827,8 @@ class MarketplaceCourse {
   final int? areaId;
   final String? areaName;
   final int activeListingCount;
+  final double? latitude;
+  final double? longitude;
 
   factory MarketplaceCourse.fromJson(Map<String, dynamic> j) => MarketplaceCourse(
         courseId: j['course_id'] as int,
@@ -835,6 +839,8 @@ class MarketplaceCourse {
         areaId: j['area_id'] as int?,
         areaName: j['area_name'] as String?,
         activeListingCount: (j['active_listing_count'] as int?) ?? 0,
+        latitude: (j['latitude'] as num?)?.toDouble(),
+        longitude: (j['longitude'] as num?)?.toDouble(),
       );
 
   String get placeLabel {

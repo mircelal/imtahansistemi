@@ -125,6 +125,8 @@ async def list_marketplace_courses(
                 "area_id": c.area_id,
                 "area_name": await _area_name(db, c.area_id),
                 "active_listing_count": int(listing_count or 0),
+                "latitude": c.latitude,
+                "longitude": c.longitude,
             }
         )
     return out

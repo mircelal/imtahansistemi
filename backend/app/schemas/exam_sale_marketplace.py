@@ -17,6 +17,8 @@ class MarketplaceCourseOut(BaseModel):
     area_id: int | None = None
     area_name: str | None = None
     active_listing_count: int = 0
+    latitude: float | None = None
+    longitude: float | None = None
 
 
 class MarketplaceCourseDetailOut(BaseModel):
