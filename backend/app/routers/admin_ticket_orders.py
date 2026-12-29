@@ -177,7 +177,7 @@ async def _admin_cards(
     foreign_language: str | None,
     search: str | None,
 ):
-    from app.services.admit_card import card_from_joined
+    from app.services.admit_card import card_from_joined, fill_card_details
 
     rows = (
         await db.execute(
@@ -195,7 +195,9 @@ async def _admin_cards(
             ).limit(5000)
         )
     ).all()
-    return [card_from_joined(order, ticket, exam, course, student, account) for order, ticket, exam, course, student, account in rows]
+    return await fill_card_details(
+        db, [card_from_joined(order, ticket, exam, student, course, account) for order, ticket, exam, course, student, account in rows]
+    )
 
 
 @router.get("/export.xlsx")

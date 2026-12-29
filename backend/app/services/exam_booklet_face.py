@@ -302,16 +302,30 @@ def _draw_cover(
         ("Sinif", card.grade_label),
         ("Bölmə", card.section_label),
         ("Xarici dil", card.foreign_language_label),
+        ("İmtahan", card.exam_title),
         ("İmtahan növü", " · ".join(x for x in (card.exam_type_label, card.block_label, card.subblock_label) if x)),
         ("İmtahan tarixi", card.exam_date),
         ("İmtahan ünvanı", card.exam_place),
+        ("Otaq", card.room_name),
+        ("Yer", str(card.seat_number) if card.seat_number is not None else None),
     ]
-    box_w = 148 * mm
+    box_w = 156 * mm
     box_x = cx - box_w / 2
-    pitch = 9 * mm
-    box_h = 18 * mm + len(rows) * pitch + 6 * mm
-    space_top = logo_bottom - 8 * mm
-    space_bottom = 54 * mm
+    pitch = 8.4 * mm
+    wrap_gap = 6 * mm
+    label_x = box_x + 6 * mm
+    label_w = max(c.stringWidth(f"{label}:", regular, 14) for label, _ in rows)
+    value_x = label_x + label_w + 5 * mm
+    line_r = box_x + box_w - 6 * mm
+    value_w = line_r - value_x - 2 * mm
+    cells = []
+    for label, value in rows:
+        font = bold if label in ("Otaq", "Yer") else regular
+        lines = _wrap_lines(c, value or "", font, 14, value_w, 2 if label in ("İmtahan", "İmtahan ünvanı") else 1)
+        cells.append((label, font, [_clip_to(c, ln, font, 14, value_w) for ln in lines] or [""]))
+    box_h = 18 * mm + sum(pitch + (len(ls) - 1) * wrap_gap for _, _, ls in cells) + 5 * mm
+    space_top = logo_bottom - 6 * mm
+    space_bottom = 52 * mm
     box_top = space_top - max(0, (space_top - space_bottom - box_h) / 2)
     box_bottom = box_top - box_h
     c.setStrokeColorRGB(0.25, 0.45, 0.7)
@@ -325,21 +339,20 @@ def _draw_cover(
     c.setLineWidth(1.4)
     c.line(box_x + 6 * mm, box_top - 14 * mm, box_x + box_w - 6 * mm, box_top - 14 * mm)
 
-    label_x = box_x + 6 * mm
-    c.setFont(regular, 14)
-    label_w = max(c.stringWidth(f"{label}:", regular, 14) for label, _ in rows)
-    value_x = label_x + label_w + 5 * mm
-    line_r = box_x + box_w - 6 * mm
-    base = box_top - 22 * mm
+    y = box_top - 22 * mm
     c.setStrokeColorRGB(0.72, 0.72, 0.72)
     c.setLineWidth(0.6)
-    for i, (label, value) in enumerate(rows):
-        y = base - i * pitch
+    for label, font, lines in cells:
         c.setFillColorRGB(*ink)
         c.setFont(regular, 14)
         c.drawString(label_x, y, f"{label}:")
-        c.drawString(value_x, y, _clip_to(c, value or "", regular, 14, line_r - value_x - 2 * mm))
-        c.line(label_x, y - 2.4 * mm, line_r, y - 2.4 * mm)
+        c.setFont(font, 14)
+        for i, ln in enumerate(lines):
+            if i:
+                y -= wrap_gap
+            c.drawString(value_x, y, ln)
+        c.line(label_x, y - 2.2 * mm, line_r, y - 2.2 * mm)
+        y -= pitch
 
     rbox = 32 * mm
     rx = cx - rbox / 2
@@ -377,6 +390,9 @@ def sales_excel(cards: list[AdmitCard]) -> bytes:
         "Kurs telefonu",
         "Qiymət",
         "Status",
+        "İş nömrəsi",
+        "Otaq",
+        "Yer",
     ]
     ws.append(headers)
     for cell in ws[1]:
@@ -404,6 +420,9 @@ def sales_excel(cards: list[AdmitCard]) -> bytes:
                 card.course_phone or "",
                 card.price_label or "",
                 _STATUS.get(card.status, card.status),
+                card.work_number or "",
+                card.room_name or "",
+                card.seat_number if card.seat_number is not None else "",
             ]
         )
     for column in ws.columns:

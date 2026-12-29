@@ -34,6 +34,9 @@ _EXAM = {
     "monitorinq_6": "6 monitorinq",
     "buraxilis": "Buraxılış",
     "blok": "Blok",
+    "sinif": "Sinif imtahanı",
+    "qebul": "Qəbul",
+    "custom": "Sərbəst",
 }
 _LANG = {"ingilis": "İngilis", "alman": "Alman", "fransiz": "Fransız", "rus": "Rus"}
 _SECTION = {"az": "Azərbaycan", "rus": "Rus"}
@@ -125,6 +128,7 @@ class AdmitCard:
     exam_place: str | None = None
     room_name: str | None = None
     seat_number: int | None = None
+    exam_type_code: str | None = None
 
     @property
     def seat_label(self) -> str | None:
@@ -184,6 +188,7 @@ def card_from_joined(
         section_label=_SECTION.get((section or "").lower()) or (section or None),
         foreign_language_label=_LANG.get(foreign) or (detect_foreign_language(exam) if not foreign else foreign),
         exam_type_label=_EXAM.get(exam_type or "") or exam_type,
+        exam_type_code=exam_type,
         block_label=block,
         subblock_label=sub,
         exam_title=(exam.title if exam else None) or ticket.title,
@@ -224,11 +229,27 @@ async def load_admit_card(db: AsyncSession, order_id: int) -> AdmitCard:
     if row is None:
         raise LookupError("Bilet tapılmadı")
     order, ticket, exam, student, course, account = row
+    card = card_from_joined(order, ticket, exam, student, course, account)
+    await fill_card_details(db, [card])
+    return card
+
+
+async def fill_card_details(db: AsyncSession, cards: list[AdmitCard]) -> list[AdmitCard]:
+    """Otaq, yer və imtahan növünün tam adı."""
+    from app.models.entities import ExamType
     from app.services.seating import seats_for
 
-    card = card_from_joined(order, ticket, exam, student, course, account)
-    card.room_name, card.seat_number = (await seats_for(db, [order.id])).get(order.id, (None, None))
-    return card
+    if not cards:
+        return cards
+    seats = await seats_for(db, [c.order_id for c in cards])
+    codes = {c.exam_type_code for c in cards if c.exam_type_code and c.exam_type_code not in _EXAM}
+    labels = {}
+    if codes:
+        labels = dict((await db.execute(select(ExamType.slug, ExamType.label).where(ExamType.slug.in_(codes)))).all())
+    for card in cards:
+        card.room_name, card.seat_number = seats.get(card.order_id, (None, None))
+        card.exam_type_label = labels.get(card.exam_type_code) or card.exam_type_label
+    return cards
 
 
 def _logo_bytes(course: Course) -> bytes | None:

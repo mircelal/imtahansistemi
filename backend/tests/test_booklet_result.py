@@ -47,6 +47,20 @@ def test_cover_renders_with_result_qr():
     jpeg = render_cover_jpeg(card)
     assert jpeg[:3] == b"\xff\xd8\xff"
 
+    import io
+
+    import fitz
+    from openpyxl import load_workbook
+
+    from app.services.exam_booklet_face import render_covers_pdf, sales_excel
+
+    card.room_name, card.seat_number = "12", 7
+    with fitz.open(stream=render_covers_pdf([card]), filetype="pdf") as doc:
+        text = doc[0].get_text()
+    assert all(s in text for s in ("Payız imtahanı", "Otaq:", "Yer:", "12"))
+    ws = load_workbook(io.BytesIO(sales_excel([card]))).active
+    assert [c.value for c in ws[2]][-3:] == ["2460582", "12", 7]
+
 
 def test_booklet_result_only_this_exam():
     pytest.importorskip("aiosqlite")

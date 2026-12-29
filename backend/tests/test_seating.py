@@ -77,6 +77,12 @@ def test_seating_flow():
             pdf = await build_admit_pdf_bytes(db, user=SimpleNamespace(linked_student_id=1, email="x"), order_id=1)
             assert admit_pdf_to_jpg(pdf)[:2] == b"\xff\xd8"
 
+            from app.services.admit_card import load_admit_card
+
+            card = await load_admit_card(db, 1)
+            assert (card.room_name, card.seat_number) == ("3", 2)
+            assert card.exam_type_label != card.exam_type_code
+
     async def run():
         engine = create_async_engine("sqlite+aiosqlite://")
         try:

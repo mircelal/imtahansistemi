@@ -308,7 +308,7 @@ async def _confirmed_sale_cards(
     search: str | None,
     status: TicketOrderStatus | None,
 ):
-    from app.services.admit_card import card_from_joined
+    from app.services.admit_card import card_from_joined, fill_card_details
 
     course = await db.get(Course, course_id)
     if course is None:
@@ -329,7 +329,9 @@ async def _confirmed_sale_cards(
             ).limit(5000)
         )
     ).all()
-    return [card_from_joined(order, ticket, exam, student, course, account) for order, ticket, exam, student, account in rows]
+    return await fill_card_details(
+        db, [card_from_joined(order, ticket, exam, student, course, account) for order, ticket, exam, student, account in rows]
+    )
 
 
 def _sale_export_params(
