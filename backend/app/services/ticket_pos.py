@@ -23,6 +23,7 @@ from app.models.entities import (
 from app.schemas.tickets import KassaExamOut, SellingCourseOut, StudentFinLookupOut
 from app.security import hash_password, verify_password
 from app.services.course_wallet import amount_to_cents, credit_ticket_sale
+from app.services.datetime_utils import as_utc_aware
 from app.services.fin_identity import normalize_fin, synthetic_email_for_fin
 from app.services.student_codes import allocate_course_student_number, allocate_work_number
 from app.services.ticket_helpers import (
@@ -293,11 +294,11 @@ async def list_kassa_exams(db: AsyncSession, course_id: int) -> list[KassaExamOu
                 grade_level=getattr(exam, "grade_level", None),
                 language_section=getattr(exam, "language_section", None),
                 exam_category=getattr(exam, "exam_category", None),
-                scheduled_at=exam.scheduled_at,
-                ends_at=exam.ends_at,
+                scheduled_at=as_utc_aware(exam.scheduled_at),
+                ends_at=as_utc_aware(exam.ends_at),
                 city=exam.city,
                 venue=exam.venue,
-                event_starts_at=getattr(ticket, "event_starts_at", None) if ticket else None,
+                event_starts_at=as_utc_aware(getattr(ticket, "event_starts_at", None)) if ticket else None,
                 event_venue=getattr(ticket, "event_venue", None) if ticket else None,
                 event_city=getattr(ticket, "event_city", None) if ticket else None,
                 scope=exam_scope(exam) or "course",

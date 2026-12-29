@@ -165,7 +165,10 @@ def card_from_joined(
     exam_type = order.sale_exam_type or (exam.exam_category if exam else None)
     block = _BLOCK.get(order.sale_block or "") if order.sale_exam_type == "blok" else None
     sub = _SUB.get(order.sale_subblock or "") if order.sale_exam_type == "blok" else None
+    from app.services.datetime_utils import to_baku
+
     sitting_at, venue, city = ticket_sitting(ticket, exam)
+    sitting_at = to_baku(sitting_at)
     sitting_bits = []
     if sitting_at:
         sitting_bits.append(sitting_at.strftime("%d.%m.%Y %H:%M"))

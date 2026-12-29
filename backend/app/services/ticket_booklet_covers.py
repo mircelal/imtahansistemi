@@ -99,6 +99,10 @@ async def generate_ticket_order_covers_pdf(
             else:
                 bc = resolve_booklet_config(dict(exam.grading_config or {}))
                 logo_reader = await load_header_logo_reader_for_exam(db, exam)
+                from app.services.datetime_utils import format_baku
+                from app.services.ticket_event import ticket_sitting
+
+                sitting_at, venue, city = ticket_sitting(row.ticket, exam)
                 pdf_bytes = generate_booklet_fold_cover_a3_pdf(
                     exam_title=exam.title,
                     exam_code=f"IMT-{exam.id}",
@@ -107,9 +111,9 @@ async def generate_ticket_order_covers_pdf(
                     organiser=str(bc.get("organiser") or ""),
                     sector=str(bc.get("sector") or ""),
                     exam_series=str(bc.get("exam_series") or ""),
-                    scheduled_label=exam.scheduled_at.strftime("%d.%m.%Y %H:%M") if exam.scheduled_at else "",
-                    venue=exam.venue or "",
-                    city=exam.city or "",
+                    scheduled_label=format_baku(sitting_at),
+                    venue=venue or "",
+                    city=city or "",
                     question_count=int(exam.question_count or 0),
                     logo_reader=logo_reader,
                     **student_kwargs,

@@ -31,6 +31,7 @@ from app.services.essay_ai_grading import (
 from app.services.exam_readiness import exam_booklet_variants
 from app.services.scan_reading_payload import group_answer_keys_by_variant
 from app.services.scan_scoring import blok_pick_for_student, question_types_from_grading_config, score_exam
+from app.services.datetime_utils import as_utc_aware
 from app.services.ticket_event import ticket_sitting
 
 logger = logging.getLogger(__name__)
@@ -115,10 +116,10 @@ async def eligible_exams(db: AsyncSession, student: Student, *, now: datetime) -
             {
                 "exam_id": int(exam.id),
                 "title": exam.title,
-                "sitting_at": sitting_at,
+                "sitting_at": as_utc_aware(sitting_at),
                 "ordered_at": order.created_at,
                 "available": bool(has_keys) and over_at is not None and now >= over_at,
-                "available_from": over_at,
+                "available_from": as_utc_aware(over_at),
                 "has_answer_key": bool(has_keys),
             }
         )

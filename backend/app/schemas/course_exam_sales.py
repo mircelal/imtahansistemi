@@ -22,6 +22,11 @@ class CourseExamEligibleOut(BaseModel):
     has_pdf: bool = False
     listing_id: int | None = None
     listed: bool = False
+    starts_at: datetime | None = None
+
+
+class CourseExamTime(BaseModel):
+    starts_at: datetime
 
 
 class CourseExamGradePriceOut(BaseModel):

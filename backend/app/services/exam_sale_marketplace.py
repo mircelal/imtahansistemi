@@ -24,6 +24,8 @@ from app.services.course_exam_listings import (
     list_grade_prices,
     resolve_listing_price,
 )
+from app.services.datetime_utils import as_utc_aware
+from app.services.ticket_event import course_tickets, ticket_sitting
 
 
 def _listing_offered_to_course():
@@ -221,6 +223,7 @@ async def list_marketplace_listings(
         )
     ).all()
 
+    tickets = await course_tickets(db, course_id)
     out: list[dict] = []
     for listing, session, exam in rows:
         if not exam_is_b2c_sellable(exam) or not await exam_offered_to_course(db, exam, int(course_id)):
@@ -238,6 +241,7 @@ async def list_marketplace_listings(
             course_id=int(course_id),
             exam_id=int(exam.id),
         )
+        starts_at, venue, city = ticket_sitting(tickets.get(int(exam.id)), exam)
         out.append(
             {
                 "listing_id": int(listing.id),
@@ -254,9 +258,9 @@ async def list_marketplace_listings(
                 "session_title": session.title if session else None,
                 "exam_type_slug": listing.exam_type_slug,
                 "grade_level": int(exam.grade_level),
-                "scheduled_at": exam.scheduled_at if exam else None,
-                "venue": (exam.venue if exam else None) or course.address,
-                "city": exam.city if exam else None,
+                "scheduled_at": as_utc_aware(starts_at),
+                "venue": venue or course.address,
+                "city": city,
                 "price_amount": float(price),
                 "currency": listing.currency or "AZN",
                 "price_source": source,

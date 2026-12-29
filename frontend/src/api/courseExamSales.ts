@@ -15,7 +15,12 @@ export type CourseExamEligible = {
   has_pdf: boolean;
   listing_id: number | null;
   listed: boolean;
+  starts_at?: string | null;
 };
+
+export async function setCourseExamTime(courseId: number, examId: number, startsAt: string) {
+  await api.put(`/api/course-exam-sales/courses/${courseId}/exams/${examId}/time`, { starts_at: startsAt });
+}
 
 export type CourseExamGradePrice = {
   grade_level: number;

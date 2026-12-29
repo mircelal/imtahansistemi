@@ -271,7 +271,9 @@ async def build_student_profile(
         sitting_at, sitting_venue, sitting_city = ticket_sitting(ticket, exam)
         venue_label = sitting_venue or course.address
         city = sitting_city
-        scheduled_at = sitting_at
+        from app.services.datetime_utils import as_utc_aware
+
+        scheduled_at = as_utc_aware(sitting_at)
         room_name, seat_number = seats.get(order.id, (None, None))
         qr = None
         if order.status.value == "confirmed":

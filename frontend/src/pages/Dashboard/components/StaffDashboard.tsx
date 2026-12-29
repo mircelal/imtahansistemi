@@ -7,6 +7,7 @@ import { listKassaExams } from "../../../api/tickets";
 import { examTypeLabel } from "../../bookletSales/hierarchy";
 import { KassaSaleDialog } from "../../CoursePanel/tabs/CourseKassaPanel";
 import InlineKassaSaleForm from "../../CoursePanel/tabs/InlineKassaSaleForm";
+import CourseExamTime from "./CourseExamTime";
 import { useAuthStore } from "../../../store/authStore";
 import { Area, AreaChart, ResponsiveContainer, Tooltip } from "recharts";
 import type { DashboardQuickAction, PlatformDashboard } from "../../../api/dashboard";
@@ -79,7 +80,7 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
   const coursesQ = useQuery({
     queryKey: ["courses"],
     queryFn: listCourses,
-    enabled: canSell,
+    enabled: canSell || role === "manager",
   });
   const courses = coursesQ.data ?? [];
   const sellCourseId = pickedCourseId ?? courses[0]?.id ?? null;
@@ -274,6 +275,9 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
                     {` · ${examTypeLabel(exam.exam_type_slug)}`}
                     {` · Admin tarifi: ${Number(exam.list_price_amount ?? 0).toFixed(2)} ${exam.list_price_currency || "AZN"}`}
                   </p>
+                  {sellCourseId != null ? (
+                    <CourseExamTime courseId={sellCourseId} examId={exam.exam_id} startsAt={exam.starts_at} canEdit={role === "manager"} />
+                  ) : null}
                 </li>
               ))}
             </ul>

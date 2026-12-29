@@ -32,6 +32,11 @@ def as_utc_naive(dt: datetime | None) -> datetime | None:
     return dt
 
 
+def as_utc_aware(dt: datetime | None) -> datetime | None:
+    """Cavabda zona olsun ki, klient UTC vaxtı yerli vaxt kimi oxumasın."""
+    return dt.replace(tzinfo=UTC) if dt is not None and dt.tzinfo is None else dt
+
+
 def to_baku(dt: datetime | None) -> datetime | None:
     if dt is None:
         return None

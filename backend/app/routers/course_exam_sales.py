@@ -27,6 +27,7 @@ from app.schemas.course_exam_sales import (
     CourseExamListingOut,
     CourseExamListingPatch,
     CourseExamResolvedPriceOut,
+    CourseExamTime,
 )
 from app.schemas.exam_sale_applications import (
     ExamSaleApplicationCancel,
@@ -136,6 +137,22 @@ async def list_eligible(
         db, course_id, session_id=session_id, exam_type_slug=exam_type_slug
     )
     return [CourseExamEligibleOut(**r) for r in rows]
+
+
+@router.put("/courses/{course_id}/exams/{exam_id}/time", response_model=CourseExamTime)
+async def set_exam_time(
+    course_id: int,
+    exam_id: int,
+    body: CourseExamTime,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _staff_course_write(course_id, user, db)
+    if user.role != UserRole.MANAGER:
+        raise HTTPException(status_code=403, detail="Vaxtı yalnız kursun meneceri təyin edir")
+    at = await svc.set_course_exam_time(db, course_id, exam_id, body.starts_at)
+    await db.commit()
+    return CourseExamTime(starts_at=at)
 
 
 @router.get("/courses/{course_id}/listings", response_model=list[CourseExamListingOut])

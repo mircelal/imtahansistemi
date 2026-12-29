@@ -423,6 +423,10 @@ async def list_eligible_exams(
     )
     if session_id is not None:
         q = q.where(Exam.session_id == int(session_id))
+    from app.services.datetime_utils import as_utc_aware
+    from app.services.ticket_event import course_tickets, ticket_sitting
+
+    tickets = await course_tickets(db, course_id)
     out: list[dict] = []
     for exam, sess, listing in (await db.execute(q)).all():
         slug = exam_type_slug_for(exam)
@@ -445,9 +449,47 @@ async def list_eligible_exams(
                 "has_pdf": bool((exam.external_booklet_object_key or "").strip()),
                 "listing_id": int(listing.id) if listing is not None else None,
                 "listed": listing is not None,
+                "starts_at": as_utc_aware(ticket_sitting(tickets.get(int(exam.id)), exam)[0]),
             }
         )
     return out
+
+
+async def set_course_exam_time(db: AsyncSession, course_id: int, exam_id: int, starts_at: datetime) -> datetime:
+    """Yalnız bu kursun bu imtahanı üçün başlama vaxtı; satış vəziyyəti dəyişmir."""
+    from app.models.entities import ExamTicket
+    from app.services.datetime_utils import PAST_GRACE, as_utc_aware, as_utc_naive, utc_now_naive
+    from app.services.session_courses import course_list_price
+
+    exam = await assert_exam_can_be_listed(db, exam_id)
+    await assert_course_offered_exam(db, exam, int(course_id))
+    at = as_utc_naive(starts_at)
+    if at < utc_now_naive() - PAST_GRACE:
+        raise HTTPException(status_code=400, detail="Başlama vaxtı keçmişdə ola bilməz")
+    tickets = list(
+        (
+            await db.scalars(
+                select(ExamTicket).where(ExamTicket.course_id == int(course_id), ExamTicket.exam_id == int(exam.id))
+            )
+        ).all()
+    )
+    if not tickets:
+        listing = await get_listing_for_course_exam(db, course_id=course_id, exam_id=int(exam.id))
+        ticket = ExamTicket(
+            course_id=int(course_id),
+            exam_id=int(exam.id),
+            title=f"{exam.title} — bilet",
+            price_amount=float(listing.default_price_amount or 0) if listing else await course_list_price(db, exam, course_id),
+            currency=(listing.currency if listing else exam.list_price_currency) or "AZN",
+            quota=exam.seat_quota,
+            is_active=bool(listing and listing.is_active),
+        )
+        db.add(ticket)
+        tickets = [ticket]
+    for t in tickets:
+        t.event_starts_at = at
+    await db.flush()
+    return as_utc_aware(at)
 
 
 async def list_eligible_catalog(

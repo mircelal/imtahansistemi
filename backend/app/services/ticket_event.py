@@ -22,3 +22,15 @@ def ticket_sitting(
     if exam is not None:
         return exam.scheduled_at, exam.venue, exam.city
     return None, None, None
+
+
+async def course_tickets(db, course_id: int) -> dict[int, ExamTicket]:
+    """Kursun hər imtahan üçün əsas bileti (aktiv və ən yeni)."""
+    from sqlalchemy import select
+
+    rows = await db.scalars(
+        select(ExamTicket)
+        .where(ExamTicket.course_id == int(course_id), ExamTicket.exam_id.is_not(None))
+        .order_by(ExamTicket.is_active.asc(), ExamTicket.id.asc())
+    )
+    return {int(t.exam_id): t for t in rows.all()}
