@@ -35,8 +35,12 @@ class AuthRepository {
     String? phone,
     int? preferredRegionId,
     int? preferredAreaId,
+    int? gradeLevel,
+    String? languageSection,
   }) async {
     final res = await _dio.post('/api/auth/register-student', data: {
+      if (gradeLevel != null) 'grade_level': gradeLevel,
+      if (languageSection != null) 'language_section': languageSection,
       'fin_code': finCode,
       'full_name': fullName,
       'password': password,

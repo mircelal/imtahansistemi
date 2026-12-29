@@ -6,6 +6,9 @@ import 'package:student_app/core/models.dart';
 import 'package:student_app/features/auth/auth_controller.dart';
 import 'package:student_app/features/auth/register_screen.dart';
 
+int? _sentGrade;
+String? _sentSection;
+
 class _FakeAuth extends AuthController {
   @override
   Future<UserMe?> build() async => null;
@@ -18,7 +21,11 @@ class _FakeAuth extends AuthController {
     String? email,
     int? preferredRegionId,
     int? preferredAreaId,
+    int? gradeLevel,
+    String? languageSection,
   }) async {
+    _sentGrade = gradeLevel;
+    _sentSection = languageSection;
     final user = UserMe(
       id: 1,
       email: '$finCode@fin.local',
@@ -79,7 +86,26 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(submit);
     await tester.pumpAndSettle();
+    expect(find.text('Sinfi seçin'), findsOneWidget);
+    expect(find.text('Bölməni seçin'), findsOneWidget);
+    expect(find.text('HOME_OK'), findsNothing);
 
+    await tester.tap(find.byType(DropdownButtonFormField<int>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('3-ci sinif').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rus').last);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(submit);
+    await tester.pumpAndSettle();
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+
+    expect(_sentGrade, 3);
+    expect(_sentSection, 'rus');
     expect(find.text('HOME_OK'), findsOneWidget);
   });
 }

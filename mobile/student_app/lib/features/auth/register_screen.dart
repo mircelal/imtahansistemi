@@ -21,6 +21,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
   final _name = TextEditingController();
   final _password = TextEditingController();
   final _email = TextEditingController();
+  int? _grade;
+  String? _section;
   int? _regionId;
   int? _areaId;
   bool _obscure = true;
@@ -55,6 +57,10 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (_grade == null || _section == null) {
+      setState(() => _error = 'Sinif və bölməni seçin');
+      return;
+    }
     setState(() {
       _error = null;
       _submitting = true;
@@ -67,6 +73,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
             email: _email.text.trim().isEmpty ? null : _email.text.trim(),
             preferredRegionId: _regionId,
             preferredAreaId: _areaId,
+            gradeLevel: _grade,
+            languageSection: _section,
           );
       if (_regionId != null) {
         ref.read(filterRegionProvider.notifier).state = _regionId;
@@ -120,7 +128,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
                         ),
                         const SizedBox(height: 10),
                         Text(
-                          'FIN kodu ilə 1 dəqiqəyə qeydiyyatdan keçin. Sonra bölgənizə uyğun imtahanları görəcəksiniz.',
+                          'FIN kodu ilə 1 dəqiqəyə qeydiyyatdan keçin. Sonra sinfinizə və bölgənizə uyğun imtahanları görəcəksiniz.',
                           style: Theme.of(context).textTheme.titleMedium?.copyWith(
                                 color: Colors.white.withValues(alpha: 0.86),
                                 height: 1.4,
@@ -206,6 +214,45 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
                             }
                             return null;
                           },
+                        ),
+                        const SizedBox(height: 28),
+                        const AuthSectionLabel('Təhsil'),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<int>(
+                          initialValue: _grade,
+                          isExpanded: true,
+                          menuMaxHeight: 320,
+                          style: const TextStyle(color: Colors.white, fontSize: 15),
+                          dropdownColor: const Color(0xFF0E3D3D),
+                          iconEnabledColor: Colors.white70,
+                          decoration: authFieldDecoration(
+                            label: 'Sinif',
+                            prefixIcon: const Icon(Icons.school_outlined),
+                          ),
+                          items: [
+                            for (var g = 1; g <= 11; g++)
+                              DropdownMenuItem(value: g, child: Text('$g-ci sinif')),
+                          ],
+                          validator: (v) => v == null ? 'Sinfi seçin' : null,
+                          onChanged: (v) => setState(() => _grade = v),
+                        ),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<String>(
+                          initialValue: _section,
+                          isExpanded: true,
+                          style: const TextStyle(color: Colors.white, fontSize: 15),
+                          dropdownColor: const Color(0xFF0E3D3D),
+                          iconEnabledColor: Colors.white70,
+                          decoration: authFieldDecoration(
+                            label: 'Bölmə',
+                            prefixIcon: const Icon(Icons.translate_rounded),
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 'az', child: Text('Azərbaycan')),
+                            DropdownMenuItem(value: 'rus', child: Text('Rus')),
+                          ],
+                          validator: (v) => v == null ? 'Bölməni seçin' : null,
+                          onChanged: (v) => setState(() => _section = v),
                         ),
                         const SizedBox(height: 28),
                         const AuthSectionLabel('Məkan'),

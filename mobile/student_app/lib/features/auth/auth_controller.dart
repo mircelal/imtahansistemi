@@ -60,6 +60,8 @@ class AuthController extends AsyncNotifier<UserMe?> {
     String? email,
     int? preferredRegionId,
     int? preferredAreaId,
+    int? gradeLevel,
+    String? languageSection,
   }) async {
     state = const AsyncLoading();
     try {
@@ -70,6 +72,8 @@ class AuthController extends AsyncNotifier<UserMe?> {
             email: email,
             preferredRegionId: preferredRegionId,
             preferredAreaId: preferredAreaId,
+            gradeLevel: gradeLevel,
+            languageSection: languageSection,
           );
       final user = await ref.read(authRepositoryProvider).me();
       state = AsyncData(user);
