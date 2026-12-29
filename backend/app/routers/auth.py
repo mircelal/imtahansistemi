@@ -18,6 +18,7 @@ from app.schemas.auth import (
     LoginRequest,
     ProfileUpdateRequest,
     RefreshRequest,
+    RegisterResponse,
     StudentRegisterRequest,
     TokenResponse,
     UserOut,
@@ -125,7 +126,7 @@ async def login(request: Request, payload: LoginRequest, db: AsyncSession = Depe
     return _token_response(access, refresh)
 
 
-@router.post("/register-student", response_model=TokenResponse)
+@router.post("/register-student", response_model=RegisterResponse)
 @limiter.limit("5/minute")
 async def register_student(
     request: Request,
@@ -153,7 +154,7 @@ async def register_student(
     try:
         code = (
             await allocate_platform_student_number(db, payload.student_number)
-            if payload.student_number
+            if payload.student_number and payload.password
             else await allocate_work_number(db)
         )
     except ValueError as exc:
@@ -172,7 +173,7 @@ async def register_student(
         user = User(
             email=email,
             full_name=payload.full_name.strip(),
-            password_hash=hash_password(payload.password),
+            password_hash=hash_password(payload.password or code),
             role=UserRole.STUDENT,
             fin_code=fin,
             phone=payload.phone,
@@ -205,7 +206,7 @@ async def register_student(
             status_code=400, detail="Qeydiyyat alınmadı — FIN, e-poçt və ya kod təkrarlanır"
         ) from exc
 
-    return _token_response(access, refresh)
+    return RegisterResponse(**_token_response(access, refresh).model_dump(), student_number=code)
 
 
 @router.post("/refresh", response_model=TokenResponse)

@@ -46,7 +46,8 @@ class StudentRegisterRequest(BaseModel):
 
     fin_code: str | None = Field(default=None, min_length=7, max_length=7)
     full_name: str = Field(min_length=1, max_length=255)
-    password: str = Field(min_length=6, max_length=128)
+    # Boşdursa şifrə avtomatik yaranan iş nömrəsi olur; köhnə tətbiq və veb hələ göndərir.
+    password: str | None = Field(default=None, min_length=6, max_length=128)
     email: EmailStr | None = None
     phone: str | None = Field(default=None, max_length=64)
     student_number: str | None = Field(
@@ -82,6 +83,10 @@ class TokenResponse(BaseModel):
     refresh_token: str | None = None
     token_type: str = "bearer"
     expires_in: int | None = None
+
+
+class RegisterResponse(TokenResponse):
+    student_number: str | None = None
 
 
 class UserOut(ORMModel):

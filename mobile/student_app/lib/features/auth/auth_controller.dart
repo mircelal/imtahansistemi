@@ -56,19 +56,19 @@ class AuthController extends AsyncNotifier<UserMe?> {
   Future<UserMe> register({
     required String finCode,
     required String fullName,
-    required String password,
     String? email,
     int? preferredRegionId,
     int? preferredAreaId,
     int? gradeLevel,
     String? languageSection,
+    // Router yönləndirmədən əvvəl iş nömrəsini göstərmək üçün.
+    Future<void> Function(String workNumber)? onWorkNumber,
   }) async {
     state = const AsyncLoading();
     try {
-      await ref.read(authRepositoryProvider).register(
+      final workNumber = await ref.read(authRepositoryProvider).register(
             finCode: finCode,
             fullName: fullName,
-            password: password,
             email: email,
             preferredRegionId: preferredRegionId,
             preferredAreaId: preferredAreaId,
@@ -76,6 +76,7 @@ class AuthController extends AsyncNotifier<UserMe?> {
             languageSection: languageSection,
           );
       final user = await ref.read(authRepositoryProvider).me();
+      if (workNumber != null && onWorkNumber != null) await onWorkNumber(workNumber);
       state = AsyncData(user);
       if (user.role == 'student') {
         await PushService.syncAfterLogin();

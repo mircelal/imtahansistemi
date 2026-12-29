@@ -27,10 +27,10 @@ class AuthRepository {
     return tokens;
   }
 
-  Future<AuthTokens> register({
+  /// Qaytarır: avtomatik yaranan iş nömrəsi (həm də giriş şifrəsi).
+  Future<String?> register({
     required String finCode,
     required String fullName,
-    required String password,
     String? email,
     String? phone,
     int? preferredRegionId,
@@ -43,15 +43,15 @@ class AuthRepository {
       if (languageSection != null) 'language_section': languageSection,
       'fin_code': finCode,
       'full_name': fullName,
-      'password': password,
       if (email != null && email.isNotEmpty) 'email': email,
       if (phone != null) 'phone': phone,
       if (preferredRegionId != null) 'preferred_region_id': preferredRegionId,
       if (preferredAreaId != null) 'preferred_area_id': preferredAreaId,
     });
-    final tokens = AuthTokens.fromJson(res.data as Map<String, dynamic>);
+    final data = res.data as Map<String, dynamic>;
+    final tokens = AuthTokens.fromJson(data);
     await _store.save(access: tokens.accessToken, refresh: tokens.refreshToken);
-    return tokens;
+    return data['student_number'] as String?;
   }
 
   Future<UserMe> me() async {

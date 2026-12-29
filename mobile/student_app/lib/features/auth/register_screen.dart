@@ -19,13 +19,11 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
   final _formKey = GlobalKey<FormState>();
   final _fin = TextEditingController();
   final _name = TextEditingController();
-  final _password = TextEditingController();
   final _email = TextEditingController();
   int? _grade;
   String? _section;
   int? _regionId;
   int? _areaId;
-  bool _obscure = true;
   bool _submitting = false;
   String? _error;
 
@@ -49,9 +47,47 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
     _motion.dispose();
     _fin.dispose();
     _name.dispose();
-    _password.dispose();
     _email.dispose();
     super.dispose();
+  }
+
+  Future<void> _showWorkNumber(String number) async {
+    if (!mounted) return;
+    var copied = false;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: StatefulBuilder(
+          builder: (ctx, setLocal) => AlertDialog(
+            title: const Text('Hesabınız yaradıldı'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('İş nömrəniz giriş şifrənizdir. Onu yadda saxlayın.'),
+                const SizedBox(height: 16),
+                SelectableText(
+                  number,
+                  style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700, letterSpacing: 2),
+                ),
+                TextButton.icon(
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: number));
+                    if (ctx.mounted) setLocal(() => copied = true);
+                  },
+                  icon: Icon(copied ? Icons.check : Icons.copy, size: 18),
+                  label: Text(copied ? 'Kopyalandı' : 'Kopyala'),
+                ),
+              ],
+            ),
+            actions: [
+              FilledButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Davam et')),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _submit() async {
@@ -69,12 +105,12 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
       await ref.read(authStateProvider.notifier).register(
             finCode: _fin.text.trim().toUpperCase(),
             fullName: _name.text.trim(),
-            password: _password.text,
             email: _email.text.trim().isEmpty ? null : _email.text.trim(),
             preferredRegionId: _regionId,
             preferredAreaId: _areaId,
             gradeLevel: _grade,
             languageSection: _section,
+            onWorkNumber: _showWorkNumber,
           );
       if (mounted) context.go('/home');
     } catch (e) {
@@ -165,30 +201,6 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen>
                           ),
                           validator: (v) {
                             if (v == null || v.trim().length < 2) return 'Adınızı daxil edin';
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 12),
-                        TextFormField(
-                          controller: _password,
-                          style: const TextStyle(color: Colors.white),
-                          cursorColor: AppColors.accent,
-                          obscureText: _obscure,
-                          decoration: authFieldDecoration(
-                            label: 'Şifrə',
-                            helperText: 'Ən azı 6 simvol',
-                            prefixIcon: const Icon(Icons.lock_outline),
-                            suffixIcon: IconButton(
-                              onPressed: () => setState(() => _obscure = !_obscure),
-                              icon: Icon(
-                                _obscure
-                                    ? Icons.visibility_outlined
-                                    : Icons.visibility_off_outlined,
-                              ),
-                            ),
-                          ),
-                          validator: (v) {
-                            if (v == null || v.length < 6) return 'Şifrə ən azı 6 simvol';
                             return null;
                           },
                         ),

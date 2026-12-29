@@ -17,13 +17,14 @@ class _FakeAuth extends AuthController {
   Future<UserMe> register({
     required String finCode,
     required String fullName,
-    required String password,
     String? email,
     int? preferredRegionId,
     int? preferredAreaId,
     int? gradeLevel,
     String? languageSection,
+    Future<void> Function(String workNumber)? onWorkNumber,
   }) async {
+    await onWorkNumber?.call('1234566');
     _sentGrade = gradeLevel;
     _sentSection = languageSection;
     final user = UserMe(
@@ -81,7 +82,7 @@ void main() {
 
     await tester.enterText(find.byType(TextFormField).at(0), 'F123456');
     await tester.enterText(find.byType(TextFormField).at(1), 'Test Şagird');
-    await tester.enterText(find.byType(TextFormField).at(2), 'secret1');
+    expect(find.text('Şifrə'), findsNothing);
     await tester.ensureVisible(submit);
     await tester.pumpAndSettle();
     await tester.tap(submit);
@@ -102,6 +103,11 @@ void main() {
     await tester.ensureVisible(submit);
     await tester.pumpAndSettle();
     await tester.tap(submit);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('1234566'), findsOneWidget);
+    expect(find.text('HOME_OK'), findsNothing);
+    await tester.tap(find.text('Davam et'));
     await tester.pumpAndSettle();
 
     expect(_sentGrade, 3);
