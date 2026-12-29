@@ -103,14 +103,16 @@ class Region {
 }
 
 class Area {
-  Area({required this.id, required this.regionId, required this.name});
+  Area({required this.id, required this.regionId, required this.name, this.slug = ''});
   final int id;
   final int regionId;
   final String name;
+  final String slug;
   factory Area.fromJson(Map<String, dynamic> j) => Area(
         id: j['id'] as int,
         regionId: j['region_id'] as int,
         name: j['name'] as String,
+        slug: j['slug'] as String? ?? '',
       );
 }
 

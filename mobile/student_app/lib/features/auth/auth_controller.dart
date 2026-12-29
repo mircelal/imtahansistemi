@@ -118,6 +118,8 @@ class AuthController extends AsyncNotifier<UserMe?> {
 final filterRegionProvider = StateProvider<int?>((ref) => null);
 final filterAreaProvider = StateProvider<int?>((ref) => null);
 final useNearMeProvider = StateProvider<bool>((ref) => false);
+/// Kabinetdən «Yaxınımda» ilə gələndə ərazi filtri tətbiq olunmur.
+final nearMeEntryProvider = StateProvider<bool>((ref) => false);
 final userLocationProvider = FutureProvider((ref) async {
   return LocationService().currentPosition();
 });

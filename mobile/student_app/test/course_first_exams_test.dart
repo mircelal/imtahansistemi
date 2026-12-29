@@ -88,6 +88,73 @@ void main() {
     expect(find.text('JPG endir'), findsOneWidget);
   });
 
+  for (final gps in [true, false]) {
+    testWidgets('Exams filter follows location on entry and reset (gps: $gps)', (tester) async {
+      final container = ProviderContainer(overrides: [
+        portalRepositoryProvider.overrideWith(_FakeRepo.new),
+        publicSettingsProvider.overrideWith((ref) async =>
+            PublicSettings(systemName: 'B', hasLogo: false, aboutText: '', courseExamB2cSalesEnabled: true)),
+        profileProvider.overrideWith((ref) async => StudentProfile.fromJson({
+              'account': <String, dynamic>{'email': 'a@b.c', 'preferred_region_id': 1, 'preferred_area_id': 9},
+            })),
+        userLocationProvider.overrideWith((ref) async => gps ? const LatLng(40.45, 49.75) : null),
+        regionsProvider.overrideWith((ref) async => [
+              Region(id: 1, name: 'Bakı', slug: 'baki', latitude: 40.4093, longitude: 49.8671),
+              Region(id: 2, name: 'Abşeron-Xızı', slug: 'absheron-xizi', latitude: 40.5897, longitude: 49.6686),
+            ]),
+        areasProvider.overrideWith((ref, id) async => id == 1
+            ? [Area(id: 9, regionId: 1, name: 'Nəsimi', slug: 'nasimi')]
+            : [Area(id: 11, regionId: 2, name: 'Xırdalan', slug: 'xirdalan')]),
+        examsProvider.overrideWith((ref) async => <CatalogExam>[]),
+      ]);
+      addTearDown(container.dispose);
+      final router = GoRouter(initialLocation: '/exams', routes: [
+        StatefulShellRoute.indexedStack(
+          builder: (_, _, shell) => shell,
+          branches: [
+            StatefulShellBranch(routes: [GoRoute(path: '/home', builder: (_, _) => const Text('home'))]),
+            StatefulShellBranch(routes: [
+              GoRoute(path: '/exams', builder: (_, _) => const ExamsScreen(), routes: [
+                GoRoute(path: 'x', builder: (_, _) => const Text('child')),
+              ]),
+            ]),
+          ],
+        ),
+      ]);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(theme: AppTheme.light, routerConfig: router),
+      ));
+      await tester.pumpAndSettle();
+      (int?, int?) now() => (container.read(filterRegionProvider), container.read(filterAreaProvider));
+      void clear() {
+        container.read(filterRegionProvider.notifier).state = null;
+        container.read(filterAreaProvider.notifier).state = null;
+      }
+
+      final want = gps ? (2, 11) : (1, 9);
+      expect(now(), want);
+
+      clear();
+      await tester.tap(find.text('Sıfırla'));
+      await tester.pumpAndSettle();
+      expect(now(), want);
+
+      clear();
+      router.push('/exams/x');
+      await tester.pumpAndSettle();
+      router.pop();
+      await tester.pumpAndSettle();
+      expect(now(), (null, null));
+
+      router.go('/home');
+      await tester.pumpAndSettle();
+      router.go('/exams');
+      await tester.pumpAndSettle();
+      expect(now(), want);
+    });
+  }
+
   testWidgets('Exams tab shows nearest course first and opens its profile', (tester) async {
     await tester.binding.setSurfaceSize(const Size(390, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));

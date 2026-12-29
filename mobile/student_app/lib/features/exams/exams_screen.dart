@@ -10,14 +10,92 @@ import 'package:student_app/core/models.dart';
 import 'package:student_app/core/repositories.dart';
 import 'package:student_app/features/auth/auth_controller.dart';
 import 'package:student_app/features/exam_market/course_widgets.dart';
+import 'package:student_app/features/exams/location_filter.dart';
 import 'package:student_app/features/shell/main_shell.dart';
 import 'package:student_app/features/shell/student_nav.dart';
 
-class ExamsScreen extends ConsumerWidget {
+class ExamsScreen extends ConsumerStatefulWidget {
   const ExamsScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ExamsScreen> createState() => _ExamsScreenState();
+}
+
+class _ExamsScreenState extends ConsumerState<ExamsScreen> {
+  GoRouterDelegate? _router;
+  bool _away = false;
+  int _run = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _router = GoRouter.maybeOf(context)?.routerDelegate?..addListener(_onRoute);
+      _onEnter();
+    });
+  }
+
+  @override
+  void dispose() {
+    _router?.removeListener(_onRoute);
+    super.dispose();
+  }
+
+  /// Başqa bölmədən qayıdanda yenidən uyğunlaşdırır; kurs profilindən qayıdanda filtr qalır.
+  void _onRoute() {
+    final path = _router!.currentConfiguration.uri.path;
+    if (path == '/exams' || path.startsWith('/exams/')) {
+      if (_away) {
+        _away = false;
+        _onEnter();
+      }
+    } else {
+      _away = true;
+    }
+  }
+
+  void _onEnter() {
+    if (ref.read(nearMeEntryProvider)) {
+      ref.read(nearMeEntryProvider.notifier).state = false;
+      _setPlace((regionId: null, areaId: null));
+      return;
+    }
+    _applyMyPlace();
+  }
+
+  void _setPlace(PlaceFilter p) {
+    _run++;
+    ref.read(filterRegionProvider.notifier).state = p.regionId;
+    ref.read(filterAreaProvider.notifier).state = p.areaId;
+  }
+
+  Future<void> _applyMyPlace() async {
+    final run = ++_run;
+    ref.read(useNearMeProvider.notifier).state = false;
+    PlaceFilter place = (regionId: null, areaId: null);
+    try {
+      final regions = await ref.read(regionsProvider.future);
+      final me = await ref.read(userLocationProvider.future);
+      final gps = me == null ? null : await matchLocation(me, regions, (id) => ref.read(areasProvider(id).future));
+      if (gps != null) {
+        place = gps;
+      } else {
+        final profile = await ref.read(profileProvider.future);
+        final regionId = profile.preferredRegionId;
+        if (regionId != null && regions.any((r) => r.id == regionId)) {
+          final areas = await ref.read(areasProvider(regionId).future);
+          place = (regionId: regionId, areaId: areas.where((a) => a.id == profile.preferredAreaId).firstOrNull?.id);
+        }
+      }
+    } catch (_) {
+      // Məkan tapılmasa bütün bölgələr qalır.
+    }
+    if (mounted && run == _run) _setPlace(place);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final c = AppPalette.of(context);
     final regions = ref.watch(regionsProvider);
     final regionId = ref.watch(filterRegionProvider);
@@ -89,9 +167,8 @@ class ExamsScreen extends ConsumerWidget {
                     const SizedBox(width: 8),
                     TextButton(
                       onPressed: () {
-                        ref.read(filterRegionProvider.notifier).state = null;
-                        ref.read(filterAreaProvider.notifier).state = null;
-                        ref.read(useNearMeProvider.notifier).state = false;
+                        if (ref.read(userLocationProvider).asData?.value == null) ref.invalidate(userLocationProvider);
+                        _applyMyPlace();
                       },
                       child: const Text('Sıfırla'),
                     ),
@@ -113,10 +190,7 @@ class ExamsScreen extends ConsumerWidget {
                             DropdownMenuItem(value: null, child: Text('Bütün bölgələr', style: TextStyle(color: c.ink))),
                             ...list.map((r) => DropdownMenuItem(value: r.id, child: Text(r.name, style: TextStyle(color: c.ink)))),
                           ],
-                          onChanged: (v) {
-                            ref.read(filterRegionProvider.notifier).state = v;
-                            ref.read(filterAreaProvider.notifier).state = null;
-                          },
+                          onChanged: (v) => _setPlace((regionId: v, areaId: null)),
                         ),
                         loading: () => const LinearProgressIndicator(),
                         error: (_, _) => const SizedBox.shrink(),
@@ -138,7 +212,7 @@ class ExamsScreen extends ConsumerWidget {
                                   DropdownMenuItem(value: null, child: Text('Hamısı', style: TextStyle(color: c.ink))),
                                   ...list.map((a) => DropdownMenuItem(value: a.id, child: Text(a.name, style: TextStyle(color: c.ink)))),
                                 ],
-                                onChanged: (v) => ref.read(filterAreaProvider.notifier).state = v,
+                                onChanged: (v) => _setPlace((regionId: regionId, areaId: v)),
                               ),
                               loading: () => const SizedBox.shrink(),
                               error: (_, _) => const SizedBox.shrink(),

@@ -107,6 +107,7 @@ class HomeScreen extends ConsumerWidget {
                         color: c.info,
                         onTap: () {
                           ref.read(useNearMeProvider.notifier).state = true;
+                          ref.read(nearMeEntryProvider.notifier).state = true;
                           context.go('/exams');
                         },
                       ),
