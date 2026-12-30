@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.models.entities import Course, Exam, ExamTicket, Student, TicketOrder, User
-from app.security import verify_password
 from app.services.pdf_fonts import _font_paths, register_pdf_fonts
 from app.services.public_app_url import resolve_public_app_base
 from app.services.storage import StorageService
@@ -211,9 +210,8 @@ def card_from_joined(
         exam_date=sitting_at.strftime("%d.%m.%Y %H:%M") if sitting_at else None,
         exam_place=" · ".join(x for x in (venue, city) if x) or (course.address or None),
     )
-    if account is not None and account.fin_code and card.work_number and account.password_hash:
-        same = verify_password(card.work_number, account.password_hash)
-        card.app_password = card.work_number if same else "öz şifrəniz"
+    if account is not None and account.fin_code and card.work_number:
+        card.app_password = card.work_number
     return card
 
 

@@ -29,6 +29,69 @@ def test_check_digit_catches_single_digit_and_swap_errors():
     assert not is_valid_work_number(None)
 
 
+def test_cover_password_is_always_work_number():
+    from types import SimpleNamespace
+
+    from app.models.entities import TicketOrderStatus
+    from app.services.admit_card import card_from_joined
+    from app.services.exam_booklet_face import render_covers_pdf
+
+    order = SimpleNamespace(
+        id=1,
+        buyer_name="Turqut Aydın",
+        buyer_phone=None,
+        buyer_email=None,
+        language_section="az",
+        foreign_language=None,
+        sale_exam_type=None,
+        sale_block=None,
+        sale_subblock=None,
+        unit_price_amount=None,
+        currency="AZN",
+        created_at=None,
+        checked_in_at=None,
+        status=TicketOrderStatus.CONFIRMED,
+    )
+    ticket = SimpleNamespace(title="Bilet", event_starts_at=None, event_venue=None, event_city=None)
+    exam = SimpleNamespace(
+        title="Payız imtahanı",
+        description="",
+        grading_config={},
+        grade_level=6,
+        language_section="az",
+        exam_category=None,
+        scheduled_at=None,
+        venue=None,
+        city=None,
+    )
+    student = SimpleNamespace(
+        full_name="Turqut Aydın",
+        student_number="3906211",
+        grade_level=6,
+        language_section="az",
+        foreign_language=None,
+    )
+    course = SimpleNamespace(
+        id=1,
+        name="ARZUM T-İ-M",
+        address=None,
+        phone=None,
+        email=None,
+        description=None,
+        logo_object_key=None,
+    )
+    account = SimpleNamespace(fin_code="2222222", password_hash="not-the-work-number")
+    card = card_from_joined(order, ticket, exam, student, course, account)
+    assert card.app_password == "3906211"
+
+    import fitz
+
+    with fitz.open(stream=render_covers_pdf([card]), filetype="pdf") as doc:
+        text = doc[0].get_text()
+    assert "Şifrə: 3906211" in text
+    assert "öz şifrəniz" not in text
+
+
 def test_app_password_is_work_number_until_first_login():
     pytest.importorskip("aiosqlite")
 
