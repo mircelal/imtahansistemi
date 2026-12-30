@@ -349,8 +349,9 @@ async def filled_answer_sheet_pdf(db: AsyncSession, card: AdmitCard) -> bytes:
         raise ValueError("Biletin imtahanı yoxdur")
     cfg = await _sheet_config(db, exam, order.sale_exam_type, card.grade_label)
     sheet_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"ticket-sheet:{order.id}"))
-    pdf, _ = generate_answer_sheet_pdf(cfg, exam.id, sheet_uuid=sheet_uuid)
-    return _fill_pdf(pdf, cfg, _marks_for_card(cfg, card))
+    marks = _marks_for_card(cfg, card)
+    pdf, _ = generate_answer_sheet_pdf({**cfg, "_prefill_letters": marks}, exam.id, sheet_uuid=sheet_uuid)
+    return _fill_pdf(pdf, cfg, marks)
 
 
 async def render_ticket_packs_pdf(db: AsyncSession, cards: list[AdmitCard], parts: str = "both") -> bytes:

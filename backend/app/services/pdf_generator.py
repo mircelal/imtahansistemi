@@ -356,6 +356,19 @@ def _draw_digit_columns(
         _draw_digit_int_column(c, ph, col0_cx_mm + j * pitch, y_top_mm, n_vals, dd=dd, dvg=dvg)
 
 
+def _draw_prefilled_letter(c: canvas.Canvas, ch: str | None, cx: float, cy: float, box: float) -> None:
+    """Əl yazı xanasına bir hərf (yalnız çap; OMR şablonu dəyişmir). Ölçülər pt ilə."""
+    if not ch:
+        return
+    fs = box * 0.66
+    w = c.stringWidth(ch, _FB, fs)
+    if w > box * 0.78:
+        fs *= box * 0.78 / w
+    c.setFillColorRGB(0, 0, 0)
+    c.setFont(_FB, fs)
+    c.drawCentredString(cx, cy - fs * 0.36, ch)
+
+
 def _draw_identity_section(
     c: canvas.Canvas,
     pw: float,
@@ -399,6 +412,7 @@ def _draw_identity_section(
 
     layout_ff = bool(cfg.get("layout_mode") == "freeform")
     rm_page_mm = pw_mm - float(L_BASE["margin"])
+    prefill = cfg.get("_prefill_letters") or {}
 
     fields_resolved = resolve_identity_fields(m_combined)
     has_letter_grid = any(
@@ -622,6 +636,13 @@ def _draw_identity_section(
                         fill=0,
                         stroke=1,
                     )
+                    _draw_prefilled_letter(
+                        c,
+                        prefill.get(f"id_{f.get('id', 'hl')}{ri + 1:02d}"),
+                        (field_left_mm + HORIZONTAL_LETTERS_ROW_LABEL_LEFT_MM + hw_w / 2.0) * mm,
+                        hb_top + hw_h / 2.0 * mm,
+                        min(hw_w, hw_h) * mm,
+                    )
                     c.restoreState()
                     lbl_y = _rl(ph, y_row_top + hw_h / 2.0)
                     c.drawString(field_lm + 2 * mm, lbl_y - 0.8 * mm, f"{ri + 1:02d}")
@@ -685,6 +706,13 @@ def _draw_identity_section(
                 c.setStrokeColor(C_MAG_ST)
                 c.setLineWidth(0.35)
                 c.rect(sq_left, y_hw_top, sq_top * mm, sq_top * mm, fill=1, stroke=1)
+                _draw_prefilled_letter(
+                    c,
+                    prefill.get(f"id_{f.get('id', 'vl')}{ci + 1:02d}"),
+                    cx_col * mm,
+                    y_hw_top + sq_top / 2.0 * mm,
+                    sq_top * mm,
+                )
                 c.restoreState()
 
             y_first_cy = y_body0 + sq_top + gap_hw + ld / 2.0

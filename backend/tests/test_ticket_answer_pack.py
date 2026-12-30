@@ -75,6 +75,31 @@ def test_filled_sheet_keeps_pdf():
     assert filled[:4] == b"%PDF"
 
 
+def test_name_letters_printed_in_boxes():
+    import fitz
+
+    from app.services.pdf_generator import generate_answer_sheet_pdf
+
+    cfg = {
+        "paper_size": "A4",
+        "question_count": 10,
+        "options_per_question": 4,
+        "columns_count": 2,
+        "layout_mode": "freeform",
+        "identity_fields": [
+            {"kind": "vertical_letters", "id": "ad", "label": "Ad", "columns": 12, "x_mm": 20, "y_mm": 30},
+        ],
+    }
+
+    def count_t(conf):
+        pdf, _ = generate_answer_sheet_pdf(conf, exam_id=1, sheet_uuid="sheet-test")
+        with fitz.open(stream=pdf, filetype="pdf") as doc:
+            return doc[0].get_text().count("T")
+
+    marks = _marks_for_card(cfg, _card())
+    assert count_t({**cfg, "_prefill_letters": marks}) == count_t(cfg) + 2
+
+
 def test_buraxilis_marks_match_stock_options():
     cfg = {
         "identity_fields": [
