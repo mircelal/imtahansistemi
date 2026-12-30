@@ -61,15 +61,17 @@ export async function bootstrapStatus() {
 }
 
 export type StudentRegisterPayload = {
-  fin_code?: string;
+  fin_code: string;
   email?: string;
   full_name: string;
-  password: string;
-  student_number?: string;
+  grade_level: number;
+  language_section: "az" | "rus";
+  preferred_region_id?: number;
+  preferred_area_id?: number;
 };
 
 export async function registerStudent(payload: StudentRegisterPayload) {
-  const { data } = await api.post<{ access_token: string; token_type: string }>(
+  const { data } = await api.post<{ access_token: string; token_type: string; student_number?: string }>(
     "/api/auth/register-student",
     payload
   );
