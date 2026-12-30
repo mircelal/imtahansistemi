@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   cancelCourseExamApplication,
@@ -43,6 +44,7 @@ export default function StudentCourseExamsPage() {
   const [tab, setTab] = useState<"market" | "mine">("market");
   const [search, setSearch] = useState("");
   const [selectedCourse, setSelectedCourse] = useState<MarketplaceCourse | null>(null);
+  const [params] = useSearchParams();
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
@@ -59,6 +61,13 @@ export default function StudentCourseExamsPage() {
     enabled,
     retry: false,
   });
+
+  useEffect(() => {
+    const id = Number(params.get("kurs"));
+    if (!id || selectedCourse || !coursesQ.data) return;
+    const hit = coursesQ.data.find((c) => c.course_id === id);
+    if (hit) setSelectedCourse(hit);
+  }, [params, coursesQ.data, selectedCourse]);
 
   const listingsQ = useQuery({
     queryKey: ["student-marketplace-listings", selectedCourse?.course_id],

@@ -208,6 +208,8 @@ export type MarketplaceCourse = {
   area_id: number | null;
   area_name: string | null;
   active_listing_count: number;
+  latitude: number | null;
+  longitude: number | null;
 };
 
 export type MarketplaceListing = {

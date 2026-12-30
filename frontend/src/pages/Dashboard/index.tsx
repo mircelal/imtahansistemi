@@ -2,9 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate } from "react-router-dom";
 import { fetchDashboardOverview } from "../../api/dashboard";
 import { getPublicSettings } from "../../api/settings";
-import { fetchStudentProfile } from "../../api/studentPortal";
 import { useAuthStore } from "../../store/authStore";
-import StudentDashboardSection from "../Student/StudentDashboardSection";
+import StudentCabinetHome from "../Student/cabinet/StudentCabinetHome";
 import StaffDashboard from "./components/StaffDashboard";
 
 export default function DashboardPage() {
@@ -21,12 +20,6 @@ export default function DashboardPage() {
   });
   const systemName = brandingQuery.data?.system_name ?? "OMR imtahan sistemi";
 
-  const studentProfileQuery = useQuery({
-    queryKey: ["me-student-profile"],
-    queryFn: fetchStudentProfile,
-    enabled: enabled && isStudent,
-  });
-
   const dashboardQuery = useQuery({
     queryKey: ["dashboard-overview"],
     queryFn: fetchDashboardOverview,
@@ -39,45 +32,7 @@ export default function DashboardPage() {
   }
 
   if (isStudent) {
-    const spLoading = studentProfileQuery.isLoading;
-    const spErr = studentProfileQuery.isError;
-    const sp = studentProfileQuery.data;
-
-    if (spLoading) {
-      return (
-        <div className="page-container space-y-6 pb-10">
-          <div className="h-9 w-40 animate-pulse rounded-lg bg-[#e8e8ed]" />
-          <div className="h-4 w-56 animate-pulse rounded bg-[#e8e8ed]" />
-          <div className="h-44 animate-pulse rounded-[20px] bg-[#e8e8ed]" />
-          <div className="grid grid-cols-3 gap-3">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="h-24 animate-pulse rounded-[20px] bg-[#e8e8ed]" />
-            ))}
-          </div>
-        </div>
-      );
-    }
-
-    if (spErr || !sp) {
-      return (
-        <div className="page-container pb-10">
-          <div className="rounded-[20px] bg-white p-6 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
-            <h1 className="text-[20px] font-semibold text-[#1d1d1f]">Profil yüklənmədi</h1>
-            <p className="mt-2 text-[15px] text-[#6e6e73]">
-              Administrator şagird hesabınızı düzgün qeydiyyata bağlayıb-bağlamadığını yoxlayın.
-            </p>
-          </div>
-        </div>
-      );
-    }
-
-    return (
-      <StudentDashboardSection
-        profile={sp}
-        systemName={systemName}
-        userName={user?.full_name ?? sp.student.full_name}
-      />
-    );
+    return <StudentCabinetHome />;
   }
 
   if (!token) {

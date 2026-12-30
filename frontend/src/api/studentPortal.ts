@@ -13,6 +13,7 @@ export type StudentAccount = {
   school_name?: string | null;
   grade_label?: string | null;
   member_since: string;
+  password_is_work_number?: boolean;
 };
 
 export type StudentSummary = {

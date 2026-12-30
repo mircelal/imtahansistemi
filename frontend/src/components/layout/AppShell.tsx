@@ -47,6 +47,21 @@ import HowItWorksPage from "../../pages/HowItWorks";
 import CertificatesPage from "../../pages/Certificates";
 import StudentCertificatesPage from "../../pages/Student/StudentCertificatesPage";
 import StudentCourseExamsPage from "../../pages/Student/StudentCourseExamsPage";
+import StudentCabinetChrome from "./StudentCabinetChrome";
+import StudentCabinetHome from "../../pages/Student/cabinet/StudentCabinetHome";
+import StudentMapPage from "../../pages/Student/cabinet/StudentMapPage";
+import StudentOnlineExamPage from "../../pages/Student/cabinet/StudentOnlineExamPage";
+import {
+  StudentAboutPage,
+  StudentExamBuyPage,
+  StudentExamsPage,
+  StudentFeedPage,
+  StudentNotesPage,
+  StudentOnlinePage,
+  StudentResultsPage,
+  StudentSelfCheckPage,
+  StudentTicketsPage,
+} from "../../pages/Student/cabinet/StudentCabinetPages";
 import ExamTopicsPage from "../../pages/ExamTopics";
 import StudentExamTopicsPage from "../../pages/ExamTopics/StudentExamTopicsPage";
 import CertificateVerifyPage from "../../pages/CertificateVerify";
@@ -118,6 +133,7 @@ export default function AppShell() {
   const isWizardRoute = /\/exams\/yarat\/?$/.test(location.pathname);
   const isBrainRoute = location.pathname === "/beyin";
   const isEmbeddedPreview = new URLSearchParams(location.search).get("embed") === "1";
+  const isStudent = user?.role === "student";
   const lockMainScroll = isDesignerRoute;
 
   useEffect(() => {
@@ -169,12 +185,23 @@ export default function AppShell() {
   return (
     <div
       className={`flex bg-surface print:h-auto print:max-h-none print:overflow-visible ${
-        isWizardRoute
-          ? "h-dvh max-h-dvh flex-col overflow-hidden md:flex-row"
-          : "min-h-screen flex-col md:h-screen md:max-h-screen md:flex-row md:overflow-hidden"
+        isStudent
+          ? "h-dvh max-h-dvh flex-col overflow-hidden"
+          : isWizardRoute
+            ? "h-dvh max-h-dvh flex-col overflow-hidden md:flex-row"
+            : "min-h-screen flex-col md:h-screen md:max-h-screen md:flex-row md:overflow-hidden"
       }`}
     >
-      {!isEmbeddedPreview ? (
+      {!isEmbeddedPreview && isStudent ? (
+        <StudentCabinetChrome
+          open={menuOpen}
+          onOpen={() => setMenuOpen(true)}
+          onClose={() => setMenuOpen(false)}
+          onLogout={handleLogout}
+        />
+      ) : null}
+
+      {!isEmbeddedPreview && !isStudent ? (
         <>
           <MobileHeader
             systemName={systemName}
@@ -212,7 +239,9 @@ export default function AppShell() {
 
       <main
         className={`app-main flex min-h-0 min-w-0 flex-1 flex-col ${
-          isDesignerRoute
+          isStudent
+            ? "overflow-y-auto bg-[#f4f7f6] pb-16"
+            : isDesignerRoute
             ? "overflow-hidden p-0"
             : isBrainRoute
               ? "overflow-hidden p-3 sm:p-6 lg:px-8"
@@ -226,16 +255,30 @@ export default function AppShell() {
         ) : (
         <div className={lockMainScroll ? "flex min-h-0 flex-1 flex-col overflow-hidden" : "contents"}>
         <Routes>
-          <Route path="/" element={<DashboardPage />} />
+          <Route path="/" element={isStudent ? <StudentCabinetHome /> : <DashboardPage />} />
+          <Route path="/imtahanlar" element={<StudentRoute><StudentExamsPage /></StudentRoute>} />
+          <Route path="/imtahanlar/:id" element={<StudentRoute><StudentExamBuyPage /></StudentRoute>} />
+          <Route path="/xerite" element={<StudentRoute><StudentMapPage /></StudentRoute>} />
+          <Route path="/onlayn" element={<StudentRoute><StudentOnlinePage /></StudentRoute>} />
+          <Route path="/onlayn/:examId" element={<StudentRoute><StudentOnlineExamPage /></StudentRoute>} />
+          <Route path="/biletlerim" element={<StudentRoute><StudentTicketsPage /></StudentRoute>} />
+          <Route path="/neticelerim" element={<StudentRoute><StudentResultsPage /></StudentRoute>} />
+          <Route path="/bildirisler" element={<StudentRoute><StudentNotesPage /></StudentRoute>} />
+          <Route path="/elan/:id" element={<StudentRoute><StudentFeedPage /></StudentRoute>} />
+          <Route path="/haqqinda" element={<StudentRoute><StudentAboutPage /></StudentRoute>} />
           <Route path="/neticem/:token" element={<BookletResultPage />} />
           <Route path="/beyin" element={<SystemBrainPage />} />
           <Route path="/beledci" element={<HowItWorksPage />} />
           <Route
             path="/yoxlama"
             element={
-              <TeacherRoute>
-                <CourseMenuRoute menuKey="essay_grading"><OpenQuestionsPage /></CourseMenuRoute>
-              </TeacherRoute>
+              isStudent ? (
+                <StudentRoute><StudentSelfCheckPage /></StudentRoute>
+              ) : (
+                <TeacherRoute>
+                  <CourseMenuRoute menuKey="essay_grading"><OpenQuestionsPage /></CourseMenuRoute>
+                </TeacherRoute>
+              )
             }
           />
           <Route
@@ -572,7 +615,7 @@ export default function AppShell() {
         </div>
         )}
       </main>
-      {!isEmbeddedPreview ? <VoiceAssistantWidget /> : null}
+      {!isEmbeddedPreview && !isStudent ? <VoiceAssistantWidget /> : null}
     </div>
   );
 }
