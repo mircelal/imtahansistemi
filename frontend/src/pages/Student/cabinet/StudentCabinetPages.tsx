@@ -16,6 +16,7 @@ import {
   submitSelfCheck,
 } from "../../../api/studentCabinet";
 import { fetchStudentProfile } from "../../../api/studentPortal";
+import { listMarketplaceCourses, type MarketplaceCourse } from "../../../api/courseExamSales";
 import { listAreas, listRegions } from "../../../api/regions";
 import { getPublicSettings } from "../../../api/settings";
 
@@ -34,96 +35,315 @@ function when(iso: string | null | undefined) {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleString("az-AZ", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 }
 
-export function StudentExamsPage({ map = false }: { map?: boolean }) {
+function kmBetween(aLat: number, aLng: number, bLat: number, bLng: number) {
+  const r = 6371;
+  const dLat = ((bLat - aLat) * Math.PI) / 180;
+  const dLng = ((bLng - aLng) * Math.PI) / 180;
+  const s = Math.sin(dLat / 2) ** 2 + Math.cos((aLat * Math.PI) / 180) * Math.cos((bLat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  return 2 * r * Math.asin(Math.sqrt(s));
+}
+
+function isOnline(mode: string | undefined) {
+  const m = (mode ?? "").toLowerCase();
+  return m === "online" || m === "hybrid";
+}
+
+const AREA_CENTERS: Record<string, [string, number, number]> = {
+  yasamal: ["baki", 40.3886, 49.8131],
+  nasimi: ["baki", 40.3895, 49.842],
+  narimanov: ["baki", 40.4035, 49.8705],
+  xetai: ["baki", 40.382, 49.953],
+  sabail: ["baki", 40.355, 49.835],
+  bineqedi: ["baki", 40.465, 49.827],
+  suraxani: ["baki", 40.421, 50.01],
+  sabuncu: ["baki", 40.4425, 49.948],
+  qaradag: ["baki", 40.326, 49.73],
+  pirallahi: ["baki", 40.47, 50.325],
+  sumqayit: ["absheron-xizi", 40.5897, 49.6686],
+  xirdalan: ["absheron-xizi", 40.4481, 49.755],
+  gence: ["gence-daskesen", 40.6828, 46.3606],
+  "naxcivan-seher": ["naxcivan", 39.2089, 45.4122],
+};
+
+async function matchPlace(lat: number, lng: number, regions: { id: number; slug: string; latitude?: number | null; longitude?: number | null }[]) {
+  const bySlug = Object.fromEntries(regions.map((r) => [r.slug, r]));
+  let best: (typeof regions)[number] | null = null;
+  let areaSlug: string | null = null;
+  let bestKm = 150;
+  for (const [slug, [regionSlug, aLat, aLng]] of Object.entries(AREA_CENTERS)) {
+    const region = bySlug[regionSlug];
+    if (!region) continue;
+    const km = kmBetween(lat, lng, aLat, aLng);
+    if (km < bestKm) {
+      best = region;
+      areaSlug = slug;
+      bestKm = km;
+    }
+  }
+  const covered = new Set(Object.values(AREA_CENTERS).map((v) => v[0]));
+  for (const r of regions) {
+    if (r.slug === "diger" || covered.has(r.slug) || r.latitude == null || r.longitude == null) continue;
+    const km = kmBetween(lat, lng, r.latitude, r.longitude);
+    if (km < bestKm) {
+      best = r;
+      areaSlug = null;
+      bestKm = km;
+    }
+  }
+  if (!best) return null;
+  if (!areaSlug || bestKm > 15) return { regionId: best.id, areaId: null as number | null };
+  const areas = await listAreas(best.id);
+  return { regionId: best.id, areaId: areas.find((a) => a.slug === areaSlug)?.id ?? null };
+}
+
+function CourseLogo({ course }: { course: MarketplaceCourse }) {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    if (!course.has_logo) return;
+    let url = "";
+    api.get<Blob>(`/api/course-exam-sales/marketplace/courses/${course.course_id}/logo`, { responseType: "blob" })
+      .then((res) => {
+        url = URL.createObjectURL(res.data);
+        setSrc(url);
+      })
+      .catch(() => setSrc(""));
+    return () => {
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [course.course_id, course.has_logo]);
+  const letter = course.course_name.trim().charAt(0).toUpperCase() || "?";
+  return (
+    <span className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[#E6F3F2] text-lg font-extrabold text-[#0B5F5C]">
+      {src ? <img src={src} alt="" className="h-full w-full object-cover" /> : letter}
+    </span>
+  );
+}
+
+export function StudentExamsPage() {
   const [params] = useSearchParams();
   const nearWanted = params.get("yaxin") === "1";
+  const [nearOn, setNearOn] = useState(nearWanted);
   const [near, setNear] = useState<{ lat: number; lng: number } | null>(null);
   const [nearError, setNearError] = useState("");
   const [regionId, setRegionId] = useState<number | "">("");
   const [areaId, setAreaId] = useState<number | "">("");
+  const [placed, setPlaced] = useState(nearWanted);
   const regions = useQuery({ queryKey: ["regions"], queryFn: listRegions });
+  const profile = useQuery({ queryKey: ["me-student-profile"], queryFn: fetchStudentProfile });
+  const settings = useQuery({ queryKey: ["settings", "public"], queryFn: getPublicSettings });
+  const b2c = Boolean(settings.data?.course_exam_b2c_sales_enabled);
   const areas = useQuery({
     queryKey: ["areas", regionId],
     queryFn: () => listAreas(Number(regionId)),
     enabled: regionId !== "",
   });
-  useEffect(() => {
-    if (nearWanted && !near) locate();
-  }, [nearWanted]);
-
-  const q = useQuery({
-    queryKey: ["student-exams", near, regionId, areaId],
-    queryFn: () => fetchCatalogExams({
-      lat: near?.lat,
-      lng: near?.lng,
-      region_id: regionId === "" ? undefined : Number(regionId),
-      area_id: areaId === "" ? undefined : Number(areaId),
-    }),
+  const courses = useQuery({
+    queryKey: ["student-marketplace-courses", "exams"],
+    queryFn: () => listMarketplaceCourses(),
+    enabled: b2c,
   });
 
   function locate() {
     if (!navigator.geolocation) {
-      setNearError("Məkan bu brauzerdə yoxdur.");
+      setNearError("GPS aktiv deyil — məkan icazəsini yoxlayın");
+      setNearOn(false);
       return;
     }
     navigator.geolocation.getCurrentPosition(
-      (pos) => setNear({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-      () => setNearError("Məkan icazəsi verilmədi."),
+      (pos) => {
+        setNear({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setNearError("");
+      },
+      () => {
+        setNearError("GPS aktiv deyil — məkan icazəsini yoxlayın");
+        setNearOn(false);
+      },
     );
   }
 
-  const rows = q.data ?? [];
+  useEffect(() => {
+    if (nearWanted) {
+      setNearOn(true);
+      locate();
+    }
+  }, [nearWanted]);
+
+  function applyMyPlace() {
+    setNearOn(false);
+    setNearError("");
+    const fallback = () => {
+      setRegionId(profile.data?.account.preferred_region_id || "");
+      setAreaId(profile.data?.account.preferred_area_id || "");
+    };
+    if (!navigator.geolocation || !regions.data) {
+      fallback();
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setNear({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        void matchPlace(pos.coords.latitude, pos.coords.longitude, regions.data).then((place) => {
+          if (!place) {
+            fallback();
+            return;
+          }
+          setRegionId(place.regionId);
+          setAreaId(place.areaId ?? "");
+        });
+      },
+      fallback,
+    );
+  }
+
+  useEffect(() => {
+    if (placed || nearWanted || !profile.data || !regions.data) return;
+    setPlaced(true);
+    applyMyPlace();
+  }, [placed, nearWanted, profile.data, regions.data]);
+
+  const q = useQuery({
+    queryKey: ["student-exams", nearOn ? near : null, regionId, areaId],
+    queryFn: () => fetchCatalogExams({
+      lat: nearOn ? near?.lat : undefined,
+      lng: nearOn ? near?.lng : undefined,
+      region_id: regionId === "" ? undefined : Number(regionId),
+      area_id: areaId === "" ? undefined : Number(areaId),
+      radius_km: nearOn ? 80 : undefined,
+    }),
+    enabled: !nearOn || near != null,
+  });
+
+  const offered = (courses.data ?? []).filter((c) => (c.exam_ids ? c.exam_ids.length > 0 : c.active_listing_count > 0));
+  const shown = offered
+    .filter((c) => (regionId === "" || c.region_id === regionId) && (areaId === "" || c.area_id === areaId))
+    .filter((c) => {
+      if (!nearOn) return true;
+      if (!near) return false;
+      if (c.latitude == null || c.longitude == null) return true;
+      return kmBetween(near.lat, near.lng, c.latitude, c.longitude) <= 80;
+    })
+    .sort((a, b) => {
+      const da = near && a.latitude != null && a.longitude != null ? kmBetween(near.lat, near.lng, a.latitude, a.longitude) : 1e9;
+      const db = near && b.latitude != null && b.longitude != null ? kmBetween(near.lat, near.lng, b.latitude, b.longitude) : 1e9;
+      if (da !== db) return da - db;
+      const prefArea = profile.data?.account.preferred_area_id;
+      const prefRegion = profile.data?.account.preferred_region_id;
+      const rank = (c: MarketplaceCourse) => (prefArea && c.area_id === prefArea ? 0 : prefRegion && c.region_id === prefRegion ? 1 : 2);
+      return rank(a) - rank(b) || a.course_name.localeCompare(b.course_name, "az");
+    });
+  const covered = new Set(shown.flatMap((c) => c.exam_ids ?? []));
+  const list = (q.data ?? []).filter((e) => isOnline(e.delivery_mode) || !covered.has(e.id));
+  const loading = q.isLoading || (b2c && courses.isLoading);
+
   return (
-    <Page title={map ? "Xəritə" : nearWanted || near ? "Yaxınımda" : "İmtahanlar"}>
-      <div className="mb-3 flex flex-wrap gap-2">
-        <button type="button" onClick={locate} className={`rounded-xl px-3 py-2 text-sm font-semibold ${near ? "bg-[#0B5F5C] text-white" : "bg-white text-[#0B5F5C]"}`}>
+    <Page title="İmtahanlar">
+      <div className="mb-3 flex items-center justify-end gap-3 text-sm font-semibold text-[#0B5F5C]">
+        {b2c ? <Link to="/kurs-imtahanlari?muraciet=1">Müraciətlərim</Link> : null}
+        <Link to="/xerite">Xəritə</Link>
+      </div>
+      <div className="mb-3 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            const next = !nearOn;
+            setNearOn(next);
+            if (next) locate();
+          }}
+          className={`rounded-full px-3 py-2 text-sm font-bold ${nearOn ? "bg-[#0B5F5C] text-white" : "bg-white text-[#0B5F5C]"}`}
+        >
           Yaxınımdakılar
         </button>
-        <button type="button" onClick={() => { setNear(null); setRegionId(""); setAreaId(""); setNearError(""); }} className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-[#0B5F5C]">
+        <button
+          type="button"
+          onClick={() => applyMyPlace()}
+          className="text-sm font-semibold text-[#0B5F5C]"
+        >
           Sıfırla
         </button>
-        <Link to="/xerite" className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-[#0B5F5C]">Xəritə</Link>
       </div>
       <div className="mb-3 grid grid-cols-2 gap-2">
         <select className="rounded-xl border border-[#d7e3e2] bg-white px-3 py-2 text-sm" value={regionId} onChange={(e) => { setRegionId(e.target.value ? Number(e.target.value) : ""); setAreaId(""); }}>
           <option value="">Bütün bölgələr</option>
           {(regions.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
         </select>
-        <select className="rounded-xl border border-[#d7e3e2] bg-white px-3 py-2 text-sm" value={areaId} onChange={(e) => setAreaId(e.target.value ? Number(e.target.value) : "")} disabled={regionId === ""}>
-          <option value="">Bütün ərazilər</option>
-          {(areas.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-        </select>
+        {regionId !== "" ? (
+          <select className="rounded-xl border border-[#d7e3e2] bg-white px-3 py-2 text-sm" value={areaId} onChange={(e) => setAreaId(e.target.value ? Number(e.target.value) : "")}>
+            <option value="">Hamısı</option>
+            {(areas.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+          </select>
+        ) : <span />}
       </div>
-      {nearWanted && !near && !nearError ? <p className="mb-2 text-sm text-[#5c6b6a]">Yaxınlıqdakı imtahanlar üçün məkanı açın.</p> : null}
       {nearError ? <p className="mb-2 text-sm text-[#b42318]">{nearError}</p> : null}
-      {q.isLoading ? <p className="text-sm text-[#5c6b6a]">Yüklənir…</p> : null}
-      {map ? (
-        <ul className="mb-3 space-y-2">
-          {rows.filter((e) => e.city || e.venue || e.venue_name).map((e) => (
-            <li key={`m-${e.id}`} className="rounded-2xl bg-[#E6F3F2] px-3 py-2 text-sm text-[#0B5F5C]">
-              <b>{e.city || e.region_name || "Məkan"}</b> · {e.venue_name || e.venue || e.title}
-            </li>
-          ))}
-        </ul>
+      {courses.isError ? (
+        <button type="button" className="mb-2 text-sm font-semibold text-[#0B5F5C]" onClick={() => courses.refetch()}>
+          Kurslar yüklənmədi. Yenidən yoxla
+        </button>
       ) : null}
-      <ul className="space-y-2">
-        {rows.map((e) => (
-          <li key={e.id}>
-            <Link to={`/imtahanlar/${e.id}`} className="block rounded-2xl border border-[#d7e3e2] bg-white p-3">
-              <p className="font-bold text-[#14302e]">{e.title}</p>
-              <p className="text-[13px] text-[#5c6b6a]">
-                {[when(e.scheduled_at), e.city, e.venue_name || e.venue, e.distance_km != null ? `${e.distance_km.toFixed(1)} km` : ""]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-              <p className="mt-1 text-[13px] font-semibold text-[#0B5F5C]">
-                {e.min_ticket_price != null ? `${e.min_ticket_price} ${e.list_price_currency}` : "Bilet"} · {e.tickets_available} bilet
-              </p>
-            </Link>
-          </li>
-        ))}
+      {loading ? <p className="text-sm text-[#5c6b6a]">Yüklənir…</p> : null}
+      <ul className="space-y-3">
+        {shown.map((c) => {
+          const meters = near && c.latitude != null && c.longitude != null ? kmBetween(near.lat, near.lng, c.latitude, c.longitude) * 1000 : null;
+          const address = [c.address, c.region_name, c.area_name].filter(Boolean).join(" · ");
+          return (
+            <li key={c.course_id}>
+              <Link to={`/kurs-imtahanlari?kurs=${c.course_id}`} className="flex items-center gap-3 rounded-[20px] border border-[#d7e3e2] bg-white p-3.5">
+                <CourseLogo course={c} />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-extrabold text-[#14302e]">{c.course_name}</span>
+                  {address ? <span className="mt-0.5 block text-[13px] text-[#5c6b6a]">{address}</span> : null}
+                  <span className="mt-1 flex gap-3 text-[13px] font-bold">
+                    <span className="text-[#0B5F5C]">{c.active_listing_count} imtahan</span>
+                    {meters != null ? <span className="text-[#1D4E89]">≈ {meters < 1000 ? `${Math.round(meters)} m` : `${(meters / 1000).toFixed(1)} km`}</span> : null}
+                  </span>
+                </span>
+                <span className="text-[#5c6b6a]">›</span>
+              </Link>
+            </li>
+          );
+        })}
       </ul>
-      {!q.isLoading && !rows.length ? <p className="text-sm text-[#5c6b6a]">Açıq imtahan yoxdur.</p> : null}
+      {shown.length && list.length ? <p className="mb-2 mt-4 text-[16px] font-extrabold text-[#14302e]">Digər imtahanlar</p> : null}
+      <ul className="space-y-3">
+        {list.map((e) => {
+          const online = isOnline(e.delivery_mode);
+          const price = e.min_ticket_price ?? e.list_price_amount;
+          const place = [e.venue_name || e.city, e.area_name, e.region_name].filter(Boolean).join(" · ");
+          return (
+            <li key={e.id}>
+              <Link to={online ? `/onlayn/${e.id}` : `/imtahanlar/${e.id}`} className="block rounded-[20px] border border-[#d7e3e2] bg-white p-4">
+                <div className="flex items-center gap-2">
+                  <span className={`rounded-full px-2.5 py-0.5 text-[12px] font-bold ${e.lifecycle_status === "live" ? "bg-[#e8f8ee] text-[#1f8a4c]" : "bg-[#fff6de] text-[#8A6A10]"}`}>
+                    {e.lifecycle_status === "live" ? "Qeydiyyat açıq" : "Yaxınlaşır"}
+                  </span>
+                  {online ? <span className="rounded-full bg-[#E6F3F2] px-2 py-0.5 text-[11px] font-extrabold text-[#0B5F5C]">Onlayn</span> : null}
+                  {e.exam_category ? <span className="text-[11px] font-bold uppercase tracking-wide text-[#5c6b6a]">{e.exam_category}</span> : null}
+                  <span className="ml-auto text-[16px] font-extrabold text-[#14302e]">{price == null ? "" : price <= 0 ? "Pulsuz" : `${Math.round(price)} ${e.list_price_currency}`}</span>
+                </div>
+                <p className="mt-2 text-[16px] font-extrabold text-[#14302e]">{e.title}</p>
+                {e.scheduled_at ? <p className="mt-1 text-[13px] text-[#5c6b6a]">{when(e.scheduled_at)}</p> : null}
+                {online ? (
+                  <p className="mt-1 flex justify-between text-[13px] text-[#5c6b6a]">
+                    <span>{e.duration_minutes != null ? `${e.duration_minutes} dəqiqə` : "Onlayn keçirilir"}</span>
+                    <span className="font-extrabold text-[#0B5F5C]">Zala keç ›</span>
+                  </p>
+                ) : (
+                  <>
+                    {place ? <p className="mt-1 text-[13px] text-[#5c6b6a]">{place}</p> : null}
+                    {e.distance_km != null ? <p className="mt-1 text-[13px] font-semibold text-[#1D4E89]">≈ {e.distance_km.toFixed(1)} km məsafədə</p> : null}
+                  </>
+                )}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+      {!loading && !shown.length && !list.length ? (
+        <div className="py-8 text-center">
+          <p className="font-extrabold text-[#14302e]">Açıq imtahan yoxdur</p>
+          <p className="mt-1 text-sm text-[#5c6b6a]">Bu filtr üzrə nəticə tapılmadı. Başqa bölgə seçin və ya xəritədən baxın.</p>
+          <Link to="/xerite" className="mt-3 inline-flex rounded-xl bg-[#0B5F5C] px-4 py-2 text-sm font-semibold text-white">Xəritəyə keç</Link>
+        </div>
+      ) : null}
     </Page>
   );
 }
@@ -132,20 +352,51 @@ export function StudentExamBuyPage() {
   const id = Number(useParams().id);
   const q = useQuery({ queryKey: ["student-exam", id], queryFn: () => fetchCatalogExam(id), enabled: id > 0 });
   const e = q.data;
+  const online = isOnline(e?.delivery_mode);
+  const place = e ? [e.venue_name || e.city, e.area_name, e.region_name].filter(Boolean).join(" · ") : "";
   return (
     <Page title={e?.title ?? "İmtahan"}>
       {q.isLoading ? <p className="text-sm text-[#5c6b6a]">Yüklənir…</p> : null}
       {e ? (
         <div className="space-y-3">
-          <p className="text-sm text-[#5c6b6a]">{[when(e.scheduled_at), e.city, e.venue_name || e.venue].filter(Boolean).join(" · ")}</p>
-          {e.description ? <p className="text-sm text-[#14302e]">{e.description}</p> : null}
-          {e.tickets.map((t) => (
-            <Link key={t.id} to={`/biletle/${t.id}`} className="block rounded-2xl border border-[#d7e3e2] bg-white p-3">
-              <p className="font-bold text-[#14302e]">{t.title}</p>
-              <p className="text-sm text-[#0B5F5C]">{t.price_amount} {t.currency} · Bilet al</p>
-            </Link>
-          ))}
-          {!e.tickets.length ? <p className="text-sm text-[#5c6b6a]">Bu imtahana satış açıq deyil.</p> : null}
+          <div className="flex flex-wrap gap-2">
+            <span className={`rounded-full px-2.5 py-0.5 text-[12px] font-bold ${e.lifecycle_status === "live" ? "bg-[#e8f8ee] text-[#1f8a4c]" : "bg-[#fff6de] text-[#8A6A10]"}`}>
+              {e.lifecycle_status === "live" ? "Qeydiyyat açıq" : "Planlaşdırılıb"}
+            </span>
+            {online ? <span className="rounded-full bg-[#E6F3F2] px-2.5 py-0.5 text-[12px] font-extrabold text-[#0B5F5C]">Onlayn</span> : null}
+          </div>
+          {online ? (
+            <section className="rounded-[18px] bg-[#0B5F5C] p-4 text-white">
+              <p className="text-[18px] font-extrabold">Onlayn imtahan zalı</p>
+              <p className="mt-1 text-[13px] text-white/90">Geri sayım, qeydiyyat və imtahana giriş bir yerdə.</p>
+              <Link to={`/onlayn/${e.id}`} className="mt-3 inline-flex rounded-xl bg-white px-4 py-2 text-sm font-bold text-[#0B5F5C]">Zala keç</Link>
+            </section>
+          ) : null}
+          {e.description ? <p className="text-[15px] leading-relaxed text-[#14302e]">{e.description}</p> : null}
+          {e.scheduled_at ? <p className="text-sm text-[#5c6b6a]">{when(e.scheduled_at)}</p> : null}
+          {online && e.duration_minutes != null ? <p className="text-sm text-[#5c6b6a]">Müddət: {e.duration_minutes} dəqiqə</p> : null}
+          {place && !online ? <p className="text-sm text-[#5c6b6a]">{place}</p> : null}
+          {!online && e.latitude != null ? <Link to="/xerite" className="inline-flex rounded-xl border border-[#d7e3e2] px-3 py-2 text-sm font-semibold text-[#0B5F5C]">Xəritədə göstər</Link> : null}
+          {!online || e.tickets.length ? (
+            <div>
+              <p className="mb-2 font-extrabold text-[#14302e]">{online ? "Bilet / ödəniş" : "Bilet seçin"}</p>
+              {e.tickets.map((t) => (
+                <div key={t.id} className="mb-2 flex items-center gap-3 rounded-2xl border border-[#d7e3e2] bg-white p-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-[#14302e]">{t.title}</p>
+                    <p className="text-[13px] text-[#5c6b6a]">{t.price_amount.toFixed(2)} {t.currency}{t.remaining_quota != null ? ` · Qalıq: ${t.remaining_quota}` : ""}</p>
+                  </div>
+                  {t.sale_status === "sold_out" ? (
+                    <span className="text-sm font-semibold text-[#5c6b6a]">Bitib</span>
+                  ) : (
+                    <Link to={`/biletle/${t.id}`} className="rounded-xl bg-[#0B5F5C] px-3 py-2 text-sm font-semibold text-white">Bilet al</Link>
+                  )}
+                </div>
+              ))}
+              {!e.tickets.length ? <p className="text-sm text-[#5c6b6a]">Hazırda satışda bilet yoxdur</p> : null}
+              {!online ? <p className="mt-3 text-[13px] text-[#5c6b6a]">Onlayn və ya kursdan ala bilərsiniz. Kurs yolunda ünvan göstərilir; yerində FIN ilə satılır.</p> : null}
+            </div>
+          ) : null}
         </div>
       ) : null}
     </Page>

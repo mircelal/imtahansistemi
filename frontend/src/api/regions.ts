@@ -6,6 +6,8 @@ export type Region = {
   slug: string;
   sort_order: number;
   is_active: boolean;
+  latitude?: number | null;
+  longitude?: number | null;
 };
 
 export type Area = {

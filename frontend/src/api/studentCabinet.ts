@@ -14,11 +14,18 @@ export type SeasonRating = {
 export type CatalogExam = {
   id: number;
   title: string;
+  description?: string | null;
   scheduled_at: string | null;
+  lifecycle_status: string;
+  delivery_mode: string;
   city: string | null;
   venue: string | null;
   venue_name: string | null;
   region_name: string | null;
+  area_name: string | null;
+  exam_category: string;
+  duration_minutes: number | null;
+  list_price_amount: number;
   min_ticket_price: number | null;
   list_price_currency: string;
   tickets_available: number;
@@ -29,7 +36,7 @@ export type CatalogExam = {
 
 export type CatalogExamDetail = CatalogExam & {
   description: string | null;
-  tickets: { id: number; title: string; price_amount: number; currency: string; sale_status: string }[];
+  tickets: { id: number; title: string; price_amount: number; currency: string; sale_status: string; remaining_quota?: number | null }[];
 };
 
 export type OnlineSessions = {
@@ -123,13 +130,14 @@ export async function fetchSeasonRating() {
   return data;
 }
 
-export async function fetchCatalogExams(opts?: { lat?: number; lng?: number; region_id?: number; area_id?: number }) {
+export async function fetchCatalogExams(opts?: { lat?: number; lng?: number; region_id?: number; area_id?: number; radius_km?: number }) {
   const { data } = await api.get<CatalogExam[]>("/api/student/exams", {
     params: {
       near_lat: opts?.lat,
       near_lng: opts?.lng,
       region_id: opts?.region_id,
       area_id: opts?.area_id,
+      radius_km: opts?.radius_km,
     },
   });
   return data;

@@ -210,6 +210,8 @@ export type MarketplaceCourse = {
   active_listing_count: number;
   latitude: number | null;
   longitude: number | null;
+  has_logo?: boolean;
+  exam_ids?: number[];
 };
 
 export type MarketplaceListing = {

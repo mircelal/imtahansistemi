@@ -63,6 +63,7 @@ export default function StudentCourseExamsPage() {
   });
 
   useEffect(() => {
+    if (params.get("muraciet") === "1") setTab("mine");
     const id = Number(params.get("kurs"));
     if (!id || selectedCourse || !coursesQ.data) return;
     const hit = coursesQ.data.find((c) => c.course_id === id);
