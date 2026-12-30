@@ -235,36 +235,35 @@ def _draw_header_dim(
     c.saveState()
     _draw_block_header(c, x_in, y_bl, w_mag, h)
 
-    hh = float(L_BASE["header_h"])
-    y_mid = y_bl + h / 2.0
-    if sub and part:
-        fs_t = max(8.5, min(11.0, hh * 0.82))
-        fs_s = max(6.0, min(7.2, hh * 0.58))
-        fs_p = max(5.6, min(6.8, hh * 0.54))
-        c.setFont(_FB, fs_t)
-        c.drawCentredString(cx_txt, y_mid + 1.15 * mm - 0.37 * fs_t, t)
-        c.setFont(_FN, fs_s)
-        c.drawCentredString(cx_txt, y_mid - 0.55 * mm - 0.34 * fs_s, sub[:120])
-        c.setFont(_FN, fs_p)
-        c.drawCentredString(cx_txt, y_mid - 2.25 * mm - 0.34 * fs_p, part[:90])
-    elif sub:
-        fs_t = max(8.8, min(11.5, hh * 0.88))
-        fs_s = max(6.2, min(7.4, hh * 0.62))
-        c.setFont(_FB, fs_t)
-        c.drawCentredString(cx_txt, y_mid + 0.65 * mm - 0.37 * fs_t, t)
-        c.setFont(_FN, fs_s)
-        c.drawCentredString(cx_txt, y_mid - 0.95 * mm - 0.34 * fs_s, sub[:120])
-    elif part:
-        fs_t = max(8.8, min(11.5, hh * 0.88))
-        fs_p = max(5.8, min(7.0, hh * 0.58))
-        c.setFont(_FB, fs_t)
-        c.drawCentredString(cx_txt, y_mid + 0.55 * mm - 0.37 * fs_t, t)
-        c.setFont(_FN, fs_p)
-        c.drawCentredString(cx_txt, y_mid - 0.95 * mm - 0.34 * fs_p, part[:90])
-    else:
-        fs_t = max(9.0, min(13.0, hh * 0.98))
-        c.setFont(_FB, fs_t)
-        c.drawCentredString(cx_txt, y_mid - fs_t * 0.37, t)
+    lines: list[tuple[str, str, float]] = [(t, _FB, 11.0 if not sub and not part else 9.0)]
+    if sub:
+        lines.append((sub[:120], _FN, 6.4))
+    if part:
+        lines.append((part[:90], _FN, 5.8))
+    avail_w = ((pw_mm - fold_mm - 18.0) * mm) if a3_fold else (w_mag - 10.0 * mm)
+    fitted: list[tuple[str, str, float]] = []
+    for text, font, size in lines:
+        while size > 5.0 and c.stringWidth(text, font, size) > avail_w:
+            size -= 0.25
+        fitted.append((text, font, size))
+
+    # ReportLab ölçüsü punktdur; sətirlər başlıq zolağının içində, aralıqlı düzülür.
+    ascent, descent, gap, pad = 0.76, 0.22, 0.45 * mm, 0.65 * mm
+
+    def _stack(items: list[tuple[str, str, float]]) -> float:
+        body = sum((ascent + descent) * fs for _, _, fs in items)
+        return body + gap * max(0, len(items) - 1)
+
+    inner = float(h) - 2.0 * pad
+    while _stack(fitted) > inner and all(fs > 4.8 for _, _, fs in fitted):
+        fitted = [(text, font, fs - 0.2) for text, font, fs in fitted]
+
+    cursor = y_bl + (float(h) + _stack(fitted)) / 2.0
+    for text, font, fs in fitted:
+        baseline = cursor - ascent * fs
+        c.setFont(font, fs)
+        c.drawCentredString(cx_txt, baseline, text)
+        cursor = baseline - descent * fs - gap
 
     c.restoreState()
 
