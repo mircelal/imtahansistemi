@@ -59,7 +59,7 @@ export default function QuestionBookletsPage() {
       ) : rows.length === 0 ? (
         <EmptyState
           title="Hələ kitabça yoxdur"
-          description="Admin imtahanı kursunuza satışa açanda və PDF yükləyəndə burada görünəcək."
+          description="«PDF + skan» növü ilə kursunuza açılan imtahanların kitabçaları burada görünəcək."
         />
       ) : (
         <div className="space-y-2">

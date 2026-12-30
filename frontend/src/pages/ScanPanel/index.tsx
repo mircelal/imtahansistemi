@@ -390,9 +390,13 @@ export default function ScanPanelPage() {
               <li key={m}>{m}</li>
             ))}
           </ul>
-          <Link to={`/exams/yarat?exam=${examId}`} className="mt-2 inline-block text-[15px] font-medium text-[#007aff]">
-            İmtahan quruluşuna keç
-          </Link>
+          {isAdmin || examQ.data?.course_id != null ? (
+            <Link to={`/exams/yarat?exam=${examId}`} className="mt-2 inline-block text-[15px] font-medium text-[#007aff]">
+              İmtahan quruluşuna keç
+            </Link>
+          ) : (
+            <p className="mt-2 text-[13px] text-[#6e6e73]">Administrator cavab açarını tamamlayandan sonra yoxlaya bilərsiniz.</p>
+          )}
         </div>
       )}
 

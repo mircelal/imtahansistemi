@@ -1,6 +1,11 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
+import { listCourses } from "../../api/courses";
+import CourseExamsPanel from "../../components/CourseExamsPanel";
+import { isCourseStaffRole } from "../../components/layout/courseMenu";
 import PageHeader from "../../components/ui/PageHeader";
 import Card from "../../components/ui/Card";
+import { useAuthStore } from "../../store/authStore";
 import AnswerSheetDesignerHub from "../AnswerSheetDesigner/AnswerSheetDesignerHub";
 import ExamStructureEditor from "./ExamStructureEditor";
 
@@ -19,11 +24,17 @@ function designerHref(opts: { examId?: number | ""; presetId?: number | null }) 
  */
 export default function ExamStructurePage() {
   const [params, setParams] = useSearchParams();
+  const isCourse = isCourseStaffRole(useAuthStore((s) => s.user?.role));
+  const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses, enabled: isCourse });
+  const myCourse = isCourse
+    ? (coursesQ.data ?? []).find((c) => c.menu_permissions?.includes("exam_structure"))
+    : undefined;
+  const canDesign = !isCourse || Boolean(myCourse?.menu_permissions?.includes("answer_sheet"));
   const tabParam = params.get("tab");
-  const tab: Tab = tabParam === "designer" || tabParam === "sheets" ? "designer" : "structure";
+  const tab: Tab = canDesign && (tabParam === "designer" || tabParam === "sheets") ? "designer" : "structure";
 
   const examParam = Number(params.get("exam") || params.get("examId") || "");
-  const examId = Number.isFinite(examParam) && examParam > 0 ? examParam : "";
+  const examId = !isCourse && Number.isFinite(examParam) && examParam > 0 ? examParam : "";
 
   const setTab = (next: Tab) => {
     const q = new URLSearchParams(params);
@@ -36,9 +47,14 @@ export default function ExamStructurePage() {
     <div className="page-container-wide space-y-5">
       <PageHeader
         title="Cavab kağızı quruluşu"
-        subtitle="Formatı seçin, cavab vərəqi şablonlarını və stok kartları idarə edin."
+        subtitle={
+          isCourse
+            ? "İmtahanlarınız üçün cavab kartı götürün və ya öz imtahanınızı yaradın."
+            : "Formatı seçin, cavab vərəqi şablonlarını və stok kartları idarə edin."
+        }
       />
 
+      {canDesign ? (
       <div className="inline-flex rounded-[12px] bg-[#e8e8ed] p-1">
         {(
           [
@@ -49,8 +65,8 @@ export default function ExamStructurePage() {
           <button
             key={item.id}
             type="button"
-            className={`rounded-[10px] px-4 py-2 text-[14px] font-semibold transition ${
-              tab === item.id ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73]"
+            className={`rounded-[10px] px-3 py-2 text-[14px] font-semibold transition ${
+              tab === item.id ? "bg-white text-[#1d1d1f] shadow-sm" : "text-[#6e6e73] hover:bg-white/60"
             }`}
             onClick={() => setTab(item.id)}
           >
@@ -58,11 +74,21 @@ export default function ExamStructurePage() {
           </button>
         ))}
       </div>
+      ) : null}
 
-      {tab === "structure" ? (
+      {tab === "structure" && isCourse ? (
+        <div className="space-y-6">
+          <CourseExamsPanel />
+          {myCourse ? (
+            <Card className="space-y-3">
+              <ExamStructureEditor course={{ id: myCourse.id, canDesign }} />
+            </Card>
+          ) : null}
+        </div>
+      ) : tab === "structure" ? (
         <div className="space-y-4">
           <Card className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-base font-semibold text-[#1d1d1f]">Struktur redaktoru</h2>
               <Link
                 to={designerHref({ examId })}

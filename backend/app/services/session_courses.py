@@ -50,8 +50,13 @@ async def course_list_price(db: AsyncSession, exam: Exam | None, course_id: int)
 async def course_scan_price_cents(db: AsyncSession, exam_id: int | None, course_id: int) -> int | None:
     if exam_id is None:
         return None
+    from app.services.course_sale_access import sale_access
+
     exam = await db.get(Exam, int(exam_id))
     _, row = await _restriction(db, exam, course_id)
+    acc = await sale_access(db, exam, course_id)
+    if acc is not None and (acc.explicit or acc.mode == "ticket"):
+        return acc.scan_cents
     if row is None or row.per_scan_amount is None:
         return None
     return max(0, round(float(row.per_scan_amount) * 100))
@@ -64,6 +69,11 @@ def course_scan_price_cents_sync(db, exam_id: int | None, course_id: int) -> int
     session_id = getattr(exam, "session_id", None)
     if exam is None or session_id is None or exam.course_id is not None:
         return None
+    from app.services.course_sale_access import sale_access_sync
+
+    acc = sale_access_sync(db, exam, course_id)
+    if acc is not None and (acc.explicit or acc.mode == "ticket"):
+        return acc.scan_cents
     row = db.get(ExamSessionCourse, (int(session_id), int(course_id)))
     if row is None or row.per_scan_amount is None:
         return None

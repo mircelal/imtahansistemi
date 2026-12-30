@@ -538,11 +538,13 @@ async def preview_answer_sheet_pdf(
         cfg_prev,
         dict(exam_row.grading_config or {}) if exam_row else None,
     )
-    pdf_bytes, _ = generate_answer_sheet_pdf(
-        cfg_prev,
-        payload.exam_id if exam_row else 0,
-        stock_mode=(exam_row is None),
-    )
+    from app.services.card_registry import register_card
+    from app.services.course_menu import staff_menu_course
+
+    course = await staff_menu_course(db, user, "answer_sheet")
+    owner = exam_row.course_id if exam_row else (course.id if course else None)
+    qr = await register_card(db, cfg_prev, course_id=owner)
+    pdf_bytes, _ = generate_answer_sheet_pdf(cfg_prev, 0, sheet_uuid=qr, stock_mode=True)
     fn = f"sablon-{payload.layout_preset_id}.pdf" if payload.layout_preset_id else "cavab-karti.pdf"
     return StreamingResponse(
         BytesIO(pdf_bytes),

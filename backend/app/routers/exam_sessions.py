@@ -71,6 +71,12 @@ from app.services.exam_lifecycle import lifecycle_payload
 from app.services.exam_readiness import compute_exam_readiness
 from app.services.exam_types import normalize_exam_category
 from app.services.grading_config import validate_grading_config
+from app.services.course_sale_access import (
+    CHECK_BLOCKED_KEY,
+    blocked_course_ids,
+    infer_course_mode,
+    write_blocked_course_ids,
+)
 from app.services.session_courses import session_course_rows
 
 router = APIRouter(prefix="/api/exam-sessions", tags=["exam-sessions"])
@@ -895,6 +901,16 @@ async def update_session(
     if "title" in data and data["title"]:
         data["title"] = str(data["title"]).strip()
 
+    if isinstance(data.get("capacity_matrix"), dict):
+        # Köhnəlmiş forma kurs üzrə satış növünü və yoxlama qadağasını silməsin.
+        old = session.capacity_matrix if isinstance(session.capacity_matrix, dict) else {}
+        new = dict(data["capacity_matrix"])
+        for key in ("_course_sale_modes", CHECK_BLOCKED_KEY):
+            new.pop(key, None)
+            if key in old:
+                new[key] = old[key]
+        data["capacity_matrix"] = new
+
     for k, v in data.items():
         setattr(session, k, v)
 
@@ -942,6 +958,7 @@ class SessionCourseIn(BaseModel):
     per_ticket_amount: float | None = Field(default=None, ge=0)
     per_scan_amount: float | None = Field(default=None, ge=0)
     effective_mode: str | None = None
+    check_enabled: bool | None = None
 
 
 class SessionCourseOut(SessionCourseIn):
@@ -955,22 +972,7 @@ class SessionCourseOut(SessionCourseIn):
     sold_exams: list[SessionCourseSoldExamOut] = Field(default_factory=list)
 
 
-def _infer_course_mode(per_ticket: float | None, per_scan: float | None) -> str:
-    if per_ticket is None and per_scan is None:
-        return "session_default"
-    t = float(per_ticket or 0.0)
-    s = float(per_scan or 0.0)
-    if t > 0 and s > 0:
-        return "pdf_and_scan"
-    if s > 0 and t <= 0:
-        return "scan_only"
-    if t > 0 and s <= 0:
-        return "ticket"
-    if per_scan is not None and per_ticket is None:
-        return "scan_only"
-    if per_ticket is not None and per_scan is None:
-        return "ticket"
-    return "pdf_and_scan"
+_infer_course_mode = infer_course_mode
 
 
 async def _admin_platform_session(session_id: int, user: User, db: AsyncSession) -> ExamSession:
@@ -989,6 +991,7 @@ async def _session_courses_out(db: AsyncSession, session_id: int) -> list[Sessio
 
     session = await db.get(ExamSession, session_id)
     stored_modes = _read_course_sale_modes(session)
+    blocked = blocked_course_ids(session)
     rows = await session_course_rows(db, session_id)
     if not rows:
         return []
@@ -1173,6 +1176,7 @@ async def _session_courses_out(db: AsyncSession, session_id: int) -> list[Sessio
                 per_scan_amount=r.per_scan_amount,
                 effective_mode=stored_modes.get(int(r.course_id))
                 or _infer_course_mode(r.per_ticket_amount, r.per_scan_amount),
+                check_enabled=int(r.course_id) not in blocked,
                 sold_ticket_count=tot_tickets,
                 sold_pdf_count=tot_pdfs,
                 sold_scan_sheets=tot_scans,
@@ -1224,6 +1228,15 @@ async def put_session_courses(
             )
         )
     _write_course_sale_modes(session, next_modes)
+    was_blocked = blocked_course_ids(session)
+    write_blocked_course_ids(
+        session,
+        {
+            cid
+            for cid, p in by_course.items()
+            if p.check_enabled is False or (p.check_enabled is None and cid in was_blocked)
+        },
+    )
     await db.flush()
     await _sync_session_sale_publishing(db, session)
     await db.commit()

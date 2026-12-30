@@ -30,6 +30,8 @@ from app.services import booklet_view as view_svc
 from app.services.audit import write_audit
 from app.services.booklet_catalog import catalog_title_for, exam_type_slug_for
 from app.services.course_exam_listings import exam_offered_to_course
+from app.services.course_menu import staff_menu_course
+from app.services.course_sale_access import sale_access, sale_access_map
 from app.services.storage import StorageService
 
 router = APIRouter(prefix="/api/course-booklets", tags=["course-booklets"])
@@ -126,7 +128,12 @@ async def list_course_booklet_exams(db: AsyncSession, course_id: int) -> list[tu
         .order_by(Exam.session_id.desc(), Exam.grade_level, Exam.id)
     )
     out: list[tuple[Exam, ExamSession | None]] = []
-    for exam, sess in (await db.execute(q)).all():
+    rows = (await db.execute(q)).all()
+    access = await sale_access_map(db, [e for e, _ in rows], int(course_id))
+    for exam, sess in rows:
+        acc = access.get(int(exam.id))
+        if acc is not None and not acc.pdf_allowed:
+            continue
         if await exam_offered_to_course(db, exam, int(course_id)):
             out.append((exam, sess))
     return out
@@ -242,6 +249,7 @@ async def list_course_booklets(
     user: User = Depends(get_current_user),
 ):
     await ensure_course_access(course_id, user, db)
+    await staff_menu_course(db, user, "question_booklets", course_id)
     rows = await list_course_booklet_exams(db, course_id)
     stats = await _collect_booklet_stats(
         db,
@@ -327,8 +335,12 @@ async def _resolve_booklet_access(
     user: User,
 ):
     course = await ensure_course_access(course_id, user, db)
+    await staff_menu_course(db, user, "question_booklets", course_id)
     exam = await db.get(Exam, int(exam_id))
     if exam is None or not _has_pdf(exam) or not await exam_offered_to_course(db, exam, int(course_id)):
+        raise HTTPException(status_code=404, detail="PDF tapılmadı")
+    acc = await sale_access(db, exam, int(course_id))
+    if acc is not None and not acc.pdf_allowed:
         raise HTTPException(status_code=404, detail="PDF tapılmadı")
     user_label = getattr(user, "full_name", None) or getattr(user, "email", None) or f"user-{user.id}"
     return course, exam, str(user_label)

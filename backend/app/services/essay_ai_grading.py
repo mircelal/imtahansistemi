@@ -614,6 +614,10 @@ async def refresh_scan_score_after_essay_ai(db: AsyncSession, result: ScanResult
             )
             if sheet and isinstance(sheet.template_config, dict):
                 tpl_cfg = dict(sheet.template_config)
+            else:
+                from app.services.card_registry import card_cfg_for_uuid
+
+                tpl_cfg = await card_cfg_for_uuid(db, exam_id, str(su))
 
     essay_qnums = essay_question_numbers_for_scan(q_rows, tpl_cfg)
     essay_max = {

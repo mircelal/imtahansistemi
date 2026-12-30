@@ -89,6 +89,8 @@ async def visible_scan_session_ids_for_exam(
         return None
     if user.role == UserRole.MANAGER and exam.created_by_id == user.id:
         return None
+    from app.services.course_sale_access import staff_user_ids_q
+
     cids = await _staff_course_ids(db, user)
     if not cids:
         return []
@@ -101,6 +103,7 @@ async def visible_scan_session_ids_for_exam(
                 or_(
                     ScanSessionCourse.course_id.in_(cids),
                     ScanSession.operator_id == user.id,
+                    ScanSession.operator_id.in_(staff_user_ids_q(list(cids))),
                 ),
             )
         )
@@ -109,7 +112,12 @@ async def visible_scan_session_ids_for_exam(
 
 
 async def _accessible_exams(db: AsyncSession, user: User) -> list[Exam]:
+    from app.services.course_sale_access import staff_user_ids_q
+
     query = select(Exam)
+    own_scanned = select(ScanSession.exam_id).where(
+        ScanSession.operator_id.in_(staff_user_ids_q(list(await _staff_course_ids(db, user))))
+    )
     if user.role == UserRole.MANAGER:
         managed = select(Course.id).where(Course.manager_id == user.id)
         shared_exams = (
@@ -122,6 +130,7 @@ async def _accessible_exams(db: AsyncSession, user: User) -> list[Exam]:
                 Exam.course_id.in_(managed),
                 (Exam.course_id.is_(None)) & (Exam.created_by_id == user.id),
                 Exam.id.in_(shared_exams),
+                Exam.course_id.is_(None) & Exam.id.in_(own_scanned),
             )
         )
     elif user.role == UserRole.OPERATOR:
@@ -131,7 +140,13 @@ async def _accessible_exams(db: AsyncSession, user: User) -> list[Exam]:
             .join(ScanSessionCourse, ScanSessionCourse.scan_session_id == ScanSession.id)
             .where(ScanSessionCourse.course_id.in_(assigned))
         )
-        query = query.where(or_(Exam.course_id.in_(assigned), Exam.id.in_(shared_exams)))
+        query = query.where(
+            or_(
+                Exam.course_id.in_(assigned),
+                Exam.id.in_(shared_exams),
+                Exam.course_id.is_(None) & Exam.id.in_(own_scanned),
+            )
+        )
     elif user.role == UserRole.STUDENT:
         return []
     return list((await db.scalars(query.order_by(Exam.id.desc()))).all())

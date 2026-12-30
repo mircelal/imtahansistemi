@@ -2,6 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { listExamSessions } from "../../api/examSessions";
 import { listExams } from "../../api/exams";
+import { COURSE_EXAM_MODE_LABEL, listCheckableExams } from "../../api/courseExams";
+import { isCourseStaffRole } from "../../components/layout/courseMenu";
+import { useAuthStore } from "../../store/authStore";
 import { childShortLabel } from "../Exams/examListUtils";
 
 type Props = {
@@ -9,7 +12,57 @@ type Props = {
   onPickExam: (examId: number) => void;
 };
 
-export default function ScanExamPickerBar({ examId, onPickExam }: Props) {
+const selectCls =
+  "min-h-11 w-full rounded-[12px] border border-[#d2d2d7] bg-[#f9f9fb] px-3 text-[14px] text-[#1d1d1f] outline-none focus:border-[#007aff] focus:bg-white";
+
+function CourseScanPicker({ examId, onPickExam }: Props) {
+  const q = useQuery({ queryKey: ["course-exams", "checkable"], queryFn: listCheckableExams });
+  const rows = q.data ?? [];
+  const own = rows.filter((e) => e.sale_mode === "own");
+  const center = rows.filter((e) => e.sale_mode !== "own");
+  const picked = rows.find((e) => e.exam_id === examId);
+  return (
+    <div className="space-y-2 rounded-[20px] bg-white px-5 py-4 shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
+      <label className="block">
+        <span className="mb-1 block text-[12px] font-medium text-[#6e6e73]">İmtahan (cavab açarı)</span>
+        <select className={selectCls} value={examId ?? ""} onChange={(e) => Number(e.target.value) > 0 && onPickExam(Number(e.target.value))}>
+          <option value="">
+            {q.isLoading ? "İmtahanlar yüklənir…" : rows.length ? "İmtahan seçin…" : "Yoxlamaq üçün imtahan yoxdur"}
+          </option>
+          {examId != null && !picked && !q.isLoading ? <option value={examId}>İmtahan #{examId}</option> : null}
+          {own.length ? (
+            <optgroup label="Mənim imtahanlarım">
+              {own.map((e) => <option key={e.exam_id} value={e.exam_id}>{e.title}</option>)}
+            </optgroup>
+          ) : null}
+          {center.length ? (
+            <optgroup label="Mərkəzin imtahanları">
+              {center.map((e) => (
+                <option key={e.exam_id} value={e.exam_id}>{e.title} · {COURSE_EXAM_MODE_LABEL[e.sale_mode]}</option>
+              ))}
+            </optgroup>
+          ) : null}
+        </select>
+      </label>
+      {picked ? (
+        <p className="text-[13px] text-[#6e6e73]">
+          {picked.sale_mode === "ticket"
+            ? `Yalnız bilet almış şagirdlərin kartları qəbul olunur (${picked.tickets} bilet). Skan pulsuzdur.`
+            : picked.scan_price
+              ? `Hər yoxlanan kart: ${picked.scan_price.toFixed(2)} AZN.`
+              : "Skan pulsuzdur."}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+export default function ScanExamPickerBar(props: Props) {
+  const role = useAuthStore((s) => s.user?.role);
+  return isCourseStaffRole(role) ? <CourseScanPicker {...props} /> : <AdminScanPicker {...props} />;
+}
+
+function AdminScanPicker({ examId, onPickExam }: Props) {
   const [selectedSessionId, setSelectedSessionId] = useState<string>("");
 
   const sessionsQ = useQuery({

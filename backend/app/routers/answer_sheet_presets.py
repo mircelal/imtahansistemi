@@ -210,7 +210,6 @@ async def preview_answer_sheet_preset_pdf(
 ):
     """Şablonun dizaynerə keçmədən tam açılmış PDF formasını qaytarır."""
     from io import BytesIO
-    from uuid import uuid4
 
     from fastapi.responses import StreamingResponse
 
@@ -221,8 +220,11 @@ async def preview_answer_sheet_preset_pdf(
     if row is None:
         raise HTTPException(status_code=404, detail="Şablon tapılmadı")
     await _ensure_preset_readable(row, user, db)
+    from app.services.card_registry import register_card
+
     cfg = dict(row.template_config or {})
-    data, _ = generate_answer_sheet_pdf(cfg, exam_id=0, sheet_uuid=str(uuid4()), stock_mode=True)
+    qr = await register_card(db, cfg, course_id=row.course_id)
+    data, _ = generate_answer_sheet_pdf(cfg, exam_id=0, sheet_uuid=qr, stock_mode=True)
     return StreamingResponse(
         BytesIO(data),
         media_type="application/pdf",

@@ -236,7 +236,8 @@ async def ensure_scan_session_access(session_id: int, user: User, db: AsyncSessi
         if user.role == UserRole.OPERATOR and session.operator_id == user.id:
             return session
         from app.models.entities import ScanSessionCourse
-        from app.services.course_caps import user_course_ids_for_staff, user_may_access_platform_exam_for_check
+        from app.services.course_caps import user_course_ids_for_staff
+        from app.services.course_sale_access import check_course_ids, staff_user_ids_q
 
         staff_cids = await user_course_ids_for_staff(db, user)
         if staff_cids:
@@ -250,7 +251,9 @@ async def ensure_scan_session_access(session_id: int, user: User, db: AsyncSessi
             )
             if shared is not None:
                 return session
-        if await user_may_access_platform_exam_for_check(db, user, exam):
+        # Yalnız öz kursunun işçilərinin açdığı partiyalar.
+        allowed = await check_course_ids(db, user, exam)
+        if allowed and await db.scalar(staff_user_ids_q(allowed).where(User.id == session.operator_id)):
             return session
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden")
     course = await get_course_or_404(exam.course_id, db)

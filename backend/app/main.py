@@ -24,6 +24,7 @@ from app.routers import (
     booklet_sales,
     certificates,
     course_booklets,
+    course_exams,
     course_exam_sales,
     course_rooms,
     answer_sheet_presets,
@@ -93,6 +94,7 @@ app.include_router(dashboard.router)
 app.include_router(questions.router)
 app.include_router(online_booklet.router)
 app.include_router(course_booklets.router)
+app.include_router(course_exams.router)
 app.include_router(student_self_check.router)
 app.include_router(question_media.router)
 app.include_router(question_bank.router)

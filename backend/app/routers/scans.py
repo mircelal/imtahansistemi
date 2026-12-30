@@ -26,7 +26,6 @@ from app.models.entities import (
     AnswerKey,
     AnswerSheetTemplate,
     Course,
-    CourseExamGrant,
     CourseOperator,
     EssayGrade,
     Exam,
@@ -451,6 +450,21 @@ async def ensure_scan_result_edit_access(
         raise HTTPException(status_code=403, detail="Nəticəni düzəltmək icazəsi yoxdur")
     if user.role == UserRole.ADMIN:
         return
+    exam_id = await db.scalar(select(ScanSession.exam_id).where(ScanSession.id == result.session_id))
+    if exam_id is None:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    exam = await db.get(Exam, exam_id)
+    if exam is not None and exam.course_id is None:
+        from app.services.course_sale_access import sale_access, staff_menus
+
+        menus = await staff_menus(db, user)
+        open_ids = [c for c, m in menus.items() if "scan" in m]
+        if not open_ids and not (user.role == UserRole.MANAGER and exam.created_by_id == user.id):
+            raise HTTPException(status_code=403, detail="Skan menyusu sizin üçün açılmayıb")
+        for cid in open_ids:
+            acc = await sale_access(db, exam, cid)
+            if acc is not None and acc.check_blocked:
+                raise HTTPException(status_code=403, detail="Bu imtahan üzrə yoxlama icazəsi bağlıdır")
     try:
         await ensure_scan_session_access(result.session_id, user, db)
         return
@@ -458,10 +472,54 @@ async def ensure_scan_result_edit_access(
         pass
     if result.student_id is None:
         raise HTTPException(status_code=403, detail="Forbidden")
-    exam_id = await db.scalar(select(ScanSession.exam_id).where(ScanSession.id == result.session_id))
-    if exam_id is None:
-        raise HTTPException(status_code=403, detail="Forbidden")
     await staff_scope(db, user, result.student_id, exam_id)
+
+
+async def _ensure_result_read(result: ScanResult, user: User, db: AsyncSession) -> None:
+    """Partiyaya çıxış və ya öz bilet almış şagirdinin nəticəsi."""
+    try:
+        await ensure_scan_session_access(result.session_id, user, db)
+    except HTTPException:
+        if result.student_id is None or user.role not in (UserRole.MANAGER, UserRole.OPERATOR):
+            raise
+        exam_id = await db.scalar(select(ScanSession.exam_id).where(ScanSession.id == result.session_id))
+        await staff_scope(db, user, result.student_id, exam_id)
+
+
+async def _ticket_guard(db: AsyncSession, user: User, exam: Exam, student_id: int | None) -> bool:
+    """Biletə görə satışda nəticə yalnız biletli şagirdə bağlanır. True = məhdudiyyət var."""
+    from app.services.course_sale_access import check_course_ids, sale_access, ticket_holders_q
+
+    if exam.course_id is not None or user.role == UserRole.ADMIN:
+        return False
+    ids = await check_course_ids(db, user, exam)
+    if not ids:
+        return False
+    acc = await sale_access(db, exam, ids[0])
+    if acc is None or not acc.ticket_required:
+        return False
+    holders = {int(s) for s in (await db.scalars(ticket_holders_q(exam.id, ids[0]))).all()}
+    if student_id is None or int(student_id) not in holders:
+        raise HTTPException(status_code=400, detail="Bu şagirdin bu imtahana bileti yoxdur")
+    return True
+
+
+async def _assert_session_writable(db: AsyncSession, session_id: int, user: User) -> None:
+    """Kurs işçisi ümumi imtahanda yalnız öz kursunun partiyasına kart yükləyir."""
+    if user.role == UserRole.ADMIN:
+        return
+    from app.services.course_sale_access import check_course_ids, staff_user_ids_q
+
+    sess = await db.get(ScanSession, session_id)
+    exam = await db.get(Exam, sess.exam_id) if sess else None
+    if exam is None or exam.course_id is not None:
+        return
+    if user.role == UserRole.MANAGER and exam.created_by_id == user.id:
+        return
+    await assert_course_can_check_exam(db, user, exam)
+    ids = await check_course_ids(db, user, exam)
+    if not await db.scalar(staff_user_ids_q(ids).where(User.id == sess.operator_id)):
+        raise HTTPException(status_code=403, detail="Bu partiyanı administrator yaradıb. «Yeni partiya» açın.")
 
 
 @router.post("/sessions", response_model=ScanSessionOut)
@@ -653,12 +711,13 @@ async def list_sessions(
         .join(User, User.id == ScanSession.operator_id)
         .order_by(ScanSession.id.desc())
     )
+    from app.services.course_sale_access import staff_menus, staff_user_ids_q
+
+    own_staff = ScanSession.operator_id.in_(
+        staff_user_ids_q([c for c, m in (await staff_menus(db, user)).items() if "scan" in m])
+    )
     if user.role == UserRole.MANAGER:
         managed_course_ids = select(Course.id).where(Course.manager_id == user.id)
-        granted = select(CourseExamGrant.exam_id).where(
-            CourseExamGrant.course_id.in_(managed_course_ids),
-            CourseExamGrant.can_check.is_(True),
-        )
         shared_sessions = select(ScanSessionCourse.scan_session_id).where(
             ScanSessionCourse.course_id.in_(managed_course_ids)
         )
@@ -666,26 +725,27 @@ async def list_sessions(
             or_(
                 Exam.course_id.in_(managed_course_ids),
                 (Exam.course_id.is_(None)) & (Exam.created_by_id == user.id),
-                Exam.id.in_(granted),
             )
         )
         query = query.where(
-            or_(ScanSession.exam_id.in_(exam_ids), ScanSession.id.in_(shared_sessions))
+            or_(
+                ScanSession.exam_id.in_(exam_ids),
+                ScanSession.id.in_(shared_sessions),
+                Exam.course_id.is_(None) & own_staff,
+            )
         )
     elif user.role == UserRole.OPERATOR:
         assigned_courses = select(CourseOperator.course_id).where(CourseOperator.operator_user_id == user.id)
-        granted = select(CourseExamGrant.exam_id).where(
-            CourseExamGrant.course_id.in_(assigned_courses),
-            CourseExamGrant.can_check.is_(True),
-        )
         shared_sessions = select(ScanSessionCourse.scan_session_id).where(
             ScanSessionCourse.course_id.in_(assigned_courses)
         )
-        exam_ids_for_course = select(Exam.id).where(
-            or_(Exam.course_id.in_(assigned_courses), Exam.id.in_(granted))
-        )
+        exam_ids_for_course = select(Exam.id).where(Exam.course_id.in_(assigned_courses))
         query = query.where(
-            or_(ScanSession.exam_id.in_(exam_ids_for_course), ScanSession.id.in_(shared_sessions))
+            or_(
+                ScanSession.exam_id.in_(exam_ids_for_course),
+                ScanSession.id.in_(shared_sessions),
+                Exam.course_id.is_(None) & own_staff,
+            )
         )
     elif user.role == UserRole.STUDENT:
         return []
@@ -738,6 +798,7 @@ async def upload_images(
     auto_process: bool = True,
 ):
     await ensure_scan_session_access(session_id, user, db)
+    await _assert_session_writable(db, session_id, user)
     if len(files) > MAX_FILES_PER_REQUEST:
         raise HTTPException(status_code=400, detail="Bir sorğuda çox fayl (max 100)")
     sess_row = await db.get(ScanSession, session_id)
@@ -777,6 +838,7 @@ async def queue_process_session(
     user: User = Depends(get_current_user),
 ):
     await ensure_scan_session_access(session_id, user, db)
+    await _assert_session_writable(db, session_id, user)
     sess_row = await db.get(ScanSession, session_id)
     if sess_row is None:
         raise HTTPException(status_code=404, detail="Skan oturumu tapılmadı")
@@ -880,7 +942,7 @@ async def get_result_image(
     row = await db.get(ScanResult, result_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Skan nəticəsi tapılmadı")
-    await ensure_scan_session_access(row.session_id, user, db)
+    await _ensure_result_read(row, user, db)
     if not (row.image_path or "").strip():
         raise HTTPException(status_code=404, detail="Skan şəkli artıq saxlanılmır")
     storage = StorageService()
@@ -898,7 +960,7 @@ async def get_result(result_id: int, db: AsyncSession = Depends(get_db), user: U
     row = await db.get(ScanResult, result_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Skan nəticəsi tapılmadı")
-    await ensure_scan_session_access(row.session_id, user, db)
+    await _ensure_result_read(row, user, db)
     stu = await db.get(Student, row.student_id) if row.student_id else None
     return _scan_result_out(row, stu)
 
@@ -953,7 +1015,9 @@ async def _template_config_for_result(db: AsyncSession, exam_id: int, detected: 
     )
     if sheet_row and sheet_row.template_config:
         return dict(sheet_row.template_config)
-    return None
+    from app.services.card_registry import card_cfg_for_uuid
+
+    return await card_cfg_for_uuid(db, exam_id, str(su))
 
 
 @router.get("/results/{result_id}/reading", response_model=ScanReadingOut)
@@ -961,7 +1025,7 @@ async def get_result_reading(result_id: int, db: AsyncSession = Depends(get_db),
     row = await db.get(ScanResult, result_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Skan nəticəsi tapılmadı")
-    await ensure_scan_session_access(row.session_id, user, db)
+    await _ensure_result_read(row, user, db)
     session = await db.get(ScanSession, row.session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Skan oturumu tapılmadı")
@@ -1059,6 +1123,7 @@ async def save_correction(
         ).all()
     )
 
+    await _ticket_guard(db, user, exam, row.student_id)
     merged = merge_corrected_mcqs(row.detected_answers or {}, payload.corrected_answers or {})
 
     sheet_key = None
@@ -1075,7 +1140,8 @@ async def save_correction(
             sk = sheet_row.template_config.get("sheet_answer_key")
             sheet_key = sk if isinstance(sk, dict) else None
 
-    essay_kw = await _essay_score_kwargs(db, exam.id, result_id)
+    tc = await _template_config_for_result(db, exam.id, merged)
+    essay_kw = await _essay_score_kwargs(db, exam.id, result_id, tc)
     keys_for_score, scored_variant, variant_err = select_answer_keys_for_scan(exam, keys, merged)
     if scored_variant:
         merged["__booklet_variant__"] = scored_variant
@@ -1090,8 +1156,10 @@ async def save_correction(
     if max_v <= 0 and row.max_score is not None:
         max_v = float(row.max_score)
 
-    tc = await _template_config_for_result(db, exam.id, merged)
-    new_sid, st_reason = await async_resolve_student_id_from_scan(db, exam, merged, tc)
+    # Düzəliş yalnız cavablara aiddir — bağlı şagird saxlanılır.
+    new_sid, st_reason = (row.student_id, None) if row.student_id else await async_resolve_student_id_from_scan(
+        db, exam, merged, tc, billing_course_id=await resolve_billing_course_for_user_exam(db, user, exam)
+    )
 
     row.detected_answers = merged
     row.score = score_v
@@ -1152,7 +1220,7 @@ async def save_essay_grade(
     row = await db.get(ScanResult, result_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Skan nəticəsi tapılmadı")
-    await ensure_scan_session_access(row.session_id, user, db)
+    await ensure_scan_result_edit_access(row, user, db)
     session = await db.get(ScanSession, row.session_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Skan oturumu tapılmadı")
@@ -1188,6 +1256,8 @@ async def save_essay_grade(
             )
             if sheet and isinstance(sheet.template_config, dict):
                 tpl_cfg = dict(sheet.template_config)
+            else:
+                tpl_cfg = await _template_config_for_result(db, exam.id, row.detected_answers)
         if tpl_cfg is None and getattr(exam, "answer_sheet_preset_id", None):
             from app.models.entities import AnswerSheetLayoutPreset
 
@@ -1293,7 +1363,7 @@ async def list_essay_grades(
     row = await db.get(ScanResult, result_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Skan nəticəsi tapılmadı")
-    await ensure_scan_session_access(row.session_id, user, db)
+    await _ensure_result_read(row, user, db)
     grades = list(
         (
             await db.scalars(
@@ -1333,7 +1403,7 @@ async def get_essay_crop(
     row = await db.get(ScanResult, result_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Skan nəticəsi tapılmadı")
-    await ensure_scan_session_access(row.session_id, user, db)
+    await _ensure_result_read(row, user, db)
     crops = row.essay_crops if isinstance(row.essay_crops, dict) else {}
     path = crops.get(str(question_number))
     if not path:
@@ -1370,17 +1440,28 @@ async def assign_student_to_result(
     elif payload.student_number:
         num = str(payload.student_number).strip()
         if exam.course_id is None:
-            raise HTTPException(status_code=400, detail="Kurssuz imtahanda şagird kodu təyin olunmur")
+            from app.services.student_codes import is_valid_work_number
+
+            bill = await resolve_billing_course_for_user_exam(db, user, exam)
+            if is_valid_work_number(num):
+                student = await db.scalar(select(Student).where(Student.student_number == num).limit(1))
+            elif bill is not None:
+                student = await db.scalar(select(Student).where(students_of(bill), Student.student_number == num))
+            else:
+                raise HTTPException(status_code=400, detail="Kurssuz imtahanda şagird kodu təyin olunmur")
+    if payload.student_id is None and payload.student_number and exam.course_id is not None:
         student = await db.scalar(
             select(Student).where(students_of(exam.course_id), Student.student_number == num)
         )
-    else:
+    elif payload.student_id is None and not payload.student_number:
         raise HTTPException(status_code=400, detail="student_id və ya student_number tələb olunur")
 
     if student is None:
         raise HTTPException(status_code=404, detail="Şagird tapılmadı")
     if exam.course_id is not None and exam.course_id not in await courses_of_student(db, student.id):
         raise HTTPException(status_code=400, detail="Şagird bu imtahanın kursundan bilet almayıb")
+    if await _ticket_guard(db, user, exam, student.id) and row.student_id is None:
+        raise HTTPException(status_code=400, detail="Bu kart qəbul edilməyib. Şagirdin adına çıxarılmış kartı skan edin.")
 
     merged = dict(row.detected_answers or {})
     num = str(student.student_number)
@@ -1408,7 +1489,9 @@ async def assign_student_to_result(
             sk = sheet_row.template_config.get("sheet_answer_key")
             sheet_key = sk if isinstance(sk, dict) else None
 
-    essay_kw = await _essay_score_kwargs(db, exam.id, row.id)
+    essay_kw = await _essay_score_kwargs(
+        db, exam.id, row.id, await _template_config_for_result(db, exam.id, merged)
+    )
     keys_for_score, scored_variant, variant_err = select_answer_keys_for_scan(exam, keys, merged)
     if scored_variant:
         merged["__booklet_variant__"] = scored_variant

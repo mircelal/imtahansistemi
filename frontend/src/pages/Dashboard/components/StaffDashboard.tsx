@@ -15,8 +15,9 @@ import PageHeader from "../../../components/ui/PageHeader";
 import { useCourseMenuPermissions } from "../../../components/layout/courseMenu";
 import { formatDt, formatShortDate, sessionStatusLabel } from "../dashboardFormat";
 import DashboardKpiRadial from "./DashboardKpiRadial";
+import CourseExamsPanel from "../../../components/CourseExamsPanel";
 
-type DashTab = "baxis" | "satish";
+type DashTab = "baxis" | "imtahanlar" | "satish";
 
 const SHOW_HEADER_ACTIONS = false;
 
@@ -62,7 +63,10 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
     role === "admin" ||
     ((role === "manager" || role === "operator") && Boolean(menu.allowed?.has("ticket_sell")));
   const [params, setParams] = useSearchParams();
-  const tab: DashTab = params.get("tab") === "satish" && canSell ? "satish" : "baxis";
+  const canExams = ["scan", "answers", "exam_structure", "answer_sheet"].some((k) => menu.allowed?.has(k));
+  const wanted = params.get("tab");
+  const tab: DashTab =
+    wanted === "satish" && canSell ? "satish" : wanted === "imtahanlar" && canExams ? "imtahanlar" : "baxis";
   const setTab = (next: DashTab) => {
     setParams(
       (prev) => {
@@ -195,14 +199,15 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
         }
       />
 
-      {canSell ? (
-        <nav aria-label="İdarə paneli bölmələri" className="flex h-11 max-w-sm gap-1 rounded-[12px] bg-[#e8e8ed] p-1">
+      {canSell || canExams ? (
+        <nav aria-label="İdarə paneli bölmələri" className="flex h-11 max-w-md gap-1 rounded-[12px] bg-[#e8e8ed] p-1">
           {(
             [
-              { id: "baxis" as const, label: "Baxış" },
-              { id: "satish" as const, label: "Bilet sat" },
+              { id: "baxis" as const, label: "Baxış", show: true },
+              { id: "imtahanlar" as const, label: "İmtahanlar", show: canExams },
+              { id: "satish" as const, label: "Bilet sat", show: canSell },
             ] as const
-          ).map((t) => (
+          ).filter((t) => t.show).map((t) => (
             <button
               key={t.id}
               type="button"
@@ -249,6 +254,8 @@ export default function StaffDashboard({ data, userName, userRole }: Props) {
           )}
         </section>
       ) : null}
+
+      {tab === "imtahanlar" ? <CourseExamsPanel /> : null}
 
       {tab === "baxis" ? (
         <>

@@ -88,6 +88,7 @@ export default function SessionCoursesPanel({
                   ? null
                   : 0,
             effective_mode: m === "session_default" ? undefined : m,
+            check_enabled: r.check_enabled !== false,
           };
         }),
       );
@@ -155,7 +156,8 @@ export default function SessionCoursesPanel({
       </div>
       <p className="text-[12px] text-[#6e6e73]">
         Kurs seçilməyibsə bütün kurslar satır. Hər kurs üçün ayrıca satış növü (Biletə görə / PDF + skan / Yalnız skan)
-        təyin edə və həmin kursa bu sessiyadan hansı imtahanların satıldığını görə bilərsiniz.
+        təyin edə və həmin kursa bu sessiyadan hansı imtahanların satıldığını görə bilərsiniz. PDF kitabça yalnız
+        «PDF + skan» növündə açılır. Kursun yoxlaması üçün onun «Skan» menyusu da açıq olmalıdır.
       </p>
 
       {rowsQ.isLoading ? (
@@ -320,6 +322,14 @@ export default function SessionCoursesPanel({
                           </label>
                         );
                       })()}
+                      <label className="flex min-h-9 cursor-pointer items-center gap-1.5 text-[12px] text-[#1d1d1f]">
+                        <input
+                          type="checkbox"
+                          checked={r.check_enabled !== false}
+                          onChange={(e) => updateRow(r.course_id, { check_enabled: e.target.checked })}
+                        />
+                        Kurs özü yoxlaya bilər
+                      </label>
                     </div>
 
                     {/* Bu sessiyadan kursa satılan imtahanların siyahısı */}

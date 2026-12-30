@@ -139,6 +139,7 @@ export type SessionCourse = {
   per_ticket_amount: number | null;
   per_scan_amount: number | null;
   effective_mode?: string;
+  check_enabled?: boolean | null;
   sold_ticket_count?: number;
   sold_pdf_count?: number;
   sold_scan_sheets?: number;

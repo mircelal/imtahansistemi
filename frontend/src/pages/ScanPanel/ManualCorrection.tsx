@@ -209,7 +209,10 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
       const s = String(ans ?? "").trim();
       return !s || s === "-" || s === "—" || s.toUpperCase() === "ESSAY";
     };
-    const fromKey = (keyQ.data ?? [])
+    const keyRows = keyQ.data?.length
+      ? keyQ.data
+      : Object.entries(readingQ.data?.effective_answer_key ?? {}).map(([n, a]) => ({ question_number: Number(n), correct_answer: a }));
+    const fromKey = keyRows
       .filter((k) => !essayQNums.has(k.question_number) && !isOpenPlaceholder(k.correct_answer))
       .map((k) => k.question_number);
     if (fromKey.length) return [...new Set(fromKey)].sort((a, b) => a - b);
@@ -217,7 +220,7 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
       .map(Number)
       .filter((n) => Number.isFinite(n) && !essayQNums.has(n));
     return [...new Set(fromDet)].sort((a, b) => a - b);
-  }, [keyQ.data, draft, essayQNums]);
+  }, [keyQ.data, readingQ.data?.effective_answer_key, draft, essayQNums]);
 
   const keyByQ = useMemo(() => {
     const eff = readingQ.data?.effective_answer_key;
@@ -482,30 +485,30 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
 
         {/* Sağ: DİM tipli cədvəl */}
         <div className="flex flex-col p-4 sm:p-5">
-          {courseId != null && resultId != null && (
+          {(courseId != null || r?.student_id == null) && resultId != null && (
             <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50/80 p-3">
               <p className="text-xs font-semibold text-amber-950">
                 {r?.student_id == null ? "İş nömrəsini təyin et" : "İş nömrəsini dəyişdir"}
               </p>
               <p className="mt-1 text-[11px] text-amber-900/90">
                 {r?.card_student_number && r.student_id == null
-                  ? `Kartdan iş nömrəsi ${r.card_student_number} oxunub. Kurs siyahısındakı 6 rəqəmli iş nömrəsini yazın.`
-                  : "6 rəqəmli iş nömrəsini daxil edin."}
+                  ? `Kartdan iş nömrəsi ${r.card_student_number} oxunub. Şagirdin iş nömrəsini yazın.`
+                  : "Şagirdin iş nömrəsini daxil edin."}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <input
                   className="w-32 rounded border border-amber-300 px-2 py-1.5 font-mono text-sm"
-                  placeholder="123456"
-                  maxLength={6}
+                  placeholder="1234567"
+                  maxLength={7}
                   value={assignCode}
-                  onChange={(e) => setAssignCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                  onChange={(e) => setAssignCode(e.target.value.replace(/\D/g, "").slice(0, 7))}
                 />
                 <button
                   type="button"
                   className="rounded-md bg-amber-800 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-900"
                   onClick={async () => {
-                    if (assignCode.length !== 6) {
-                      setAssignMsg("6 rəqəm daxil edin");
+                    if (assignCode.length < 6) {
+                      setAssignMsg("İş nömrəsini tam daxil edin");
                       return;
                     }
                     try {
@@ -514,8 +517,9 @@ export default function ManualCorrection({ examId, courseId, sessionId, resultId
                       await queryClient.invalidateQueries({ queryKey: ["scan-results", sessionId] });
                       setAssignMsg("Şagird təyin olundu.");
                       setAssignCode("");
-                    } catch {
-                      setAssignMsg("Kod tapılmadı və ya icazə yoxdur.");
+                    } catch (e) {
+                      const d = (e as { response?: { data?: { detail?: unknown } } }).response?.data?.detail;
+                      setAssignMsg(typeof d === "string" ? d : "Kod tapılmadı və ya icazə yoxdur.");
                     }
                   }}
                 >

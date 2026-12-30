@@ -687,6 +687,11 @@ def _resolve_image_template_config(
         cfg = _stock_template_config_for_uuid(db, str(qr_meta.get("stock_uuid") or su))
         if cfg:
             return cfg, None
+    from app.services.card_registry import ticket_card_sync
+
+    ticket_card = ticket_card_sync(db, exam_id, str(su))
+    if ticket_card is not None:
+        return ticket_card[0], None
     return fallback, f"Naməlum vərəq (sheet_uuid={su}) — şablon tapılmadı"
 
 
@@ -931,6 +936,8 @@ def _reapply_session_corrections(session_id: int, snapshot: dict[str, list[dict[
             new_sid, st_reason = resolve_student_id_from_scan(
                 db, exam, merged, tpl_cfg, billing_course_id=bill_cid, target_course_ids=target_cids or None
             )
+            if new_sid is None and row.student_id is not None:
+                new_sid = row.student_id
             row.detected_answers = merged
             row.score = score_v
             row.max_score = max_v
@@ -1201,8 +1208,25 @@ def _persist_result(
         sheet_row: AnswerSheetTemplate | None = None
         su_pre: str | None = None
         qr_fallback = False
+        from app.services.card_registry import card_mismatch, ticket_card_sync
+        from app.services.course_sale_access import sale_access_sync, ticket_holders_q
 
-        if qr_format == "omr:v2":
+        ticket_card = ticket_card_sync(db, exam.id, str(qr_meta["sheet_uuid"])) if qr_meta.get("sheet_uuid") else None
+        scan_cid = _billing_course_for_session(db, exam, sess_for_bill) if exam.course_id is None else None
+        sale = sale_access_sync(db, exam, scan_cid) if scan_cid is not None else None
+        need_ticket = sale is not None and sale.ticket_required
+
+        if ticket_card is not None:
+            t_cfg, t_order, t_cid = ticket_card
+            if scan_cid is not None and t_cid != scan_cid:
+                _persist_notice_result(session_id, exam_id, logical_path, "Bu cavab kartı başqa kursun biletinə aiddir")
+                return
+            if need_ticket and getattr(t_order.status, "value", t_order.status) != "confirmed":
+                _persist_notice_result(session_id, exam_id, logical_path, "Bu kartın bileti təsdiqlənməyib və ya ləğv olunub")
+                return
+            variant_cfg = t_cfg
+            su_pre = str(qr_meta["sheet_uuid"])
+        elif qr_format == "omr:v2":
             stock_uuid = qr_meta.get("stock_uuid") or qr_meta.get("sheet_uuid")
             if not stock_uuid:
                 _persist_notice_result(
@@ -1224,6 +1248,14 @@ def _persist_result(
                 return
             # Stok kart imtahana əvvəlcədən bağlanmır — QR şablonu, yoxlama isə seçilmiş imtahan açarıdır.
             su_pre = str(stock_uuid) if variant_cfg else stock_row.stock_uuid
+            if getattr(exam, "stock_sheet_id", None) != stock_row.id:
+                why = card_mismatch(exam, dict(variant_cfg or stock_row.template_config or {}))
+                if why:
+                    _persist_notice_result(
+                        session_id, exam_id, logical_path,
+                        f"Cavab kartı seçilmiş imtahana uyğun deyil: {why}. Düzgün imtahanı seçin.",
+                    )
+                    return
         elif qr_exam_id is not None:
             try:
                 if int(qr_exam_id) != int(exam.id):
@@ -1319,7 +1351,10 @@ def _persist_result(
                 qr_fallback = True
                 su_pre = sheet_row.sheet_uuid
 
-        if stock_row is not None:
+        if ticket_card is not None:
+            active_tpl_cfg = dict(variant_cfg or {})
+            omr_tmpl = _omr_template_from_sheet_cfg(active_tpl_cfg)
+        elif stock_row is not None:
             active_tpl_cfg = dict(variant_cfg or stock_row.template_config or {})
             omr_tmpl = _omr_template_from_sheet_cfg(active_tpl_cfg)
         else:
@@ -1507,6 +1542,16 @@ def _persist_result(
             student_id, st_reason = resolve_student_id_from_scan(
                 db, exam, answers, tpl_cfg, billing_course_id=bill_cid, target_course_ids=target_cids or None
             )
+            if ticket_card is not None and ticket_card[1].student_id:
+                student_id, st_reason = int(ticket_card[1].student_id), None
+            if need_ticket and omr.get("status") != "error":
+                if student_id is None or int(student_id) not in set(db.scalars(ticket_holders_q(exam.id, scan_cid)).all()):
+                    _persist_notice_result(
+                        session_id, exam_id, logical_path,
+                        "Bilet tapılmadı: biletə görə satışda yalnız bu imtahana bilet almış şagirdin kartı yoxlanılır. "
+                        "Şagirdin adına çıxarılmış kartı istifadə edin.",
+                    )
+                    return
             conf = float(omr.get("confidence") or 0.0)
             st = ResultStatus.OK
             err = None

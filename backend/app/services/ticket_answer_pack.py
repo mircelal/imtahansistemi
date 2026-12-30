@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import uuid
 from typing import Any
 
 import fitz
@@ -162,7 +161,7 @@ def _fallback_card_name(kind: str, grade: int | None, question_count: int, title
 
 
 async def _fallback_config(db: AsyncSession, exam: Exam, sale_type: str | None, grade_label: str | None) -> dict[str, Any] | None:
-    from app.services.universal_stock_catalog import catalog_template_config_by_name
+    from app.services.card_registry import _catalog
 
     grade_digits = "".join(ch for ch in (grade_label or "") if ch.isdigit())
     grade = int(grade_digits) if grade_digits else None
@@ -177,7 +176,7 @@ async def _fallback_config(db: AsyncSession, exam: Exam, sale_type: str | None, 
     )
     if stock and isinstance(stock.template_config, dict) and stock.template_config:
         return dict(stock.template_config)
-    built = catalog_template_config_by_name(name)
+    built = _catalog(name)
     if built:
         return dict(built[0])
     return None
@@ -347,8 +346,9 @@ async def filled_answer_sheet_pdf(db: AsyncSession, card: AdmitCard) -> bytes:
     exam = await db.get(Exam, ticket.exam_id) if ticket and ticket.exam_id else None
     if exam is None:
         raise ValueError("Biletin imtahanı yoxdur")
-    cfg = await _sheet_config(db, exam, order.sale_exam_type, card.grade_label)
-    sheet_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"ticket-sheet:{order.id}"))
+    from app.services.card_registry import ticket_card_for_print
+
+    cfg, sheet_uuid = await ticket_card_for_print(db, exam, order, card.grade_label)
     marks = _marks_for_card(cfg, card)
     pdf, _ = generate_answer_sheet_pdf({**cfg, "_prefill_letters": marks}, exam.id, sheet_uuid=sheet_uuid)
     return _fill_pdf(pdf, cfg, marks)

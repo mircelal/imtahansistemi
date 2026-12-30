@@ -1220,6 +1220,7 @@ async def list_course_student_results(
     user: User = Depends(get_current_user),
 ):
     """Kursun öz şagirdlərinin və kursa göndərilmiş skan partiyalarının nəticələri."""
+    from app.services.course_sale_access import staff_user_ids_q
     from app.services.scan_reading_payload import compose_card_identity
 
     await ensure_course_access(course_id, user, db)
@@ -1235,6 +1236,7 @@ async def list_course_student_results(
             or_(
                 result_of(course_id, ScanResult.student_id, Exam.id),
                 ScanSession.id.in_(shared_session_ids),
+                ScanSession.operator_id.in_(staff_user_ids_q([course_id])),
             )
         )
         .order_by(ScanResult.id.desc())

@@ -993,6 +993,8 @@ async def download_external_booklet(
     user: User = Depends(get_current_user),
 ):
     exam = await ensure_exam_access(exam_id, user, db)
+    if exam.course_id is None and user.role != UserRole.ADMIN:
+        raise HTTPException(status_code=403, detail="Kitabçaya «Sual kitabçaları» bölməsindən baxın")
     key = exam.external_booklet_object_key
     if not key:
         raise HTTPException(status_code=404, detail="Xarici kitabça PDF yüklənməyib")

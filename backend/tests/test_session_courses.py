@@ -58,7 +58,8 @@ def test_course_own_exam_and_standalone_ignored():
 def test_scan_override():
     exam = _exam()
     assert _run(sc.course_scan_price_cents(_db([_row(5, scan=0.35)], exam), 3, 5)) == 35
-    assert _run(sc.course_scan_price_cents(_db([_row(5)], exam), 3, 5)) is None
+    # Biletə görə satışda skan pulsuzdur
+    assert _run(sc.course_scan_price_cents(_db([_row(5)], exam), 3, 5)) == 0
     assert _run(sc.course_scan_price_cents(_db([], exam), 3, 5)) is None
 
 

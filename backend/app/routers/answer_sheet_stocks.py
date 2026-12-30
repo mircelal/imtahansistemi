@@ -100,7 +100,7 @@ async def list_answer_sheet_stocks(
         return []
 
     scope_global = AnswerSheetStock.course_id.is_(None)
-    stmt = select(AnswerSheetStock)
+    stmt = select(AnswerSheetStock).where(AnswerSheetStock.sheet_format != "registered")
     if active_only:
         stmt = stmt.where(AnswerSheetStock.is_active.is_(True))
 
@@ -280,7 +280,8 @@ async def catalog_card_pdf(
     user: User = Depends(get_current_user),
 ):
     """Katalogdakı universal kartın PDF önizləməsini və ya konfiqini (silinmiş stokları bərpa etmədən) qaytarır."""
-    from uuid import uuid4
+    from app.services.card_registry import catalog_parent, register_card
+    from app.services.course_menu import staff_menu_course
     from app.services.answer_sheet_stock import (
         adapt_stock_config_to_exam,
         apply_open_meta,
@@ -290,21 +291,16 @@ async def catalog_card_pdf(
     from app.services.pdf_generator import generate_answer_sheet_pdf
     from app.services.universal_stock_catalog import catalog_template_config_by_name
 
-    # QR sabit qalsın deyə mövcud stok varsa onun UUID-sini saxla, amma geometriya həmişə təzə kataloqdan gəlsin.
-    stock_row = await db.scalar(
-        select(AnswerSheetStock)
-        .where(AnswerSheetStock.name == body.card_name.strip(), AnswerSheetStock.course_id.is_(None))
-        .order_by(AnswerSheetStock.is_active.desc(), AnswerSheetStock.id.desc())
-        .limit(1)
-    )
+    _require_staff(user)
+    await staff_menu_course(db, user, ("exam_structure", "answers", "answer_sheet"))
+    # Geometriya təzə kataloqdan gəlir; QR skanda tanınsın deyə şablon qeydiyyata alınır.
+    stock_row = await catalog_parent(db, body.card_name)
     built = catalog_template_config_by_name(body.card_name)
     if built is not None:
         cfg, max_q = built
-        sheet_uuid = str(stock_row.stock_uuid) if stock_row is not None else str(uuid4())
     elif stock_row is not None:
         cfg = dict(stock_row.template_config or {})
         max_q = int(stock_row.max_question_count or 0)
-        sheet_uuid = str(stock_row.stock_uuid)
     else:
         raise HTTPException(status_code=404, detail="Hazır kart tapılmadı")
 
@@ -334,6 +330,7 @@ async def catalog_card_pdf(
     if output == "config":
         return _strip_volatile(cfg)
 
+    sheet_uuid = await register_card(db, cfg, parent=stock_row)
     data, _ = generate_answer_sheet_pdf(cfg, exam_id=0, sheet_uuid=sheet_uuid, stock_mode=True)
     return StreamingResponse(BytesIO(data), media_type="application/pdf")
 

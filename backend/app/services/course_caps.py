@@ -55,21 +55,10 @@ async def resolve_billing_course_for_user_exam(
         return int(exam.course_id)
     if user.role == UserRole.ADMIN:
         return None
-    course_ids = await user_course_ids_for_staff(db, user)
-    if not course_ids:
-        return None
-    grants = (
-        await db.scalars(
-            select(CourseExamGrant).where(
-                CourseExamGrant.exam_id == exam.id,
-                CourseExamGrant.course_id.in_(course_ids),
-                CourseExamGrant.can_check.is_(True),
-            )
-        )
-    ).all()
-    if not grants:
-        return None
-    return int(grants[0].course_id)
+    from app.services.course_sale_access import check_course_ids
+
+    ids = await check_course_ids(db, user, exam)
+    return ids[0] if ids else None
 
 
 async def _assert_operator_menu_allows(
@@ -114,44 +103,19 @@ async def assert_course_can_check_exam(db: AsyncSession, user: User, exam: Exam)
         if user.role == UserRole.MANAGER and exam.created_by_id == user.id:
             return
         raise HTTPException(status_code=403, detail="Bu imtahanı yoxlamaq icazəniz yoxdur")
-    ok = await db.scalar(
-        select(CourseExamGrant.id).where(
-            CourseExamGrant.exam_id == exam.id,
-            CourseExamGrant.course_id.in_(course_ids),
-            CourseExamGrant.can_check.is_(True),
-        )
+    from app.services.course_sale_access import check_course_ids, staff_menus
+
+    if await check_course_ids(db, user, exam):
+        return
+    if user.role == UserRole.MANAGER and exam.created_by_id == user.id:
+        return
+    menus = await staff_menus(db, user)
+    if not any("scan" in m for m in menus.values()):
+        raise HTTPException(status_code=403, detail="Skan menyusu sizin üçün açılmayıb")
+    raise HTTPException(
+        status_code=403,
+        detail="Bu imtahan kursa satışa açılmayıb və ya yoxlama icazəsi bağlıdır",
     )
-    if ok is None:
-        if user.role == UserRole.MANAGER and exam.created_by_id == user.id:
-            return
-        raise HTTPException(
-            status_code=403,
-            detail="Bu ümumi imtahan üçün kursa yoxlama icazəsi verilməyib",
-        )
-    if user.role == UserRole.OPERATOR:
-        grant_cids = list(
-            (
-                await db.scalars(
-                    select(CourseExamGrant.course_id).where(
-                        CourseExamGrant.exam_id == exam.id,
-                        CourseExamGrant.course_id.in_(course_ids),
-                        CourseExamGrant.can_check.is_(True),
-                    )
-                )
-            ).all()
-        )
-        rows = (
-            await db.execute(
-                select(Course, CourseOperator.menu_permissions)
-                .join(CourseOperator, CourseOperator.course_id == Course.id)
-                .where(Course.id.in_(grant_cids), CourseOperator.operator_user_id == user.id)
-            )
-        ).all()
-        if not any(
-            op_perms is None or "scan" in effective_operator_menu(c.menu_permissions, op_perms)
-            for c, op_perms in rows
-        ):
-            raise HTTPException(status_code=403, detail="Bu operator üçün skan icazəsi açılmayıb")
 
 
 async def assert_course_can_design(db: AsyncSession, course_id: int, user: User) -> None:
@@ -184,17 +148,9 @@ async def user_may_access_platform_exam_for_check(
         return True
     if user.role == UserRole.MANAGER and exam.created_by_id == user.id:
         return True
-    course_ids = await user_course_ids_for_staff(db, user)
-    if not course_ids:
-        return False
-    ok = await db.scalar(
-        select(CourseExamGrant.id).where(
-            CourseExamGrant.exam_id == exam.id,
-            CourseExamGrant.course_id.in_(course_ids),
-            CourseExamGrant.can_check.is_(True),
-        )
-    )
-    return ok is not None
+    from app.services.course_sale_access import check_course_ids
+
+    return bool(await check_course_ids(db, user, exam))
 
 
 def get_course_exam_grant_sync(db, *, course_id: int, exam_id: int) -> CourseExamGrant | None:
@@ -215,24 +171,14 @@ def resolve_billing_course_sync(db, exam: Exam, operator_id: int | None) -> int 
     user = db.get(User, operator_id)
     if user is None or user.role == UserRole.ADMIN:
         return None
-    course_ids: list[int] = []
-    if user.role == UserRole.MANAGER:
-        course_ids = list(db.scalars(select(Course.id).where(Course.manager_id == user.id)).all())
-    elif user.role == UserRole.OPERATOR:
-        course_ids = list(
-            db.scalars(
-                select(CourseOperator.course_id).where(CourseOperator.operator_user_id == user.id)
-            ).all()
-        )
-    if not course_ids:
-        return None
-    grant = db.scalar(
-        select(CourseExamGrant).where(
-            CourseExamGrant.exam_id == exam.id,
-            CourseExamGrant.course_id.in_(course_ids),
-            CourseExamGrant.can_check.is_(True),
-        )
-    )
-    if grant is None:
-        return None
-    return int(grant.course_id)
+    from app.services.course_sale_access import check_course_ids_sync, course_can_check_sync, staff_menus_sync
+
+    ids = check_course_ids_sync(db, user, exam)
+    if ids:
+        return ids[0]
+    # Menyu emal zamanı bağlansa da ödəniş həmin kursa yazılır.
+    menus = staff_menus_sync(db, user)
+    for cid in menus:
+        if course_can_check_sync(db, exam, cid):
+            return cid
+    return next(iter(menus), None)

@@ -270,9 +270,11 @@ function Panel({ title, hint, children }: { title: string; hint: string; childre
 type Props = {
   examId?: number | null;
   onOpenDesigner?: () => void;
+  /** Kurs heyəti: hazır kartı endirir, dizayn icazəsi varsa şablona saxlayır. */
+  course?: { id: number; canDesign: boolean };
 };
 
-export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
+export default function ExamStructureEditor({ examId, onOpenDesigner, course }: Props) {
   const hasExam = examId != null && examId > 0;
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -665,7 +667,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
         });
         const presetName = (title.trim() || cardName).slice(0, 120);
         const created = await createAnswerSheetPreset({
-          course_id: exam?.course_id ?? null,
+          course_id: course?.id ?? exam?.course_id ?? null,
           name: presetName,
           description: subtitle.trim() || null,
           template_config: template,
@@ -750,7 +752,13 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
   }
 
   const exam = hasExam ? examQ.data : undefined;
-  const paperControls = (
+  const paperControls = course ? (
+    course.canDesign && readyCardName ? (
+      <Button type="button" size="sm" variant="secondary" disabled={paperBusy} onClick={() => void createPaper()}>
+        {paperBusy ? "Yaradılır…" : "Dizaynerdə aç"}
+      </Button>
+    ) : null
+  ) : (
     <>
       <select
         aria-label="Cavab kağızının formatı"
@@ -777,7 +785,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-[17px] font-semibold text-[#1d1d1f]">{exam?.title || "Struktur"}</h2>
+          <h2 className="text-[17px] font-semibold text-[#1d1d1f]">{exam?.title || (course ? "Hazır cavab kartları" : "Struktur")}</h2>
           {exam ? (
             <p className="mt-1 text-[13px] text-[#6e6e73]">
               #{exam.id}
@@ -795,15 +803,17 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
             </Button>
           ) : null}
           {paperControls}
-          <Button type="button" size="sm" disabled={saveMut.isPending} onClick={() => void save()}>
-            {saveMut.isPending ? "Saxlanılır…" : "Strukturu saxla"}
-          </Button>
+          {course ? null : (
+            <Button type="button" size="sm" disabled={saveMut.isPending} onClick={() => void save()}>
+              {saveMut.isPending ? "Saxlanılır…" : "Strukturu saxla"}
+            </Button>
+          )}
         </div>
       </div>
 
       <Panel
         title="Format"
-        hint="9-cu buraxılış öz formatında qalır. 10 və 11 eyni formatdır — 11-ci sinif kartı, adı 10-11. Blok ayrıdır. 4-cü və 6-cı sinif monitorinqi ARTİ IV və ARTİ VI variantıdır. Sərbəst 1–4: 100 qapalı sual, 100 suallıq kart."
+        hint={course ? "Formatı seçin və boş universal kartı endirin. Biletə görə satışda şagirdlərin adına kartlar yuxarıdakı siyahıdan götürülür." : "9-cu buraxılış öz formatında qalır. 10 və 11 eyni formatdır — 11-ci sinif kartı, adı 10-11. Blok ayrıdır. 4-cü və 6-cı sinif monitorinqi ARTİ IV və ARTİ VI variantıdır. Sərbəst 1–4: 100 qapalı sual, 100 suallıq kart."}
       >
         <div className="flex flex-wrap gap-2">
           {FORMAT_SLUGS.map((slug) => {
@@ -920,6 +930,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       {cardPdfUrl ? (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-end gap-2">
+            {course && !course.canDesign ? null : (
             <Button
               type="button"
               variant="secondary"
@@ -928,6 +939,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
             >
               {savingToPresets ? "Saxlanılır…" : "Yaddaşa vur (Şablonlara əlavə et)"}
             </Button>
+            )}
             <Button type="button" onClick={downloadCurrentPdf}>
               PDF endir
             </Button>
@@ -941,9 +953,11 @@ export default function ExamStructureEditor({ examId, onOpenDesigner }: Props) {
       ) : null}
       <div className="flex flex-wrap items-center justify-end gap-2">
         {paperControls}
-        <Button type="button" disabled={saveMut.isPending} onClick={() => void save()}>
-          {saveMut.isPending ? "Saxlanılır…" : "Strukturu saxla"}
-        </Button>
+        {course ? null : (
+          <Button type="button" disabled={saveMut.isPending} onClick={() => void save()}>
+            {saveMut.isPending ? "Saxlanılır…" : "Strukturu saxla"}
+          </Button>
+        )}
       </div>
     </div>
   );
