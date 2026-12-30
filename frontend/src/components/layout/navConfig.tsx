@@ -49,7 +49,6 @@ export const studentNavGroups: NavGroup[] = [
     label: "Şagird kabineti",
     items: [
       { to: "/", end: true, label: "Kabinet", icon: <IconHome className="shrink-0" /> },
-      { to: "/kurs-imtahanlari", label: "Kurs imtahanları", icon: <IconTicket className="shrink-0" /> },
       { to: "/profil", label: "Profil və inkişaf", icon: <IconProfile className="shrink-0" /> },
       { to: "/bonuslar", label: "Bonuslar", icon: <IconBook className="shrink-0" /> },
       { to: "/movzular", label: "İmtahan mövzuları", icon: <IconBook className="shrink-0" /> },

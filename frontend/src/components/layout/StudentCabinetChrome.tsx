@@ -58,8 +58,6 @@ export default function StudentCabinetChrome({
   const unread = useQuery({ queryKey: ["student-unread"], queryFn: fetchUnreadCount });
   const settings = useQuery({ queryKey: ["settings", "public"], queryFn: getPublicSettings });
   const initial = (user?.full_name ?? "Ş").trim().charAt(0).toUpperCase();
-  const b2c = Boolean(settings.data?.course_exam_b2c_sales_enabled);
-
   return (
     <>
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-[#e4eceb] bg-[#f4f7f6] px-3">
@@ -85,7 +83,7 @@ export default function StudentCabinetChrome({
             <p className="mb-3 truncate text-[13px] text-[#5c6b6a]">{user?.full_name}</p>
             <nav className="flex-1 space-y-4 overflow-y-auto">
               {[
-                ["Naviqasiya", navItems.filter(([to]) => to !== "/kurs-imtahanlari" || b2c)],
+                ["Naviqasiya", navItems.filter(([to]) => to !== "/kurs-imtahanlari")],
                 ["Hesab", accountItems],
                 ["Sayt", siteItems],
               ].map(([title, items]) => (
