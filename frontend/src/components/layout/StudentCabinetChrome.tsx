@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { NavLink, useLocation } from "react-router-dom";
 import { fetchUnreadCount } from "../../api/studentCabinet";
+import { getPublicSettings } from "../../api/settings";
 import { useAuthStore } from "../../store/authStore";
 
 const tabs = [
@@ -24,13 +25,15 @@ const drawer = [
   ["/profil", "Profil"],
   ["/bildirisler", "Bildirişlər"],
   ["/haqqinda", "Haqqında"],
-  ["/onlayn", "Onlayn"],
-  ["/yoxlama", "Yoxlama"],
   ["/bonuslar", "Bonuslar"],
   ["/movzular", "İmtahan mövzuları"],
   ["/beyin", "Ümumi beyin"],
   ["/beledci", "Necə işləyir?"],
 ] as const;
+
+const navItems = drawer.slice(0, 7);
+const accountItems = drawer.slice(7, 10);
+const siteItems = drawer.slice(10);
 
 export function studentTitle(path: string) {
   const hit = [...tabs, ...drawer].find(([to]) => to !== "/" && (path === to || path.startsWith(`${to}/`)));
@@ -53,7 +56,9 @@ export default function StudentCabinetChrome({
   const location = useLocation();
   const user = useAuthStore((s) => s.user);
   const unread = useQuery({ queryKey: ["student-unread"], queryFn: fetchUnreadCount });
+  const settings = useQuery({ queryKey: ["settings", "public"], queryFn: getPublicSettings });
   const initial = (user?.full_name ?? "Ş").trim().charAt(0).toUpperCase();
+  const b2c = Boolean(settings.data?.course_exam_b2c_sales_enabled);
 
   return (
     <>
@@ -76,18 +81,28 @@ export default function StudentCabinetChrome({
       {open ? (
         <div className="fixed inset-0 z-40 bg-black/30" onClick={onClose}>
           <aside className="flex h-full w-[280px] flex-col bg-white p-4" onClick={(e) => e.stopPropagation()}>
-            <p className="mb-3 text-[15px] font-extrabold text-[#0B5F5C]">Şagird kabineti</p>
-            <nav className="flex-1 space-y-1 overflow-y-auto">
-              {drawer.map(([to, label]) => (
-                <NavLink
-                  key={to}
-                  to={to}
-                  end={to === "/"}
-                  onClick={onClose}
-                  className={({ isActive }) => `block rounded-xl px-3 py-2 text-[15px] ${isActive ? "bg-[#E6F3F2] font-bold text-[#0B5F5C]" : "text-[#14302e]"}`}
-                >
-                  {label}
-                </NavLink>
+            <p className="mb-1 text-[15px] font-extrabold text-[#0B5F5C]">{settings.data?.system_name ?? "Şagird kabineti"}</p>
+            <p className="mb-3 truncate text-[13px] text-[#5c6b6a]">{user?.full_name}</p>
+            <nav className="flex-1 space-y-4 overflow-y-auto">
+              {[
+                ["Naviqasiya", navItems.filter(([to]) => to !== "/kurs-imtahanlari" || b2c)],
+                ["Hesab", accountItems],
+                ["Sayt", siteItems],
+              ].map(([title, items]) => (
+                <div key={String(title)}>
+                  <p className="mb-1 px-3 text-[12px] font-bold uppercase tracking-wide text-[#5c6b6a]">{title}</p>
+                  {(items as readonly (readonly [string, string])[]).map(([to, label]) => (
+                    <NavLink
+                      key={to}
+                      to={to}
+                      end={to === "/"}
+                      onClick={onClose}
+                      className={({ isActive }) => `block rounded-xl px-3 py-2 text-[15px] ${isActive ? "bg-[#E6F3F2] font-bold text-[#0B5F5C]" : "text-[#14302e]"}`}
+                    >
+                      {label}
+                    </NavLink>
+                  ))}
+                </div>
               ))}
             </nav>
             <button type="button" onClick={onLogout} className="mt-3 rounded-xl px-3 py-2 text-left text-[15px] font-semibold text-[#b42318]">

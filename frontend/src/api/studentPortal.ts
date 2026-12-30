@@ -226,6 +226,32 @@ export async function fetchStudentProfile() {
   return data;
 }
 
+export async function updateStudentProfile(payload: {
+  full_name?: string;
+  phone?: string;
+  bio?: string;
+  school_name?: string;
+  preferred_region_id?: number | null;
+  preferred_area_id?: number | null;
+  grade_level?: number;
+  language_section?: string;
+  foreign_language?: string;
+}) {
+  const { data } = await api.patch<StudentProfile>("/api/me/student", payload);
+  return data;
+}
+
+export async function uploadStudentAvatar(file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  await api.post("/api/me/student/avatar", form);
+}
+
+export async function fetchStudentAvatar() {
+  const { data } = await api.get<Blob>("/api/me/student/avatar", { responseType: "blob" });
+  return data;
+}
+
 export async function fetchStudentExamDetail(examId: number) {
   const { data } = await api.get<StudentExamDetail>(`/api/me/student/exams/${examId}`);
   return data;

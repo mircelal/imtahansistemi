@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { contentMediaSrc } from "../../../api/content";
 import { api } from "../../../api/client";
 import {
@@ -10,12 +10,14 @@ import {
   fetchSelfCheckExams,
   fetchSelfCheckForm,
   fetchStudentNotes,
+  markNoteRead,
   markNotesRead,
   readSelfCheckPhotos,
   submitSelfCheck,
 } from "../../../api/studentCabinet";
 import { fetchStudentProfile } from "../../../api/studentPortal";
-import { useAuthStore } from "../../../store/authStore";
+import { listAreas, listRegions } from "../../../api/regions";
+import { getPublicSettings } from "../../../api/settings";
 
 function Page({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -37,9 +39,26 @@ export function StudentExamsPage({ map = false }: { map?: boolean }) {
   const nearWanted = params.get("yaxin") === "1";
   const [near, setNear] = useState<{ lat: number; lng: number } | null>(null);
   const [nearError, setNearError] = useState("");
+  const [regionId, setRegionId] = useState<number | "">("");
+  const [areaId, setAreaId] = useState<number | "">("");
+  const regions = useQuery({ queryKey: ["regions"], queryFn: listRegions });
+  const areas = useQuery({
+    queryKey: ["areas", regionId],
+    queryFn: () => listAreas(Number(regionId)),
+    enabled: regionId !== "",
+  });
+  useEffect(() => {
+    if (nearWanted && !near) locate();
+  }, [nearWanted]);
+
   const q = useQuery({
-    queryKey: ["student-exams", near],
-    queryFn: () => fetchCatalogExams(near ?? undefined),
+    queryKey: ["student-exams", near, regionId, areaId],
+    queryFn: () => fetchCatalogExams({
+      lat: near?.lat,
+      lng: near?.lng,
+      region_id: regionId === "" ? undefined : Number(regionId),
+      area_id: areaId === "" ? undefined : Number(areaId),
+    }),
   });
 
   function locate() {
@@ -56,11 +75,26 @@ export function StudentExamsPage({ map = false }: { map?: boolean }) {
   const rows = q.data ?? [];
   return (
     <Page title={map ? "Xəritə" : nearWanted || near ? "Yaxınımda" : "İmtahanlar"}>
-      {nearWanted && !near ? (
-        <button type="button" onClick={locate} className="mb-3 rounded-xl bg-[#0B5F5C] px-4 py-2 text-sm font-semibold text-white">
-          Yaxınlıqdakıları göstər
+      <div className="mb-3 flex flex-wrap gap-2">
+        <button type="button" onClick={locate} className={`rounded-xl px-3 py-2 text-sm font-semibold ${near ? "bg-[#0B5F5C] text-white" : "bg-white text-[#0B5F5C]"}`}>
+          Yaxınımdakılar
         </button>
-      ) : null}
+        <button type="button" onClick={() => { setNear(null); setRegionId(""); setAreaId(""); setNearError(""); }} className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-[#0B5F5C]">
+          Sıfırla
+        </button>
+        <Link to="/xerite" className="rounded-xl bg-white px-3 py-2 text-sm font-semibold text-[#0B5F5C]">Xəritə</Link>
+      </div>
+      <div className="mb-3 grid grid-cols-2 gap-2">
+        <select className="rounded-xl border border-[#d7e3e2] bg-white px-3 py-2 text-sm" value={regionId} onChange={(e) => { setRegionId(e.target.value ? Number(e.target.value) : ""); setAreaId(""); }}>
+          <option value="">Bütün bölgələr</option>
+          {(regions.data ?? []).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+        </select>
+        <select className="rounded-xl border border-[#d7e3e2] bg-white px-3 py-2 text-sm" value={areaId} onChange={(e) => setAreaId(e.target.value ? Number(e.target.value) : "")} disabled={regionId === ""}>
+          <option value="">Bütün ərazilər</option>
+          {(areas.data ?? []).map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+        </select>
+      </div>
+      {nearWanted && !near && !nearError ? <p className="mb-2 text-sm text-[#5c6b6a]">Yaxınlıqdakı imtahanlar üçün məkanı açın.</p> : null}
       {nearError ? <p className="mb-2 text-sm text-[#b42318]">{nearError}</p> : null}
       {q.isLoading ? <p className="text-sm text-[#5c6b6a]">Yüklənir…</p> : null}
       {map ? (
@@ -229,7 +263,17 @@ export function StudentSelfCheckPage() {
           Yoxla
         </button>
         {check.data ? (
-          <p className="mt-3 text-sm font-bold text-[#14302e]">Nəticə: {check.data.score} / {check.data.max_score}</p>
+          <div className="mt-3">
+            <p className="text-sm font-bold text-[#14302e]">Nəticə: {check.data.score} / {check.data.max_score}</p>
+            <ul className="mt-2 space-y-1">
+              {check.data.questions.map((q) => (
+                <li key={q.n} className="flex justify-between text-[13px] text-[#14302e]">
+                  <span>{q.n}. {q.answer || "—"}</span>
+                  <span>{q.status} · {q.earned}/{q.max}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
         {check.isError ? <p className="mt-2 text-sm text-[#b42318]">Yoxlama alınmadı.</p> : null}
         <p className="mt-3 text-[12px] text-[#5c6b6a]">{form.data.note}</p>
@@ -269,7 +313,7 @@ export function StudentTicketsPage() {
         {(q.data?.registrations ?? []).map((r) => (
           <li key={r.order_id} className="rounded-2xl border border-[#d7e3e2] bg-white p-3">
             {r.admit_qr_payload ? (
-              <a href={r.admit_qr_payload} className="font-bold text-[#14302e]">{r.exam_title ?? r.ticket_title}</a>
+              <a href={admitPath(r.admit_qr_payload)} className="font-bold text-[#14302e]">{r.exam_title ?? r.ticket_title}</a>
             ) : (
               <p className="font-bold text-[#14302e]">{r.exam_title ?? r.ticket_title}</p>
             )}
@@ -282,46 +326,131 @@ export function StudentTicketsPage() {
   );
 }
 
+function pct(v: number | null | undefined) {
+  return v == null ? "—" : `${v.toFixed(v === Math.round(v) ? 0 : 1)}%`;
+}
+
 export function StudentResultsPage() {
   const q = useQuery({ queryKey: ["me-student-profile"], queryFn: fetchStudentProfile });
-  const rows = useMemo(() => q.data?.exam_summaries ?? [], [q.data]);
+  const p = q.data;
+  const rows = useMemo(() => p?.results ?? [], [p]);
+  if (!q.isLoading && p && !rows.length) {
+    return (
+      <Page title="Nəticələr">
+        <p className="font-bold text-[#14302e]">Nəticə hələ yoxdur</p>
+        <p className="mt-1 text-sm text-[#5c6b6a]">İmtahan bitəndən sonra analitika və inkişaf trendi burada görünəcək.</p>
+        <Link to="/imtahanlar" className="mt-3 inline-flex rounded-xl bg-[#0B5F5C] px-4 py-2 text-sm font-semibold text-white">İmtahanlara bax</Link>
+      </Page>
+    );
+  }
   return (
     <Page title="Nəticələr">
+      {p ? (
+        <>
+          <section className="mb-3 rounded-[20px] bg-[#0B5F5C] p-4 text-white">
+            <p className="text-[13px] text-white/75">Ortalama</p>
+            <p className="text-[32px] font-bold">{pct(p.stats.average_percent)}</p>
+            {p.analytics.performance_band ? <p className="text-[13px] text-white/80">{p.analytics.performance_band}</p> : null}
+            <div className="mt-3 grid grid-cols-3 gap-2 text-center text-[13px]">
+              <div><p className="text-white/70">Ən yaxşı</p><p className="font-bold">{pct(p.stats.best_percent)}</p></div>
+              <div><p className="text-white/70">Median</p><p className="font-bold">{pct(p.stats.median_percent)}</p></div>
+              <div><p className="text-white/70">İmtahan</p><p className="font-bold">{p.stats.distinct_exams}</p></div>
+            </div>
+          </section>
+          <div className="mb-3 grid grid-cols-3 gap-2 text-center text-[13px]">
+            <div className="rounded-2xl bg-white p-3"><p className="text-[#5c6b6a]">Cəhdlər</p><p className="font-bold">{p.stats.total_attempts}</p></div>
+            <div className="rounded-2xl bg-white p-3"><p className="text-[#5c6b6a]">Ən aşağı</p><p className="font-bold">{pct(p.stats.lowest_percent)}</p></div>
+            <div className="rounded-2xl bg-white p-3"><p className="text-[#5c6b6a]">Nəticə</p><p className="font-bold">{p.results.length}</p></div>
+          </div>
+          {p.analytics.subject_breakdown.length ? (
+            <section className="mb-3 rounded-2xl bg-white p-3">
+              <p className="mb-2 font-extrabold text-[#14302e]">Fənn üzrə performans</p>
+              {p.analytics.subject_breakdown.map((s) => (
+                <p key={s.subject_code} className="flex justify-between text-sm"><span>{s.subject_name}</span><span className="font-bold text-[#0B5F5C]">{pct(s.percent)}</span></p>
+              ))}
+            </section>
+          ) : null}
+          {p.analytics.insights[0] ? (
+            <section className="mb-3 rounded-2xl bg-white p-3">
+              <p className="font-extrabold text-[#14302e]">{p.analytics.insights[0].title}</p>
+              <p className="mt-1 text-sm text-[#5c6b6a]">{p.analytics.insights[0].message}</p>
+            </section>
+          ) : null}
+        </>
+      ) : null}
+      <p className="mb-2 font-extrabold text-[#14302e]">İmtahan nəticələri</p>
       <ul className="space-y-2">
         {rows.map((e) => (
-          <li key={e.exam_id}>
+          <li key={e.scan_result_id}>
             <Link to={`/profil/imtahan/${e.exam_id}`} className="flex items-center justify-between rounded-2xl border border-[#d7e3e2] bg-white p-3">
-              <span className="font-bold text-[#14302e]">{e.exam_title}</span>
-              <span className="text-sm font-semibold text-[#0B5F5C]">{e.best_percent != null ? `${e.best_percent}%` : "—"}</span>
+              <span>
+                <span className="block font-bold text-[#14302e]">{e.exam_title}</span>
+                <span className="text-[13px] text-[#5c6b6a]">{[e.rank_in_exam != null ? `#${e.rank_in_exam}` : "", e.subjects.slice(0, 3).map((s) => s.subject_name).join(" · ")].filter(Boolean).join(" · ")}</span>
+              </span>
+              <span className="text-sm font-semibold text-[#0B5F5C]">{pct(e.percent)}</span>
             </Link>
           </li>
         ))}
       </ul>
-      {!q.isLoading && !rows.length ? <p className="text-sm text-[#5c6b6a]">Nəticə yoxdur.</p> : null}
     </Page>
   );
 }
 
+function notePath(n: { kind: string; data: Record<string, unknown> }) {
+  const examId = n.data.exam_id != null ? String(n.data.exam_id) : "";
+  const postId = n.data.post_id != null ? String(n.data.post_id) : "";
+  if (n.kind === "result") return examId ? `/profil/imtahan/${examId}` : "/neticelerim";
+  if (n.kind === "exam") return examId ? `/onlayn/${examId}` : "/imtahanlar";
+  if (n.kind === "news" || n.kind === "promo") return postId ? `/elan/${postId}` : "/";
+  if (n.kind === "ticket") return "/biletlerim";
+  return "/";
+}
+
+function admitPath(url: string) {
+  try {
+    return new URL(url, window.location.origin).pathname;
+  } catch {
+    return url;
+  }
+}
+
 export function StudentNotesPage() {
   const qc = useQueryClient();
+  const nav = useNavigate();
   const q = useQuery({ queryKey: ["student-notes"], queryFn: fetchStudentNotes });
   return (
     <Page title="Bildirişlər">
       <button
         type="button"
         className="mb-3 text-sm font-semibold text-[#0B5F5C]"
-        onClick={() => markNotesRead().then(() => qc.invalidateQueries({ queryKey: ["student-notes"] }))}
+        onClick={() => markNotesRead().then(() => {
+          qc.invalidateQueries({ queryKey: ["student-notes"] });
+          qc.invalidateQueries({ queryKey: ["student-unread"] });
+        })}
       >
-        Hamısını oxunmuş et
+        Hamısını oxu
       </button>
       <ul className="space-y-2">
         {(q.data ?? []).map((n) => (
-          <li key={n.id} className="rounded-2xl border border-[#d7e3e2] bg-white p-3">
-            <p className="font-bold text-[#14302e]">{n.title}</p>
-            <p className="text-sm text-[#5c6b6a]">{n.body}</p>
+          <li key={n.id}>
+            <button
+              type="button"
+              className={`w-full rounded-2xl border border-[#d7e3e2] bg-white p-3 text-left ${n.is_read ? "" : "border-[#0B5F5C]"}`}
+              onClick={() => {
+                markNoteRead(n.id).then(() => {
+                  qc.invalidateQueries({ queryKey: ["student-notes"] });
+                  qc.invalidateQueries({ queryKey: ["student-unread"] });
+                });
+                nav(notePath(n));
+              }}
+            >
+              <p className="font-bold text-[#14302e]">{n.title}</p>
+              <p className="text-sm text-[#5c6b6a]">{n.body}</p>
+            </button>
           </li>
         ))}
       </ul>
+      {!q.isLoading && !q.data?.length ? <p className="text-sm text-[#5c6b6a]">Bildiriş yoxdur.</p> : null}
     </Page>
   );
 }
@@ -342,11 +471,14 @@ export function StudentFeedPage() {
 }
 
 export function StudentAboutPage() {
-  const name = useAuthStore((s) => s.user?.full_name);
+  const settings = useQuery({ queryKey: ["settings", "public"], queryFn: getPublicSettings });
   return (
     <Page title="Haqqında">
-      <p className="text-sm text-[#14302e]">Bilik İmtahan Mərkəzi şagird kabineti.</p>
-      {name ? <p className="mt-2 text-sm text-[#5c6b6a]">{name}</p> : null}
+      <section className="rounded-[24px] border border-[#d7e3e2] bg-white p-5">
+        <p className="text-[11px] font-bold tracking-wide text-[#5c6b6a]">HAQQINDA</p>
+        <h2 className="mt-2 text-[22px] font-extrabold text-[#14302e]">{settings.data?.system_name ?? "…"}</h2>
+        <p className="mt-3 whitespace-pre-wrap text-[15px] leading-relaxed text-[#14302e]">{settings.data?.about_text}</p>
+      </section>
     </Page>
   );
 }

@@ -37,7 +37,6 @@ import AdminTicketSalesPage from "../../pages/AdminTicketSales";
 import AdminFinancePage from "../../pages/AdminFinance";
 import AdminContentPage from "../../pages/AdminContent";
 import AdminNotificationsPage from "../../pages/AdminNotifications";
-import StudentProfilePage from "../../pages/StudentProfile";
 import StudentExamDetailPage from "../../pages/Student/StudentExamDetailPage";
 import StudentAttemptReviewPage from "../../pages/Student/StudentAttemptReviewPage";
 import StudentBonusesPage from "../../pages/Student/StudentBonusesPage";
@@ -51,6 +50,7 @@ import StudentCabinetChrome from "./StudentCabinetChrome";
 import StudentCabinetHome from "../../pages/Student/cabinet/StudentCabinetHome";
 import StudentMapPage from "../../pages/Student/cabinet/StudentMapPage";
 import StudentOnlineExamPage from "../../pages/Student/cabinet/StudentOnlineExamPage";
+import StudentCabinetProfile from "../../pages/Student/cabinet/StudentCabinetProfile";
 import {
   StudentAboutPage,
   StudentExamBuyPage,
@@ -309,7 +309,7 @@ export default function AppShell() {
             path="/profil"
             element={
               <StudentRoute>
-                <StudentProfilePage />
+                <StudentCabinetProfile />
               </StudentRoute>
             }
           />

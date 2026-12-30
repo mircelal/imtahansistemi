@@ -82,6 +82,10 @@ export default function StudentCabinetHome() {
           <div className="mt-2">
             <p className="text-[26px] font-extrabold text-[#0B5F5C]">#{season.rank} / {season.total}</p>
             <p className="text-[14px] font-semibold text-[#14302e]">{num(season.points)} xal · {season.exam_count} imtahan</p>
+            <p className="mt-1 text-[13px] text-[#5c6b6a]">
+              {season.points_to_next != null ? `Növbəti yerə ${num(season.points_to_next)} xal qalıb. ` : ""}
+              Xal imtahan faizlərinin cəmidir. Reytinq 15 iyunda sıfırlanır.
+            </p>
             {season.extra.length ? (
               <details className="mt-2">
                 <summary className="cursor-pointer text-[14px] font-bold text-[#14302e]">Digər reytinqlər</summary>
@@ -97,13 +101,32 @@ export default function StudentCabinetHome() {
             ) : null}
           </div>
         )}
+        {p.exam_summaries.some((e) => e.rank != null) ? (
+          <div className="mt-3 border-t border-[#eef3f2] pt-3">
+            <div className="mb-1 flex items-center justify-between">
+              <p className="text-[13px] text-[#5c6b6a]">Ayrı imtahanlardakı yeriniz</p>
+              <Link to="/neticelerim" className="text-[13px] font-semibold text-[#0B5F5C]">Hamısı</Link>
+            </div>
+            {p.exam_summaries.filter((e) => e.rank != null).slice(0, 3).map((e) => (
+              <Link key={e.exam_id} to={`/profil/imtahan/${e.exam_id}`} className="flex items-center justify-between py-1.5 text-[13px]">
+                <span className="font-semibold text-[#14302e]">{e.exam_title}</span>
+                <span className="font-extrabold text-[#0B5F5C]">#{e.rank} / {e.total_participants}</span>
+              </Link>
+            ))}
+          </div>
+        ) : null}
       </section>
 
-      {p.stats.average_percent != null ? (
+      {p.stats.average_percent != null || p.results.length ? (
         <section className="rounded-[20px] bg-[#0B5F5C] p-4 text-white">
           <p className="text-[13px] text-white/75">Ortalama</p>
-          <p className="text-[32px] font-bold">{num(p.stats.average_percent)}%</p>
-          <p className="text-[13px] text-white/80">{p.results.length} nəticə · {p.registrations.length} bilet</p>
+          <p className="text-[32px] font-bold">{p.stats.average_percent != null ? `${num(p.stats.average_percent)}%` : "—"}</p>
+          {p.analytics.performance_band ? <p className="text-[13px] text-white/80">{p.analytics.performance_band}</p> : null}
+          <div className="mt-3 grid grid-cols-3 gap-2 text-center text-[13px]">
+            <div><p className="text-white/70">Nəticə</p><p className="font-bold">{p.results.length}</p></div>
+            <div><p className="text-white/70">Bilet</p><p className="font-bold">{p.registrations.length}</p></div>
+            <div><p className="text-white/70">Cəhd</p><p className="font-bold">{p.stats.total_attempts}</p></div>
+          </div>
         </section>
       ) : null}
 
@@ -118,6 +141,43 @@ export default function StudentCabinetHome() {
               </Link>
             ))}
           </div>
+        </section>
+      ) : null}
+
+      {feed.data?.promos.length ? (
+        <section>
+          <h2 className="mb-2 text-[18px] font-extrabold text-[#14302e]">Kampaniyalar <span className="text-[13px] font-semibold text-[#5c6b6a]">{feed.data.promos.length}</span></h2>
+          {feed.data.promos.map((item) => (
+            <Link key={item.id} to={`/elan/${item.id}`} className="mb-2 block overflow-hidden rounded-2xl border border-[#d7e3e2] bg-white">
+              {item.cover_image_url ? <img src={contentMediaSrc(item.cover_image_url)} alt="" className="h-28 w-full object-cover" /> : null}
+              <div className="p-3">
+                <p className="font-bold text-[#14302e]">{item.title}</p>
+                {item.summary ? <p className="mt-1 text-[13px] text-[#5c6b6a]">{item.summary}</p> : null}
+              </div>
+            </Link>
+          ))}
+        </section>
+      ) : null}
+
+      {feed.data?.posts.length ? (
+        <section>
+          <h2 className="mb-2 text-[18px] font-extrabold text-[#14302e]">Xəbərlər <span className="text-[13px] font-semibold text-[#5c6b6a]">{feed.data.posts.length}</span></h2>
+          <Link to={`/elan/${feed.data.posts[0].id}`} className="mb-2 block overflow-hidden rounded-2xl border border-[#d7e3e2] bg-white">
+            {feed.data.posts[0].cover_image_url ? <img src={contentMediaSrc(feed.data.posts[0].cover_image_url)} alt="" className="h-36 w-full object-cover" /> : null}
+            <div className="p-3">
+              <p className="font-bold text-[#14302e]">{feed.data.posts[0].title}</p>
+              {feed.data.posts[0].summary ? <p className="mt-1 text-[13px] text-[#5c6b6a]">{feed.data.posts[0].summary}</p> : null}
+            </div>
+          </Link>
+          {feed.data.posts.slice(1).map((item) => (
+            <Link key={item.id} to={`/elan/${item.id}`} className="mb-2 flex gap-3 rounded-2xl border border-[#d7e3e2] bg-white p-2">
+              {item.cover_image_url ? <img src={contentMediaSrc(item.cover_image_url)} alt="" className="h-16 w-16 rounded-xl object-cover" /> : null}
+              <span>
+                <span className="block font-bold text-[#14302e]">{item.title}</span>
+                {item.summary ? <span className="mt-1 block text-[13px] text-[#5c6b6a]">{item.summary}</span> : null}
+              </span>
+            </Link>
+          ))}
         </section>
       ) : null}
 

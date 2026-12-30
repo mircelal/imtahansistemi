@@ -108,16 +108,29 @@ export type SelfCheckResult = {
   questions: { n: number; answer: string; status: string; earned: number; max: number }[];
 };
 
-export type StudentNote = { id: number; title: string; body: string; is_read: boolean; created_at: string };
+export type StudentNote = {
+  id: number;
+  kind: string;
+  title: string;
+  body: string;
+  data: Record<string, unknown>;
+  is_read: boolean;
+  created_at: string;
+};
 
 export async function fetchSeasonRating() {
   const { data } = await api.get<SeasonRating>("/api/me/student/rating");
   return data;
 }
 
-export async function fetchCatalogExams(near?: { lat: number; lng: number }) {
+export async function fetchCatalogExams(opts?: { lat?: number; lng?: number; region_id?: number; area_id?: number }) {
   const { data } = await api.get<CatalogExam[]>("/api/student/exams", {
-    params: near ? { near_lat: near.lat, near_lng: near.lng } : undefined,
+    params: {
+      near_lat: opts?.lat,
+      near_lng: opts?.lng,
+      region_id: opts?.region_id,
+      area_id: opts?.area_id,
+    },
   });
   return data;
 }
@@ -208,4 +221,8 @@ export async function fetchStudentNotes() {
 
 export async function markNotesRead() {
   await api.post("/api/me/student/notifications/read-all");
+}
+
+export async function markNoteRead(id: number) {
+  await api.post(`/api/me/student/notifications/${id}/read`);
 }
