@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { downloadReportExport, fetchExamReportDetail, fetchReportsOverview } from "../../api/reports";
 import PageHeader from "../../components/ui/PageHeader";
@@ -58,6 +58,26 @@ export default function ReportsPage() {
 
   const overview = overviewQ.data;
   const exams = overview?.exams ?? [];
+  const pickerExams = useMemo(() => {
+    const detail = detailQ.data;
+    if (!detail || exams.some((e) => e.exam_id === detail.exam.id)) return exams;
+    return [
+      {
+        exam_id: detail.exam.id,
+        title: detail.exam.title,
+        course_id: detail.exam.course_id,
+        course_name: detail.exam.course_name,
+        question_count: detail.exam.question_count,
+        scheduled_at: detail.exam.scheduled_at,
+        has_results: detail.summary.scan_rows > 0,
+        unique_students: detail.summary.unique_students,
+        scan_rows: detail.summary.scan_rows,
+        average_score: detail.summary.average,
+        last_processed_at: null,
+      },
+      ...exams,
+    ];
+  }, [detailQ.data, exams]);
 
   return (
     <div className="page-container-wide space-y-6 pb-8">
@@ -79,7 +99,7 @@ export default function ReportsPage() {
         </div>
       )}
 
-      {exams.length === 0 && !overviewQ.isLoading ? (
+      {exams.length === 0 && !overviewQ.isLoading && !(examId != null && examId > 0) ? (
         <div className="rounded-[20px] bg-white px-6 py-12 text-center shadow-[0_1px_2px_rgb(0_0_0/0.06)]">
           <h2 className="text-[20px] font-semibold text-[#1d1d1f]">Hələ imtahan yoxdur</h2>
           <p className="mt-2 text-[15px] leading-snug text-[#6e6e73]">
@@ -102,7 +122,7 @@ export default function ReportsPage() {
         </div>
       ) : (
         <div className="space-y-5">
-          <ReportsExamPicker exams={exams} selectedId={examId} onSelect={selectExam} />
+          <ReportsExamPicker exams={pickerExams} selectedId={examId} onSelect={selectExam} />
           <ReportsExamDetailPanel
             detail={detailQ.data}
             loading={detailQ.isLoading && examId != null}
