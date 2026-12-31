@@ -16,6 +16,8 @@ from app.models.entities import (
     ExamSession,
     ExamSessionCourse,
     ManualCorrection,
+    Question,
+    QuestionType,
     ScanResult,
     ScanSession,
     SessionStatus,
@@ -536,6 +538,40 @@ def test_voice_scan_answer_waits_for_confirm():
                 assert row is not None and str((row.detected_answers or {}).get("Q2") or "") == "C"
                 assert float(row.score or 0) == 2.0
                 assert (await db.scalar(select(func.count()).select_from(ManualCorrection))) == 1
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_voice_essay_opens_exam():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["essay_grading"]))
+                db.add(Exam(id=4, course_id=1, title="VI sinif monitorinq", question_count=2, options_per_question=5, columns_count=1, grade_level=6, created_by_id=2))
+                db.add(Question(exam_id=4, order_index=2, qtype=QuestionType.ESSAY, stem="Açıq sual", points=2.0))
+                await db.commit()
+                manager = await db.get(User, 2)
+
+                async def say(text: str):
+                    res = await try_exam_create_command(db, manager, text)
+                    assert res is not None
+                    db.add(SystemBrainMessage(user_id=2, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                first = await say("Açıq sualları yoxla")
+                assert "imtahan" in first.answer.lower() or "İmtahan" in first.answer
+                opened = await say("VI sinif monitorinq №4")
+                assert opened.navigate_to == "/yoxlama/4"
         finally:
             await engine.dispose()
 

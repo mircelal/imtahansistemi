@@ -467,6 +467,11 @@ async def try_exam_create_command(db: AsyncSession, user: User, text: str) -> Br
         answers_res = await try_answers_command(db, user, text)
         if answers_res is not None:
             return answers_res
+        from app.services.brain_essay_command import try_essay_command
+
+        essay_res = await try_essay_command(db, user, text)
+        if essay_res is not None:
+            return essay_res
         from app.services.brain_scan_answer_command import try_scan_answer_command
 
         scan_fix = await try_scan_answer_command(db, user, text)
