@@ -447,6 +447,11 @@ async def try_exam_create_command(db: AsyncSession, user: User, text: str) -> Br
         grade_res = await try_grade_price_command(db, user, text)
         if grade_res is not None:
             return grade_res
+        from app.services.brain_batch_commands import try_batch_commands
+
+        batch_res = await try_batch_commands(db, user, text)
+        if batch_res is not None:
+            return batch_res
         from app.services.brain_price_command import try_price_command
 
         price_res = await try_price_command(db, user, text)

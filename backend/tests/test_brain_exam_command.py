@@ -1254,3 +1254,140 @@ def test_voice_answers_opens_exam():
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_remaining_batch_waits_for_confirm(monkeypatch):
+    pytest.importorskip("aiosqlite")
+    from types import SimpleNamespace
+
+    from app.models.entities import AnswerSheetLayoutPreset, BankQuestion, CourseRoom, ExamScoringProfile
+    from app.services import brain_batch_commands
+
+    monkeypatch.setattr(brain_batch_commands, "get_settings", lambda: SimpleNamespace(course_exam_b2c_sales_enabled=True))
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(
+                    Course(
+                        id=1,
+                        name="Test Kurs",
+                        manager_id=2,
+                        is_active=True,
+                        menu_permissions=["sales", "question_bank", "scoring", "answer_sheet"],
+                    )
+                )
+                db.add(ExamType(slug="custom", label="Fərdi", is_active=True))
+                db.add(ExamSession(id=1, title="Sessiya 1", created_by_id=2))
+                db.add(ExamSessionCourse(session_id=1, course_id=1))
+                db.add(
+                    Exam(
+                        id=4,
+                        session_id=1,
+                        title="VI sinif monitorinq",
+                        question_count=2,
+                        options_per_question=5,
+                        columns_count=1,
+                        grade_level=6,
+                        created_by_id=2,
+                        is_active=True,
+                        b2c_sale_published=True,
+                        b2c_sale_all_courses=True,
+                        list_price_amount=5.0,
+                    )
+                )
+                db.add(
+                    CourseExamListing(
+                        id=7,
+                        course_id=1,
+                        exam_id=4,
+                        session_id=1,
+                        exam_type_slug="sinif",
+                        default_price_amount=5.0,
+                        currency="AZN",
+                        is_active=True,
+                    )
+                )
+                db.add(CourseExamListingGradePrice(listing_id=7, grade_level=6, price_amount=10.0))
+                await db.commit()
+                manager = await db.get(User, 2)
+
+                async def say(text: str):
+                    res = await try_exam_create_command(db, manager, text)
+                    assert res is not None
+                    db.add(SystemBrainMessage(user_id=2, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                asked = await say("6-cı sinif qiymətini sil")
+                assert "silinsin" in asked.answer
+                left = await db.scalar(select(CourseExamListingGradePrice).where(CourseExamListingGradePrice.listing_id == 7))
+                assert left is not None
+                done = await say("Bəli, sil")
+                assert "silindi" in done.answer
+                gone = await db.scalar(select(CourseExamListingGradePrice).where(CourseExamListingGradePrice.listing_id == 7))
+                assert gone is None
+
+                cap = await say("Otaq əlavə et")
+                assert "tutum" in cap.answer.lower()
+                ask_room = await say("30")
+                assert "Əlavə edim" in ask_room.answer
+                assert await db.scalar(select(CourseRoom).where(CourseRoom.course_id == 1)) is None
+                room = await say("Bəli, əlavə et")
+                assert room.navigate_to == "/courses/1?tab=exam-sales"
+                saved_room = await db.scalar(select(CourseRoom).where(CourseRoom.course_id == 1))
+                assert saved_room is not None and saved_room.capacity == 30
+
+                name = await say("Operator əlavə et")
+                assert "adını" in name.answer
+                mail = await say("Aysel Məmmədova")
+                assert "e-poçt" in mail.answer
+                secret = await say("aysel@local.az")
+                assert "şifrə" in secret.answer.lower() or "Şifrə" in secret.answer
+                confirm_op = await say("parol12")
+                assert "parol12" not in confirm_op.answer
+                assert await db.scalar(select(User).where(User.email == "aysel@local.az")) is None
+                op = await say("Bəli, əlavə et")
+                assert op.navigate_to == "/courses/1?tab=operators"
+                created = await db.scalar(select(User).where(User.email == "aysel@local.az"))
+                assert created is not None and created.role == UserRole.OPERATOR
+
+                sheet_name = await say("Cavab kağızı şablonu yarat")
+                assert "adını" in sheet_name.answer
+                sheet_ask = await say("Payız kartı")
+                assert "yaradılsın" in sheet_ask.answer
+                assert await db.scalar(select(AnswerSheetLayoutPreset)) is None
+                sheet = await say("Bəli, yarat")
+                assert sheet.navigate_to and sheet.navigate_to.startswith("/designer?presetId=")
+                assert await db.scalar(select(AnswerSheetLayoutPreset).where(AnswerSheetLayoutPreset.name == "Payız kartı")) is not None
+
+                stem = await say("Sual əlavə et")
+                assert "mətnini" in stem.answer
+                letter = await say("2 + 2 neçədir?")
+                assert "Düzgün cavab" in letter.answer
+                q_ask = await say("A")
+                assert "Əlavə edim" in q_ask.answer
+                assert await db.scalar(select(BankQuestion)) is None
+                q_done = await say("Bəli, əlavə et")
+                assert q_done.navigate_to == "/question-bank"
+                question = await db.scalar(select(BankQuestion))
+                assert question is not None and question.course_id == 1
+
+                profile = await say("Hesablama profili əlavə et")
+                assert "adını" in profile.answer
+                p_ask = await say("Sadə profil")
+                assert "yaradılsın" in p_ask.answer
+                assert await db.scalar(select(ExamScoringProfile)) is None
+                p_done = await say("Bəli, yarat")
+                assert p_done.navigate_to == "/scoring-profiles"
+                saved_profile = await db.scalar(select(ExamScoringProfile).where(ExamScoringProfile.name == "Sadə profil"))
+                assert saved_profile is not None and saved_profile.course_id == 1
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
