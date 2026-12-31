@@ -28,6 +28,8 @@ from app.schemas.tickets import (
     ExamTicketCreate,
     ExamTicketOut,
     ExamTicketUpdate,
+    FreeTicketAllowanceOut,
+    FreeTicketAllowanceSet,
     InPersonTicketSaleCreate,
     KassaEnsureIn,
     KassaExamOut,
@@ -144,6 +146,48 @@ async def lookup_student_fin(
 ):
     require_ticket_staff(user)
     return await lookup_student_by_fin(db, fin)
+
+
+@router.get("/admin/free-ticket-allowances", response_model=list[FreeTicketAllowanceOut])
+async def list_free_ticket_allowances(
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    from app.services.free_ticket_allowance import free_ticket_allowance
+
+    courses = list((await db.scalars(select(Course).order_by(Course.name.asc(), Course.id.asc()))).all())
+    return [await free_ticket_allowance(db, course) for course in courses]
+
+
+@router.put("/admin/free-ticket-allowances", response_model=list[FreeTicketAllowanceOut])
+async def set_free_ticket_allowances(
+    payload: FreeTicketAllowanceSet,
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_admin),
+):
+    from app.services.free_ticket_allowance import free_ticket_allowance
+
+    ids = list(dict.fromkeys(int(course_id) for course_id in payload.course_ids))
+    courses = list((await db.scalars(select(Course).where(Course.id.in_(ids)))).all())
+    if len(courses) != len(ids):
+        raise HTTPException(status_code=404, detail="Kurs tapılmadı")
+    for course in courses:
+        course.free_ticket_quota = int(payload.quota)
+    await db.commit()
+    return [await free_ticket_allowance(db, course) for course in courses]
+
+
+@router.get("/courses/{course_id}/free-ticket-allowance", response_model=FreeTicketAllowanceOut)
+async def get_course_free_ticket_allowance(
+    course_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    from app.services.free_ticket_allowance import free_ticket_allowance
+
+    require_ticket_staff(user)
+    course = await ensure_course_access(course_id, user, db)
+    return await free_ticket_allowance(db, course)
 
 
 @router.get("/courses/{course_id}/kassa/exams", response_model=list[KassaExamOut])
@@ -560,11 +604,13 @@ async def sell_course_kassa_ticket(
 ):
     require_ticket_staff(user)
     await ensure_course_write(course_id, user, db)
+    if payload.complimentary and user.role not in (UserRole.ADMIN, UserRole.MANAGER):
+        raise HTTPException(status_code=403, detail="Ödənişsiz bileti administrator və ya menecer verə bilər")
     ticket = await ensure_course_ticket_for_exam(
         db,
         course_id=course_id,
         exam_id=payload.exam_id,
-        price_amount=payload.price_amount,
+        price_amount=None if payload.complimentary else payload.price_amount,
         allow_below_floor=user.role == UserRole.ADMIN,
     )
     order = await create_in_person_order(
@@ -583,6 +629,7 @@ async def sell_course_kassa_ticket(
         sale_exam_type=payload.sale_exam_type,
         sale_block=payload.sale_block,
         sale_subblock=payload.sale_subblock,
+        complimentary=payload.complimentary,
     )
     await db.commit()
     await db.refresh(order)

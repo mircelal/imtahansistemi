@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ensureKassaTicket,
+  getCourseFreeTicketAllowance,
   lookupStudentByFin,
   sellKassaTicket,
   type KassaExam,
@@ -94,6 +95,7 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
   const [price, setPrice] = useState("");
   const [busy, setBusy] = useState(false);
   const [showExtra, setShowExtra] = useState(false);
+  const [complimentary, setComplimentary] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [lastSale, setLastSale] = useState<{
     order: TicketOrder;
@@ -103,7 +105,15 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
     examTitle: string;
   } | null>(null);
 
-  const isAdmin = useAuthStore((s) => s.user?.role === "admin");
+  const role = useAuthStore((s) => s.user?.role);
+  const isAdmin = role === "admin";
+  const allowanceQ = useQuery({
+    queryKey: ["free-ticket-allowance", courseId],
+    queryFn: () => getCourseFreeTicketAllowance(courseId),
+    enabled: role === "manager",
+  });
+  const freeRemaining = allowanceQ.data?.remaining ?? 0;
+  const canGiveFree = isAdmin || (role === "manager" && freeRemaining > 0);
   const finNorm = fin.trim().toUpperCase();
   const finReady = FIN_RE.test(finNorm);
   const registered = Boolean(lookup?.found);
@@ -257,7 +267,11 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
       setFormError("Buraxılış üçün xarici dili seçin");
       return;
     }
-    if (priceTooLow) {
+    if (complimentary && !canGiveFree) {
+      setFormError("Bu kurs üçün ödənişsiz bilet icazəsi yoxdur.");
+      return;
+    }
+    if (!complimentary && priceTooLow) {
       setFormError("Müştəridən alınan məbləğ rəsmi qiymətdən aşağı ola bilməz.");
       return;
     }
@@ -281,7 +295,8 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
         sale_subblock: subblock === "informatika" || subblock === "cografiya" ? subblock : undefined,
         buyer_phone: phone.trim() || undefined,
         buyer_email: email.trim() || undefined,
-        price_amount: Number.isFinite(retail) ? retail : undefined,
+        price_amount: complimentary ? undefined : Number.isFinite(retail) ? retail : undefined,
+        complimentary,
       });
       setLastSale({
         order,
@@ -295,6 +310,7 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
         qc.invalidateQueries({ queryKey: ["kassa-exams", courseId] }),
         qc.invalidateQueries({ queryKey: ["course-dashboard", courseId] }),
         qc.invalidateQueries({ queryKey: ["course-wallet", courseId] }),
+        qc.invalidateQueries({ queryKey: ["free-ticket-allowance", courseId] }),
       ]);
       setFin("");
       setLookup(null);
@@ -309,6 +325,7 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
       setPhone("");
       setEmail("");
       setPrice("");
+      setComplimentary(false);
       window.setTimeout(() => finRef.current?.focus(), 50);
     } catch (err) {
       setFormError(errDetail(err, "Satış alınmadı"));
@@ -320,7 +337,9 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
   if (lastSale) {
     return (
       <div className="mx-auto flex max-w-md flex-col items-center px-5 py-6 text-center">
-        <h4 className="text-[22px] font-semibold text-[#1d1d1f]">Bilet satıldı</h4>
+        <h4 className="text-[22px] font-semibold text-[#1d1d1f]">
+          {lastSale.order.payment_method === "free" ? "Ödənişsiz bilet verildi" : "Bilet satıldı"}
+        </h4>
         <p className="mt-1 text-[13px] text-[#6e6e73]">
           {lastSale.examTitle} · Şagird bu bileti imtahana gətirir.
         </p>
@@ -395,13 +414,21 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
         <div>
           <p className="text-[12px] text-[#6e6e73]">Müştəridən</p>
           <p className="text-[17px] font-semibold tabular-nums text-[#1d1d1f]">
-            {selectedExam && Number.isFinite(retail) ? money(retail, selectedExam.currency) : "—"}
+            {selectedExam && complimentary
+              ? money(0, selectedExam.currency)
+              : selectedExam && Number.isFinite(retail)
+                ? money(retail, selectedExam.currency)
+                : "—"}
           </p>
         </div>
         <div>
           <p className="text-[12px] text-[#6e6e73]">Kurs payı</p>
           <p className="text-[17px] font-semibold tabular-nums text-[#1d1d1f]">
-            {selectedExam && Number.isFinite(markup) ? money(Math.max(0, markup), selectedExam.currency) : "—"}
+            {selectedExam && complimentary
+              ? money(0, selectedExam.currency)
+              : selectedExam && Number.isFinite(markup)
+                ? money(Math.max(0, markup), selectedExam.currency)
+                : "—"}
           </p>
           {selectedExam && markup < 0 ? (
             <p className="text-[12px] text-[#ff3b30]">Admin tarifindən aşağı</p>
@@ -625,22 +652,49 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
         {selectedExam ? (
           <section className="grid gap-3">
             <p className="text-[13px] font-semibold text-[#6e6e73]">Qiymət</p>
-            <label>
-              <span className={hig.kicker}>Müştəridən</span>
-              <input
-                className={`${fieldClass} mt-1 tabular-nums`}
-                type="number"
-                step="0.01"
-                min={isAdmin ? 0 : listPrice}
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-              />
-            </label>
-            {priceTooLow ? (
-              <p className="text-[13px] text-[#ff3b30]">
-                Pərakəndə qiymət rəsmi qiymətdən aşağı ola bilməz.
+            {role === "manager" && allowanceQ.data && freeRemaining <= 0 ? (
+              <p className="text-[13px] text-[#6e6e73]">
+                {allowanceQ.data.quota <= 0
+                  ? "Administrator bu kursa ödənişsiz bilet icazəsi verməyib."
+                  : "Bu kursun ödənişsiz bilet icazəsi bitib."}
               </p>
             ) : null}
+            {canGiveFree ? (
+              <label className="flex min-h-11 items-center gap-3 text-[15px] text-[#1d1d1f]">
+                <input
+                  type="checkbox"
+                  className="h-5 w-5 accent-[#0B5F5C]"
+                  checked={complimentary}
+                  onChange={(e) => setComplimentary(e.target.checked)}
+                />
+                Ödənişsiz bilet
+                {role === "manager" ? ` · qalan ${freeRemaining}` : ""}
+              </label>
+            ) : null}
+            {complimentary ? (
+              <p className="rounded-[12px] bg-[#e8e8ed] px-3 py-2 text-[13px] text-[#1d1d1f]">
+                Şagird ödəmir. Kurs rəsmi qiyməti ({money(listPrice)}) platformaya ödəyir.
+              </p>
+            ) : (
+              <>
+                <label>
+                  <span className={hig.kicker}>Müştəridən</span>
+                  <input
+                    className={`${fieldClass} mt-1 tabular-nums`}
+                    type="number"
+                    step="0.01"
+                    min={isAdmin ? 0 : listPrice}
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                  />
+                </label>
+                {priceTooLow ? (
+                  <p className="text-[13px] text-[#ff3b30]">
+                    Pərakəndə qiymət rəsmi qiymətdən aşağı ola bilməz.
+                  </p>
+                ) : null}
+              </>
+            )}
           </section>
         ) : null}
 
@@ -677,7 +731,7 @@ export default function InlineKassaSaleForm({ courseId, exams, isLoading }: Prop
         </section>
 
         <button type="submit" disabled={!canSubmit} className={`w-full ${primaryBtn}`}>
-          {busy ? "Satılır…" : "Sat və təsdiqlə"}
+          {busy ? (complimentary ? "Verilir…" : "Satılır…") : complimentary ? "Ödənişsiz bilet ver" : "Sat və təsdiqlə"}
         </button>
         {formError ? <p className="text-[13px] text-[#ff3b30]">{formError}</p> : null}
       </form>

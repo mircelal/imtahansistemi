@@ -80,6 +80,29 @@ def apply_split_snapshot(
     return split
 
 
+def apply_complimentary_snapshot(
+    order: TicketOrder, ticket: ExamTicket, exam: Exam | None, *, list_price: float | None = None
+) -> TicketSplit:
+    """Şagird ödəmir; rəsmi qiymət platform payı kimi qalır. Biletin satış qiyməti dəyişmir."""
+    qty = max(1, int(order.quantity or 1))
+    list_p = round(exam_list_price(exam) if list_price is None else max(0.0, float(list_price)), 2)
+    split = TicketSplit(
+        unit_price=0.0,
+        list_price=list_p,
+        quantity=qty,
+        platform_amount=round(list_p * qty, 2),
+        course_amount=0.0,
+        line_total=0.0,
+        currency=(getattr(ticket, "currency", None) or "AZN"),
+    )
+    order.unit_price_amount = split.unit_price
+    order.list_price_amount = split.list_price
+    order.platform_amount = split.platform_amount
+    order.course_amount = split.course_amount
+    order.currency = split.currency
+    return split
+
+
 def snapshot_or_live(order: TicketOrder, ticket: ExamTicket, exam: Exam | None) -> TicketSplit:
     """Təsdiqlənmiş sifariş snapshot-u; yoxdursa canlı hesablama (köhnə sətirlər)."""
     if order.unit_price_amount is not None and order.course_amount is not None:

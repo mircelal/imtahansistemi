@@ -376,6 +376,7 @@ class KassaSaleCreate(InPersonTicketSaleCreate):
     sale_exam_type: str = Field(pattern="^(sinif_1_8|monitorinq_4|monitorinq_6|buraxilis|blok)$")
     sale_block: str | None = Field(default=None, pattern="^(1|2|3|4)$")
     sale_subblock: str | None = Field(default=None, pattern="^(informatika|cografiya)$")
+    complimentary: bool = False
 
     @model_validator(mode="after")
     def sale_profile_ok(self):
@@ -399,3 +400,16 @@ class KassaSaleCreate(InPersonTicketSaleCreate):
             self.sale_block = None
             self.sale_subblock = None
         return self
+
+
+class FreeTicketAllowanceOut(BaseModel):
+    course_id: int
+    course_name: str
+    quota: int
+    used: int
+    remaining: int
+
+
+class FreeTicketAllowanceSet(BaseModel):
+    course_ids: list[int] = Field(min_length=1, max_length=500)
+    quota: int = Field(ge=0, le=100000)

@@ -388,6 +388,32 @@ export async function downloadCourseSalesBookletCovers(
   URL.revokeObjectURL(url);
 }
 
+export type FreeTicketAllowance = {
+  course_id: number;
+  course_name: string;
+  quota: number;
+  used: number;
+  remaining: number;
+};
+
+export async function listFreeTicketAllowances() {
+  const { data } = await api.get<FreeTicketAllowance[]>("/api/admin/free-ticket-allowances");
+  return data;
+}
+
+export async function setFreeTicketAllowances(courseIds: number[], quota: number) {
+  const { data } = await api.put<FreeTicketAllowance[]>("/api/admin/free-ticket-allowances", {
+    course_ids: courseIds,
+    quota,
+  });
+  return data;
+}
+
+export async function getCourseFreeTicketAllowance(courseId: number) {
+  const { data } = await api.get<FreeTicketAllowance>(`/api/courses/${courseId}/free-ticket-allowance`);
+  return data;
+}
+
 export async function listKassaExams(courseId: number) {
   const { data } = await api.get<KassaExam[]>(`/api/courses/${courseId}/kassa/exams`);
   return data;
@@ -418,6 +444,7 @@ export async function sellKassaTicket(
     sale_exam_type?: "sinif_1_8" | "monitorinq_4" | "monitorinq_6" | "buraxilis" | "blok";
     sale_block?: "1" | "2" | "3" | "4" | null;
     sale_subblock?: "informatika" | "cografiya" | null;
+    complimentary?: boolean;
   }
 ) {
   const { data } = await api.post<TicketOrder>(`/api/courses/${courseId}/kassa/sell`, payload);

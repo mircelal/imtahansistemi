@@ -330,7 +330,7 @@ export default function SalesTab({ courseId, preselectExamId, initialView }: Pro
                         </div>
                         <div className="text-right">
                           <p className="text-[15px] font-semibold tabular-nums text-[#1d1d1f]">
-                            {money(r.unit_price_amount, r.currency ?? "AZN")}
+                            {r.payment_method === "free" ? "Ödənişsiz" : money(r.unit_price_amount, r.currency ?? "AZN")}
                           </p>
                           <p className="text-[13px] text-[#6e6e73]">
                             {STATUS[r.status] ?? r.status} · {formatDateTime(r.created_at)}

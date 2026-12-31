@@ -252,9 +252,102 @@ def test_kassa_sell_auto_ticket_then_fin_confirm():
         sell.assert_awaited_once()
         assert sell.await_args.kwargs["fin_code"] == "569VNQT"
         assert sell.await_args.kwargs["ticket"] is ticket
+        assert sell.await_args.kwargs["complimentary"] is False
         assert out.id == 101
         assert out.payment_method == "in_person"
         assert out.status == TicketOrderStatus.CONFIRMED
+
+    asyncio.run(_run())
+
+
+def test_kassa_complimentary_does_not_rewrite_ticket_price():
+    from app.models.entities import UserRole
+    from app.routers.tickets import sell_course_kassa_ticket
+
+    payload = KassaSaleCreate(
+        exam_id=23,
+        fin_code="569VNQT",
+        grade_level=9,
+        language_section="az",
+        foreign_language="ingilis",
+        sale_exam_type="buraxilis",
+        price_amount=0,
+        complimentary=True,
+    )
+    ticket = SimpleNamespace(id=9, exam_id=23, course_id=1)
+    order = SimpleNamespace(
+        id=102,
+        ticket_id=9,
+        buyer_name="Demo Şagird",
+        buyer_email="demo@example.com",
+        buyer_phone=None,
+        quantity=1,
+        status=TicketOrderStatus.CONFIRMED,
+        notes=None,
+        student_id=7,
+        payment_method="free",
+        payment_intent_id=None,
+        created_at=datetime.utcnow(),
+        unit_price_amount=0.0,
+        list_price_amount=15.0,
+        platform_amount=15.0,
+        course_amount=0.0,
+        currency="AZN",
+    )
+    db = AsyncMock()
+    db.commit = AsyncMock()
+    db.refresh = AsyncMock()
+    user = SimpleNamespace(id=1, role=UserRole.MANAGER, full_name="Menecer")
+
+    async def _run():
+        with (
+            patch("app.routers.tickets.require_ticket_staff"),
+            patch("app.routers.tickets.ensure_course_write", new_callable=AsyncMock),
+            patch(
+                "app.routers.tickets.ensure_course_ticket_for_exam",
+                new_callable=AsyncMock,
+                return_value=ticket,
+            ) as ensure,
+            patch(
+                "app.routers.tickets.create_in_person_order",
+                new_callable=AsyncMock,
+                return_value=order,
+            ) as sell,
+        ):
+            out = await sell_course_kassa_ticket(course_id=1, payload=payload, db=db, user=user)
+        assert ensure.await_args.kwargs["price_amount"] is None
+        assert sell.await_args.kwargs["complimentary"] is True
+        assert out.payment_method == "free"
+        assert out.unit_price_amount == 0.0
+        assert out.platform_amount == 15.0
+
+    asyncio.run(_run())
+
+
+def test_kassa_complimentary_rejects_operator():
+    from app.models.entities import UserRole
+    from app.routers.tickets import sell_course_kassa_ticket
+
+    payload = KassaSaleCreate(
+        exam_id=23,
+        fin_code="569VNQT",
+        grade_level=9,
+        language_section="az",
+        foreign_language="ingilis",
+        sale_exam_type="buraxilis",
+        complimentary=True,
+    )
+    db = AsyncMock()
+    user = SimpleNamespace(id=2, role=UserRole.OPERATOR, full_name="Operator")
+
+    async def _run():
+        with (
+            patch("app.routers.tickets.require_ticket_staff"),
+            patch("app.routers.tickets.ensure_course_write", new_callable=AsyncMock),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await sell_course_kassa_ticket(course_id=1, payload=payload, db=db, user=user)
+        assert exc.value.status_code == 403
 
     asyncio.run(_run())
 

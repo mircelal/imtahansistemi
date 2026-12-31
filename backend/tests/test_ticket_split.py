@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from app.services.ticket_split import assert_price_floor, compute_split, exam_list_price
+from app.services.ticket_split import apply_complimentary_snapshot, assert_price_floor, compute_split, exam_list_price
 
 
 def test_exam_list_price_none():
@@ -64,3 +64,24 @@ def test_assert_price_floor_allows_equal_and_above():
     assert_price_floor(20.0, exam)
     assert_price_floor(25.0, exam)
     assert_price_floor(10.0, None)
+
+
+def test_complimentary_snapshot_student_zero_platform_keeps_list():
+    ticket = SimpleNamespace(price_amount=45.0, currency="AZN")
+    exam = SimpleNamespace(list_price_amount=30.0)
+    order = SimpleNamespace(
+        quantity=1,
+        unit_price_amount=None,
+        list_price_amount=None,
+        platform_amount=None,
+        course_amount=None,
+        currency=None,
+    )
+    split = apply_complimentary_snapshot(order, ticket, exam, list_price=30.0)
+    assert split.unit_price == 0.0
+    assert split.line_total == 0.0
+    assert split.platform_amount == 30.0
+    assert split.course_amount == 0.0
+    assert order.unit_price_amount == 0.0
+    assert order.platform_amount == 30.0
+    assert ticket.price_amount == 45.0

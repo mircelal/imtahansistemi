@@ -258,6 +258,8 @@ class Course(Base):
     menu_permissions: Mapped[list] = mapped_column(JSON, default=list)
     # Boşdursa qlobal scan.price_per_sheet_cents; doludursa kursun öz tarifi (qəpik)
     scan_price_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Menecerin verə biləcəyi ödənişsiz bilet sayı. 0 = icazə yoxdur.
+    free_ticket_quota: Mapped[int] = mapped_column(Integer, default=0)
     # Kitabça qeydiyyatı: named | anonymous — eyni anda yalnız biri
     booklet_mode: Mapped[str] = mapped_column(String(16), default="anonymous")
     booklet_unit_price: Mapped[float] = mapped_column(Float, default=0.0)

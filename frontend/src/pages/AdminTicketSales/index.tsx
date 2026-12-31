@@ -12,7 +12,13 @@ import {
 } from "../../api/adminTicketOrders";
 import { listCourses } from "../../api/courses";
 import { listExams, updateExam } from "../../api/exams";
-import { cancelOrder, confirmOrder, listCourseTickets } from "../../api/tickets";
+import {
+  cancelOrder,
+  confirmOrder,
+  listCourseTickets,
+  listFreeTicketAllowances,
+  setFreeTicketAllowances,
+} from "../../api/tickets";
 import SalesPeriodPicker from "../../components/sales/SalesPeriodPicker";
 import {
   applyPeriodToSearchParams,
@@ -28,12 +34,13 @@ import PageHeader from "../../components/ui/PageHeader";
 import { hig } from "../../design/tokens";
 import { formatDateTime } from "../../utils/dateFormat";
 
-type SalesTab = "katalog" | "kassa" | "sifarisler";
+type SalesTab = "katalog" | "kassa" | "sifarisler" | "odensiz";
 
 const TABS: { id: SalesTab; label: string }[] = [
   { id: "sifarisler", label: "Satılanlar" },
   { id: "katalog", label: "Kataloq" },
   { id: "kassa", label: "Kassa" },
+  { id: "odensiz", label: "Ödənişsiz" },
 ];
 
 function formatMoney(n: number | undefined | null, currency = "AZN") {
@@ -111,8 +118,9 @@ function downloadOrdersCsv(rows: AdminTicketOrder[]) {
 
 export default function AdminTicketSalesPage() {
   const [params, setParams] = useSearchParams();
+  const rawTab = params.get("tab");
   const tab: SalesTab =
-    params.get("tab") === "katalog" ? "katalog" : params.get("tab") === "kassa" ? "kassa" : "sifarisler";
+    rawTab === "katalog" || rawTab === "kassa" || rawTab === "odensiz" ? rawTab : "sifarisler";
 
   const setTab = (next: SalesTab) => {
     setParams(
@@ -135,7 +143,7 @@ export default function AdminTicketSalesPage() {
 
       <nav
         aria-label="Satış bölmələri"
-        className="flex h-11 max-w-md gap-1 rounded-[12px] bg-[#e8e8ed] p-1"
+        className="flex h-11 max-w-xl gap-1 rounded-[12px] bg-[#e8e8ed] p-1"
       >
         {TABS.map((t) => {
           const active = tab === t.id;
@@ -154,7 +162,15 @@ export default function AdminTicketSalesPage() {
         })}
       </nav>
 
-      {tab === "katalog" ? <CatalogPanel /> : tab === "kassa" ? <PosPanel /> : <OrdersPanel />}
+      {tab === "katalog" ? (
+        <CatalogPanel />
+      ) : tab === "kassa" ? (
+        <PosPanel />
+      ) : tab === "odensiz" ? (
+        <FreeTicketAllowancePanel />
+      ) : (
+        <OrdersPanel />
+      )}
     </div>
   );
 }
@@ -729,6 +745,88 @@ function OrderRow({
         </tr>
       ) : null}
     </>
+  );
+}
+
+function FreeTicketAllowancePanel() {
+  const qc = useQueryClient();
+  const listQ = useQuery({ queryKey: ["free-ticket-allowances"], queryFn: listFreeTicketAllowances });
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [quota, setQuota] = useState("1");
+  const [error, setError] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: () => setFreeTicketAllowances([...selected], Number(quota)),
+    onSuccess: async () => {
+      setError(null);
+      await qc.invalidateQueries({ queryKey: ["free-ticket-allowances"] });
+      await qc.invalidateQueries({ queryKey: ["free-ticket-allowance"] });
+    },
+    onError: () => setError("İcazə yazılmadı"),
+  });
+  const rows = listQ.data ?? [];
+  const count = Number(quota);
+  const canSave = selected.size > 0 && Number.isInteger(count) && count >= 0 && !save.isPending;
+
+  function toggle(id: number) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  return (
+    <section className={`${hig.card} overflow-hidden`}>
+      <div className="border-b border-[#f2f2f7] px-5 py-4">
+        <h2 className="text-[17px] font-semibold text-[#1d1d1f]">Ödənişsiz bilet icazəsi</h2>
+        <p className="mt-1 text-[13px] text-[#6e6e73]">
+          Seçilmiş kursların meneceri bu say qədər şagirdə ödənişsiz bilet verə bilər. 0 icazəni bağlayır.
+        </p>
+      </div>
+      <div className="flex flex-wrap items-end gap-3 px-5 py-4">
+        <label>
+          <span className="text-[13px] text-[#6e6e73]">Şagird sayı</span>
+          <input
+            className="mt-1 block min-h-11 w-28 rounded-[10px] bg-[#e8e8ed] px-3 text-[17px] tabular-nums"
+            type="number"
+            min={0}
+            step={1}
+            value={quota}
+            onChange={(e) => setQuota(e.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          disabled={!canSave}
+          className="inline-flex min-h-11 items-center rounded-[12px] bg-[#0B5F5C] px-4 text-[15px] font-semibold text-white disabled:opacity-50"
+          onClick={() => save.mutate()}
+        >
+          {save.isPending ? "Yazılır…" : "Seçilmiş kurslara ver"}
+        </button>
+        {error ? <p className="text-[13px] text-[#ff3b30]">{error}</p> : null}
+      </div>
+      {listQ.isLoading ? <p className="px-5 py-4 text-[15px] text-[#6e6e73]">Yüklənir…</p> : null}
+      <ul className="divide-y divide-[#f2f2f7] border-t border-[#f2f2f7]">
+        {rows.map((row) => (
+          <li key={row.course_id} className="flex flex-wrap items-center gap-3 px-5 py-3">
+            <input
+              type="checkbox"
+              className="h-5 w-5 accent-[#0B5F5C]"
+              checked={selected.has(row.course_id)}
+              onChange={() => toggle(row.course_id)}
+              aria-label={`${row.course_name} seç`}
+            />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-[16px] font-medium text-[#1d1d1f]">{row.course_name}</p>
+              <p className="text-[13px] text-[#6e6e73]">
+                İcazə {row.quota} · verilib {row.used} · qalıb {row.remaining}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

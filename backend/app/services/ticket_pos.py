@@ -36,10 +36,16 @@ from app.services.ticket_helpers import (
     platform_exam_confirmed_totals,
 )
 from app.services.session_courses import course_list_price, course_may_sell_exam
-from app.services.ticket_split import apply_split_snapshot, assert_price_floor, exam_list_price
+from app.services.ticket_split import (
+    apply_complimentary_snapshot,
+    apply_split_snapshot,
+    assert_price_floor,
+    exam_list_price,
+)
 
 TICKET_STAFF_ROLES = frozenset({UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR})
 IN_PERSON_PAYMENT_METHOD = "in_person"
+FREE_PAYMENT_METHOD = "free"
 
 
 def require_ticket_staff(user: User) -> None:
@@ -615,6 +621,7 @@ async def create_in_person_order(
     sale_exam_type: str | None = None,
     sale_block: str | None = None,
     sale_subblock: str | None = None,
+    complimentary: bool = False,
 ) -> TicketOrder:
     try:
         fin = normalize_fin(fin_code)
@@ -655,6 +662,10 @@ async def create_in_person_order(
         ticket_id=ticket.id,
     )
     await _assert_no_duplicate_sale(db, ticket=ticket, student_id=student.id)
+    if complimentary:
+        from app.services.free_ticket_allowance import assert_manager_free_ticket_quota
+
+        await assert_manager_free_ticket_quota(db, ticket.course_id, cashier)
 
     email = buyer_email or account.email
     order = TicketOrder(
@@ -666,7 +677,7 @@ async def create_in_person_order(
         status=TicketOrderStatus.CONFIRMED,
         notes=notes,
         student_id=student.id,
-        payment_method=IN_PERSON_PAYMENT_METHOD,
+        payment_method=FREE_PAYMENT_METHOD if complimentary else IN_PERSON_PAYMENT_METHOD,
         cashier_name=cashier.full_name,
         cashier_user_id=cashier.id,
         created_at=now,
@@ -678,16 +689,22 @@ async def create_in_person_order(
     )
     db.add(order)
     await db.flush()
-    split = apply_split_snapshot(
-        order, ticket, exam, list_price=await course_list_price(db, exam, ticket.course_id)
-    )
+    list_price = await course_list_price(db, exam, ticket.course_id)
+    if complimentary:
+        split = apply_complimentary_snapshot(order, ticket, exam, list_price=list_price)
+    else:
+        split = apply_split_snapshot(order, ticket, exam, list_price=list_price)
     await credit_ticket_sale(
         db,
         course_id=ticket.course_id,
         order_id=order.id,
         amount_cents=amount_to_cents(split.course_amount),
         created_by=cashier.id,
-        note=f"Kursda satış: {ticket.title} · FIN {fin}",
+        note=(
+            f"Ödənişsiz bilet: {ticket.title} · FIN {fin}"
+            if complimentary
+            else f"Kursda satış: {ticket.title} · FIN {fin}"
+        ),
     )
     return order
 
