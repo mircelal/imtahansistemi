@@ -36,7 +36,7 @@ class PriceDraft:
 
 def looks_like_price(text: str) -> bool:
     norm = norm_az(text)
-    if re.search(r"\bbal\b", norm) or re.search(r"\bsinif", norm):
+    if re.search(r"\bbal\b", norm) or re.search(r"\bsinif", norm) or re.search(r"\bskan", norm):
         return False
     return bool(re.search(r"\bqiymet", norm) and re.search(r"\bdeyis", norm))
 

@@ -1575,3 +1575,92 @@ def test_voice_rest_batch_waits_for_confirm(monkeypatch):
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_left_batch_waits_for_confirm(monkeypatch):
+    pytest.importorskip("aiosqlite")
+    from types import SimpleNamespace
+
+    from app.models.entities import BonusReward, ContentPost, CourseRoom, SystemSetting
+    from app.services import brain_rest_commands
+
+    monkeypatch.setattr(brain_rest_commands, "get_settings", lambda: SimpleNamespace(course_exam_b2c_sales_enabled=True))
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["sales", "certificates"]))
+                db.add(Student(id=1, course_id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6))
+                db.add(Exam(id=4, course_id=1, title="VI sinif monitorinq", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=2, is_active=True))
+                db.add(ExamSession(id=1, title="Sessiya 1", created_by_id=2))
+                db.add(CourseRoom(id=1, course_id=1, name="1", capacity=20))
+                db.add(CourseExamListing(id=7, course_id=1, exam_id=4, session_id=1, exam_type_slug="sinif", default_price_amount=5, currency="AZN", is_active=True))
+                db.add(ExamSaleApplication(id=11, listing_id=7, course_id=1, exam_id=4, user_id=2, student_id=1, student_full_name="Əli Vəliyev", grade_level=6, price_amount=5, currency="AZN", status="pending"))
+                db.add(ContentPost(id=1, kind="blog", title="Yeni elan", body="", is_published=False, created_by_id=1))
+                db.add(BonusReward(id=1, title="Hədiyyə", reward_type="other", payload_json={}, is_active=True, created_by_id=1))
+                await db.commit()
+                manager = await db.get(User, 2)
+                admin = await db.get(User, 1)
+
+                async def say(who, uid, text):
+                    res = await try_exam_create_command(db, who, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=uid, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                asked = await say(manager, 2, "Otaq adını dəyiş")
+                assert "yeni adı" in asked.answer
+                named = await say(manager, 2, "Böyük")
+                assert "olsun" in named.answer
+                room = await db.get(CourseRoom, 1)
+                assert room is not None and room.name == "1"
+                done = await say(manager, 2, "Bəli, dəyiş")
+                assert "Böyük" in done.answer
+                room = await db.get(CourseRoom, 1)
+                assert room is not None and room.name == "Böyük"
+
+                seat = await say(manager, 2, "Yerləri yerləşdir")
+                assert "yer verilsin" in seat.answer
+                placed = await say(manager, 2, "Bəli, yerləşdir")
+                assert "yer verildi" in placed.answer
+
+                cancel = await say(manager, 2, "Bileti ləğv et")
+                assert "şagird" in cancel.answer.lower() or "Şagird" in cancel.answer or "ləğv" in cancel.answer
+                if "Hansı" in cancel.answer:
+                    cancel = await say(manager, 2, "Əli Vəliyev")
+                assert "ləğv" in cancel.answer
+                app = await db.get(ExamSaleApplication, 11)
+                assert app is not None and app.status == "pending"
+                cancelled = await say(manager, 2, "Bəli, ləğv et")
+                assert "ləğv" in cancelled.answer
+
+                news = await say(admin, 1, "Xəbəri yayımla")
+                assert "yayım" in news.answer
+                post = await db.get(ContentPost, 1)
+                assert post is not None and post.is_published is False
+                published = await say(admin, 1, "Bəli, yayımla")
+                assert "yayımlandı" in published.answer
+
+                bonus = await say(admin, 1, "Bonusu bağla")
+                assert "bağlansın" in bonus.answer
+                closed = await say(admin, 1, "Bəli, bağla")
+                assert "bağlandı" in closed.answer
+
+                price = await say(admin, 1, "Skan qiymətini dəyiş")
+                priced = await say(admin, 1, "2")
+                assert "Dəyişim" in priced.answer
+                saved = await say(admin, 1, "Bəli, dəyiş")
+                assert "2" in saved.answer
+                row = await db.get(SystemSetting, "scan.price_per_sheet_cents")
+                assert row is not None and row.value == "200"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
