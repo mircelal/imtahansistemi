@@ -138,7 +138,7 @@ export default function ExamListRowActions({ exam, scanReady, canEdit = true, on
           ) : null}
 
           <div className="my-1 h-px bg-[#f2f2f7]" />
-          <p className={menuHeading}>Endir</p>
+          <p className={menuHeading}>{isAdmin ? "Endir" : "Fayllar"}</p>
           <button
             type="button"
             role="menuitem"
@@ -146,7 +146,11 @@ export default function ExamListRowActions({ exam, scanReady, canEdit = true, on
             disabled={!hasSheet || busy != null}
             onClick={() => run("sheet", () => downloadAnswerSheetPdf(exam.id))}
           >
-            <span>{busy === "sheet" ? "Endirilir…" : "Cavab kartı (PDF)"}</span>
+            <span>
+              {isAdmin
+                ? busy === "sheet" ? "Endirilir…" : "Cavab kartı (PDF)"
+                : busy === "sheet" ? "Hazırlanır…" : "Cavab kartını çap et"}
+            </span>
             {!hasSheet && <span className="text-[12px] text-[#8e8e93]">təsdiqlənməyib</span>}
           </button>
           {variants.map((variant) => {

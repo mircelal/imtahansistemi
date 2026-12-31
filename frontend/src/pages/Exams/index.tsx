@@ -40,6 +40,7 @@ import { listBankSubjects, listQuestionBank } from "../../api/questionBank";
 import AiQuestionGenerator from "../../components/AiQuestionGenerator";
 import { listAnswerSheetPresets } from "../../api/sheetPresets";
 import { downloadAnswerSheetStockPdf, listAnswerSheetStocks } from "../../api/sheetStocks";
+import { deliverAnswerCard } from "../../utils/answerCardOutput";
 import { listScoringFormulaPresets } from "../../api/scoringFormulaPresets";
 import {
   addQuestionsFromBankBulk,
@@ -1794,7 +1795,7 @@ function ExamsWizardPage() {
       const lw = (res.layout_warnings ?? []).filter(Boolean);
       const extra =
         lw.length > 0 ? `\n\nLayout xəbərdarlığı:\n${lw.map((x) => `• ${x}`).join("\n")}` : "";
-      setPdfMsg(`PDF yaradıldı və yükləndi. Kart UUID: ${res.sheet_uuid}${extra}`);
+      setPdfMsg(`${user?.role === "admin" ? "PDF yaradıldı və yükləndi." : "Kart yaradıldı."} Kart UUID: ${res.sheet_uuid}${extra}`);
       queryClient.invalidateQueries({ queryKey: ["answerSheets", examId] });
       if (examId != null) queryClient.invalidateQueries({ queryKey: ["exam-integrations", examId] });
     }
@@ -1930,14 +1931,7 @@ function ExamsWizardPage() {
     const stockId = examQuery.data?.stock_sheet_id;
     if (stockId != null) {
       const blob = await downloadAnswerSheetStockPdf(stockId, examId);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `cavab-karti-${examId}.pdf`;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      deliverAnswerCard(blob, `cavab-karti-${examId}.pdf`);
       return;
     }
     await downloadAnswerSheetPdf(examId);
@@ -4588,6 +4582,7 @@ function ExamsWizardPage() {
                           id: "card",
                           label: "Cavab kartı",
                           disabled: !cardSelected,
+                          busyLabel: user?.role === "admin" ? undefined : "Hazırlanır…",
                           run: downloadWizardCard,
                         },
                       ]),

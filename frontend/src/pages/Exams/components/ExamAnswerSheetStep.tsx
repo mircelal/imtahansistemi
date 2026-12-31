@@ -580,7 +580,7 @@ export default function ExamAnswerSheetStep({
               disabled={genPending || !answerKeyComplete}
               title={!answerKeyComplete ? "Əvvəlcə cavab açarını tam saxlayın" : undefined}
             >
-              {genPending ? "Hazırlanır…" : "PDF yarat və endir"}
+              {genPending ? "Hazırlanır…" : userRole === "admin" ? "PDF yarat və endir" : "Kart yarat və çap et"}
             </button>
             {hasConfirmedPdf ? (
               <button
@@ -589,7 +589,7 @@ export default function ExamAnswerSheetStep({
                 onClick={onDownloadLatest}
                 disabled={genPending}
               >
-                Son kartı endir
+                {userRole === "admin" ? "Son kartı endir" : "Son kartı çap et"}
               </button>
             ) : null}
           </div>
@@ -832,7 +832,7 @@ export default function ExamAnswerSheetStep({
                         className="shrink-0 text-sm font-medium text-[#007aff] hover:underline"
                         onClick={() => s.sheet_uuid && onDownloadSheet(s.sheet_uuid)}
                       >
-                        Endir
+                        {userRole === "admin" ? "Endir" : "Çap et"}
                       </button>
                     )}
                   </li>

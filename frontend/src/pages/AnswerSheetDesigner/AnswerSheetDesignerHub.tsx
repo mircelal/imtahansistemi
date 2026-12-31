@@ -30,6 +30,7 @@ import { useAuthStore } from "../../store/authStore";
 import { DEFAULT_SHEET_CONFIG } from "./hooks/useSheetConfig";
 import { dimStandardTemplate, fieldsToApiPayload } from "./layoutBlockModel";
 import { formatDate } from "../../utils/dateFormat";
+import { answerCardPreviewSrc, useCanDownloadAnswerCard } from "../../utils/answerCardOutput";
 import { printPdfBlob } from "../../utils/printPdf";
 
 type StatCardProps = {
@@ -80,6 +81,7 @@ export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?
     error: string | null;
   } | null>(null);
   const [printBusy, setPrintBusy] = useState(false);
+  const canDownload = useCanDownloadAnswerCard();
 
   const closePdfModal = () => {
     setPdfModal((prev) => {
@@ -314,12 +316,16 @@ export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?
         icon: <IconEye />,
         onClick: () => void openPresetPdf(p),
       },
-      {
-        type: "action" as const,
-        label: "PDF endir",
-        icon: <IconLayout />,
-        onClick: () => void downloadPresetPdf(p),
-      },
+      ...(canDownload
+        ? [
+            {
+              type: "action" as const,
+              label: "PDF endir",
+              icon: <IconLayout />,
+              onClick: () => void downloadPresetPdf(p),
+            },
+          ]
+        : []),
       { type: "divider" as const },
       { type: "link" as const, label: "Dizaynerdə bax", icon: <IconEye />, to: viewTo },
       { type: "link" as const, label: "Dizaynerdə redaktə et", icon: <IconPencil />, to: editTo },
@@ -719,14 +725,16 @@ export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?
               <div className="flex flex-wrap items-center gap-2">
                 {pdfModal.url ? (
                   <>
-                    <a
-                      href={pdfModal.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      Yeni tabda aç
-                    </a>
+                    {canDownload ? (
+                      <a
+                        href={pdfModal.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        Yeni tabda aç
+                      </a>
+                    ) : null}
                     <button
                       type="button"
                       disabled={printBusy}
@@ -744,13 +752,15 @@ export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?
                     >
                       {printBusy ? "Çap hazırlanır…" : "Çap et"}
                     </button>
-                    <a
-                      href={pdfModal.url}
-                      download={`sablon-${pdfModal.preset.id}.pdf`}
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      PDF endir
-                    </a>
+                    {canDownload ? (
+                      <a
+                        href={pdfModal.url}
+                        download={`sablon-${pdfModal.preset.id}.pdf`}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      >
+                        PDF endir
+                      </a>
+                    ) : null}
                   </>
                 ) : null}
                 <button
@@ -773,7 +783,7 @@ export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?
                 </div>
               ) : pdfModal.url ? (
                 <iframe
-                  src={`${pdfModal.url}#view=FitH`}
+                  src={answerCardPreviewSrc(pdfModal.url, canDownload)}
                   title={pdfModal.preset.name}
                   className="h-full w-full border-0 bg-white"
                 />

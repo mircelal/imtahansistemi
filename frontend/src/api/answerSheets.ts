@@ -1,6 +1,7 @@
 import { isAxiosError } from "axios";
 
-import { assertPdfBlob, triggerPdfDownload } from "../utils/pdfBlob";
+import { deliverAnswerCard } from "../utils/answerCardOutput";
+import { assertPdfBlob } from "../utils/pdfBlob";
 import { api } from "./client";
 
 export type GenerateAnswerSheetResponse = {
@@ -155,7 +156,7 @@ export async function downloadAnswerSheetPdf(examId: number, sheetUuid?: string 
   const name = sheetUuid
     ? `cavab-karti-${examId}-${sheetUuid.slice(0, 8)}.pdf`
     : `cavab-karti-${examId}.pdf`;
-  triggerPdfDownload(blob, name);
+  deliverAnswerCard(blob, name);
 }
 
 export async function listExamSheetTemplates(examId: number) {
@@ -220,7 +221,7 @@ export async function downloadPreviewAnswerSheetPdf(
     { responseType: "blob" },
   );
   const blob = await assertPdfBlob(data, "Cavab kartı PDF yüklənmədi");
-  triggerPdfDownload(blob, filename);
+  deliverAnswerCard(blob, filename);
 }
 
 export async function auditAnswerSheetLayout(

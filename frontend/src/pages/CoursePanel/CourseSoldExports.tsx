@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { downloadCourseSoldCovers, downloadCourseSoldExcel } from "../../api/tickets";
+import { downloadCourseSoldExcel, fetchCourseSoldCovers, soldPdfName } from "../../api/tickets";
+import { deliverAnswerCard, useCanDownloadAnswerCard } from "../../utils/answerCardOutput";
 
 async function readExportError(e: unknown) {
   if (typeof e === "object" && e && "response" in e) {
@@ -19,13 +20,17 @@ async function readExportError(e: unknown) {
 export default function CourseSoldExports({ courseId }: { courseId: number }) {
   const [busy, setBusy] = useState<"excel" | "pdf" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const canDownload = useCanDownloadAnswerCard();
 
   const run = async (kind: "excel" | "pdf") => {
     setBusy(kind);
     setError(null);
     try {
       if (kind === "excel") await downloadCourseSoldExcel(courseId, { status: "confirmed" });
-      else await downloadCourseSoldCovers(courseId, { status: "confirmed" });
+      else {
+        const blob = await fetchCourseSoldCovers(courseId, { status: "confirmed" }, "both");
+        deliverAnswerCard(blob, soldPdfName("both"), "Kitabça üzlükləri və cavab kartları");
+      }
     } catch (e) {
       setError(await readExportError(e));
     } finally {
@@ -50,7 +55,7 @@ export default function CourseSoldExports({ courseId }: { courseId: number }) {
           onClick={() => void run("pdf")}
           className="inline-flex min-h-11 items-center justify-center rounded-[12px] bg-[#007aff] px-4 text-[15px] font-semibold text-white disabled:opacity-40"
         >
-          {busy === "pdf" ? "Hazırlanır…" : "Kitabça PDF"}
+          {busy === "pdf" ? "Hazırlanır…" : canDownload ? "Kitabça PDF" : "Üzlük və kartları çap et"}
         </button>
       </div>
       {error ? <p className="text-[13px] text-[#d70015]">{error}</p> : null}

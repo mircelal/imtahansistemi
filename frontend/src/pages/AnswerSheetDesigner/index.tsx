@@ -12,6 +12,7 @@ import {
 } from "../../api/answerSheets";
 import { getAnswerSheetPreset, updateAnswerSheetPreset } from "../../api/sheetPresets";
 import { createAnswerSheetStock, getAnswerSheetStock } from "../../api/sheetStocks";
+import { useAnswerCardPrintStore, useCanDownloadAnswerCard } from "../../utils/answerCardOutput";
 import { getExam, updateExam } from "../../api/exams";
 import AnswerKeyPanel, { AnswerKeyWorkspace, KEY_PART_BLANK } from "./AnswerKeyPanel";
 import ConfigPanel from "./ConfigPanel";
@@ -197,6 +198,8 @@ export default function AnswerSheetDesignerPage() {
 
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<GenerateResult | null>(null);
+  const canDownload = useCanDownloadAnswerCard();
+  const cardPrintOpen = useAnswerCardPrintStore((s) => s.card != null);
   const [error, setError] = useState<string | null>(null);
   const [answerKey, setAnswerKey] = useState<Record<number, string>>({});
 
@@ -1417,7 +1420,7 @@ export default function AnswerSheetDesignerPage() {
       fitPage: () => viewport.fit("page"),
       toggleHelp: () => setHelpOpen((v) => !v),
     },
-    editorOpen && !answerKeyModalOpen,
+    editorOpen && !answerKeyModalOpen && !cardPrintOpen,
   );
 
   // ─── UI ─────────────────────────────────────────────────────────────────
@@ -1504,7 +1507,7 @@ export default function AnswerSheetDesignerPage() {
               onClick={() => downloadAnswerSheetPdf(examId!, result.sheet_uuid)}
               className="rounded-full border border-emerald-300 bg-emerald-50 px-4 py-2 text-[13px] font-medium text-emerald-800 hover:bg-emerald-100"
             >
-              ↓ Yüklə
+              {canDownload ? "↓ Yüklə" : "Son karta bax"}
             </button>
           )}
           {!viewOnly ? (
@@ -1551,10 +1554,10 @@ export default function AnswerSheetDesignerPage() {
                 type="button"
                 disabled={loading || !layoutPublishable}
                 onClick={generatePdf}
-                title={!layoutPublishable ? "Layout xətalarını düzəldin" : "PDF yarat və yüklə"}
+                title={!layoutPublishable ? "Layout xətalarını düzəldin" : canDownload ? "PDF yarat və yüklə" : "Karta bax və çap et"}
                 className="rounded-full border border-slate-300 bg-white px-4 py-2 text-[13px] font-medium text-slate-800 shadow-sm hover:bg-slate-50 disabled:opacity-50"
               >
-                {loading ? "Hazırlanır…" : "PDF"}
+                {loading ? "Hazırlanır…" : canDownload ? "PDF" : "Çap et"}
               </button>
               {presetId != null ? (
                   <button

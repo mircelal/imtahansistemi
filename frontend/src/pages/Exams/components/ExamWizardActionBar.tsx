@@ -5,6 +5,7 @@ export type WizardDownload = {
   id: string;
   label: string;
   disabled?: boolean;
+  busyLabel?: string;
   run: () => Promise<void>;
 };
 
@@ -48,7 +49,7 @@ export default function ExamWizardActionBar({
                     .finally(() => setBusy(null));
                 }}
               >
-                {busy === item.id ? "Endirilir…" : item.label}
+                {busy === item.id ? item.busyLabel ?? "Endirilir…" : item.label}
               </button>
             ))}
           </div>

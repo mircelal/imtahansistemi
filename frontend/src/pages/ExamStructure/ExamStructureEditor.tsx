@@ -18,6 +18,7 @@ import { listExamSessions } from "../../api/examSessions";
 import { catalogCardConfig, catalogCardPdf } from "../../api/sheetStocks";
 import Button from "../../components/ui/Button";
 import AnswerCardPrintSheet from "../../components/AnswerCardPrintSheet";
+import { answerCardPreviewSrc, useCanDownloadAnswerCard } from "../../utils/answerCardOutput";
 import { collapseKindRuns, kindRunCoverageError, type KindRun } from "../Exams/kindRuns";
 import {
   BIND_ANSWER_SHEET_TO_EXAM,
@@ -301,6 +302,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner, course }: 
   const [cardPdfUrl, setCardPdfUrl] = useState<string | null>(null);
   const [cardSessionId, setCardSessionId] = useState<number | null>(null);
   const [printOpen, setPrintOpen] = useState(false);
+  const canDownload = useCanDownloadAnswerCard();
 
   const sessionsQ = useQuery({
     queryKey: ["exam-sessions", "card-pick"],
@@ -815,7 +817,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner, course }: 
 
       <Panel
         title="Format"
-        hint={course ? "Formatı seçin və boş universal kartı endirin. Biletə görə satışda şagirdlərin adına kartlar yuxarıdakı siyahıdan götürülür." : "9-cu buraxılış öz formatında qalır. 10 və 11 eyni formatdır — 11-ci sinif kartı, adı 10-11. Blok ayrıdır. 4-cü və 6-cı sinif monitorinqi ARTİ IV və ARTİ VI variantıdır. Sərbəst 1–4: 100 qapalı sual, 100 suallıq kart."}
+        hint={course ? "Formatı seçin və boş universal kartı çap edin. Biletə görə satışda şagirdlərin adına kartlar yuxarıdakı siyahıdan götürülür." : "9-cu buraxılış öz formatında qalır. 10 və 11 eyni formatdır — 11-ci sinif kartı, adı 10-11. Blok ayrıdır. 4-cü və 6-cı sinif monitorinqi ARTİ IV və ARTİ VI variantıdır. Sərbəst 1–4: 100 qapalı sual, 100 suallıq kart."}
       >
         <div className="flex flex-wrap gap-2">
           {FORMAT_SLUGS.map((slug) => {
@@ -942,16 +944,18 @@ export default function ExamStructureEditor({ examId, onOpenDesigner, course }: 
               {savingToPresets ? "Saxlanılır…" : "Yaddaşa vur (Şablonlara əlavə et)"}
             </Button>
             )}
-            <Button type="button" variant="secondary" onClick={downloadCurrentPdf}>
-              PDF endir
-            </Button>
+            {canDownload ? (
+              <Button type="button" variant="secondary" onClick={downloadCurrentPdf}>
+                PDF endir
+              </Button>
+            ) : null}
             <Button type="button" onClick={() => setPrintOpen(true)}>
               Çap et
             </Button>
           </div>
           <iframe
             title="Cavab kartı PDF"
-            src={cardPdfUrl}
+            src={canDownload ? cardPdfUrl : answerCardPreviewSrc(cardPdfUrl, false)}
             className="h-[720px] w-full rounded-[12px] border border-[#d2d2d7] bg-white"
           />
           {printOpen ? (

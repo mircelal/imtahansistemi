@@ -1,3 +1,5 @@
+import { canDownloadAnswerCard } from "./answerCardOutput";
+
 const PRINT_DPI = 180;
 // Toplu ixrac minlərlə kart qaytara bilər; hamısını şəkilə çevirmək brauzeri dondurar.
 const MAX_PRINT_PAGES = 600;
@@ -52,7 +54,9 @@ export async function printPdfBlob(
     const pdf = await loading.promise;
     if (pdf.numPages > MAX_PRINT_PAGES) {
       throw new Error(
-        `Faylda ${pdf.numPages} səhifə var. Bir dəfəyə ən çox ${MAX_PRINT_PAGES} səhifə çap etmək olar. Filtri daraldın və ya «PDF endir» düyməsindən istifadə edin.`,
+        `Faylda ${pdf.numPages} səhifə var. Bir dəfəyə ən çox ${MAX_PRINT_PAGES} səhifə çap etmək olar. ${
+          canDownloadAnswerCard() ? "Filtri daraldın və ya «PDF endir» düyməsindən istifadə edin." : "Filtri daraldıb hissə-hissə çap edin."
+        }`,
       );
     }
     const scale = PRINT_DPI / 72;
