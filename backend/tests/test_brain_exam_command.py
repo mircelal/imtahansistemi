@@ -1664,3 +1664,90 @@ def test_voice_left_batch_waits_for_confirm(monkeypatch):
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_first_batch_waits_for_confirm():
+    pytest.importorskip("aiosqlite")
+    from app.models.entities import BonusReward, CertificateProgram, ContentPost, StudentBonusAward, SystemSetting
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["certificates"]))
+                db.add(Student(id=1, course_id=None, full_name="Əli Vəliyev", student_number="1234560", grade_level=6))
+                db.add(CertificateProgram(id=3, course_id=1, name="Kurs sertifikatı", rule_type="participation", is_active=True))
+                db.add(ContentPost(id=1, kind="blog", title="Köhnə elan", body="mətn", is_published=False, created_by_id=1))
+                db.add(BonusReward(id=1, title="Hədiyyə", reward_type="other", payload_json={}, is_active=True, created_by_id=1))
+                await db.commit()
+                admin = await db.get(User, 1)
+                manager = await db.get(User, 2)
+
+                async def say(who, uid, text):
+                    res = await try_exam_create_command(db, who, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=uid, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                asked = await say(admin, 1, "Şagird yarat")
+                assert "adını" in asked.answer
+                named = await say(admin, 1, "Nigar Əliyeva")
+                assert "yaradılsın" in named.answer
+                assert await db.scalar(select(Student).where(Student.full_name == "Nigar Əliyeva")) is None
+                made = await say(admin, 1, "Bəli, yarat")
+                assert "yaradıldı" in made.answer
+                created = await db.scalar(select(Student).where(Student.full_name == "Nigar Əliyeva"))
+                assert created is not None and created.course_id is None
+
+                edit = await say(admin, 1, "Şagird adını dəyiş")
+                assert "Hansı" in edit.answer
+                who = await say(admin, 1, "Əli Vəliyev")
+                assert "yeni adı" in who.answer
+                ready = await say(admin, 1, "Əli Həsənov")
+                assert "olsun" in ready.answer
+                student = await db.get(Student, 1)
+                assert student is not None and student.full_name == "Əli Vəliyev"
+                renamed = await say(admin, 1, "Bəli, dəyiş")
+                assert "Əli Həsənov" in renamed.answer
+
+                prog = await say(manager, 2, "Sertifikat proqramını dəyiş")
+                assert "yeni adı" in prog.answer
+                prog_ready = await say(manager, 2, "Yeni proqram")
+                assert "olsun" in prog_ready.answer
+                saved = await say(manager, 2, "Bəli, dəyiş")
+                assert "Yeni proqram" in saved.answer
+
+                news = await say(admin, 1, "Xəbəri dəyiş")
+                news_ready = await say(admin, 1, "Yeni elan")
+                assert "olsun" in news_ready.answer
+                post = await db.get(ContentPost, 1)
+                assert post is not None and post.title == "Köhnə elan"
+                news_done = await say(admin, 1, "Bəli, dəyiş")
+                assert "Yeni elan" in news_done.answer
+
+                bonus = await say(admin, 1, "Bonusu ver")
+                assert "şagird" in bonus.answer.lower() or "Şagird" in bonus.answer
+                bonus_who = await say(admin, 1, "Əli Həsənov")
+                assert "verilsin" in bonus_who.answer
+                assert await db.scalar(select(StudentBonusAward)) is None
+                given = await say(admin, 1, "Bəli, ver")
+                assert "verildi" in given.answer
+
+                about = await say(admin, 1, "Haqqında mətni dəyiş")
+                assert "mətn" in about.answer.lower() or "Mətn" in about.answer
+                about_ready = await say(admin, 1, "Bilik platforması")
+                assert "dəyişsin" in about_ready.answer
+                about_done = await say(admin, 1, "Bəli, dəyiş")
+                assert "yazıldı" in about_done.answer
+                row = await db.get(SystemSetting, "about_text")
+                assert row is not None and row.value == "Bilik platforması"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())

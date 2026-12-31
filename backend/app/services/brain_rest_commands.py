@@ -577,7 +577,7 @@ async def try_publish_command(db, user, text):
     prefix = "publish:"
     pending = await _last(db, user, prefix)
     norm = norm_az(text)
-    if pending is None and not (re.search(r"\bnetic", norm) and re.search(r"\b(yayim|yayimla)", norm)):
+    if pending is None and (re.search(r"aciq sual|yoxlama", norm) or not (re.search(r"\bnetic", norm) and re.search(r"\b(yayim|yayimla)", norm))):
         return None
     if user.role != UserRole.ADMIN:
         return BrainActionResult(answer="Onlayn nəticəni administrator yayımlayır.", spoken_text="İcazə yoxdur.")
