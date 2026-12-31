@@ -130,6 +130,12 @@ export default function SalesTab({ courseId, preselectExamId, initialView }: Pro
     queryKey: ["kassa-exams", courseId],
     queryFn: () => listKassaExams(courseId),
   });
+  const examOptions = useMemo(() => {
+    const rows = examsQ.data ?? [];
+    if (examId === "" || rows.some((ex) => ex.exam_id === examId)) return rows;
+    const title = salesQ.data?.find((row) => row.exam_id === examId)?.exam_title;
+    return [...rows, { exam_id: Number(examId), title: title || `İmtahan №${examId}` } as (typeof rows)[number]];
+  }, [examsQ.data, examId, salesQ.data]);
 
   const summary = summaryQ.data;
   const rows = salesQ.data ?? [];
@@ -248,7 +254,7 @@ export default function SalesTab({ courseId, preselectExamId, initialView }: Pro
               aria-label="İmtahan"
             >
               <option value="">Bütün imtahanlar</option>
-              {(examsQ.data ?? []).map((ex) => (
+              {examOptions.map((ex) => (
                 <option key={ex.exam_id} value={ex.exam_id}>
                   {ex.title}
                 </option>

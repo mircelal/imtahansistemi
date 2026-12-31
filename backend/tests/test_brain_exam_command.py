@@ -396,3 +396,42 @@ def test_voice_certificates_opens_exam():
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_sold_opens_exam():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["courses"]))
+                db.add(Student(id=1, course_id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6))
+                db.add(Exam(id=4, course_id=1, title="VI sinif monitorinq", question_count=75, options_per_question=5, columns_count=1, grade_level=6, created_by_id=2))
+                db.add(ExamTicket(id=8, course_id=1, exam_id=4, title="Bilet"))
+                db.add(TicketOrder(
+                    id=9, ticket_id=8, buyer_name="Əli Vəliyev", buyer_email="b@t.az",
+                    student_id=1, status=TicketOrderStatus.CONFIRMED,
+                ))
+                await db.commit()
+                manager = await db.get(User, 2)
+
+                async def say(text: str):
+                    res = await try_exam_create_command(db, manager, text)
+                    assert res is not None
+                    db.add(SystemBrainMessage(user_id=2, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                first = await say("Satılanları göstər")
+                assert "imtahan" in first.answer.lower() or "İmtahan" in first.answer
+                opened = await say("VI sinif monitorinq №4")
+                assert opened.navigate_to == "/courses/1?tab=sales&exam=4&period=all"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
