@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { listCourses } from "../../../api/courses";
@@ -259,6 +259,12 @@ export default function ExamSessionCreateForm({
   const [kinds, setKinds] = useState<Set<ExamKind>>(new Set());
   const [configs, setConfigs] = useState<Record<ExamKind, KindConfig>>(defaultConfigs);
   const [err, setErr] = useState<string | null>(null);
+  const soleCourseId = !canUmumi && courses.length === 1 ? courses[0].id : null;
+
+  useEffect(() => {
+    if (soleCourseId == null) return;
+    setCourseId(soleCourseId);
+  }, [soleCourseId]);
 
   const updateKind = (id: ExamKind, patch: Partial<KindConfig>) => {
     setConfigs((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
@@ -350,8 +356,8 @@ export default function ExamSessionCreateForm({
           `Çoxlu sinif/növ seçimi (${gradesPayload.length}). Maksimum 120 hüceyrə — bəzi növləri və ya sinifləri azaldın.`,
         );
       }
-      if (!canUmumi && !replaceTitleWithCourses && (courseId === "" || courseId == null)) {
-        throw new Error("Kurs seçin");
+      if (!canUmumi && !replaceTitleWithCourses && courseId === "" && soleCourseId == null) {
+        throw new Error(courses.length === 0 ? "Kurs tapılmadı" : "Kurs seçin");
       }
       if (online) {
         if (!Number.isFinite(durationMin) || durationMin < 1) throw new Error("Müddət (dəqiqə) mütləqdir");
@@ -363,7 +369,7 @@ export default function ExamSessionCreateForm({
         : title.trim();
       return createExamSession({
         title: effectiveTitle,
-        course_id: canUmumi || replaceTitleWithCourses ? null : Number(courseId),
+        course_id: canUmumi || replaceTitleWithCourses ? null : Number(courseId === "" ? soleCourseId : courseId),
         exam_category: sessionCategory,
         delivery_mode: online ? "online" : "in_person",
         grades: gradesPayload,
@@ -548,15 +554,16 @@ export default function ExamSessionCreateForm({
             </label>
           )}
 
-          {!canUmumi && !replaceTitleWithCourses ? (
+          {!canUmumi && !replaceTitleWithCourses && courses.length !== 1 ? (
             <label className={examLabel}>
               Kurs
               <select
                 className={examInput}
                 value={courseId}
                 onChange={(e) => setCourseId(e.target.value ? Number(e.target.value) : "")}
+                disabled={coursesQ.isLoading}
               >
-                <option value="">Seçin</option>
+                <option value="">{coursesQ.isLoading ? "Kurslar yüklənir…" : "Seçin"}</option>
                 {courses.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
