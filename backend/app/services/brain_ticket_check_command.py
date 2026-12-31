@@ -16,6 +16,7 @@ from app.services.voice_brain_tools import BrainActionResult, norm_az, scoped_co
 _PENDING = "ticketcheck:"
 _CHECK_RE = re.compile(r"\bbilet\w*\s+yoxla")
 _CANCEL = {"legv", "legv et", "imtina", "dayandir", "yox", "xeyr"}
+_CONFIRM = {"beli", "beli daxil et", "daxil et", "tesdiq", "he", "ok"}
 _FIN_RE = re.compile(r"\b([A-Za-z0-9]{7})\b")
 _TOKEN_RE = re.compile(r"\b(\d+\.[0-9a-f]{8,})\b", re.I)
 _ORDER_RE = re.compile(r"\b(?:bilet|sifaris|nomre|no)\s*(\d{1,6})\b")
@@ -96,11 +97,25 @@ async def _show(db: AsyncSession, order: TicketOrder, ticket: ExamTicket) -> Bra
     room, seat = (await seats_for(db, [order.id])).get(order.id, (None, None))
     place = f" {room}, yer {seat}." if room and seat else ""
     msg = f"{name}, {title}. {_status(order)}{place}"
-    return BrainActionResult(
-        answer=msg,
-        spoken_text=msg,
-        cards=[{"kind": "exam", "title": title, "subtitle": name, "metric": _status(order).split(",")[0], "to": "/bilet-yoxla"}],
-    )
+    card = {"kind": "exam", "title": title, "subtitle": name, "metric": _status(order).split(",")[0], "to": "/bilet-yoxla"}
+    if order.status == TicketOrderStatus.CONFIRMED and order.checked_in_at is None:
+        asked = _ask(CheckDraft(stage="confirm", order_ids=[order.id]), f"{msg} Daxil edim?", "Daxil edim?", ["Bəli, daxil et", "Ləğv et"])
+        asked.cards = [card, *(asked.cards or [])]
+        return asked
+    return BrainActionResult(answer=msg, spoken_text=msg, cards=[card])
+
+
+async def _admit(db: AsyncSession, user: User, order_id: int) -> BrainActionResult:
+    from fastapi import HTTPException
+    from app.routers.operator_tickets import CheckInBody, check_in_ticket
+
+    try:
+        out = await check_in_ticket(CheckInBody(order_id=order_id), db, user)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else "Giriş qeydə alınmadı."
+        return BrainActionResult(answer=detail, spoken_text=detail)
+    msg = f"Giriş qeydə alındı: {out.student_name or 'şagird'}, {out.exam_title or 'imtahan'}."
+    return BrainActionResult(answer=msg, spoken_text=msg, cards=[{"kind": "exam", "title": out.exam_title or "Bilet", "subtitle": out.student_name or "", "metric": "Daxil", "to": "/bilet-yoxla"}])
 
 
 async def try_ticket_check_command(db: AsyncSession, user: User, text: str) -> BrainActionResult | None:
@@ -113,6 +128,10 @@ async def try_ticket_check_command(db: AsyncSession, user: User, text: str) -> B
     if pending is not None and (norm in _CANCEL or norm.startswith("legv")):
         return BrainActionResult(answer="Bilet yoxlaması dayandırıldı.", spoken_text="Dayandırıldı.")
     draft = pending or CheckDraft()
+    if draft.stage == "confirm" and draft.order_ids and norm in _CONFIRM:
+        return await _admit(db, user, int(draft.order_ids[0]))
+    if draft.stage == "confirm":
+        return _ask(draft, "Daxil edim?", "Daxil edim?", ["Bəli, daxil et", "Ləğv et"])
 
     if draft.stage == "pick" and draft.order_ids:
         hit = next((oid for oid in draft.order_ids if f"№{oid}" in text or text.strip().endswith(str(oid))), None)

@@ -235,9 +235,14 @@ def test_voice_ticket_check_shows_status():
                 assert "FİN" in first.answer or "kod" in first.answer
                 shown = await say("1A2B3C4")
                 assert "keçərlidir" in shown.answer
+                assert "Daxil edim" in shown.answer
                 assert "1A2B3C4" not in shown.answer
                 order = await db.get(TicketOrder, 7)
                 assert order is not None and order.checked_in_at is None
+                done = await say("Bəli, daxil et")
+                assert "qeydə alındı" in done.answer
+                await db.refresh(order)
+                assert order.checked_in_at is not None
         finally:
             await engine.dispose()
 
