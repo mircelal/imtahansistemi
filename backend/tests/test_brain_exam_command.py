@@ -837,6 +837,89 @@ def test_voice_application_waits_for_confirm():
     asyncio.run(run())
 
 
+def test_voice_application_reject_waits_for_confirm():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(User(id=3, email="ali@local.az", password_hash="x", full_name="Əli Vəliyev", role=UserRole.STUDENT))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["sales"]))
+                db.add(Student(id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6, language_section="az"))
+                db.add(ExamSession(id=1, title="Sessiya 1", created_by_id=2))
+                db.add(ExamSessionCourse(session_id=1, course_id=1))
+                db.add(
+                    Exam(
+                        id=4,
+                        session_id=1,
+                        title="VI sinif monitorinq",
+                        question_count=2,
+                        options_per_question=5,
+                        columns_count=1,
+                        grade_level=6,
+                        created_by_id=2,
+                        is_active=True,
+                        b2c_sale_published=True,
+                        b2c_sale_all_courses=True,
+                        list_price_amount=5.0,
+                    )
+                )
+                db.add(
+                    CourseExamListing(
+                        id=7,
+                        course_id=1,
+                        exam_id=4,
+                        session_id=1,
+                        exam_type_slug="monitorinq",
+                        default_price_amount=8.0,
+                        currency="AZN",
+                        is_active=True,
+                    )
+                )
+                db.add(
+                    ExamSaleApplication(
+                        id=11,
+                        listing_id=7,
+                        course_id=1,
+                        exam_id=4,
+                        user_id=3,
+                        student_id=1,
+                        student_full_name="Əli Vəliyev",
+                        grade_level=6,
+                        price_amount=8.0,
+                        currency="AZN",
+                        status="pending",
+                    )
+                )
+                await db.commit()
+                manager = await db.get(User, 2)
+
+                async def say(text: str):
+                    res = await try_exam_create_command(db, manager, text)
+                    assert res is not None
+                    db.add(SystemBrainMessage(user_id=2, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                asked = await say("Əli Vəliyevin müraciətini rədd et")
+                assert "Rədd edim" in asked.answer and "Əli" in asked.answer
+                app = await db.get(ExamSaleApplication, 11)
+                assert app is not None and app.status == "pending" and app.ticket_order_id is None
+                done = await say("Bəli, rədd et")
+                assert done.navigate_to == "/sales-tools?tab=applications"
+                app = await db.get(ExamSaleApplication, 11)
+                assert app is not None and app.status == "rejected" and app.ticket_order_id is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
 def test_voice_essay_answer_shows_student_work():
     pytest.importorskip("aiosqlite")
 

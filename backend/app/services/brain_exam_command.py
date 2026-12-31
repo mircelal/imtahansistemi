@@ -437,6 +437,11 @@ async def try_exam_create_command(db: AsyncSession, user: User, text: str) -> Br
         price_res = await try_price_command(db, user, text)
         if price_res is not None:
             return price_res
+        from app.services.brain_application_reject_command import try_application_reject_command
+
+        reject_res = await try_application_reject_command(db, user, text)
+        if reject_res is not None:
+            return reject_res
         from app.services.brain_application_command import try_application_command
 
         app_res = await try_application_command(db, user, text)
