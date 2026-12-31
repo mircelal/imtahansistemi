@@ -16,6 +16,7 @@ from app.models.entities import (
     CertificateProgram,
     ExamSession,
     CourseExamListing,
+    CourseExamListingGradePrice,
     ExamSaleApplication,
     ExamSessionCourse,
     EssayGrade,
@@ -748,6 +749,63 @@ def test_voice_price_waits_for_confirm():
                 listing = await db.scalar(select(CourseExamListing).where(CourseExamListing.exam_id == 4))
                 assert ticket is not None and float(ticket.price_amount or 0) == 8.0
                 assert listing is not None and float(listing.default_price_amount or 0) == 8.0
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_voice_grade_price_waits_for_confirm():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["sales"]))
+                db.add(ExamSession(id=1, title="Sessiya 1", created_by_id=2))
+                db.add(ExamSessionCourse(session_id=1, course_id=1))
+                db.add(
+                    Exam(
+                        id=4,
+                        session_id=1,
+                        title="VI sinif monitorinq",
+                        question_count=2,
+                        options_per_question=5,
+                        columns_count=1,
+                        grade_level=6,
+                        created_by_id=2,
+                        is_active=True,
+                        b2c_sale_published=True,
+                        b2c_sale_all_courses=True,
+                        list_price_amount=5.0,
+                    )
+                )
+                db.add(ExamTicket(id=8, course_id=1, exam_id=4, title="Bilet", price_amount=5.0, is_active=True))
+                await db.commit()
+                manager = await db.get(User, 2)
+
+                async def say(text: str):
+                    res = await try_exam_create_command(db, manager, text)
+                    assert res is not None
+                    db.add(SystemBrainMessage(user_id=2, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                first = await say("6-cı sinif qiymətini dəyiş")
+                assert "5" in first.answer and "sinif" in first.answer
+                asked = await say("10")
+                assert "Dəyişim" in asked.answer and "5" in asked.answer and "10" in asked.answer
+                row = await db.scalar(select(CourseExamListingGradePrice).where(CourseExamListingGradePrice.grade_level == 6))
+                assert row is None
+                done = await say("Bəli, dəyiş")
+                assert done.navigate_to == "/courses/1?tab=exam-sales"
+                row = await db.scalar(select(CourseExamListingGradePrice).where(CourseExamListingGradePrice.grade_level == 6))
+                assert row is not None and float(row.price_amount or 0) == 10.0
         finally:
             await engine.dispose()
 
