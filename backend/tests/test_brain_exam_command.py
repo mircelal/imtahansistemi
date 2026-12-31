@@ -4,7 +4,20 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.models.entities import AnswerKey, Base, Course, Exam, ExamType, Student, SystemBrainMessage, TicketOrder, User, UserRole
+from app.models.entities import (
+    AnswerKey,
+    Base,
+    Course,
+    Exam,
+    ExamTicket,
+    ExamType,
+    Student,
+    SystemBrainMessage,
+    TicketOrder,
+    TicketOrderStatus,
+    User,
+    UserRole,
+)
 from app.services.brain_exam_command import (
     ExamDraft,
     apply_text,
@@ -185,6 +198,46 @@ def test_voice_ticket_sale_waits_for_confirm():
                 done = await say("Bəli, sat")
                 assert "satıldı" in done.answer
                 assert (await db.scalar(select(func.count()).select_from(TicketOrder))) == 1
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_voice_ticket_check_shows_status():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True))
+                db.add(Student(id=1, course_id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6))
+                db.add(User(id=3, email="ali@local.az", password_hash="x", full_name="Əli Vəliyev", role=UserRole.STUDENT, fin_code="1A2B3C4", linked_student_id=1))
+                db.add(Exam(id=1, course_id=1, title="VI sinif monitorinq", question_count=75, options_per_question=5, columns_count=1, grade_level=6, created_by_id=2))
+                db.add(ExamTicket(id=1, course_id=1, exam_id=1, title="VI sinif monitorinq"))
+                db.add(TicketOrder(id=7, ticket_id=1, buyer_name="Əli Vəliyev", buyer_email="a@t.az", student_id=1, status=TicketOrderStatus.CONFIRMED))
+                await db.commit()
+                manager = await db.get(User, 2)
+
+                async def say(text: str):
+                    res = await try_exam_create_command(db, manager, text)
+                    assert res is not None
+                    db.add(SystemBrainMessage(user_id=2, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                first = await say("Bilet yoxla")
+                assert "FİN" in first.answer or "kod" in first.answer
+                shown = await say("1A2B3C4")
+                assert "keçərlidir" in shown.answer
+                assert "1A2B3C4" not in shown.answer
+                order = await db.get(TicketOrder, 7)
+                assert order is not None and order.checked_in_at is None
         finally:
             await engine.dispose()
 
