@@ -31,7 +31,7 @@ class EssayDraft:
 
 def looks_like_essay(text: str) -> bool:
     norm = norm_az(text)
-    if re.search(r"\bbilet", norm):
+    if re.search(r"\bbilet", norm) or re.search(r"\bsualini\b", norm):
         return False
     return bool(_OPEN_RE.search(norm) and _ACT_RE.search(norm))
 

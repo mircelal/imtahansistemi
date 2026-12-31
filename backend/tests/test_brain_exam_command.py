@@ -15,6 +15,8 @@ from app.models.entities import (
     CertificateProgram,
     ExamSession,
     ExamSessionCourse,
+    EssayGrade,
+    ExamTicket,
     ManualCorrection,
     Question,
     QuestionType,
@@ -538,6 +540,39 @@ def test_voice_scan_answer_waits_for_confirm():
                 assert row is not None and str((row.detected_answers or {}).get("Q2") or "") == "C"
                 assert float(row.score or 0) == 2.0
                 assert (await db.scalar(select(func.count()).select_from(ManualCorrection))) == 1
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_voice_essay_answer_shows_student_work():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["essay_grading"]))
+                db.add(Student(id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6, language_section="az"))
+                db.add(Exam(id=4, course_id=1, title="VI sinif monitorinq", question_count=2, options_per_question=5, columns_count=1, grade_level=6, created_by_id=2))
+                db.add(ExamTicket(id=8, course_id=1, exam_id=4, title="Bilet"))
+                db.add(TicketOrder(id=9, ticket_id=8, buyer_name="Əli Vəliyev", buyer_email="b@t.az", student_id=1, status=TicketOrderStatus.CONFIRMED))
+                db.add(Question(id=5, exam_id=4, order_index=2, qtype=QuestionType.ESSAY, stem="Paytaxtı yaz", points=2.0, options={"model_answer": "Bakı", "rubric": "Şəhər adı"}))
+                db.add(ScanSession(id=3, exam_id=4, operator_id=2, status=SessionStatus.DONE))
+                db.add(ScanResult(id=11, session_id=3, student_id=1, image_path="sheet.jpg", detected_answers={"Q1": "A"}, score=0.0, max_score=2.0, status="ok", essay_crops={"2": "crop.jpg"}))
+                db.add(EssayGrade(scan_result_id=11, question_id=5, question_number=2, awarded_points=1.0, max_points=2.0, graded_by=2, ai_ocr_text="Bakı şəhəri", ai_suggested_points=1.0, ai_reason="Yaxın cavab"))
+                await db.commit()
+                manager = await db.get(User, 2)
+
+                res = await try_exam_create_command(db, manager, "Əli Vəliyevin açıq sualını göstər")
+                assert res is not None
+                assert "Bakı şəhəri" in res.answer and "Bakı" in res.answer and "1" in res.answer
+                assert res.navigate_to == "/yoxlama/4/cavab/p-11-2"
         finally:
             await engine.dispose()
 
