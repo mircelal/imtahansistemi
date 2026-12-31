@@ -1391,3 +1391,187 @@ def test_voice_remaining_batch_waits_for_confirm(monkeypatch):
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_rest_batch_waits_for_confirm(monkeypatch):
+    pytest.importorskip("aiosqlite")
+    from types import SimpleNamespace
+
+    from app.models.entities import (
+        BonusReward,
+        ContentPost,
+        CourseOperator,
+        CourseRoom,
+        PushCampaign,
+        ResultStatus,
+        ScanResult,
+        ScanSession,
+        SessionStatus,
+        SystemSetting,
+        TicketOrder,
+        TicketOrderStatus,
+    )
+    from app.services import brain_rest_commands
+
+    monkeypatch.setattr(brain_rest_commands, "get_settings", lambda: SimpleNamespace(course_exam_b2c_sales_enabled=True))
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(User(id=3, email="op@local.az", password_hash="x", full_name="Operator Bir", role=UserRole.OPERATOR))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["sales", "exam_structure", "certificates"]))
+                db.add(CourseOperator(course_id=1, operator_user_id=3))
+                db.add(Student(id=1, course_id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6))
+                db.add(Exam(id=4, course_id=1, title="VI sinif monitorinq", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=2, is_active=True))
+                db.add(ExamSession(id=1, title="Sessiya 1", created_by_id=2))
+                db.add(Exam(id=5, course_id=1, title="Onlayn sınaq", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=1, is_active=True, delivery_mode="online"))
+                db.add(CourseRoom(id=1, course_id=1, name="1", capacity=20))
+                db.add(ExamTicket(id=1, course_id=1, exam_id=4, title="T"))
+                db.add(TicketOrder(id=1, ticket_id=1, buyer_name="Əli", buyer_email="b@t.az", student_id=1, status=TicketOrderStatus.CONFIRMED))
+                db.add(CourseExamListing(id=7, course_id=1, exam_id=4, session_id=1, exam_type_slug="sinif", default_price_amount=5, currency="AZN", is_active=True))
+                db.add(ExamSaleApplication(id=11, listing_id=7, course_id=1, exam_id=4, user_id=3, student_id=1, student_full_name="Əli Vəliyev", grade_level=6, price_amount=5, currency="AZN", status="confirmed", ticket_id=1, ticket_order_id=1))
+                db.add(ScanSession(id=1, exam_id=4, operator_id=2, status=SessionStatus.DONE))
+                db.add(ScanResult(id=1, session_id=1, student_id=1, image_path="a.jpg", score=8, max_score=10, status=ResultStatus.OK))
+                db.add(CertificateProgram(id=3, course_id=1, name="Kurs sertifikatı", rule_type="participation", is_active=True))
+                await db.commit()
+                manager = await db.get(User, 2)
+                admin = await db.get(User, 1)
+
+                async def say(who, uid, text):
+                    res = await try_exam_create_command(db, who, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=uid, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                asked = await say(manager, 2, "Otaq tutumunu dəyiş")
+                assert "Yeni tutum" in asked.answer
+                cap = await say(manager, 2, "30")
+                assert "Dəyişim" in cap.answer
+                room = await db.get(CourseRoom, 1)
+                assert room is not None and room.capacity == 20
+                done = await say(manager, 2, "Bəli, dəyiş")
+                assert "30" in done.answer
+                room = await db.get(CourseRoom, 1)
+                assert room is not None and room.capacity == 30
+
+                seat_ask = await say(manager, 2, "Yeri dəyiş")
+                assert "şagird" in seat_ask.answer.lower() or "Şagird" in seat_ask.answer
+                seat_num = await say(manager, 2, "Əli Vəliyev")
+                assert "Yer" in seat_num.answer or "yer" in seat_num.answer
+                seat_ok = await say(manager, 2, "4")
+                assert "Dəyişim" in seat_ok.answer
+                seated = await say(manager, 2, "Bəli, dəyiş")
+                assert "4" in seated.answer
+
+                pw = await say(manager, 2, "Şifrəni sıfırla")
+                assert "şifrə" in pw.answer.lower() or "Şifrə" in pw.answer
+                pw_ok = await say(manager, 2, "yeni12")
+                assert "yeni12" not in pw_ok.answer
+                assert (await db.get(User, 3)).password_hash == "x"
+                pw_done = await say(manager, 2, "Bəli, dəyiş")
+                assert "dəyişdi" in pw_done.answer
+
+                off = await say(manager, 2, "Operatoru çıxar")
+                assert "çıxarılsın" in off.answer
+                assert await db.scalar(select(CourseOperator).where(CourseOperator.operator_user_id == 3)) is not None
+                off_done = await say(manager, 2, "Bəli, çıxar")
+                assert "çıxarıldı" in off_done.answer
+
+                st = await say(manager, 2, "Quruluşa fənn əlavə et")
+                assert "imtahan" in st.answer.lower() or "fənn" in st.answer.lower() or "Fənn" in st.answer
+                if "imtahan" in st.answer.lower():
+                    st = await say(manager, 2, "VI sinif monitorinq №4")
+                name = await say(manager, 2, "Riyaziyyat") if "adını" in st.answer else st
+                if "adını" in st.answer:
+                    name = await say(manager, 2, "Riyaziyyat")
+                span = await say(manager, 2, "1-10")
+                assert "yazım" in span.answer
+                exam = await db.get(Exam, 4)
+                assert not (exam.grading_config or {}).get("subjects")
+                saved = await say(manager, 2, "Bəli, saxla")
+                assert "yazıldı" in saved.answer
+
+                cert = await say(manager, 2, "Sertifikat ver")
+                assert "şagird" in cert.answer.lower() or "Şagird" in cert.answer or "imtahan" in cert.answer.lower()
+                if "imtahan" in cert.answer.lower() and "şagird" not in cert.answer.lower():
+                    cert = await say(manager, 2, "VI sinif monitorinq №4")
+                who = await say(manager, 2, "Əli Vəliyev")
+                assert "verilsin" in who.answer
+                assert await db.scalar(select(Certificate)) is None
+                given = await say(manager, 2, "Bəli, ver")
+                assert "verildi" in given.answer
+
+                pub = await say(admin, 1, "Nəticələri yayımla")
+                assert "açılsın" in pub.answer or "imtahan" in pub.answer.lower()
+                if "Hansı" in pub.answer:
+                    pub = await say(admin, 1, "Onlayn sınaq №5")
+                exam5 = await db.get(Exam, 5)
+                assert exam5.results_published_at is None
+                pub_done = await say(admin, 1, "Bəli, yayımla")
+                assert "yayımlandı" in pub_done.answer
+
+                course = await say(admin, 1, "Kurs yarat")
+                assert "adını" in course.answer
+                await say(admin, 1, "Yeni Kurs")
+                await say(admin, 1, "Nigar")
+                await say(admin, 1, "nigar@local.az")
+                course_ok = await say(admin, 1, "parol12")
+                assert "yaradılsın" in course_ok.answer
+                assert await db.scalar(select(Course).where(Course.name == "Yeni Kurs")) is None
+                course_done = await say(admin, 1, "Bəli, yarat")
+                assert "yaradıldı" in course_done.answer
+
+                role = await say(admin, 1, "İstifadəçi əlavə et")
+                assert "Rol" in role.answer
+                await say(admin, 1, "Müəllim")
+                await say(admin, 1, "Kamran")
+                await say(admin, 1, "kamran@local.az")
+                user_ok = await say(admin, 1, "parol12")
+                assert "yaradılsın" in user_ok.answer
+                user_done = await say(admin, 1, "Bəli, yarat")
+                assert "yaradıldı" in user_done.answer
+
+                news = await say(admin, 1, "Xəbər yaz")
+                assert "başlığını" in news.answer
+                news_ok = await say(admin, 1, "Yeni elan")
+                assert "saxlanılsın" in news_ok.answer
+                news_done = await say(admin, 1, "Bəli, yaz")
+                assert await db.scalar(select(ContentPost).where(ContentPost.title == "Yeni elan")) is not None
+
+                note = await say(admin, 1, "Bildiriş göndər")
+                await say(admin, 1, "Sabah")
+                note_ok = await say(admin, 1, "İmtahan var")
+                assert "göndərilsin" in note_ok.answer
+                note_done = await say(admin, 1, "Bəli, göndər")
+                assert await db.scalar(select(PushCampaign).where(PushCampaign.title == "Sabah")) is not None
+
+                bonus = await say(admin, 1, "Bonus əlavə et")
+                bonus_ok = await say(admin, 1, "Hədiyyə")
+                assert "yaradılsın" in bonus_ok.answer
+                bonus_done = await say(admin, 1, "Bəli, yarat")
+                assert await db.scalar(select(BonusReward).where(BonusReward.title == "Hədiyyə")) is not None
+
+                sett = await say(admin, 1, "Sistem adını dəyiş")
+                sett_ok = await say(admin, 1, "Bilik")
+                assert "Dəyişim" in sett_ok.answer
+                sett_done = await say(admin, 1, "Bəli, dəyiş")
+                row = await db.get(SystemSetting, "system_name")
+                assert row is not None and row.value == "Bilik"
+
+                deleted = await say(manager, 2, "Otağı sil")
+                assert "silinsin" in deleted.answer
+                assert await db.get(CourseRoom, 1) is not None
+                gone = await say(manager, 2, "Bəli, sil")
+                assert "silindi" in gone.answer
+                assert await db.get(CourseRoom, 1) is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
