@@ -15,6 +15,7 @@ from app.services.brain_exam_command import (
     parse_type,
     parse_variants,
     try_exam_create_command,
+    _patch_answers,
 )
 from app.services.brain_set_command import parse_set_command
 from app.services.system_brain import pack_message_content
@@ -47,6 +48,11 @@ def test_numbered_answers_cover_special_questions():
     parsed = parse_answers(text, "monitorinq_vi", ["A"])
     assert len(parsed["A"]) == 75
     assert key_errors("monitorinq_vi", parsed["A"]) is None
+
+
+def test_patch_reads_one_question():
+    assert _patch_answers("12-ci sual C", 60) == {12: "C"}
+    assert _patch_answers("1-ci sual C", 60) == {1: "C"}
 
 
 def test_pending_card_keeps_long_answer_state():
@@ -96,12 +102,33 @@ def test_voice_create_waits_for_confirm_then_writes_keys():
 
                 third = await try_exam_create_command(db, admin, "Bəli, yarat")
                 assert third is not None and "yaradıldı" in third.answer
+                db.add(SystemBrainMessage(user_id=1, role="local_assistant", content=pack_message_content(third.answer, third.cards)))
+                await db.commit()
                 exam = await db.scalar(select(Exam).order_by(Exam.id.desc()))
                 assert exam is not None
                 assert exam.question_count == 60
                 assert exam.grade_level == 4
                 keys = await db.scalar(select(func.count()).select_from(AnswerKey).where(AnswerKey.exam_id == exam.id))
                 assert keys == 60
+
+                ask = await try_exam_create_command(db, admin, "Son imtahanın cavab açarını dəyiş")
+                assert ask is not None and "sual" in ask.answer.lower()
+                db.add(SystemBrainMessage(user_id=1, role="local_assistant", content=pack_message_content(ask.answer, ask.cards)))
+                await db.commit()
+                confirm = await try_exam_create_command(db, admin, "1-ci sual C")
+                assert confirm is not None and "Yazım" in confirm.answer
+                db.add(SystemBrainMessage(user_id=1, role="local_assistant", content=pack_message_content(confirm.answer, confirm.cards)))
+                await db.commit()
+                saved = await try_exam_create_command(db, admin, "Bəli, yaz")
+                assert saved is not None and "yazıldı" in saved.answer
+                first = await db.scalar(
+                    select(AnswerKey).where(AnswerKey.exam_id == exam.id, AnswerKey.question_number == 1, AnswerKey.variant == "A")
+                )
+                second_q = await db.scalar(
+                    select(AnswerKey).where(AnswerKey.exam_id == exam.id, AnswerKey.question_number == 2, AnswerKey.variant == "A")
+                )
+                assert first is not None and first.correct_answer == "C"
+                assert second_q is not None and second_q.correct_answer == "B"
         finally:
             await engine.dispose()
 

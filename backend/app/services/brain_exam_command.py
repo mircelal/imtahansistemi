@@ -10,7 +10,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import AnswerKey, Course, User, UserRole
+from app.models.entities import AnswerKey, Course, Exam, User, UserRole
 from app.schemas.exams import BookletAnswerSeed, ExamCreate
 from app.services.answer_key_validation import validate_answer_key_item
 from app.services.exam_score_rules import get_rule
@@ -424,7 +424,7 @@ async def try_exam_create_command(db: AsyncSession, user: User, text: str) -> Br
     pending = await _last_draft(db, user)
     starting = looks_like_create(text)
     if pending is None and not starting:
-        return None
+        return await try_exam_key_command(db, user, text)
     if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
         if starting:
             return BrainActionResult(answer="İmtahanı administrator və ya menecer yarada bilər.", spoken_text="İcazə yoxdur.")
@@ -446,3 +446,249 @@ async def try_exam_create_command(db: AsyncSession, user: User, text: str) -> Br
     if prompt is not None and draft.stage == "confirm" and pending is not None and pending.stage == "confirm" and norm in _CONFIRM:
         return await _create(db, user, draft)
     return prompt
+
+
+_KEY_PENDING = "examkey:"
+_KEY_RE = re.compile(r"\b(cavab\s*acar\w*|acar\w*\s*(yaz|deyis|yenile)|duzgun\s+cavab)")
+_KEY_CONFIRM = {"beli", "beli yaz", "yaz", "tesdiq", "tesdiqle", "he", "ok"}
+
+
+@dataclass
+class KeyDraft:
+    exam_id: int | None = None
+    title: str | None = None
+    variant: str = "A"
+    scope: str = ""
+    patch: dict[str, str] = field(default_factory=dict)
+    stage: str = "exam"
+
+
+def looks_like_key(text: str) -> bool:
+    return bool(_KEY_RE.search(norm_az(text))) and not looks_like_create(text)
+
+
+def _key_ask(draft: KeyDraft, msg: str, spoken: str, options: list[str]) -> BrainActionResult:
+    cards = [{"kind": "reply", "title": o, "subtitle": o} for o in options]
+    cards.append({"kind": "pending", "title": "", "to": _KEY_PENDING + json.dumps(asdict(draft), ensure_ascii=False)})
+    return BrainActionResult(answer=msg, spoken_text=spoken, cards=cards)
+
+
+async def _last_key_draft(db: AsyncSession, user: User) -> KeyDraft | None:
+    from app.models.entities import SystemBrainMessage
+    from app.services.system_brain import unpack_message_content
+
+    row = await db.scalar(
+        select(SystemBrainMessage).where(SystemBrainMessage.user_id == user.id).order_by(SystemBrainMessage.id.desc()).limit(1)
+    )
+    if row is None or "assistant" not in row.role:
+        return None
+    for card in unpack_message_content(row.content)[1]:
+        to = str(card.get("to") or "")
+        if card.get("kind") == "pending" and to.startswith(_KEY_PENDING):
+            try:
+                return KeyDraft(**json.loads(to[len(_KEY_PENDING) :]))
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+async def _visible_exams(db: AsyncSession, user: User) -> list[Exam]:
+    from app.services.voice_brain_tools import scoped_course_ids
+
+    stmt = select(Exam).order_by(Exam.id.desc()).limit(40)
+    cids = await scoped_course_ids(db, user)
+    if cids is not None:
+        if not cids:
+            return []
+        stmt = stmt.where(Exam.course_id.in_(cids))
+    return list((await db.scalars(stmt)).all())
+
+
+def _match_exams(exams: list[Exam], text: str) -> list[Exam]:
+    norm = norm_az(text)
+    if re.search(r"\bson\s+imtahan", norm):
+        return exams[:1]
+    id_hit = re.search(r"\b(?:imtahan\s*)?(?:nomre|no|№)?\s*(\d{1,6})\b", norm)
+    if id_hit and ("imtahan" in norm or "nomre" in norm or "№" in text):
+        found = [ex for ex in exams if ex.id == int(id_hit.group(1))]
+        if found:
+            return found
+    hits = []
+    for ex in exams:
+        title = norm_az(ex.title)
+        if title and title in norm:
+            hits.append(ex)
+    if hits:
+        return hits
+    words = [w for w in norm.split() if len(w) >= 4 and w not in {"cavab", "acari", "acarini", "variant", "imtahan", "deyis", "yaz"}]
+    if not words:
+        return []
+    return [ex for ex in exams if all(w in norm_az(ex.title) for w in words[:3])]
+
+
+def _scope_of(text: str) -> str:
+    from app.services.blok_answer_scope import BLOK_ANSWER_SCOPES, normalize_block_scope
+
+    raw = text.upper().replace(" ", "")
+    for code, label in BLOK_ANSWER_SCOPES:
+        if code.replace(" ", "") in raw or normalize_block_scope(text) == code:
+            return code
+        if norm_az(label) and norm_az(label) in norm_az(text):
+            return code
+    return ""
+
+
+def _patch_answers(text: str, count: int) -> dict[int, str]:
+    out: dict[int, str] = {}
+    for m in re.finditer(
+        r"(\d{1,3})\s*-?\s*(?:ci|cu|nci|ncu|uncu)?\s*sual\w*.{0,28}?([A-Ea-e]{1,5}|\d+(?:[.,]\d+)?|-)",
+        text,
+        re.I,
+    ):
+        n = int(m.group(1))
+        if 1 <= n <= count:
+            raw = m.group(2)
+            out[n] = "-" if raw == "-" else raw.replace(",", ".").upper()
+    if out:
+        return out
+    return _numbered(text, count)
+
+
+async def _current_key(db: AsyncSession, exam: Exam, variant: str, scope: str) -> dict[int, str]:
+    rows = (
+        await db.scalars(
+            select(AnswerKey).where(
+                AnswerKey.exam_id == exam.id,
+                AnswerKey.variant == variant,
+                AnswerKey.block_scope == scope,
+            )
+        )
+    ).all()
+    return {int(r.question_number): str(r.correct_answer or "") for r in rows}
+
+
+async def try_exam_key_command(db: AsyncSession, user: User, text: str) -> BrainActionResult | None:
+    pending = await _last_key_draft(db, user)
+    starting = looks_like_key(text)
+    if pending is None and not starting:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
+        return BrainActionResult(answer="Cavab açarını administrator və ya menecer dəyişə bilər.", spoken_text="İcazə yoxdur.")
+    norm = norm_az(text)
+    if pending is not None and (norm in _CANCEL or norm.startswith("legv")):
+        return BrainActionResult(answer="Cavab açarı dəyişmədi.", spoken_text="Dayandırıldı.")
+    draft = pending or KeyDraft()
+    if pending is not None and pending.stage == "confirm" and norm in _KEY_CONFIRM:
+        return await _write_key(db, user, pending)
+
+    exams = await _visible_exams(db, user)
+    if draft.exam_id is None:
+        hits = _match_exams(exams, text)
+        if len(hits) == 1:
+            draft.exam_id, draft.title = hits[0].id, hits[0].title
+        elif len(hits) > 1:
+            draft.stage = "exam"
+            names = [f"{ex.title} №{ex.id}" for ex in hits[:6]]
+            return _key_ask(draft, "Hansı imtahanın cavab açarı?", "Hansı imtahan?", names)
+        else:
+            draft.stage = "exam"
+            if not exams:
+                return BrainActionResult(answer="Dəyişmək üçün imtahan tapılmadı.", spoken_text="İmtahan yoxdur.")
+            names = [f"{ex.title} №{ex.id}" for ex in exams[:6]]
+            return _key_ask(draft, "Hansı imtahanın cavab açarını dəyişək?", "Hansı imtahan?", names)
+    elif pending is not None and draft.stage == "exam":
+        hits = [ex for ex in exams if f"{ex.title} №{ex.id}" == text.strip() or norm_az(ex.title) in norm]
+        if len(hits) == 1:
+            draft.exam_id, draft.title = hits[0].id, hits[0].title
+
+    exam = await db.get(Exam, int(draft.exam_id))
+    if exam is None:
+        return BrainActionResult(answer="İmtahan tapılmadı.", spoken_text="İmtahan tapılmadı.")
+    variants = parse_variants(text)
+    if variants:
+        draft.variant = variants[0]
+    from app.services.blok_answer_scope import BLOK_ANSWER_SCOPES, exam_uses_blok_scopes
+
+    if exam_uses_blok_scopes(exam) and not draft.scope:
+        scope = _scope_of(text)
+        if not scope:
+            draft.stage = "scope"
+            return _key_ask(draft, "BLOK üçün hansı qrup?", "Hansı qrup?", [code for code, _ in BLOK_ANSWER_SCOPES])
+        draft.scope = scope
+    patch = _patch_answers(text, int(exam.question_count or 0))
+    if patch:
+        draft.patch.update({str(k): v for k, v in patch.items()})
+    if not draft.patch:
+        draft.stage = "answers"
+        return _key_ask(
+            draft,
+            f"{exam.title}, variant {draft.variant}: hansı sualın cavabı dəyişsin? Məsələn: 12-ci sual C. Bütün açarı da yaza bilərsiniz.",
+            "Hansı cavab dəyişsin?",
+            ["Ləğv et"],
+        )
+    draft.stage = "confirm"
+    bits = ", ".join(f"{n} → {draft.patch[n] or '—'}" for n in sorted(draft.patch, key=int)[:8])
+    extra = "" if len(draft.patch) <= 8 else f" və daha {len(draft.patch) - 8}"
+    return _key_ask(
+        draft,
+        f"{exam.title}, variant {draft.variant}: {bits}{extra}. Yazım?",
+        "Cavab açarını yazım?",
+        ["Bəli, yaz", "Ləğv et"],
+    )
+
+
+async def _write_key(db: AsyncSession, user: User, draft: KeyDraft) -> BrainActionResult:
+    from app.deps import ensure_exam_write
+    from app.routers.exams import save_answer_key
+    from app.schemas.exams import AnswerKeyItem
+    from app.services.answer_key_validation import open_kind_map_for_exam
+    from app.services.exam_lifecycle import assert_exam_content_editable
+
+    if draft.exam_id is None:
+        return BrainActionResult(answer="İmtahan seçilməyib.", spoken_text="İmtahan seçilməyib.")
+    try:
+        exam = await ensure_exam_write(int(draft.exam_id), user, db)
+        assert_exam_content_editable(exam)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else "Cavab açarı yazılmadı."
+        return BrainActionResult(answer=detail, spoken_text=detail)
+    count = int(exam.question_count or 0)
+    current = await _current_key(db, exam, draft.variant, draft.scope)
+    merged = dict(current)
+    for raw_n, raw_a in draft.patch.items():
+        merged[int(raw_n)] = "" if raw_a == "-" else raw_a
+    if len(merged) != count or any(n not in merged for n in range(1, count + 1)):
+        return BrainActionResult(
+            answer="Mövcud açar natamamdır. Bütün sualların cavabını birlikdə yazın.",
+            spoken_text="Açar natamamdır.",
+        )
+    kinds = await open_kind_map_for_exam(db, exam)
+    payload: list[AnswerKeyItem] = []
+    for n in range(1, count + 1):
+        answer = merged[n]
+        try:
+            validate_answer_key_item(
+                question_number=n,
+                correct_answer=answer,
+                points=1.0,
+                question=None,
+                options_per_question=int(exam.options_per_question or 4),
+                open_kind=kinds.get(n),
+            )
+        except HTTPException as exc:
+            detail = exc.detail if isinstance(exc.detail, str) else f"Sual {n} uyğun deyil."
+            return BrainActionResult(answer=str(detail), spoken_text=str(detail))
+        payload.append(AnswerKeyItem(question_number=n, correct_answer=answer, points=1.0))
+    try:
+        await save_answer_key(exam.id, payload, draft.variant, draft.scope, db, user)
+    except HTTPException as exc:
+        detail = exc.detail if isinstance(exc.detail, str) else "Cavab açarı yazılmadı."
+        return BrainActionResult(answer=detail, spoken_text=detail)
+    msg = f"{exam.title} üçün variant {draft.variant} cavab açarı yazıldı. {len(draft.patch)} sual dəyişdi."
+    return BrainActionResult(
+        answer=msg,
+        spoken_text=msg,
+        navigate_to=f"/exams/yarat?exam={exam.id}&wizardStep=2",
+        navigate_label="Cavab açarı",
+        cards=[{"kind": "exam", "title": exam.title, "subtitle": f"Variant {draft.variant}", "metric": "Açar →", "to": f"/exams/yarat?exam={exam.id}&wizardStep=2"}],
+    )
