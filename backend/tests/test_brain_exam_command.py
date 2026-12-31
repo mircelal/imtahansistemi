@@ -4,7 +4,7 @@ import pytest
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.models.entities import AnswerKey, Base, Exam, ExamType, SystemBrainMessage, User, UserRole
+from app.models.entities import AnswerKey, Base, Course, Exam, ExamType, Student, SystemBrainMessage, TicketOrder, User, UserRole
 from app.services.brain_exam_command import (
     ExamDraft,
     apply_text,
@@ -129,6 +129,62 @@ def test_voice_create_waits_for_confirm_then_writes_keys():
                 )
                 assert first is not None and first.correct_answer == "C"
                 assert second_q is not None and second_q.correct_answer == "B"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_voice_ticket_sale_waits_for_confirm():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, can_create_own_exams=True))
+                db.add(Student(id=1, course_id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=4, language_section="az"))
+                db.add(ExamType(slug="sinif", label="Sinif", is_active=True))
+                await db.commit()
+                manager = await db.get(User, 2)
+                db.add(
+                    Exam(
+                        id=4,
+                        course_id=1,
+                        title="IV sinif monitorinq (ARTİ)",
+                        question_count=60,
+                        options_per_question=5,
+                        columns_count=1,
+                        grade_level=4,
+                        exam_category="sinif",
+                        content_mode="answer_key_only",
+                        list_price_amount=5,
+                        created_by_id=2,
+                    )
+                )
+                await db.commit()
+
+                async def say(text: str):
+                    res = await try_exam_create_command(db, manager, text)
+                    assert res is not None
+                    db.add(SystemBrainMessage(user_id=2, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                first = await say("Son imtahana bilet sat")
+                assert "şagird" in first.answer.lower() or "Şagird" in first.answer
+                second = await say("Əli Vəliyev")
+                assert "FİN" in second.answer or "FIN" in second.answer
+                third = await say("1A2B3C4")
+                assert "Satım" in third.answer
+                assert (await db.scalar(select(func.count()).select_from(TicketOrder))) == 0
+                done = await say("Bəli, sat")
+                assert "satıldı" in done.answer
+                assert (await db.scalar(select(func.count()).select_from(TicketOrder))) == 1
         finally:
             await engine.dispose()
 

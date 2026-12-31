@@ -424,7 +424,12 @@ async def try_exam_create_command(db: AsyncSession, user: User, text: str) -> Br
     pending = await _last_draft(db, user)
     starting = looks_like_create(text)
     if pending is None and not starting:
-        return await try_exam_key_command(db, user, text)
+        key_res = await try_exam_key_command(db, user, text)
+        if key_res is not None:
+            return key_res
+        from app.services.brain_ticket_command import try_ticket_sale_command
+
+        return await try_ticket_sale_command(db, user, text)
     if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
         if starting:
             return BrainActionResult(answer="İmtahanı administrator və ya menecer yarada bilər.", spoken_text="İcazə yoxdur.")
