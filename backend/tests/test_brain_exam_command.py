@@ -1853,3 +1853,106 @@ def test_voice_second_batch_waits_for_confirm():
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_third_batch_waits_for_confirm(monkeypatch):
+    pytest.importorskip("aiosqlite")
+    from app.config import get_settings
+    from app.models.entities import BookletCatalogItem, BookletCourseOffer, BookletOrder
+    from app.services.course_menu import MENU_KEYS
+
+    monkeypatch.setattr(get_settings(), "booklet_course_sales_enabled", True)
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=list(MENU_KEYS)))
+                db.add(ExamSession(id=1, title="Sessiya", created_by_id=1, is_active=True))
+                db.add(Exam(id=4, course_id=1, session_id=1, title="Köhnə ad", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=2, is_active=True))
+                db.add(BookletCatalogItem(id=1, session_id=1, exam_id=4, exam_type_slug="monitorinq_vi", grade_level=6, title="Kitabça bir", object_key="k", is_published=True))
+                db.add(BookletCourseOffer(id=1, catalog_item_id=1, course_id=1, price_amount=0, currency="AZN", is_active=True))
+                await db.commit()
+                admin = await db.get(User, 1)
+                manager = await db.get(User, 2)
+
+                async def say(who, uid, text):
+                    res = await try_exam_create_command(db, who, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=uid, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                asked = await say(manager, 2, "İmtahan sualını əlavə et")
+                assert "mətn" in asked.answer
+                long = await say(manager, 2, "x" * 200)
+                assert "Qısa" in long.answer
+                stem = await say(manager, 2, "İki üstəgəl iki")
+                assert "cavab" in stem.answer.lower() or "Cavab" in stem.answer
+                ready = await say(manager, 2, "B")
+                assert "Əlavə" in ready.answer or "əlavə" in ready.answer
+                assert await db.scalar(select(func.count()).select_from(Question)) == 0
+                added = await say(manager, 2, "Bəli, əlavə et")
+                assert "əlavə" in added.answer
+                row = await db.scalar(select(Question).where(Question.exam_id == 4))
+                assert row is not None and row.stem == "İki üstəgəl iki"
+
+                edit = await say(manager, 2, "İmtahan sualını dəyiş")
+                assert "Neçənci" in edit.answer
+                num = await say(manager, 2, "1")
+                assert "mətn" in num.answer
+                edit_ready = await say(manager, 2, "Üç üstəgəl üç")
+                assert "olsun" in edit_ready.answer
+                row = await db.scalar(select(Question).where(Question.exam_id == 4))
+                assert row is not None and row.stem == "İki üstəgəl iki"
+                edited = await say(manager, 2, "Bəli, dəyiş")
+                assert "dəyişdi" in edited.answer
+                row = await db.scalar(select(Question).where(Question.exam_id == 4))
+                assert row is not None and row.stem == "Üç üstəgəl üç"
+
+                order = await say(manager, 2, "Kitabça sifarişi ver")
+                assert "sifariş" in order.answer
+                assert await db.scalar(select(func.count()).select_from(BookletOrder)) == 0
+                ordered = await say(manager, 2, "Bəli, sifariş et")
+                assert "verildi" in ordered.answer
+                pending = await db.scalar(select(BookletOrder))
+                assert pending is not None and pending.status == "pending"
+                confirm = await say(manager, 2, "Kitabça sifarişini təsdiqlə")
+                assert "təsdiqlənsin" in confirm.answer
+                confirmed = await say(manager, 2, "Bəli, təsdiqlə")
+                assert "təsdiqləndi" in confirmed.answer
+                pending = await db.scalar(select(BookletOrder))
+                assert pending is not None and pending.status == "confirmed"
+
+                menu = await say(admin, 1, "Menyu icazəsini dəyiş")
+                if "Hansı kurs" in menu.answer:
+                    menu = await say(admin, 1, "Test Kurs")
+                assert "Hansı menyu" in menu.answer
+                picked = await say(admin, 1, "Skan")
+                assert "açılsın" in picked.answer or "bağlansın" in picked.answer
+                close = await say(admin, 1, "Bağlansın")
+                assert "bağlansın" in close.answer and "Açıq qalacaq" in close.answer
+                course = await db.get(Course, 1)
+                assert course is not None and "scan" in course.menu_permissions
+                closed = await say(admin, 1, "Bəli, dəyiş")
+                assert "dəyişdi" in closed.answer
+                course = await db.get(Course, 1)
+                assert course is not None and "scan" not in course.menu_permissions
+
+                delete = await say(manager, 2, "İmtahan sualını sil")
+                assert "Neçənci" in delete.answer
+                delete_ready = await say(manager, 2, "1")
+                assert "silinsin" in delete_ready.answer
+                assert await db.scalar(select(Question).where(Question.exam_id == 4)) is not None
+                deleted = await say(manager, 2, "Bəli, sil")
+                assert "silindi" in deleted.answer
+                assert await db.scalar(select(Question).where(Question.exam_id == 4)) is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
