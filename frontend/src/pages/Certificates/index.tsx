@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { listPrograms, listScopes, ruleSummary } from "../../api/certificates";
 import Button from "../../components/ui/Button";
 import PageHeader from "../../components/ui/PageHeader";
@@ -17,8 +18,13 @@ const TABS: { id: Tab; label: string }[] = [
 ];
 
 export default function CertificatesPage() {
+  const [searchParams] = useSearchParams();
+  const examFromUrl = Number(searchParams.get("exam") || "0");
+  const programFromUrl = Number(searchParams.get("program") || "0");
+  const courseFromUrl = searchParams.get("course");
+  const tabFromUrl = searchParams.get("tab");
   const scopesQ = useQuery({ queryKey: ["cert-scopes"], queryFn: listScopes });
-  const [scopeKey, setScopeKey] = useState<string | null>(null);
+  const [scopeKey, setScopeKey] = useState<string | null>(courseFromUrl);
   const scopes = scopesQ.data ?? [];
   const scope = scopes.find((s) => String(s.course_id) === scopeKey) ?? scopes[0];
   const courseId = scope?.course_id ?? null;
@@ -34,8 +40,20 @@ export default function CertificatesPage() {
   const program = typeof selected === "number" ? programs.find((p) => p.id === selected) ?? null : null;
 
   useEffect(() => {
+    if (courseFromUrl) setScopeKey(courseFromUrl);
+  }, [courseFromUrl]);
+
+  useEffect(() => {
+    if (programFromUrl > 0 && programs.some((p) => p.id === programFromUrl)) {
+      setSelected(programFromUrl);
+      return;
+    }
     if (selected === null && programs.length) setSelected(programs[0]!.id);
-  }, [programs, selected]);
+  }, [programs, selected, programFromUrl]);
+
+  useEffect(() => {
+    if (tabFromUrl === "issued" || tabFromUrl === "manual" || tabFromUrl === "settings") setTab(tabFromUrl);
+  }, [tabFromUrl]);
 
   return (
     <div className="page-container space-y-5 pb-12">
@@ -119,7 +137,7 @@ export default function CertificatesPage() {
               onSaved={(p) => setSelected(p?.id ?? null)}
             />
           ) : null}
-          {tab === "issued" ? <IssuedList programId={program.id} /> : null}
+          {tab === "issued" ? <IssuedList programId={program.id} examId={examFromUrl > 0 ? examFromUrl : null} /> : null}
           {tab === "manual" ? <ManualIssue programId={program.id} /> : null}
         </>
       ) : null}

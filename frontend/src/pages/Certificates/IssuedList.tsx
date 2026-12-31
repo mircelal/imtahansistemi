@@ -13,7 +13,7 @@ import Button from "../../components/ui/Button";
 import { hig } from "../../design/tokens";
 import { inputCls } from "./styles";
 
-export default function IssuedList({ programId }: { programId: number }) {
+export default function IssuedList({ programId, examId = null }: { programId: number; examId?: number | null }) {
   const qc = useQueryClient();
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("");
@@ -63,11 +63,11 @@ export default function IssuedList({ programId }: { programId: number }) {
       </div>
       {msg ? <p className="text-[14px] text-[#16855a]">{msg}</p> : null}
       {listQ.isLoading ? <div className="h-24 animate-pulse rounded-2xl bg-[#e8e8ed]" /> : null}
-      {listQ.data && listQ.data.length === 0 ? (
+      {listQ.data && (examId ? listQ.data.filter((c) => c.exam_id === examId) : listQ.data).length === 0 ? (
         <p className="text-[14px] text-[#6e6e73]">Hələ sertifikat verilməyib.</p>
       ) : null}
       <ul className="divide-y divide-[rgb(60_60_67/0.12)]">
-        {(listQ.data || []).map((c) => (
+        {(examId ? (listQ.data || []).filter((c) => c.exam_id === examId) : listQ.data || []).map((c) => (
           <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
             <div className="min-w-0">
               <p className="text-[15px] font-semibold text-[#1d1d1f]">
