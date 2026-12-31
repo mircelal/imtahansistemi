@@ -37,8 +37,65 @@ function escapeHtml(value: string) {
   return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 }
 
-/** PDF səhifələrini kitabça çapı kimi şəkilə çevirib printer pəncərəsini açır. */
-export async function printPdfBlob(
+/** Chrome/Edge PDF-i özü çap edir: səhifə ölçüsü dəqiq qalır və brauzerin başlıq/altlıq yazıları çıxmır. */
+function canPrintPdfNatively() {
+  const ua = navigator.userAgent;
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return false;
+  if ("pdfViewerEnabled" in navigator && navigator.pdfViewerEnabled === false) return false;
+  return /Chrome\/\d+/.test(ua);
+}
+
+async function printPdfNative(blob: Blob, title: string, signal?: AbortSignal) {
+  const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
+  const iframe = document.createElement("iframe");
+  iframe.title = title;
+  iframe.style.cssText = "position:fixed;left:-10000px;top:0;width:800px;height:1000px;border:0";
+  const cleanup = () => {
+    URL.revokeObjectURL(url);
+    iframe.remove();
+  };
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (fn: () => void) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        signal?.removeEventListener("abort", stop);
+        fn();
+      };
+      const timer = window.setTimeout(() => finish(() => reject(new Error("Çap pəncərəsi açıla bilmədi"))), 60_000);
+      const stop = () => finish(() => reject(new DOMException("Aborted", "AbortError")));
+      signal?.addEventListener("abort", stop, { once: true });
+      iframe.onload = () => {
+        // PDF baxıcısı yükdən sonra bir az gec hazır olur.
+        window.setTimeout(() => finish(resolve), 500);
+      };
+      iframe.onerror = () => finish(() => reject(new Error("Çap pəncərəsi açıla bilmədi")));
+      iframe.src = url;
+      document.body.appendChild(iframe);
+    });
+  } catch (e) {
+    cleanup();
+    if (signal?.aborted) return;
+    throw e;
+  }
+  if (signal?.aborted) {
+    cleanup();
+    return;
+  }
+  const win = iframe.contentWindow;
+  if (!win) {
+    cleanup();
+    throw new Error("Çap pəncərəsi açıla bilmədi");
+  }
+  win.onafterprint = cleanup;
+  win.focus();
+  win.print();
+  window.setTimeout(cleanup, 120_000);
+}
+
+async function printPdfRaster(
   blob: Blob,
   title: string,
   onProgress?: (done: number, total: number) => void,
@@ -158,4 +215,22 @@ export async function printPdfBlob(
   iframe.contentWindow.focus();
   iframe.contentWindow.print();
   window.setTimeout(cleanup, 120_000);
+}
+
+export async function printPdfBlob(
+  blob: Blob,
+  title: string,
+  onProgress?: (done: number, total: number) => void,
+  signal?: AbortSignal,
+) {
+  if (canPrintPdfNatively()) {
+    try {
+      await printPdfNative(blob, title, signal);
+      return;
+    } catch (e) {
+      if (signal?.aborted) return;
+      if (e instanceof DOMException && e.name === "AbortError") return;
+    }
+  }
+  await printPdfRaster(blob, title, onProgress, signal);
 }
