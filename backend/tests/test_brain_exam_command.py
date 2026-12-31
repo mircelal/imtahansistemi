@@ -754,6 +754,64 @@ def test_voice_price_waits_for_confirm():
     asyncio.run(run())
 
 
+def test_voice_exam_time_waits_for_confirm():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["sales"]))
+                db.add(ExamSession(id=1, title="Sessiya 1", created_by_id=2))
+                db.add(ExamSessionCourse(session_id=1, course_id=1))
+                db.add(
+                    Exam(
+                        id=4,
+                        session_id=1,
+                        title="VI sinif monitorinq",
+                        question_count=2,
+                        options_per_question=5,
+                        columns_count=1,
+                        grade_level=6,
+                        created_by_id=2,
+                        is_active=True,
+                        b2c_sale_published=True,
+                        b2c_sale_all_courses=True,
+                        list_price_amount=5.0,
+                    )
+                )
+                db.add(ExamTicket(id=8, course_id=1, exam_id=4, title="Bilet", price_amount=5.0, is_active=True))
+                await db.commit()
+                manager = await db.get(User, 2)
+
+                async def say(text: str):
+                    res = await try_exam_create_command(db, manager, text)
+                    assert res is not None
+                    db.add(SystemBrainMessage(user_id=2, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                first = await say("Başlama vaxtını dəyiş")
+                assert "təyin edilməyib" in first.answer
+                asked = await say("15.01.2028 10:00")
+                assert "Dəyişim" in asked.answer and "15.01.2028 10:00" in asked.answer
+                ticket = await db.get(ExamTicket, 8)
+                assert ticket is not None and ticket.event_starts_at is None
+                done = await say("Bəli, dəyiş")
+                assert done.navigate_to == "/sales-tools"
+                ticket = await db.get(ExamTicket, 8)
+                assert ticket is not None and ticket.event_starts_at is not None
+                assert ticket.event_starts_at.hour == 6
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
 def test_voice_application_waits_for_confirm():
     pytest.importorskip("aiosqlite")
 
