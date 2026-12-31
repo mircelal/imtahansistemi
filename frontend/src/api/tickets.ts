@@ -308,12 +308,24 @@ const SOLD_PDF_NAME: Record<SoldPdfParts, string> = {
   both: "kitabca-ve-cavab-karti.pdf",
 };
 
+export function soldPdfName(parts: SoldPdfParts) {
+  return SOLD_PDF_NAME[parts];
+}
+
 export async function downloadCourseSoldCovers(
   courseId: number,
   params?: CourseSalesListParams,
   parts: SoldPdfParts = "both"
 ) {
   await saveGet(`/api/courses/${courseId}/sales/covers.pdf`, { ...params, parts }, SOLD_PDF_NAME[parts], "application/pdf");
+}
+
+export async function fetchCourseSoldCovers(courseId: number, params: CourseSalesListParams, parts: SoldPdfParts) {
+  const res = await api.get(`/api/courses/${courseId}/sales/covers.pdf`, {
+    params: { ...params, parts },
+    responseType: "blob",
+  });
+  return new Blob([res.data], { type: "application/pdf" });
 }
 
 export async function fetchCourseCoverUrl(courseId: number, orderId: number) {

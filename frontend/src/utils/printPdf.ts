@@ -1,4 +1,6 @@
 const PRINT_DPI = 180;
+// Toplu ixrac minlərlə kart qaytara bilər; hamısını şəkilə çevirmək brauzeri dondurar.
+const MAX_PRINT_PAGES = 600;
 
 // `?worker&url` faylı .js kimi çıxarır — nginx .mjs üçün JavaScript MIME tipi vermir.
 const assetUrls = import.meta.glob<string>(
@@ -34,7 +36,12 @@ function escapeHtml(value: string) {
 }
 
 /** PDF səhifələrini kitabça çapı kimi şəkilə çevirib printer pəncərəsini açır. */
-export async function printPdfBlob(blob: Blob, title: string, onProgress?: (done: number, total: number) => void) {
+export async function printPdfBlob(
+  blob: Blob,
+  title: string,
+  onProgress?: (done: number, total: number) => void,
+  signal?: AbortSignal,
+) {
   const data = new Uint8Array(await blob.arrayBuffer());
   const { getDocument } = await loadPdfJs();
   const loading = getDocument({ data, BinaryDataFactory: PdfAssetFactory, useWorkerFetch: false });
@@ -43,12 +50,18 @@ export async function printPdfBlob(blob: Blob, title: string, onProgress?: (done
   const release = () => urls.forEach((u) => URL.revokeObjectURL(u));
   try {
     const pdf = await loading.promise;
+    if (pdf.numPages > MAX_PRINT_PAGES) {
+      throw new Error(
+        `Faylda ${pdf.numPages} səhifə var. Bir dəfəyə ən çox ${MAX_PRINT_PAGES} səhifə çap etmək olar. Filtri daraldın və ya «PDF endir» düyməsindən istifadə edin.`,
+      );
+    }
     const scale = PRINT_DPI / 72;
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Çap səhifəsi hazırlanmadı");
     onProgress?.(0, pdf.numPages);
     for (let i = 1; i <= pdf.numPages; i += 1) {
+      if (signal?.aborted) break;
       const page = await pdf.getPage(i);
       const base = page.getViewport({ scale: 1 });
       const viewport = page.getViewport({ scale });
@@ -71,6 +84,10 @@ export async function printPdfBlob(blob: Blob, title: string, onProgress?: (done
     throw e;
   } finally {
     await loading.destroy();
+  }
+  if (signal?.aborted) {
+    release();
+    return;
   }
   if (!pages.length) throw new Error("Çap səhifəsi hazırlanmadı");
 
@@ -109,10 +126,28 @@ export async function printPdfBlob(blob: Blob, title: string, onProgress?: (done
   doc.close();
 
   try {
-    await Promise.all(Array.from(doc.querySelectorAll("img")).map((img) => img.decode()));
+    // decode() bütün səhifələri açılmış halda yaddaşda saxlayır, ona görə yalnız yüklənməni gözləyirik.
+    await Promise.all(
+      Array.from(doc.querySelectorAll("img")).map(
+        (img) =>
+          new Promise<void>((resolve, reject) => {
+            if (img.complete) {
+              if (img.naturalWidth) resolve();
+              else reject(new Error("image"));
+            } else {
+              img.onload = () => resolve();
+              img.onerror = () => reject(new Error("image"));
+            }
+          }),
+      ),
+    );
   } catch {
     cleanup();
     throw new Error("Çap səhifəsi hazırlanmadı");
+  }
+  if (signal?.aborted) {
+    cleanup();
+    return;
   }
 
   iframe.contentWindow.onafterprint = cleanup;

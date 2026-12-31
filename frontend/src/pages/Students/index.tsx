@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import {
   downloadAdminSoldCovers,
   downloadAdminSoldExcel,
+  fetchAdminSoldCovers,
   listAdminTicketOrders,
   type AdminTicketOrder,
 } from "../../api/adminTicketOrders";
@@ -23,7 +24,9 @@ import {
   downloadCourseSalePack,
   fetchCourseCoverUrl,
   fetchCourseSalePack,
+  fetchCourseSoldCovers,
   listCourseSales,
+  soldPdfName,
   type CourseSale,
 } from "../../api/tickets";
 import { SALE_EXAM_OPTIONS, formatSaleExamType, foreignLanguageLabel } from "../../components/tickets/saleProfile";
@@ -134,7 +137,7 @@ export default function StudentsPage() {
   const [selectedOrderIds, setSelectedOrderIds] = useState<Set<number>>(() => new Set());
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [cover, setCover] = useState<{ name: string; url: string } | null>(null);
-  const [cardPrint, setCardPrint] = useState<{ name: string; url: string; file: string } | null>(null);
+  const [cardPrint, setCardPrint] = useState<{ title: string; url: string; file: string } | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"excel" | "pdf-cover" | "sheet" | "both" | "cover" | null>(null);
 
@@ -380,12 +383,24 @@ export default function StudentsPage() {
     },
   });
 
+  const openCardPrint = (blob: Blob, title: string, file: string) => {
+    setCardPrint((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url);
+      return { title, url: URL.createObjectURL(blob), file };
+    });
+  };
+
   const runExport = async (kind: "excel" | "cover" | "sheet" | "both") => {
     if (!canList) return;
     setBusy(kind === "cover" ? "pdf-cover" : kind);
     setExportError(null);
     try {
-      if (allCourses) {
+      if (kind === "sheet" || kind === "both") {
+        const blob = allCourses
+          ? await fetchAdminSoldCovers(exportParams, kind)
+          : await fetchCourseSoldCovers(Number(filters.courseId), exportParams, kind);
+        openCardPrint(blob, kind === "sheet" ? "Cavab kartları" : "Kitabça üzlükləri və cavab kartları", soldPdfName(kind));
+      } else if (allCourses) {
         if (kind === "excel") await downloadAdminSoldExcel(exportParams);
         else await downloadAdminSoldCovers(exportParams, kind);
       } else {
@@ -435,10 +450,7 @@ export default function StudentsPage() {
       }
       const blob = await fetchCourseSalePack(row.courseId, row.id, parts);
       const file = `${row.name} — ${parts === "sheet" ? "cavab kartı" : "kitabça və cavab kartı"}.pdf`;
-      setCardPrint((prev) => {
-        if (prev) URL.revokeObjectURL(prev.url);
-        return { name: row.name, url: URL.createObjectURL(blob), file };
-      });
+      openCardPrint(blob, `${row.name} — cavab kartı`, file);
     } catch (e) {
       setExportError(await readExportError(e));
     } finally {
@@ -709,7 +721,7 @@ export default function StudentsPage() {
 
       {cardPrint ? (
         <AnswerCardPrintSheet
-          title={`${cardPrint.name} — cavab kartı`}
+          title={cardPrint.title}
           url={cardPrint.url}
           downloadName={cardPrint.file}
           onClose={() => {

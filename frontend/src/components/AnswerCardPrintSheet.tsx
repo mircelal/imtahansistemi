@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { printPdfBlob } from "../utils/printPdf";
 
 type Props = {
@@ -12,15 +12,20 @@ export default function AnswerCardPrintSheet({ title, url, downloadName, onClose
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [progress, setProgress] = useState("");
+  const abortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const onPrint = async () => {
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
     setBusy(true);
     setErr(null);
     try {
       const blob = await fetch(url).then((r) => r.blob());
-      await printPdfBlob(blob, title, (done, total) => setProgress(` ${done}/${total}`));
+      await printPdfBlob(blob, title, (done, total) => setProgress(` ${done}/${total}`), ctrl.signal);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "Çap alınmadı");
+      if (!ctrl.signal.aborted) setErr(e instanceof Error ? e.message : "Çap alınmadı");
     } finally {
       setBusy(false);
       setProgress("");

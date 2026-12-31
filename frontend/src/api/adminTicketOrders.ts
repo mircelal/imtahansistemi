@@ -98,12 +98,16 @@ export async function downloadAdminSoldExcel(params?: AdminTicketOrdersParams) {
   URL.revokeObjectURL(url);
 }
 
+export async function fetchAdminSoldCovers(params: AdminTicketOrdersParams | undefined, parts: "cover" | "sheet" | "both") {
+  const res = await api.get("/api/admin/ticket-orders/covers.pdf", { params: { ...params, parts }, responseType: "blob" });
+  return new Blob([res.data], { type: "application/pdf" });
+}
+
 export async function downloadAdminSoldCovers(
   params?: AdminTicketOrdersParams,
   parts: "cover" | "sheet" | "both" = "both"
 ) {
-  const res = await api.get("/api/admin/ticket-orders/covers.pdf", { params: { ...params, parts }, responseType: "blob" });
-  const blob = new Blob([res.data], { type: "application/pdf" });
+  const blob = await fetchAdminSoldCovers(params, parts);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
