@@ -432,6 +432,11 @@ async def try_exam_create_command(db: AsyncSession, user: User, text: str) -> Br
         sale_res = await try_ticket_sale_command(db, user, text)
         if sale_res is not None:
             return sale_res
+        from app.services.brain_listing_state_command import try_listing_state_command
+
+        state_res = await try_listing_state_command(db, user, text)
+        if state_res is not None:
+            return state_res
         from app.services.brain_listing_command import try_listing_command
 
         listing_res = await try_listing_command(db, user, text)

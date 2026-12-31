@@ -866,6 +866,72 @@ def test_voice_listing_waits_for_confirm():
     asyncio.run(run())
 
 
+def test_voice_listing_state_waits_for_confirm():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["sales"]))
+                db.add(ExamSession(id=1, title="Sessiya 1", created_by_id=2))
+                db.add(ExamSessionCourse(session_id=1, course_id=1))
+                db.add(
+                    Exam(
+                        id=4,
+                        session_id=1,
+                        title="VI sinif monitorinq",
+                        question_count=2,
+                        options_per_question=5,
+                        columns_count=1,
+                        grade_level=6,
+                        created_by_id=2,
+                        is_active=True,
+                        b2c_sale_published=True,
+                        b2c_sale_all_courses=True,
+                        list_price_amount=5.0,
+                    )
+                )
+                db.add(
+                    CourseExamListing(
+                        id=7,
+                        course_id=1,
+                        exam_id=4,
+                        session_id=1,
+                        exam_type_slug="monitorinq",
+                        default_price_amount=5.0,
+                        currency="AZN",
+                        is_active=True,
+                    )
+                )
+                await db.commit()
+                manager = await db.get(User, 2)
+
+                async def say(text: str):
+                    res = await try_exam_create_command(db, manager, text)
+                    assert res is not None
+                    db.add(SystemBrainMessage(user_id=2, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                asked = await say("Satışı deaktiv et")
+                assert "Deaktiv edim" in asked.answer
+                listing = await db.get(CourseExamListing, 7)
+                assert listing is not None and listing.is_active
+                done = await say("Bəli, deaktiv et")
+                assert done.navigate_to == "/courses/1?tab=exam-sales"
+                listing = await db.get(CourseExamListing, 7)
+                assert listing is not None and not listing.is_active
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
 def test_voice_exam_time_waits_for_confirm():
     pytest.importorskip("aiosqlite")
 
