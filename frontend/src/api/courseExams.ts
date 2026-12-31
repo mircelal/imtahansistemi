@@ -54,15 +54,15 @@ export async function createCourseExam(body: {
   return data;
 }
 
-export async function downloadCourseExamCard(exam: CourseExam, title = "", subtitle = "") {
+export async function fetchCourseExamCard(exam: CourseExam, title = "", subtitle = "") {
   const ticket = exam.sale_mode === "ticket";
   const url = ticket ? `/api/courses/${exam.course_id}/sales/covers.pdf` : `/api/course-exams/${exam.exam_id}/card.pdf`;
   const params = ticket
     ? { exam_id: exam.exam_id, parts: "sheet" }
     : { course_id: exam.course_id, title, subtitle };
-  let blob: Blob;
   try {
-    blob = (await api.get<Blob>(url, { params, responseType: "blob" })).data;
+    const blob = (await api.get<Blob>(url, { params, responseType: "blob" })).data;
+    return new Blob([blob], { type: "application/pdf" });
   } catch (err) {
     const data = (err as { response?: { data?: unknown } }).response?.data;
     if (data instanceof Blob) {
@@ -76,10 +76,8 @@ export async function downloadCourseExamCard(exam: CourseExam, title = "", subti
     }
     throw err;
   }
-  const href = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
-  const a = document.createElement("a");
-  a.href = href;
-  a.download = `${exam.title.replace(/[\\/:*?"<>|]+/g, "-")} — cavab kartı.pdf`;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(href), 1000);
+}
+
+export function courseExamCardFileName(exam: CourseExam) {
+  return `${exam.title.replace(/[\\/:*?"<>|]+/g, "-")} — cavab kartı.pdf`;
 }

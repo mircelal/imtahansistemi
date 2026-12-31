@@ -22,6 +22,7 @@ import {
   downloadCourseSoldExcel,
   downloadCourseSalePack,
   fetchCourseCoverUrl,
+  fetchCourseSalePack,
   listCourseSales,
   type CourseSale,
 } from "../../api/tickets";
@@ -30,6 +31,7 @@ import StudentDetailDrawer from "../../components/students/StudentDetailDrawer";
 import StudentsFilters, { type StudentsFilterState } from "../../components/students/StudentsFilters";
 import EmptyState from "../../components/ui/EmptyState";
 import PageHeader from "../../components/ui/PageHeader";
+import AnswerCardPrintSheet from "../../components/AnswerCardPrintSheet";
 import { useAuthStore } from "../../store/authStore";
 
 type SoldStudentRow = {
@@ -132,6 +134,7 @@ export default function StudentsPage() {
   const [selectedOrderIds, setSelectedOrderIds] = useState<Set<number>>(() => new Set());
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [cover, setCover] = useState<{ name: string; url: string } | null>(null);
+  const [cardPrint, setCardPrint] = useState<{ name: string; url: string; file: string } | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [busy, setBusy] = useState<"excel" | "pdf-cover" | "sheet" | "both" | "cover" | null>(null);
 
@@ -426,7 +429,16 @@ export default function StudentsPage() {
     setBusy("cover");
     setExportError(null);
     try {
-      await downloadCourseSalePack(row.courseId, row.id, row.name, parts);
+      if (parts === "cover") {
+        await downloadCourseSalePack(row.courseId, row.id, row.name, parts);
+        return;
+      }
+      const blob = await fetchCourseSalePack(row.courseId, row.id, parts);
+      const file = `${row.name} — ${parts === "sheet" ? "cavab kartı" : "kitabça və cavab kartı"}.pdf`;
+      setCardPrint((prev) => {
+        if (prev) URL.revokeObjectURL(prev.url);
+        return { name: row.name, url: URL.createObjectURL(blob), file };
+      });
     } catch (e) {
       setExportError(await readExportError(e));
     } finally {
@@ -694,6 +706,18 @@ export default function StudentsPage() {
           </div>
         </section>
       )}
+
+      {cardPrint ? (
+        <AnswerCardPrintSheet
+          title={`${cardPrint.name} — cavab kartı`}
+          url={cardPrint.url}
+          downloadName={cardPrint.file}
+          onClose={() => {
+            URL.revokeObjectURL(cardPrint.url);
+            setCardPrint(null);
+          }}
+        />
+      ) : null}
 
       {cover ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={closeCover}>

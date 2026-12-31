@@ -17,6 +17,7 @@ import { listAnswerSheetPresets } from "../../api/sheetPresets";
 import { listExamSessions } from "../../api/examSessions";
 import { catalogCardConfig, catalogCardPdf } from "../../api/sheetStocks";
 import Button from "../../components/ui/Button";
+import AnswerCardPrintSheet from "../../components/AnswerCardPrintSheet";
 import { collapseKindRuns, kindRunCoverageError, type KindRun } from "../Exams/kindRuns";
 import {
   BIND_ANSWER_SHEET_TO_EXAM,
@@ -299,6 +300,7 @@ export default function ExamStructureEditor({ examId, onOpenDesigner, course }: 
   const [cardSheet, setCardSheet] = useState<string | null>(null);
   const [cardPdfUrl, setCardPdfUrl] = useState<string | null>(null);
   const [cardSessionId, setCardSessionId] = useState<number | null>(null);
+  const [printOpen, setPrintOpen] = useState(false);
 
   const sessionsQ = useQuery({
     queryKey: ["exam-sessions", "card-pick"],
@@ -940,8 +942,11 @@ export default function ExamStructureEditor({ examId, onOpenDesigner, course }: 
               {savingToPresets ? "Saxlanılır…" : "Yaddaşa vur (Şablonlara əlavə et)"}
             </Button>
             )}
-            <Button type="button" onClick={downloadCurrentPdf}>
+            <Button type="button" variant="secondary" onClick={downloadCurrentPdf}>
               PDF endir
+            </Button>
+            <Button type="button" onClick={() => setPrintOpen(true)}>
+              Çap et
             </Button>
           </div>
           <iframe
@@ -949,6 +954,14 @@ export default function ExamStructureEditor({ examId, onOpenDesigner, course }: 
             src={cardPdfUrl}
             className="h-[720px] w-full rounded-[12px] border border-[#d2d2d7] bg-white"
           />
+          {printOpen ? (
+            <AnswerCardPrintSheet
+              title={title.trim() || readyCardName || "Cavab kartı"}
+              url={cardPdfUrl}
+              downloadName={`${(title.trim() || readyCardName || "cavab-karti").replace(/[\\/:*?"<>|]+/g, "-")}.pdf`}
+              onClose={() => setPrintOpen(false)}
+            />
+          ) : null}
         </div>
       ) : null}
       <div className="flex flex-wrap items-center justify-end gap-2">

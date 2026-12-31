@@ -30,6 +30,7 @@ import { useAuthStore } from "../../store/authStore";
 import { DEFAULT_SHEET_CONFIG } from "./hooks/useSheetConfig";
 import { dimStandardTemplate, fieldsToApiPayload } from "./layoutBlockModel";
 import { formatDate } from "../../utils/dateFormat";
+import { printPdfBlob } from "../../utils/printPdf";
 
 type StatCardProps = {
   label: string;
@@ -78,6 +79,7 @@ export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?
     loading: boolean;
     error: string | null;
   } | null>(null);
+  const [printBusy, setPrintBusy] = useState(false);
 
   const closePdfModal = () => {
     setPdfModal((prev) => {
@@ -725,10 +727,27 @@ export default function AnswerSheetDesignerHub({ embedded = false }: { embedded?
                     >
                       Yeni tabda aç
                     </a>
+                    <button
+                      type="button"
+                      disabled={printBusy}
+                      onClick={() => {
+                        const url = pdfModal.url;
+                        if (!url) return;
+                        setPrintBusy(true);
+                        void fetch(url)
+                          .then((r) => r.blob())
+                          .then((blob) => printPdfBlob(blob, pdfModal.preset.name))
+                          .catch((err) => window.alert(getApiErrorMessage(err) || "Çap alınmadı"))
+                          .finally(() => setPrintBusy(false));
+                      }}
+                      className="rounded-lg bg-[#007aff] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0066d6] disabled:opacity-50"
+                    >
+                      {printBusy ? "Çap hazırlanır…" : "Çap et"}
+                    </button>
                     <a
                       href={pdfModal.url}
                       download={`sablon-${pdfModal.preset.id}.pdf`}
-                      className="rounded-lg bg-[#007aff] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#0066d6]"
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
                     >
                       PDF endir
                     </a>

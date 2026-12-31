@@ -5,12 +5,14 @@ import { getApiErrorMessage } from "../api/answerSheets";
 import { listCourses } from "../api/courses";
 import {
   COURSE_EXAM_MODE_LABEL,
+  courseExamCardFileName,
   createCourseExam,
-  downloadCourseExamCard,
+  fetchCourseExamCard,
   listCourseExamFormats,
   listCourseExams,
   type CourseExam,
 } from "../api/courseExams";
+import AnswerCardPrintSheet from "./AnswerCardPrintSheet";
 import ProtectedBookletViewer from "../pages/QuestionBooklets/ProtectedBookletViewer";
 import Badge from "./ui/Badge";
 import Button from "./ui/Button";
@@ -120,7 +122,16 @@ function ExamRow({ exam, onPdf }: { exam: CourseExam; onPdf: () => void }) {
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
   const [subtitle, setSubtitle] = useState(exam.title.slice(0, 120));
-  const card = useMutation({ mutationFn: () => downloadCourseExamCard(exam, title, subtitle) });
+  const [preview, setPreview] = useState<{ url: string; name: string } | null>(null);
+  const card = useMutation({
+    mutationFn: () => fetchCourseExamCard(exam, title, subtitle),
+    onSuccess: (blob) => {
+      setPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev.url);
+        return { url: URL.createObjectURL(blob), name: courseExamCardFileName(exam) };
+      });
+    },
+  });
   const ticket = exam.sale_mode === "ticket";
   const price = ticket ? "skan pulsuz" : exam.scan_price ? `hər skan ${exam.scan_price.toFixed(2)} AZN` : "skan pulsuz";
 
@@ -166,10 +177,21 @@ function ExamRow({ exam, onPdf }: { exam: CourseExam; onPdf: () => void }) {
             Alt sətir
             <input className={input} maxLength={120} value={subtitle} onChange={(e) => setSubtitle(e.target.value)} />
           </label>
-          <Button disabled={card.isPending} onClick={() => card.mutate()}>{card.isPending ? "Hazırlanır…" : "PDF endir"}</Button>
+          <Button disabled={card.isPending} onClick={() => card.mutate()}>{card.isPending ? "Hazırlanır…" : "Bax və çap et"}</Button>
         </div>
       ) : null}
       {card.isError ? <p className="text-[13px] text-[#d70015]">{errText(card.error)}</p> : null}
+      {preview ? (
+        <AnswerCardPrintSheet
+          title={`${exam.title} — cavab kartı`}
+          url={preview.url}
+          downloadName={preview.name}
+          onClose={() => {
+            URL.revokeObjectURL(preview.url);
+            setPreview(null);
+          }}
+        />
+      ) : null}
     </li>
   );
 }

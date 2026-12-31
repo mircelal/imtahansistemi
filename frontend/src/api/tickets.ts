@@ -321,6 +321,14 @@ export async function fetchCourseCoverUrl(courseId: number, orderId: number) {
   return URL.createObjectURL(res.data);
 }
 
+export async function fetchCourseSalePack(courseId: number, orderId: number, parts: SoldPdfParts = "both") {
+  const res = await api.get(`/api/courses/${courseId}/sales/${orderId}/cover.pdf`, {
+    params: { parts },
+    responseType: "blob",
+  });
+  return new Blob([res.data], { type: "application/pdf" });
+}
+
 export async function downloadCourseSalePack(
   courseId: number,
   orderId: number,

@@ -1,0 +1,122 @@
+const PRINT_DPI = 180;
+
+// `?worker&url` faylı .js kimi çıxarır — nginx .mjs üçün JavaScript MIME tipi vermir.
+const assetUrls = import.meta.glob<string>(
+  [
+    "/node_modules/pdfjs-dist/wasm/{jbig2,openjpeg,jbig2_nowasm_fallback,openjpeg_nowasm_fallback}.*",
+    "/node_modules/pdfjs-dist/standard_fonts/*.{pfb,ttf}",
+  ],
+  { query: "?url", import: "default", eager: true },
+);
+const assets = new Map(Object.entries(assetUrls).map(([path, url]) => [path.split("/").pop(), url]));
+
+class PdfAssetFactory {
+  async fetch({ filename }: { filename: string }) {
+    const url = assets.get(filename);
+    if (!url) throw new Error(`PDF resursu yoxdur: ${filename}`);
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`PDF resursu yüklənmədi: ${filename}`);
+    return new Uint8Array(await res.arrayBuffer());
+  }
+}
+
+async function loadPdfJs() {
+  const [pdfjs, worker] = await Promise.all([
+    import("pdfjs-dist/legacy/build/pdf.mjs"),
+    import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker&url"),
+  ]);
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+  return pdfjs;
+}
+
+function escapeHtml(value: string) {
+  return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+}
+
+/** PDF səhifələrini kitabça çapı kimi şəkilə çevirib printer pəncərəsini açır. */
+export async function printPdfBlob(blob: Blob, title: string, onProgress?: (done: number, total: number) => void) {
+  const data = new Uint8Array(await blob.arrayBuffer());
+  const { getDocument } = await loadPdfJs();
+  const loading = getDocument({ data, BinaryDataFactory: PdfAssetFactory, useWorkerFetch: false });
+  const urls: string[] = [];
+  const pages: { url: string; w: number; h: number }[] = [];
+  const release = () => urls.forEach((u) => URL.revokeObjectURL(u));
+  try {
+    const pdf = await loading.promise;
+    const scale = PRINT_DPI / 72;
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Çap səhifəsi hazırlanmadı");
+    onProgress?.(0, pdf.numPages);
+    for (let i = 1; i <= pdf.numPages; i += 1) {
+      const page = await pdf.getPage(i);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale });
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      await page.render({ canvasContext: ctx, viewport, canvas, intent: "print" }).promise;
+      const image = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("Çap səhifəsi hazırlanmadı"))), "image/jpeg", 0.92);
+      });
+      page.cleanup();
+      const url = URL.createObjectURL(image);
+      urls.push(url);
+      pages.push({ url, w: base.width, h: base.height });
+      onProgress?.(i, pdf.numPages);
+    }
+    canvas.width = 0;
+    canvas.height = 0;
+  } catch (e) {
+    release();
+    throw e;
+  } finally {
+    await loading.destroy();
+  }
+  if (!pages.length) throw new Error("Çap səhifəsi hazırlanmadı");
+
+  const iframe = document.createElement("iframe");
+  iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";
+  document.body.appendChild(iframe);
+  const cleanup = () => {
+    release();
+    iframe.remove();
+  };
+  const doc = iframe.contentDocument;
+  if (!doc || !iframe.contentWindow) {
+    cleanup();
+    throw new Error("Çap pəncərəsi açıla bilmədi");
+  }
+
+  const size = (p: { w: number; h: number }) => `${p.w}pt ${p.h}pt`;
+  const sizes = [...new Set(pages.map(size))];
+  const pageCss = sizes
+    .map((s, i) => {
+      const [w, h] = s.split(" ");
+      return `@page p${i} { size: ${s}; margin: 0; } .p${i} { page: p${i}; width: ${w}; height: ${h}; }`;
+    })
+    .join("\n");
+  doc.open();
+  doc.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
+    @page { size: ${sizes[0]}; margin: 0; }
+    ${pageCss}
+    html, body { margin: 0; padding: 0; background: #fff; }
+    .p { position: relative; overflow: hidden; break-inside: avoid; break-after: page; }
+    .p:last-child { break-after: auto; }
+    img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+  </style></head><body>${pages
+    .map((p) => `<div class="p p${sizes.indexOf(size(p))}"><img src="${p.url}" alt="" /></div>`)
+    .join("")}</body></html>`);
+  doc.close();
+
+  try {
+    await Promise.all(Array.from(doc.querySelectorAll("img")).map((img) => img.decode()));
+  } catch {
+    cleanup();
+    throw new Error("Çap səhifəsi hazırlanmadı");
+  }
+
+  iframe.contentWindow.onafterprint = cleanup;
+  iframe.contentWindow.focus();
+  iframe.contentWindow.print();
+  window.setTimeout(cleanup, 120_000);
+}
