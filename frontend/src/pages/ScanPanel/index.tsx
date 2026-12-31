@@ -40,13 +40,16 @@ export default function ScanPanelPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const examFilter = parseExamFromSearch(searchParams.toString());
   const sessionFromUrl = Number(searchParams.get("session") || "0");
+  const resultFromUrl = Number(searchParams.get("result") || "0");
   const step = parseDisplayStep(searchParams.get("step"));
   const showManualSessions = searchParams.get("sessions") === "1" || searchParams.get("manual") === "1";
 
   const [sessionId, setSessionId] = useState<number | null>(
     sessionFromUrl > 0 ? sessionFromUrl : null,
   );
-  const [selectedResultId, setSelectedResultId] = useState<number | null>(null);
+  const [selectedResultId, setSelectedResultId] = useState<number | null>(
+    resultFromUrl > 0 ? resultFromUrl : null,
+  );
   const ensureAttemptedRef = useRef<number | null>(null);
 
   const syncUrl = useCallback(
@@ -208,10 +211,14 @@ export default function ScanPanelPage() {
   useEffect(() => {
     const rows = resultsQ.data;
     if (!rows?.length) return;
+    if (resultFromUrl > 0 && rows.some((r) => r.id === resultFromUrl)) {
+      if (selectedResultId !== resultFromUrl) setSelectedResultId(resultFromUrl);
+      return;
+    }
     if (selectedResultId != null && rows.some((r) => r.id === selectedResultId)) return;
     const pending = rows.find((r) => r.status === "manual_review" || r.status === "error");
     setSelectedResultId(pending?.id ?? rows[0]!.id);
-  }, [resultsQ.data, selectedResultId]);
+  }, [resultsQ.data, selectedResultId, resultFromUrl]);
 
   useEffect(() => {
     if (sessionFromUrl > 0 && sessionId !== sessionFromUrl) {

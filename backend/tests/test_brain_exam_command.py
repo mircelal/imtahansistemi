@@ -15,6 +15,9 @@ from app.models.entities import (
     CertificateProgram,
     ExamSession,
     ExamSessionCourse,
+    ScanResult,
+    ScanSession,
+    SessionStatus,
     Student,
     SystemBrainMessage,
     TicketOrder,
@@ -431,6 +434,55 @@ def test_voice_sold_opens_exam():
                 assert "imtahan" in first.answer.lower() or "İmtahan" in first.answer
                 opened = await say("VI sinif monitorinq №4")
                 assert opened.navigate_to == "/courses/1?tab=sales&exam=4&period=all"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_voice_student_answer_opens_sheet():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["scan"]))
+                db.add(Student(id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6, language_section="az"))
+                db.add(Exam(id=4, course_id=1, title="VI sinif monitorinq", question_count=2, options_per_question=5, columns_count=1, grade_level=6, created_by_id=2))
+                db.add(ExamTicket(id=8, course_id=1, exam_id=4, title="Bilet"))
+                db.add(TicketOrder(id=9, ticket_id=8, buyer_name="Əli Vəliyev", buyer_email="b@t.az", student_id=1, status=TicketOrderStatus.CONFIRMED))
+                db.add(AnswerKey(exam_id=4, question_number=1, correct_answer="A", points=1.0, variant="A"))
+                db.add(AnswerKey(exam_id=4, question_number=2, correct_answer="C", points=1.0, variant="A"))
+                db.add(ScanSession(id=3, exam_id=4, operator_id=2, status=SessionStatus.DONE))
+                db.add(ScanResult(
+                    id=11, session_id=3, student_id=1, image_path="sheet.jpg",
+                    detected_answers={"Q1": "A", "Q2": "B", "id_var": "A"},
+                    score=1.0, max_score=2.0, status="ok",
+                    score_breakdown={"by_question": {
+                        "1": {"earned": 1, "max": 1, "status": "ok"},
+                        "2": {"earned": 0, "max": 1, "status": "wrong"},
+                    }},
+                ))
+                await db.commit()
+                manager = await db.get(User, 2)
+
+                async def say(text: str):
+                    res = await try_exam_create_command(db, manager, text)
+                    assert res is not None
+                    db.add(SystemBrainMessage(user_id=2, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                by_name = await say("Əli Vəliyevin cavabını de")
+                assert by_name.navigate_to == "/scan?exam=4&session=3&step=3&result=11"
+                assert "2-ci sual" in by_name.answer and "düzgün C" in by_name.answer
+                by_code = await say("iş nömrəsi 1234560 cavabını de")
+                assert by_code.navigate_to == "/scan?exam=4&session=3&step=3&result=11"
         finally:
             await engine.dispose()
 
