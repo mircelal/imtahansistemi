@@ -477,6 +477,11 @@ async def try_exam_create_command(db: AsyncSession, user: User, text: str) -> Br
         essay_sub = await try_essay_submit_command(db, user, text)
         if essay_sub is not None:
             return essay_sub
+        from app.services.brain_essay_reopen_command import try_essay_reopen_command
+
+        essay_re = await try_essay_reopen_command(db, user, text)
+        if essay_re is not None:
+            return essay_re
         from app.services.brain_essay_answer_command import try_essay_answer_command
 
         essay_ans = await try_essay_answer_command(db, user, text)
