@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import String, cast, func, or_, select
+from sqlalchemy import String, and_, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.student_course import students_of
@@ -100,6 +100,30 @@ _FOREIGN_NEEDLES = {
     "rus": "%rus dili%",
 }
 
+# Satış növü ilə imtahan qaydası eyni deyil: monitorinq imtahanı çox vaxt «sinif» kateqoriyasındadır.
+_SALE_RULES = {
+    "monitorinq_6": ("monitorinq_6", "monitorinq_vi"),
+    "monitorinq_4": ("monitorinq_4", "monitorinq_iv"),
+}
+_MONITOR_RULES = ("monitorinq_4", "monitorinq_iv", "monitorinq_6", "monitorinq_vi")
+
+
+def _json_text(column, key: str):
+    return func.lower(func.coalesce(column[key].as_string(), ""))
+
+
+def _exam_has_rule(slugs: tuple[str, ...]):
+    return or_(
+        func.lower(Exam.exam_category).in_(slugs),
+        _json_text(Exam.grading_config, "score_rule").in_(slugs),
+        _json_text(Exam.grading_policy, "session_scoring_mode").in_(slugs),
+        _json_text(Exam.grading_policy, "scoring_mode").in_(slugs),
+    )
+
+
+def _sale_type_blank():
+    return or_(TicketOrder.sale_exam_type.is_(None), func.trim(TicketOrder.sale_exam_type) == "")
+
 
 def apply_sold_student_filters(
     q,
@@ -124,12 +148,25 @@ def apply_sold_student_filters(
         )
     if exam_category and exam_category.strip():
         cat = exam_category.strip().lower()
-        q = q.where(
-            or_(
-                func.lower(Exam.exam_category) == cat,
-                func.lower(TicketOrder.sale_exam_type) == cat,
+        sale = func.lower(func.coalesce(TicketOrder.sale_exam_type, ""))
+        if cat in _SALE_RULES:
+            aliases = _SALE_RULES[cat]
+            q = q.where(or_(sale.in_(aliases), and_(_sale_type_blank(), _exam_has_rule(aliases))))
+        elif cat == "sinif_1_8":
+            grade = func.coalesce(Exam.grade_level, Student.grade_level)
+            q = q.where(
+                or_(
+                    sale == "sinif_1_8",
+                    and_(
+                        _sale_type_blank(),
+                        func.lower(Exam.exam_category) == "sinif",
+                        grade.between(1, 8),
+                        ~_exam_has_rule(_MONITOR_RULES),
+                    ),
+                )
             )
-        )
+        else:
+            q = q.where(or_(func.lower(Exam.exam_category) == cat, sale == cat))
     lang_key = (foreign_language or "").strip().lower()
     needle = _FOREIGN_NEEDLES.get(lang_key)
     if needle:

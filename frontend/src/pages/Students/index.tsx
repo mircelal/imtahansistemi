@@ -545,7 +545,11 @@ export default function StudentsPage() {
           ["Fərqli şagird", salesQ.isLoading ? "…" : uniqueStudents],
           [
             "İmtahan növü",
-            filters.examCategory ? typeLabels[filters.examCategory] || filters.examCategory : "Hamısı",
+            filters.examCategory
+              ? SALE_EXAM_OPTIONS.find((o) => o.value === filters.examCategory)?.label ||
+                typeLabels[filters.examCategory] ||
+                filters.examCategory
+              : "Hamısı",
           ],
           ["Sinif", filters.gradeLevel === "" ? "Hamısı" : gradeText(filters.gradeLevel)],
         ].map(([label, value]) => (
