@@ -2027,3 +2027,81 @@ def test_voice_safe_edits_wait_for_confirm():
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_more_writes_wait_for_confirm():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, email="kohne@local.az"))
+                db.add(ExamSession(id=1, title="Sessiya 1", course_id=None, created_by_id=1, is_active=True))
+                db.add(Exam(id=4, course_id=1, session_id=1, title="İmtahan", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=2, is_active=True))
+                db.add(Student(id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6))
+                await db.commit()
+                admin = await db.get(User, 1)
+                manager = await db.get(User, 2)
+
+                async def say(user, text):
+                    res = await try_exam_create_command(db, user, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=user.id, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                ready = await say(manager, "İmtahanın şəhərini dəyiş")
+                if "Hansı imtahan" in ready.answer:
+                    ready = await say(manager, "İmtahan №4")
+                if "şəhər" in ready.answer.lower() or "Şəhər" in ready.answer or "yazın" in ready.answer:
+                    ready = await say(manager, "Gəncə")
+                assert "olsun" in ready.answer
+                exam = await db.get(Exam, 4)
+                assert exam is not None and exam.city is None
+                done = await say(manager, "Bəli, dəyiş")
+                assert "dəyişdi" in done.answer
+                exam = await db.get(Exam, 4)
+                assert exam is not None and exam.city == "Gəncə"
+
+                counted = await say(manager, "İmtahanın sual sayını dəyiş")
+                if "yazın" in counted.answer:
+                    counted = await say(manager, "12")
+                assert "olsun" in counted.answer
+                exam = await db.get(Exam, 4)
+                assert exam is not None and exam.question_count == 10
+                counted_done = await say(manager, "Bəli, dəyiş")
+                assert "dəyişdi" in counted_done.answer
+                exam = await db.get(Exam, 4)
+                assert exam is not None and exam.question_count == 12
+
+                mail = await say(manager, "Kursun e-poçtunu dəyiş")
+                if "yazın" in mail.answer:
+                    mail = await say(manager, "yeni@local.az")
+                assert "olsun" in mail.answer
+                course = await db.get(Course, 1)
+                assert course is not None and course.email == "kohne@local.az"
+                mail_done = await say(manager, "Bəli, dəyiş")
+                assert "dəyişdi" in mail_done.answer
+                course = await db.get(Course, 1)
+                assert course is not None and course.email == "yeni@local.az"
+
+                gone = await say(admin, "Şagirdi sil")
+                if "Adını yazın" in gone.answer:
+                    gone = await say(admin, "Əli Vəliyev")
+                assert "silinsin" in gone.answer
+                student = await db.get(Student, 1)
+                assert student is not None
+                gone_done = await say(admin, "Bəli, sil")
+                assert "silindi" in gone_done.answer
+                student = await db.get(Student, 1)
+                assert student is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())

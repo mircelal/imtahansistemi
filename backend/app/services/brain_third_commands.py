@@ -147,7 +147,7 @@ async def try_exam_question_edit_command(db, user, text):
     prefix = "qedit:"
     pending = await _last(db, user, prefix)
     norm = norm_az(text)
-    if pending is None and not (re.search(r"\bimtahan", norm) and re.search(r"\bsual", norm) and re.search(r"\b(deyis|duzelt)", norm)):
+    if pending is None and not (re.search(r"\bimtahan", norm) and re.search(r"\bsual", norm) and re.search(r"\b(deyis|duzelt)", norm) and not re.search(r"sual say", norm)):
         return None
     if _stop(pending, norm):
         return BrainActionResult(answer="Sual dəyişmədi.", spoken_text="Dayandırıldı.")

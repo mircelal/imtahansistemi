@@ -184,7 +184,7 @@ def looks_like_operator(text: str) -> bool:
 def looks_like_sheet(text: str) -> bool:
     norm = norm_az(text)
     sheet = re.search(r"\b(sablon|kagiz|vereq)", norm)
-    return bool(sheet and re.search(r"\b(yarat|elave)", norm) and (re.search(r"\bcavab", norm) or re.search(r"\bsablon", norm)))
+    return bool(sheet and re.search(r"\b(yarat|elave)", norm) and (re.search(r"\bcavab", norm) or re.search(r"\bsablon", norm)) and not re.search(r"\bstok", norm))
 
 
 def looks_like_bank(text: str) -> bool:
