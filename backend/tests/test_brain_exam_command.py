@@ -1956,3 +1956,74 @@ def test_voice_third_batch_waits_for_confirm(monkeypatch):
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_safe_edits_wait_for_confirm():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, phone="050"))
+                db.add(ExamSession(id=1, title="Köhnə sessiya", course_id=1, created_by_id=2, is_active=True, city="Bakı"))
+                db.add(Exam(id=4, course_id=1, session_id=1, title="İmtahan", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=2, is_active=True, duration_minutes=60))
+                await db.commit()
+                manager = await db.get(User, 2)
+
+                async def say(text):
+                    res = await try_exam_create_command(db, manager, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=2, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                course = await say("Kursu redaktə et")
+                assert "Hansı sahə" in course.answer
+                field = await say("Telefon")
+                assert "telefon" in field.answer
+                ready = await say("0551112233")
+                assert "olsun" in ready.answer
+                row = await db.get(Course, 1)
+                assert row is not None and row.phone == "050"
+                done = await say("Bəli, dəyiş")
+                assert "dəyişdi" in done.answer
+                row = await db.get(Course, 1)
+                assert row is not None and row.phone == "0551112233"
+
+                sess = await say("Sessiyanı redaktə et")
+                assert "Hansı sahə" in sess.answer
+                await say("Şəhər")
+                sess_ready = await say("Gəncə")
+                assert "olsun" in sess_ready.answer
+                session = await db.get(ExamSession, 1)
+                assert session is not None and session.city == "Bakı"
+                sess_done = await say("Bəli, dəyiş")
+                assert "dəyişdi" in sess_done.answer
+                session = await db.get(ExamSession, 1)
+                assert session is not None and session.city == "Gəncə"
+
+                exam = await say("İmtahanın müddətini dəyiş")
+                if "Hansı imtahan" in exam.answer:
+                    exam = await say("İmtahan №4")
+                if "dəqiqə" in exam.answer and "Müddəti" in exam.answer:
+                    pass
+                ready_exam = exam if "dəqiqə" in exam.answer and "olsun" not in exam.answer else await say("90")
+                if "olsun" not in ready_exam.answer:
+                    ready_exam = await say("90")
+                assert "olsun" in ready_exam.answer
+                row_exam = await db.get(Exam, 4)
+                assert row_exam is not None and row_exam.duration_minutes == 60
+                exam_done = await say("Bəli, dəyiş")
+                assert "dəyişdi" in exam_done.answer
+                row_exam = await db.get(Exam, 4)
+                assert row_exam is not None and row_exam.duration_minutes == 90
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())

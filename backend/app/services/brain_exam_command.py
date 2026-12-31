@@ -462,6 +462,11 @@ async def try_exam_create_command(db: AsyncSession, user: User, text: str) -> Br
         third_res = await try_third_commands(db, user, text)
         if third_res is not None:
             return third_res
+        from app.services.brain_edit_commands import try_edit_commands
+
+        edit_res = await try_edit_commands(db, user, text)
+        if edit_res is not None:
+            return edit_res
         from app.services.brain_rest_commands import try_rest_commands
 
         rest_res = await try_rest_commands(db, user, text)
