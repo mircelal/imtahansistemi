@@ -444,7 +444,12 @@ async def try_exam_create_command(db: AsyncSession, user: User, text: str) -> Br
             return scan_res
         from app.services.brain_results_command import try_results_command
 
-        return await try_results_command(db, user, text)
+        results_res = await try_results_command(db, user, text)
+        if results_res is not None:
+            return results_res
+        from app.services.brain_booklet_command import try_booklet_command
+
+        return await try_booklet_command(db, user, text)
     if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
         if starting:
             return BrainActionResult(answer="İmtahanı administrator və ya menecer yarada bilər.", spoken_text="İcazə yoxdur.")

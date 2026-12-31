@@ -11,6 +11,8 @@ from app.models.entities import (
     Exam,
     ExamTicket,
     ExamType,
+    ExamSession,
+    ExamSessionCourse,
     Student,
     SystemBrainMessage,
     TicketOrder,
@@ -309,6 +311,46 @@ def test_voice_results_opens_exam():
                 assert "imtahan" in first.answer.lower() or "İmtahan" in first.answer
                 opened = await say("VI sinif monitorinq №4")
                 assert opened.navigate_to == "/reports?exam=4"
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
+
+
+def test_voice_booklet_opens_exam():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["question_booklets"]))
+                db.add(ExamSession(id=1, title="Sessiya", resale_enabled=True, created_by_id=2, capacity_matrix={
+                    "_sales_fee_plan": {"mode": "pdf_and_scan", "per_ticket_amount": 0, "per_scan_amount": 2}}))
+                db.add(ExamSessionCourse(session_id=1, course_id=1))
+                db.add(Exam(
+                    id=4, title="9-cu sinif buraxılış", session_id=1, question_count=75, options_per_question=5,
+                    columns_count=1, grade_level=9, created_by_id=2, external_booklet_object_key="k",
+                    b2c_sale_published=True, b2c_sale_all_courses=True, resale_enabled=True,
+                ))
+                await db.commit()
+                manager = await db.get(User, 2)
+
+                async def say(text: str):
+                    res = await try_exam_create_command(db, manager, text)
+                    assert res is not None
+                    db.add(SystemBrainMessage(user_id=2, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                first = await say("Kitabçanı aç")
+                assert "imtahan" in first.answer.lower() or "İmtahan" in first.answer
+                opened = await say("9-cu sinif buraxılış №4")
+                assert opened.navigate_to == "/question-booklets?exam=4&course=1"
         finally:
             await engine.dispose()
 

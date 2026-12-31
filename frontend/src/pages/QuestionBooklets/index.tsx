@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import PageHeader from "../../components/ui/PageHeader";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
@@ -13,7 +14,10 @@ import ProtectedBookletViewer from "./ProtectedBookletViewer";
 
 /** Alət: Sual kitabçaları — kursa satışa açılmış imtahanların PDF-ləri (yalnız qorunan baxış və çap). */
 export default function QuestionBookletsPage() {
-  const [pickedCourse, setPickedCourse] = useState<number | "">("");
+  const [searchParams] = useSearchParams();
+  const examFromUrl = Number(searchParams.get("exam") || "0");
+  const courseFromUrl = Number(searchParams.get("course") || "0");
+  const [pickedCourse, setPickedCourse] = useState<number | "">(courseFromUrl > 0 ? courseFromUrl : "");
   const [activeBooklet, setActiveBooklet] = useState<CourseBooklet | null>(null);
 
   const coursesQ = useQuery({ queryKey: ["courses"], queryFn: listCourses });
@@ -27,6 +31,16 @@ export default function QuestionBookletsPage() {
   });
 
   const rows = bookletsQ.data ?? [];
+
+  useEffect(() => {
+    if (courseFromUrl > 0) setPickedCourse(courseFromUrl);
+  }, [courseFromUrl]);
+
+  useEffect(() => {
+    if (!(examFromUrl > 0) || rows.length === 0) return;
+    const found = rows.find((b) => b.exam_id === examFromUrl);
+    if (found) setActiveBooklet(found);
+  }, [examFromUrl, rows]);
 
   return (
     <div className="page-container-wide space-y-5">
