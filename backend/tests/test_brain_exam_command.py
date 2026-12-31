@@ -1751,3 +1751,105 @@ def test_voice_first_batch_waits_for_confirm():
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_second_batch_waits_for_confirm():
+    pytest.importorskip("aiosqlite")
+    from app.models.entities import CertificateProgram, ContentPost
+    from app.security import hash_password, verify_password
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(User(id=8, email="muellim@local.az", password_hash=hash_password("oldpass"), full_name="Müəllim Bir", role=UserRole.TEACHER))
+                db.add(User(id=9, email="sagird@local.az", password_hash=hash_password("oldpass"), full_name="Əli Vəliyev", role=UserRole.STUDENT, linked_student_id=1))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, menu_permissions=["certificates"]))
+                db.add(Course(id=2, name="Silinəcək kurs", manager_id=2, is_active=True))
+                db.add(Student(id=1, course_id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6))
+                db.add(Exam(id=4, course_id=1, title="Köhnə ad", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=2, is_active=True))
+                db.add(ExamSession(id=9, title="Silinəcək sessiya", course_id=1, created_by_id=2, is_active=True))
+                db.add(CertificateProgram(id=3, course_id=1, name="Köhnə proqram", rule_type="participation", is_active=True))
+                db.add(ContentPost(id=1, kind="blog", title="Silinəcək elan", body="mətn", is_published=False, created_by_id=1))
+                await db.commit()
+                admin = await db.get(User, 1)
+                manager = await db.get(User, 2)
+
+                async def say(who, uid, text):
+                    res = await try_exam_create_command(db, who, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=uid, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                asked = await say(admin, 1, "Şagird şifrəsini dəyiş")
+                assert "Hansı" in asked.answer
+                who = await say(admin, 1, "Əli Vəliyev")
+                assert "şifrə" in who.answer.lower() or "Şifrə" in who.answer
+                ready = await say(admin, 1, "yeni12")
+                assert "yeni12" not in ready.answer
+                assert "dəyişsin" in ready.answer
+                student_login = await db.get(User, 9)
+                assert student_login is not None and verify_password("oldpass", student_login.password_hash)
+                done = await say(admin, 1, "Bəli, dəyiş")
+                assert "dəyişdi" in done.answer and "yeni12" not in done.answer
+                student_login = await db.get(User, 9)
+                assert student_login is not None and verify_password("yeni12", student_login.password_hash)
+
+                user_ask = await say(admin, 1, "İstifadəçi şifrəsini dəyiş")
+                assert "Hansı" in user_ask.answer
+                user_who = await say(admin, 1, "Müəllim Bir")
+                assert "şifrə" in user_who.answer.lower() or "Şifrə" in user_who.answer
+                user_ready = await say(admin, 1, "yeni34")
+                assert "yeni34" not in user_ready.answer
+                user_done = await say(admin, 1, "Bəli, dəyiş")
+                assert "dəyişdi" in user_done.answer and "yeni34" not in user_done.answer
+                teacher = await db.get(User, 8)
+                assert teacher is not None and verify_password("yeni34", teacher.password_hash)
+
+                title = await say(manager, 2, "İmtahanın adını dəyiş")
+                assert "yeni adı" in title.answer
+                title_ready = await say(manager, 2, "Yeni ad")
+                assert "olsun" in title_ready.answer
+                exam = await db.get(Exam, 4)
+                assert exam is not None and exam.title == "Köhnə ad"
+                title_done = await say(manager, 2, "Bəli, dəyiş")
+                assert "Yeni ad" in title_done.answer
+
+                course = await say(manager, 2, "Kursu sil")
+                if "Hansı" in course.answer:
+                    course = await say(manager, 2, "Silinəcək kurs")
+                assert "silinsin" in course.answer
+                assert await db.get(Course, 2) is not None
+                course_done = await say(manager, 2, "Bəli, sil")
+                assert "silindi" in course_done.answer
+                assert await db.get(Course, 2) is None
+
+                sess = await say(manager, 2, "Sessiyanı sil")
+                if "Hansı" in sess.answer:
+                    sess = await say(manager, 2, "Silinəcək sessiya")
+                assert "silinsin" in sess.answer
+                sess_done = await say(manager, 2, "Bəli, sil")
+                assert "silindi" in sess_done.answer
+                assert await db.get(ExamSession, 9) is None
+
+                prog = await say(manager, 2, "Sertifikat proqramını sil")
+                assert "silinsin" in prog.answer
+                prog_done = await say(manager, 2, "Bəli, sil")
+                assert "silindi" in prog_done.answer.lower() or "Silindi" in prog_done.answer
+                assert await db.get(CertificateProgram, 3) is None
+
+                news = await say(admin, 1, "Xəbəri sil")
+                assert "silinsin" in news.answer
+                news_done = await say(admin, 1, "Bəli, sil")
+                assert "silindi" in news_done.answer
+                assert await db.get(ContentPost, 1) is None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
