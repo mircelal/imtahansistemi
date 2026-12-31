@@ -15,7 +15,7 @@ router = APIRouter(prefix="/api/system-brain", tags=["system-brain"])
 
 
 class BrainChatIn(BaseModel):
-    message: str = Field(min_length=1, max_length=2000)
+    message: str = Field(min_length=1, max_length=8000)
 
 
 @router.get("/history")

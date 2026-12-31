@@ -27,6 +27,7 @@ import {
 } from "../../utils/webSpeech";
 
 const QUICK_PROMPTS_ADMIN = [
+  "İmtahan yarat",
   "Maliyyəni aç",
   "Menyuları göstər",
   "Hansı şagird yüksək nəticə toplayıb?",
@@ -36,6 +37,7 @@ const QUICK_PROMPTS_ADMIN = [
 ];
 
 const QUICK_PROMPTS_MANAGER = [
+  "İmtahan yarat",
   "İmtahan mövzularını aç",
   "Menyuları göstər",
   "Hansı şagird yüksək nəticə toplayıb?",
@@ -574,7 +576,7 @@ export default function SystemBrainPage() {
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder={listening ? "Dinləyir…" : "Sual və ya əmr yazın…"}
-          maxLength={2000}
+          maxLength={8000}
         />
         <button
           type="submit"

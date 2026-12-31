@@ -1,0 +1,108 @@
+import asyncio
+
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.models.entities import AnswerKey, Base, Exam, ExamType, SystemBrainMessage, User, UserRole
+from app.services.brain_exam_command import (
+    ExamDraft,
+    apply_text,
+    key_errors,
+    looks_like_create,
+    next_prompt,
+    parse_answers,
+    parse_type,
+    parse_variants,
+    try_exam_create_command,
+)
+from app.services.brain_set_command import parse_set_command
+from app.services.system_brain import pack_message_content
+
+
+def test_create_phrase_does_not_steal_set_command():
+    assert looks_like_create("İmtahan yarat, növü VI sinif monitorinq")
+    assert not looks_like_create("4 sinif 1 sual göstər")
+    assert parse_set_command("4 sinif 1 sual göstər") is not None
+
+
+def test_parse_monitorinq_and_variants():
+    assert parse_type("VI sinif monitorinq")[:2] == ("monitorinq_vi", 6)
+    assert parse_type("6 fənn sınağı")[0] == "monitorinq_6"
+    assert parse_type("6 monitorinq")[2] is True
+    assert parse_variants("Variant A və B") == ["A", "B"]
+
+
+def test_numbered_answers_cover_special_questions():
+    rule_count = 75
+    parts = []
+    for n in range(1, rule_count + 1):
+        if n in (13, 25, 60, 72):
+            parts.append(f"{n}-")
+        elif n >= 73:
+            parts.append(f"{n} {n}")
+        else:
+            parts.append(f"{n}A")
+    text = "Variant A: " + " ".join(parts)
+    parsed = parse_answers(text, "monitorinq_vi", ["A"])
+    assert len(parsed["A"]) == 75
+    assert key_errors("monitorinq_vi", parsed["A"]) is None
+
+
+def test_pending_card_keeps_long_answer_state():
+    draft = ExamDraft(slug="monitorinq_vi", grade=6, variants=["A"], keys={"A": {str(i): "A" for i in range(1, 76)}})
+    prompt = next_prompt(draft)
+    assert prompt is not None
+    packed = pack_message_content(prompt.answer, prompt.cards)
+    assert "examcreate:" in packed
+    assert packed.count('"75"') >= 1 or "75" in packed
+
+
+def test_voice_create_waits_for_confirm_then_writes_keys():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                for slug, label in (("sinif", "Sinif"), ("buraxilis", "Buraxılış"), ("blok", "Blok"), ("custom", "Sərbəst")):
+                    db.add(ExamType(slug=slug, label=label, is_active=True))
+                await db.commit()
+                admin = await db.get(User, 1)
+                first = await try_exam_create_command(db, admin, "İmtahan yarat")
+                assert first is not None and "növ" in first.answer.lower()
+                db.add(SystemBrainMessage(user_id=1, role="local_assistant", content=pack_message_content(first.answer, first.cards)))
+                await db.commit()
+
+                answers = []
+                for n in range(1, 61):
+                    if n in (16, 30, 40, 57):
+                        answers.append(f"{n}-")
+                    elif n >= 58:
+                        answers.append(f"{n} 12")
+                    else:
+                        answers.append(f"{n}B")
+                second = await try_exam_create_command(
+                    db, admin, "IV sinif monitorinq, variant A. " + " ".join(answers)
+                )
+                assert second is not None and "Yaradım" in second.answer
+                assert (await db.scalar(select(func.count()).select_from(Exam))) == 0
+                db.add(SystemBrainMessage(user_id=1, role="local_assistant", content=pack_message_content(second.answer, second.cards)))
+                await db.commit()
+
+                third = await try_exam_create_command(db, admin, "Bəli, yarat")
+                assert third is not None and "yaradıldı" in third.answer
+                exam = await db.scalar(select(Exam).order_by(Exam.id.desc()))
+                assert exam is not None
+                assert exam.question_count == 60
+                assert exam.grade_level == 4
+                keys = await db.scalar(select(func.count()).select_from(AnswerKey).where(AnswerKey.exam_id == exam.id))
+                assert keys == 60
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())

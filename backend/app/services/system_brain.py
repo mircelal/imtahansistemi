@@ -24,6 +24,7 @@ from app.models.entities import (
 )
 from app.services.ai_brain_books import OcrUnavailable, claude_chat
 from app.services.ai_settings_store import resolve_ai_settings
+from app.services.brain_exam_command import try_exam_create_command
 from app.services.brain_set_command import try_set_command
 from app.services.voice_brain_tools import (
     BrainActionResult,
@@ -47,7 +48,7 @@ def pack_message_content(text: str, cards: list[dict] | None) -> str:
             "title": str(c.get("title") or "")[:140],
             "subtitle": str(c.get("subtitle") or "")[:180],
             "metric": str(c.get("metric") or "")[:60],
-            "to": str(c.get("to") or "")[:400],
+            "to": str(c.get("to") or "")[: (8000 if str(c.get("kind") or "") == "pending" else 400)],
         }
         for c in cards[:24]
     ]
@@ -234,7 +235,9 @@ async def answer_rich(db: AsyncSession, user: User, question: str) -> dict:
     question = " ".join(question.split())
 
     # 1) 0 AZN lokal naviqasiya və canlı baza sorğuları (şagird nəticələri, top şagirdlər, satış/balans)
-    local_res: BrainActionResult | None = await try_set_command(db, user, question)
+    local_res: BrainActionResult | None = await try_exam_create_command(db, user, question)
+    if local_res is None:
+        local_res = await try_set_command(db, user, question)
     if local_res is None:
         local_res = await try_local_command(db, user, question)
     if local_res is not None:
