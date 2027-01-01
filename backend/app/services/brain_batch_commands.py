@@ -178,7 +178,7 @@ def looks_like_room(text: str) -> bool:
 
 def looks_like_operator(text: str) -> bool:
     norm = norm_az(text)
-    return bool(re.search(r"\boperator", norm) and re.search(r"\b(elave|yarat|devet)", norm))
+    return bool(re.search(r"\boperator", norm) and re.search(r"\b(elave|yarat|devet)", norm) and not re.search(r"aciq\s+sual|yoxlama", norm))
 
 
 def looks_like_sheet(text: str) -> bool:
@@ -189,7 +189,7 @@ def looks_like_sheet(text: str) -> bool:
 
 def looks_like_bank(text: str) -> bool:
     norm = norm_az(text)
-    if re.search(r"\bimtahan", norm):
+    if re.search(r"\bimtahan", norm) or re.search(r"\boperator", norm):
         return False
     return bool(re.search(r"\bsual", norm) and re.search(r"\b(elave|yarat)", norm))
 
