@@ -55,6 +55,7 @@ class RestDraft:
     password: str | None = None
     role: str | None = None
     body: str | None = None
+    extra: str | None = None
     stage: str = "course"
 
 

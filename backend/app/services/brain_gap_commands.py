@@ -1,0 +1,1767 @@
+"""Ümumi beyin: qalan açıq yazılar — təsdiqdən sonra mövcud API-yə yazılır."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.entities import (
+    AiBrainBook,
+    AiBrainMaterial,
+    AiBrainSample,
+    AiBrainSet,
+    AiBrainSetItem,
+    AiBrainSource,
+    AiBrainTest,
+    AiBrainTestQuestion,
+    AiBrainTopic,
+    AnswerKey,
+    AnswerSheetLayoutPreset,
+    AnswerSheetStock,
+    Area,
+    BankQuestion,
+    BankSubject,
+    BonusReward,
+    BonusRule,
+    BookletCatalogItem,
+    BookletCourseEntitlement,
+    BookletCourseOffer,
+    BookletOrder,
+    Certificate,
+    CertificateProgram,
+    ContentPost,
+    ContentPostComment,
+    Course,
+    CourseExamListing,
+    EssayOperatorPermission,
+    EssayTaskAssignment,
+    Exam,
+    ExamAttempt,
+    ExamSaleApplication,
+    ExamScoringProfile,
+    ExamSession,
+    ExamTicket,
+    ExamTopicPack,
+    ExamType,
+    ExamVenue,
+    MarkerProfile,
+    PaymentIntent,
+    Question,
+    Region,
+    ScanResult,
+    ScanSession,
+    ScoringFormulaPreset,
+    Student,
+    StudentBonusAward,
+    User,
+    UserRole,
+)
+from app.services.brain_exam_time_command import _parse_baku
+from app.services.brain_left_commands import _pick_exam
+from app.services.brain_more_commands import _pick_hits
+from app.services.brain_remain_commands import _detail, _stop
+from app.services.brain_rest_commands import RestDraft, _admin_only, _ask, _courses, _done, _last, _need_course, _yes
+from app.services.brain_third_commands import _req
+from app.services.datetime_utils import as_utc_naive
+from app.services.voice_brain_tools import BrainActionResult, norm_az
+
+_PREFIX = "gap:"
+# key, all regexes, needs, value kind, ask
+_SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
+    ("me_name", (r"\boz\b", r"\bad", r"deyis"), "", "text", "Yeni adınızı yazın."),
+    ("me_email", (r"\boz\b", r"e\s*poct|email", r"deyis"), "", "text", "Yeni e-poçtu yazın."),
+    ("me_phone", (r"\boz\b", r"telefon", r"deyis"), "", "text", "Yeni telefonu yazın."),
+    ("me_delete", (r"\boz\b", r"hesab", r"sil"), "", "none", ""),
+    ("news_body", (r"xeber|elan", r"\bmetn", r"deyis"), "post", "text", "Xəbərin mətnini yazın."),
+    ("news_summary", (r"xeber|elan", r"qisa", r"deyis"), "post", "text", "Qısa mətni yazın."),
+    ("news_kind", (r"xeber|elan", r"\bnov", r"deyis"), "post", "text", "Növü yazın: blog, elan və ya reklam."),
+    ("news_badge", (r"xeber|elan", r"nisan", r"deyis"), "post", "text", "Nişanı yazın."),
+    ("news_sort", (r"xeber|elan", r"sira", r"deyis"), "post", "int", "Sıra nömrəsini yazın."),
+    ("news_pin", (r"xeber|elan", r"berkit", r"deyis|et"), "post", "bool", "Bərkidilsin? Bəli və ya xeyr."),
+    ("news_cta", (r"xeber|elan", r"duyme", r"deyis"), "post", "text", "Düymə yazısını yazın."),
+    ("news_link", (r"xeber|elan", r"\blink", r"deyis"), "post", "text", "Linki yazın."),
+    ("news_unpub", (r"xeber|elan", r"yayimdan\s*cixar|yayimi\s*bagla"), "post", "none", ""),
+    ("news_push", (r"xeber|elan", r"yayimla", r"bildiris"), "post", "bool", "Bildiriş göndərilsin? Bəli və ya xeyr."),
+    ("eq_answer", (r"imtahan", r"sual", r"duzgun\s*cavab", r"deyis|yaz"), "exam,qnum", "text", "Düzgün cavabı yazın."),
+    ("eq_options", (r"imtahan", r"sual", r"variant", r"deyis"), "exam,qnum", "text", "Variantları A=..., B=... kimi yazın."),
+    ("eq_points", (r"imtahan", r"sual", r"\bbal", r"deyis"), "exam,qnum", "float", "Balı yazın."),
+    ("eq_subject", (r"imtahan", r"sual", r"fenn", r"deyis"), "exam,qnum", "text", "Fənn adını yazın."),
+    ("eq_diff", (r"imtahan", r"sual", r"cetinlik", r"deyis"), "exam,qnum", "text", "Çətinlik: asan, orta və ya çətin."),
+    ("eq_expl", (r"imtahan", r"sual", r"izah", r"deyis"), "exam,qnum", "text", "İzahı yazın."),
+    ("eq_type", (r"imtahan", r"sual", r"\bnov", r"deyis"), "exam,qnum", "text", "Növ: mcq, tf, grid_in və ya essay."),
+    ("eq_order", (r"imtahan", r"sual", r"sira", r"deyis"), "exam,qnum", "int", "Yeni sıra nömrəsini yazın."),
+    ("bq_answer", (r"bank", r"sual", r"duzgun\s*cavab", r"deyis|yaz"), "bankq", "text", "Düzgün cavabı yazın."),
+    ("bq_options", (r"bank", r"sual", r"variant", r"deyis"), "bankq", "text", "Variantları A=..., B=... kimi yazın."),
+    ("bq_points", (r"bank", r"sual", r"\bbal", r"deyis"), "bankq", "float", "Balı yazın."),
+    ("bq_subject", (r"bank", r"sual", r"fenn", r"deyis"), "bankq", "text", "Fənn adını yazın."),
+    ("bq_diff", (r"bank", r"sual", r"cetinlik", r"deyis"), "bankq", "text", "Çətinlik: asan, orta və ya çətin."),
+    ("bq_expl", (r"bank", r"sual", r"izah", r"deyis"), "bankq", "text", "İzahı yazın."),
+    ("bq_type", (r"bank", r"sual", r"\bnov", r"deyis"), "bankq", "text", "Növ: mcq, tf, grid_in və ya essay."),
+    ("tq_answer", (r"test", r"sual", r"cavab", r"deyis"), "test,testq", "text", "Cavabı yazın."),
+    ("tq_expl", (r"test", r"sual", r"izah", r"deyis"), "test,testq", "text", "İzahı yazın."),
+    ("tq_status", (r"test", r"sual", r"status", r"deyis"), "test,testq", "text", "Status: draft, approved və ya rejected."),
+    ("tq_topic", (r"test", r"sual", r"movzu", r"deyis"), "test,testq", "int", "Mövzu nömrəsini yazın."),
+    ("si_answer", (r"dest", r"sual", r"cavab", r"deyis"), "set,setitem", "text", "Cavabı yazın."),
+    ("si_expl", (r"dest", r"sual", r"izah", r"deyis"), "set,setitem", "text", "İzahı yazın."),
+    ("si_status", (r"dest", r"sual", r"status", r"deyis"), "set,setitem", "text", "Status: draft, approved və ya rejected."),
+    ("si_choices", (r"dest", r"sual", r"variant", r"deyis"), "set,setitem", "text", "Variantları A=..., B=... kimi yazın."),
+    ("si_passage", (r"dest", r"sual", r"oxu", r"deyis"), "set,setitem", "text", "Oxu mətnini yazın."),
+    ("mat_grade", (r"material", r"sinif", r"deyis"), "material", "int", "Sinifi yazın."),
+    ("mat_subject", (r"material", r"fenn", r"deyis"), "material", "text", "Fənn adını yazın."),
+    ("mat_date", (r"material", r"tarix", r"deyis"), "material", "text", "Tarixi yazın."),
+    ("mat_notes", (r"material", r"qeyd", r"deyis"), "material", "text", "Qeydi yazın."),
+    ("top_grade", (r"movzu", r"sinif", r"deyis", r"ai|beyni"), "topic", "int", "Sinifi yazın."),
+    ("top_subject", (r"movzu", r"fenn", r"deyis", r"ai|beyni"), "topic", "text", "Fənn adını yazın."),
+    ("top_sub", (r"movzu", r"alt\s*movzu", r"deyis"), "topic", "text", "Alt mövzunu yazın."),
+    ("top_sort", (r"movzu", r"sira", r"deyis", r"ai|beyni"), "topic", "int", "Sıra nömrəsini yazın."),
+    ("book_sector", (r"dersli", r"bolme", r"deyis"), "book", "text", "Bölmə: az və ya ru."),
+    ("book_subject", (r"dersli", r"fenn", r"deyis"), "book", "text", "Fənn kodunu yazın."),
+    ("book_grade", (r"dersli", r"sinif", r"deyis"), "book", "int", "Sinifi yazın."),
+    ("test_fmt", (r"test", r"format", r"deyis"), "test", "text", "Formatı yazın."),
+    ("test_subjects", (r"test", r"fenn", r"deyis"), "test", "text", "Fənnləri vergüllə yazın."),
+    ("smp_fmt", (r"numune", r"format", r"deyis"), "sample", "text", "Formatı yazın."),
+    ("smp_sector", (r"numune", r"bolme", r"deyis"), "sample", "text", "Bölmə: az və ya ru."),
+    ("smp_grade", (r"numune", r"sinif", r"deyis"), "sample", "int", "Sinifi yazın."),
+    ("smp_subjects", (r"numune", r"fenn", r"deyis"), "sample", "text", "Fənnləri vergüllə yazın."),
+    ("set_pdf", (r"dest", r"pdf"), "set", "text", "Növ: student, teacher və ya key. Yalnız təsdiqlənənlər üçün təsdiq yazın."),
+    ("brain_pdf", (r"ai\s*beyni", r"kitabca", r"pdf"), "", "text", "Kitabça adını yazın."),
+    ("brain_docx", (r"ai\s*beyni", r"kitabca", r"docx|word"), "", "text", "Kitabça adını yazın."),
+    ("online_essay", (r"onlayn", r"esse", r"bal"), "attempt", "float", "Balı yazın."),
+    ("csv_grade", (r"csv", r"coxvariant|mcq", r"qiymet|yoxla"), "exam", "text", "CSV mətnini yazın. Cavab açarı ayrıca soruşulacaq."),
+    ("tix_order", (r"bilet", r"sifaris", r"yarat|ver"), "ticket", "text", "Alıcının adı və e-poçtunu yazın."),
+    ("tix_person", (r"yerinde", r"sifaris|sat"), "ticket", "text", "FİN kodunu yazın."),
+    ("marker_read", (r"marker", r"bildiris", r"oxu"), "", "none", ""),
+    ("bonus_claim", (r"bonus", r"teleb"), "award", "none", ""),
+    ("feed_like", (r"lent|xeber", r"beyen"), "post", "none", ""),
+    ("feed_comment", (r"lent|xeber", r"serh", r"yaz|elave"), "post", "text", "Şərhi yazın."),
+    ("feed_cdel", (r"serh", r"sil"), "comment", "none", ""),
+    ("stu_profile", (r"kabinet", r"profil", r"deyis"), "", "text", "Sahə və dəyəri yazın: telefon, məktəb, sinif, dil, bio."),
+    ("stu_prefs", (r"bildiris", r"ayar", r"deyis"), "", "text", "Açarı yazın: results, news, promos, broadcast, tickets. Sonra bəli/xeyr."),
+    ("stu_nread", (r"bildiris", r"oxunmus"), "", "none", ""),
+    ("q_chat", (r"sual", r"ai\s*sohbet|sohbet"), "exam,qnum", "text", "Sualı yazın."),
+    ("self_check", (r"ozunu\s*yoxla|yoxlama", r"cavab"), "exam", "text", "Variant və cavabları yazın. Məsələn: A 1C 2B."),
+    ("online_enroll", (r"onlayn", r"yazil"), "exam", "none", ""),
+    ("online_start", (r"onlayn", r"basla"), "exam", "none", ""),
+    ("online_save", (r"onlayn", r"cavab", r"yaz|saxla"), "attempt", "text", "Cavabları 1C 2B kimi yazın."),
+    ("online_submit", (r"onlayn", r"teslim"), "attempt", "none", ""),
+    ("online_beat", (r"heartbeat|nezaret", r"hadise"), "attempt", "text", "Hadisə adını yazın."),
+    ("stu_number", (r"sagird", r"nomre", r"deyis"), "student", "text", "Yeni iş nömrəsini yazın."),
+    ("stu_fin", (r"sagird", r"\bfin", r"deyis"), "student", "text", "Yeni FİN-i yazın."),
+    ("stu_phone", (r"sagird", r"telefon", r"deyis"), "student", "text", "Telefonu yazın."),
+    ("stu_email", (r"sagird", r"e\s*poct|email", r"deyis"), "student", "text", "E-poçtu yazın."),
+    ("stu_school", (r"sagird", r"mekteb", r"deyis"), "student", "text", "Məktəbi yazın."),
+    ("stu_grade", (r"sagird", r"sinif", r"deyis"), "student", "int", "Sinifi yazın."),
+    ("stu_lang", (r"sagird", r"\bdil", r"deyis"), "student", "text", "Dil: az və ya rus."),
+    ("stu_foreign", (r"sagird", r"xarici", r"deyis"), "student", "text", "Xarici dil: ingilis, alman, fransiz və ya rus."),
+    ("stu_bio", (r"sagird", r"\bbio", r"deyis"), "student", "text", "Bio yazın."),
+    ("stu_region", (r"sagird", r"bolge", r"deyis"), "student", "int", "Bölgə nömrəsini yazın."),
+    ("stu_area", (r"sagird", r"erazi", r"deyis"), "student", "int", "Ərazi nömrəsini yazın."),
+    ("stu_move", (r"sagird", r"kurs", r"kecir|deyis"), "student,course", "none", ""),
+    ("ex_neg", (r"imtahan", r"menfi", r"deyis|ac|bagla"), "exam", "bool", "Mənfi bal açılsın? Bəli və ya xeyr."),
+    ("ex_start", (r"imtahan", r"baslama|baslangic", r"vaxt", r"deyis"), "exam", "time", "Vaxtı 15.01.2028 10:00 kimi yazın."),
+    ("ex_end", (r"imtahan", r"bitme", r"deyis"), "exam", "time", "Bitmə vaxtını yazın."),
+    ("ex_delivery", (r"imtahan", r"kecirilme|catdirilma", r"deyis"), "exam", "text", "Rejim: in_person, online və ya hybrid."),
+    ("ex_content", (r"imtahan", r"mezmun", r"deyis"), "exam", "text", "Məzmun: questions və ya answer_key_only."),
+    ("ex_shufopt", (r"imtahan", r"variant", r"qarisdir"), "exam", "bool", "Variantlar qarışdırılsın?"),
+    ("ex_nav", (r"imtahan", r"navigasiya", r"deyis"), "exam", "text", "Naviqasiya: free və ya no_back."),
+    ("ex_results", (r"imtahan", r"netice\s*siyaset", r"deyis"), "exam", "text", "Siyasət: immediate, after_close və ya manual."),
+    ("ex_pool", (r"imtahan", r"hovuz", r"deyis"), "exam", "int", "Sual hovuzu sayını yazın."),
+    ("ex_timing", (r"imtahan", r"vaxt\s*rejim", r"deyis"), "exam", "text", "Vaxt rejimi: sync və ya flexible."),
+    ("ex_cat", (r"imtahan", r"kateqoriya", r"deyis"), "exam", "text", "Kateqoriyanı yazın."),
+    ("ex_preset", (r"imtahan", r"kart\s*sablon", r"deyis"), "exam", "int", "Şablon nömrəsini yazın."),
+    ("ex_stock", (r"imtahan", r"stok\s*kart", r"deyis"), "exam", "int", "Stok nömrəsini yazın."),
+    ("ex_capacity", (r"imtahan", r"tutum", r"deyis"), "exam", "text", "Tutumu 5:az=30 kimi yazın."),
+    ("ex_pubat", (r"imtahan", r"netice", r"yayim\s*vaxt", r"deyis"), "exam", "time", "Yayım vaxtını yazın."),
+    ("ex_region", (r"imtahan", r"bolge", r"deyis"), "exam", "int", "Bölgə nömrəsini yazın."),
+    ("ex_area", (r"imtahan", r"erazi", r"deyis"), "exam", "int", "Ərazi nömrəsini yazın."),
+    ("ex_venueid", (r"imtahan", r"kataloq\s*mekan|mekan\s*nomre", r"deyis"), "exam", "int", "Məkan nömrəsini yazın."),
+    ("ex_price", (r"imtahan", r"siyahi\s*qiymet", r"deyis"), "exam", "float", "Siyahı qiymətini yazın."),
+    ("ex_currency", (r"imtahan", r"valyuta", r"deyis"), "exam", "text", "Valyutanı yazın."),
+    ("ex_policy", (r"imtahan", r"qiymetlendirme\s*siyaset", r"deyis"), "exam", "text", "Siyasəti JSON kimi yazın."),
+    ("ex_subjord", (r"imtahan", r"fenn\s*sira", r"deyis"), "exam", "text", "Fənn kodlarını vergüllə yazın."),
+    ("ex_kinds", (r"imtahan", r"sual\s*tip|araliq", r"deyis"), "exam", "text", "Aralıqları JSON kimi yazın."),
+    ("se_end", (r"sessiya", r"bitme", r"deyis"), "session", "time", "Bitmə vaxtını yazın."),
+    ("se_region", (r"sessiya", r"bolge", r"deyis"), "session", "int", "Bölgə nömrəsini yazın."),
+    ("se_area", (r"sessiya", r"erazi", r"deyis"), "session", "int", "Ərazi nömrəsini yazın."),
+    ("se_venue", (r"sessiya", r"kataloq\s*mekan", r"deyis"), "session", "int", "Məkan nömrəsini yazın."),
+    ("se_cat", (r"sessiya", r"kateqoriya", r"deyis"), "session", "text", "Kateqoriyanı yazın."),
+    ("se_mode", (r"sessiya", r"rejim", r"deyis"), "session", "text", "Rejim: in_person, online və ya hybrid."),
+    ("se_price", (r"sessiya", r"qiymet", r"deyis"), "session", "float", "Qiyməti yazın."),
+    ("se_cap", (r"sessiya", r"tutum", r"deyis"), "session", "text", "Tutumu yazın."),
+    ("se_prop", (r"sessiya", r"vaxt", r"yay"), "session", "none", ""),
+    ("se_scan", (r"sessiya", r"kurs", r"skan\s*qiymet", r"deyis"), "session,course", "float", "Skan qiymətini yazın."),
+    ("co_own", (r"kurs", r"oz\s*imtahan", r"icaze"), "course", "bool", "Öz imtahan icazəsi açılsın?"),
+    ("co_check", (r"kurs", r"cavab\s*yoxla", r"icaze"), "course", "bool", "Cavab yoxlama icazəsi açılsın?"),
+    ("co_design", (r"kurs", r"kart\s*dizayn", r"icaze"), "course", "bool", "Kart dizayn icazəsi açılsın?"),
+    ("co_scan", (r"kurs", r"skan\s*qiymet", r"deyis"), "course", "int", "Skan qiymətini qəpiklə yazın."),
+    ("bo_desc", (r"bonus", r"tesvir", r"deyis"), "reward", "text", "Təsviri yazın."),
+    ("bo_type", (r"bonus", r"\bnov", r"deyis"), "reward", "text", "Növ: certificate, free_ticket, free_book, free_pdf, privilege, other."),
+    ("bo_stock", (r"bonus", r"stok", r"deyis"), "reward", "int", "Stok limitini yazın."),
+    ("bo_course", (r"bonus", r"kurs", r"deyis"), "reward,course", "none", ""),
+    ("br_cond", (r"bonus\s*qayda|qayda", r"sert", r"deyis"), "rule", "text", "Şərti JSON kimi yazın."),
+    ("br_reward", (r"bonus\s*qayda|qayda", r"mukafat", r"deyis"), "rule", "int", "Mükafat nömrəsini yazın."),
+    ("br_active", (r"bonus\s*qayda|qayda", r"aktiv", r"deyis"), "rule", "bool", "Qayda aktiv olsun?"),
+    ("br_course", (r"bonus\s*qayda|qayda", r"kurs", r"deyis"), "rule,course", "none", ""),
+    ("cp_rule", (r"sertifikat", r"qayda", r"deyis"), "program", "text", "Qayda növünü yazın."),
+    ("cp_body", (r"sertifikat", r"\bmetn", r"deyis"), "program", "text", "Mətni yazın."),
+    ("cp_sign", (r"sertifikat", r"imza", r"deyis"), "program", "text", "İmza adını yazın."),
+    ("cp_title", (r"sertifikat", r"basliq", r"deyis"), "program", "text", "Başlıq yazın."),
+    ("cp_sub", (r"sertifikat", r"alt\s*yazi", r"deyis"), "program", "text", "Alt yazını yazın."),
+    ("cp_fields", (r"sertifikat", r"sahe", r"deyis"), "program", "text", "Sahələri vergüllə yazın."),
+    ("cp_course", (r"sertifikat", r"kurs", r"deyis"), "program,course", "none", ""),
+    ("cp_active", (r"sertifikat", r"aktiv", r"deyis"), "program", "bool", "Proqram aktiv olsun?"),
+    ("pk_text", (r"movzu\s*paket", r"\bmetn", r"deyis"), "pack", "text", "Mətni yazın."),
+    ("pk_sub", (r"movzu\s*paket", r"alt\s*basliq", r"deyis"), "pack", "text", "Alt başlığı yazın."),
+    ("pk_grade", (r"movzu\s*paket", r"sinif", r"deyis"), "pack", "int", "Sinifi yazın."),
+    ("pk_date", (r"movzu\s*paket", r"tarix", r"deyis"), "pack", "text", "Tarix yazısını yazın."),
+    ("pk_session", (r"movzu\s*paket", r"sessiya", r"deyis"), "pack,session", "none", ""),
+    ("pk_theme", (r"movzu\s*paket", r"dizayn", r"deyis"), "pack", "text", "Dizayn adını yazın."),
+    ("pk_targets", (r"movzu\s*paket", r"hedef", r"deyis"), "pack", "text", "Kurs nömrələrini vergüllə yazın."),
+    ("pk_pub", (r"movzu\s*paket", r"yayim", r"deyis|et"), "pack", "bool", "Kurslara yayımlansın?"),
+    ("pk_poster", (r"kurs", r"afisa", r"dizayn", r"deyis"), "pack,course", "text", "Poster mövzusunu yazın."),
+    ("ty_desc", (r"imtahan\s*nov", r"tesvir", r"deyis"), "etype", "text", "Təsviri yazın."),
+    ("ty_code", (r"imtahan\s*nov", r"\bkod", r"deyis"), "etype", "text", "Kodu yazın."),
+    ("ty_sort", (r"imtahan\s*nov", r"sira", r"deyis"), "etype", "int", "Sıranı yazın."),
+    ("ty_profile", (r"imtahan\s*nov", r"default\s*profil|standart\s*profil", r"deyis"), "etype", "int", "Profil nömrəsini yazın."),
+    ("pk_progress", (r"movzu", r"irelileyis", r"yaz"), "pack", "text", "İşarələnən açarları vergüllə yazın."),
+    ("view_token", (r"kitabca", r"baxis"), "entitlement", "none", ""),
+    ("sheet_audit", (r"cavab\s*kart", r"yoxla"), "exam", "none", ""),
+    ("sheet_prev", (r"cavab\s*kart", r"onizleme"), "exam", "int", "Səhifə nömrəsini yazın. Boşdursa 0."),
+    ("sheet_ppdf", (r"cavab\s*kart", r"pdf\s*onizleme"), "exam", "none", ""),
+    ("stock_pdf", (r"stok", r"pdf"), "stock", "none", ""),
+    ("stock_kind", (r"stok", r"nov\s*kart"), "stock", "text", "Sual sayı və tipləri yazın."),
+    ("sale_covers", (r"satis", r"kitabca\s*uz"), "course", "text", "Sifariş nömrələrini vergüllə yazın."),
+    ("book_print", (r"kitabca", r"cap", r"qeyd"), "exam,course", "none", ""),
+    ("dev_reg", (r"cihaz", r"qeyd"), "", "text", "Platforma və push tokeni yazın."),
+    ("dev_ver", (r"cihaz", r"versiya", r"deyis"), "", "text", "Versiyanı yazın."),
+    ("logout", (r"\bcixis\b",), "", "none", ""),
+    ("register", (r"sagird", r"qeydiyyat"), "", "text", "Ad, FİN və ya e-poçtu yazın."),
+    ("app_create", (r"satis", r"muraciet", r"yarat"), "listing", "none", ""),
+    ("staff_pass", (r"kurs\s*isci|isci", r"sifre", r"sifirla"), "course,staff", "secret", "Yeni şifrəni yazın."),
+    ("staff_edit", (r"kurs\s*isci|isci", r"ad|e\s*poct|telefon", r"deyis"), "course,staff", "text", "Yeni dəyəri yazın."),
+    ("tk_title", (r"bilet", r"\bad", r"deyis"), "ticket", "text", "Yeni adı yazın."),
+    ("tk_desc", (r"bilet", r"tesvir", r"deyis"), "ticket", "text", "Təsviri yazın."),
+    ("tk_quota", (r"bilet", r"kvota", r"deyis"), "ticket", "int", "Kvotanı yazın."),
+    ("tk_cur", (r"bilet", r"valyuta", r"deyis"), "ticket", "text", "Valyutanı yazın."),
+    ("tk_sale", (r"bilet", r"satis\s*vaxt", r"deyis"), "ticket", "time", "Satış vaxtını yazın."),
+    ("tk_event", (r"bilet", r"imtahan\s*vaxt", r"deyis"), "ticket", "time", "İmtahan vaxtını yazın."),
+    ("tk_venue", (r"bilet", r"mekan", r"deyis"), "ticket", "text", "Məkanı yazın."),
+    ("tk_city", (r"bilet", r"seher", r"deyis"), "ticket", "text", "Şəhəri yazın."),
+    ("tk_active", (r"bilet", r"aktiv", r"deyis"), "ticket", "bool", "Bilet aktiv olsun?"),
+    ("tk_exam", (r"bilet", r"bagli\s*imtahan", r"deyis"), "ticket,exam", "none", ""),
+    ("mk_phone", (r"marker|yoxlayan", r"telefon", r"deyis"), "marker", "text", "Telefonu yazın."),
+    ("mk_pass", (r"marker|yoxlayan", r"sifre", r"deyis"), "marker", "secret", "Yeni şifrəni yazın."),
+    ("mk_subj", (r"marker|yoxlayan", r"fenn", r"deyis"), "marker", "text", "Fənnləri vergüllə yazın."),
+    ("mk_grade", (r"marker|yoxlayan", r"sinif", r"deyis"), "marker", "text", "Sinifləri vergüllə yazın."),
+    ("mk_rate", (r"marker|yoxlayan", r"fenn\s*tarif", r"deyis"), "marker", "text", "Fənn tarifini riyaziyyat=0.05 kimi yazın."),
+    ("mk_limit", (r"marker|yoxlayan", r"limit", r"deyis"), "marker", "int", "Gündəlik limiti yazın."),
+    ("mk_notes", (r"marker|yoxlayan", r"qeyd", r"deyis"), "marker", "text", "Qeydi yazın."),
+    ("op_phone", (r"esse\s*operator", r"telefon", r"deyis"), "essayop", "text", "Telefonu yazın."),
+    ("op_pass", (r"esse\s*operator", r"sifre", r"deyis"), "essayop", "secret", "Yeni şifrəni yazın."),
+    ("op_course", (r"esse\s*operator", r"kurs", r"deyis"), "essayop", "text", "Kurs nömrələrini vergüllə yazın."),
+    ("op_subj", (r"esse\s*operator", r"fenn", r"deyis"), "essayop", "text", "Fənnləri vergüllə yazın."),
+    ("op_perm", (r"esse\s*operator", r"icaze", r"deyis"), "essayop", "text", "İcazə açarını yazın."),
+    ("st_desc", (r"stok", r"tesvir", r"deyis"), "stock", "text", "Təsviri yazın."),
+    ("st_bind", (r"stok", r"bagla", r"deyis"), "stock", "bool", "Stok aktiv olsun?"),
+    ("pr_desc", (r"sablon", r"tesvir", r"deyis"), "preset", "text", "Təsviri yazın."),
+    ("pr_bind", (r"sablon", r"bagla", r"deyis"), "preset", "bool", "Şablon aktiv olsun?"),
+    ("fm_code", (r"formul", r"\bkod", r"deyis"), "formula", "text", "Kodu yazın."),
+    ("fm_desc", (r"formul", r"tesvir", r"deyis"), "formula", "text", "Təsviri yazın."),
+    ("fm_sort", (r"formul", r"sira", r"deyis"), "formula", "int", "Sıranı yazın."),
+    ("pf_bind", (r"profil", r"bagla|kateqoriya", r"deyis"), "profile", "text", "Kateqoriyanı yazın."),
+    ("pf_desc", (r"profil", r"tesvir", r"deyis"), "profile", "text", "Təsviri yazın."),
+    ("pf_formula", (r"profil", r"formul", r"deyis"), "profile", "text", "Formula JSON yazın."),
+    ("sb_code", (r"bank\s*fenn|fenn", r"qisa\s*kod", r"deyis"), "subject", "text", "Qısa kodu yazın."),
+    ("sb_desc", (r"bank\s*fenn|fenn", r"tesvir", r"deyis"), "subject", "text", "Təsviri yazın."),
+    ("sb_sort", (r"bank\s*fenn|fenn", r"sira", r"deyis"), "subject", "int", "Sıranı yazın."),
+    ("sb_active", (r"bank\s*fenn|fenn", r"aktiv", r"deyis"), "subject", "bool", "Fənn aktiv olsun?"),
+    ("of_cur", (r"kitabca", r"kurs\s*qiymet", r"valyuta", r"deyis"), "offer", "text", "Valyutanı yazın."),
+    ("ls_cur", (r"satis\s*siyahi", r"valyuta", r"deyis"), "listing", "text", "Valyutanı yazın."),
+    ("key_extra", (r"cavab\s*acar", r"elave\s*cavab", r"deyis|yaz"), "exam,qnum", "text", "Əlavə cavabları vergüllə yazın."),
+    ("key_points", (r"cavab\s*acar", r"\bbal", r"deyis"), "exam,qnum", "float", "Balı yazın."),
+    ("key_tol", (r"cavab\s*acar", r"tolerant", r"deyis"), "exam,qnum", "float", "Toleransı yazın."),
+    ("rv_reject", (r"yoxlama", r"redd"), "task", "text", "Qeydi yazın. Boş da olar."),
+    ("rv_return", (r"yoxlama", r"duzelis", r"qaytar"), "task", "text", "Qeydi yazın."),
+    ("rv_edit", (r"yoxlama", r"bal", r"deyisib\s*tesdiq|tesdiq"), "task", "float", "Təsdiq balını yazın."),
+    ("rv_note", (r"yoxlama", r"qeyd", r"yaz"), "task", "text", "Qeydi yazın."),
+    ("rv_bulk", (r"toplu", r"tesdiq", r"qeyd"), "", "text", "Toplu təsdiq qeydini yazın."),
+    ("rv_reopen", (r"tesdiq", r"yoxlama", r"geri"), "task", "none", ""),
+    ("cert_reason", (r"sertifikat", r"legv", r"sebeb"), "student", "text", "Ləğv səbəbini yazın."),
+    ("pay_note", (r"yoxlayan|marker", r"odenis", r"qeyd"), "marker", "text", "Ödəniş qeydini və məbləği yazın."),
+    ("award_note", (r"bonus", r"ver", r"qeyd"), "student,reward", "text", "Qeydi yazın."),
+    ("wallet_note", (r"balans", r"duzelis", r"qeyd"), "course", "text", "Məbləğ və qeydi yazın."),
+    ("nt_kind", (r"bildiris", r"\bnov", r"deyis|yaz"), "", "text", "Bildiriş növünü yazın."),
+    ("nt_data", (r"bildiris", r"elave\s*melumat"), "", "text", "Əlavə məlumatı JSON kimi yazın."),
+    ("src_name", (r"menbe", r"\bad", r"deyis"), "source", "text", "Mənbə adını yazın."),
+    ("plat_scan", (r"platform", r"imtahan", r"skan\s*qiymet"), "exam,course", "int", "Skan qiymətini qəpiklə yazın."),
+    ("plat_close", (r"platform", r"imtahan", r"qiymet", r"bagla"), "exam,course", "none", ""),
+    ("as_exam", (r"kart", r"teyin", r"imtahan"), "course,exam", "int", "Şablon və ya stok nömrəsini yazın."),
+    ("bk_pay", (r"kitabca", r"tesdiq", r"odenis"), "border", "text", "Ödəniş üsulunu yazın: wallet, free və ya admin_grant."),
+    ("csv_key", (r"csv", r"cavab\s*acar"), "exam", "text", "Cavab açarını 1=C,2=A kimi yazın."),
+    ("ai_run", (r"yoxlama", r"qur", r"ai", r"derhal"), "exam", "none", ""),
+    ("book_claude", (r"dersli", r"sehife", r"claude"), "book", "int", "Səhifə nömrəsini yazın."),
+    ("open_note", (r"aciq\s*sual", r"bal", r"qeyd"), "exam", "text", "Sual nömrəsi, bal və qeydi yazın."),
+    ("mk_note", (r"marker", r"bal", r"qeyd"), "task", "text", "Bal və qeydi yazın."),
+    ("task_status", (r"tapsiriq", r"status", r"deyis"), "task", "text", "Status: pending, assigned və ya revision_requested."),
+    ("bulk_now", (r"toplu", r"sifaris", r"derhal"), "ticket", "text", "Şagird nömrələrini vergüllə yazın."),
+    ("app_reason", (r"muraciet", r"redd|legv", r"sebeb"), "application", "text", "Səbəbi yazın."),
+    ("room_name", (r"otaq", r"yarat", r"\bad"), "course", "text", "Otaq adı və tutumu yazın."),
+    ("sheet_tpl", (r"kart", r"pdf|qaralama", r"sablon"), "exam", "int", "Şablon nömrəsini yazın."),
+    ("sheet_struct", (r"bos\s*kart", r"acarsiz"), "exam", "none", ""),
+    ("topic_ai", (r"movzu", r"struktur", r"basliq|sinif"), "", "text", "Mətn, başlıq və sinifi yazın."),
+    ("rg_slug", (r"bolge", r"yarat", r"kod|sira"), "", "text", "Ad, kod və sıranı yazın."),
+    ("ar_slug", (r"erazi", r"yarat", r"kod|sira"), "region", "text", "Ad, kod və sıranı yazın."),
+    ("vn_addr", (r"mekan", r"yarat", r"unvan"), "area", "text", "Ad və ünvanı yazın."),
+    ("sale_courses", (r"satis", r"yayim", r"kurs"), "exam", "text", "Kurs nömrələrini vergüllə yazın."),
+    ("ai_design", (r"kart", r"dizayn", r"hazir|qeyd"), "", "text", "Dizayn mətnini yazın."),
+    ("pay_sync", (r"odenis", r"veziyyet", r"yoxla"), "payment", "none", ""),
+    ("tix_pay", (r"sagird", r"bilet", r"odenis"), "ticket", "none", ""),
+    ("wallet_top", (r"kurs", r"balans", r"onlayn"), "course", "float", "Məbləği yazın."),
+    ("ex_create_x", (r"imtahan", r"yarat", r"dil|tesvir|vaxt|mekan|siyahi|dim"), "", "text", "İmtahan adı və əlavə dəyəri yazın."),
+    ("stu_create_x", (r"sagird", r"yarat", r"nomre|fin|e\s*poct|sifre"), "", "text", "Ad və əlavə sahəni yazın."),
+    ("se_create_x", (r"sessiya", r"yarat", r"rus|sinif|tarix|mekan|qiymet|dim"), "", "text", "Sessiya adı və əlavə dəyəri yazın."),
+    ("tk_create_x", (r"bilet", r"yarat", r"tesvir|kvota|vaxt|mekan"), "course", "text", "Bilet adı və əlavə dəyəri yazın."),
+    ("mk_create_x", (r"marker|yoxlayan", r"yarat", r"telefon|fenn|sinif|limit"), "", "text", "Ad, e-poçt, şifrə və əlavəni yazın."),
+    ("op_create_x", (r"esse\s*operator", r"yarat", r"telefon|kurs|fenn|icaze"), "", "text", "Ad, e-poçt, şifrə və əlavəni yazın."),
+    ("ty_create_x", (r"imtahan\s*nov", r"yarat", r"tesvir|sira|profil"), "", "text", "Ad və əlavəni yazın."),
+    ("fm_create_x", (r"formul", r"yarat", r"tesvir|muherrik|sira"), "", "text", "Ad və əlavəni yazın."),
+    ("bo_create_x", (r"bonus", r"yarat", r"tesvir|nov|stok|kurs"), "", "text", "Ad və əlavəni yazın."),
+    ("set_create_x", (r"dest", r"yarat", r"pay|kart|sira|gedis|numune"), "", "text", "Dəst adı və əlavəni yazın."),
+    ("top_create_x", (r"movzu", r"yarat", r"alt\s*movzu|sira"), "", "text", "Mövzu adı və əlavəni yazın."),
+    ("bookent_x", (r"kitabca", r"qeydiyyat", r"blok|rejim"), "course", "text", "Sinif, dil, növ və bloku yazın."),
+    ("dist_x", (r"aciq\s*sual|yoxlama", r"payla", r"rejim|fenn|yoxlayan|say"), "exam", "text", "Rejim, fənn, yoxlayan və sayı yazın."),
+    ("scan_tgt", (r"skan", r"partiya", r"hedef\s*kurs"), "scan,course", "none", ""),
+    ("commit_ai", (r"ai", r"bank", r"yaz", r"fenn|imtahan|sira"), "", "text", "Fənn, imtahan və ya sıranı yazın."),
+    ("commit_set", (r"dest", r"bank", r"yaz", r"kurs|fenn|imtahan|tesdiq"), "set", "text", "Kurs, fənn, imtahan və ya yalnız təsdiq yazın."),
+    ("commit_test", (r"test", r"bank", r"yaz", r"secilmis|sual"), "test", "text", "Sual nömrələrini vergüllə yazın."),
+    ("import_tgt", (r"menbe", r"idxal", r"test|numune|format"), "source", "text", "Hədəf: book, test və ya sample. Formatı da yaza bilərsiniz."),
+    ("ai_gen_x", (r"\bai\b", r"sual", r"yarat", r"nov|cetinlik|fenn|dim"), "", "text", "Prompt və əlavəni yazın."),
+    ("compose_x", (r"imtahan", r"sual", r"yig", r"say|nov|cetinlik|fenn"), "", "text", "Prompt və əlavəni yazın."),
+    ("brain_gen_x", (r"ai\s*beyni", r"sual", r"yarat", r"sinif|movzu|cetinlik|nov|variant|fenn"), "", "text", "Fənn və əlavəni yazın."),
+    ("free_counts", (r"serbest", r"imtahan", r"fenn\s*say"), "", "text", "Fənn saylarını yazın."),
+    ("child_x", (r"sessiya", r"sinif", r"elave", r"sual|kateqoriya|hesablama|variant|dim|etiket"), "session", "text", "Sinif və əlavəni yazın."),
+    ("kassa_price", (r"kassa", r"bilet", r"qiymet"), "course,exam", "float", "Qiyməti yazın."),
+]
+
+
+def _x(draft: RestDraft) -> dict:
+    if not draft.extra:
+        return {}
+    try:
+        data = json.loads(draft.extra)
+    except json.JSONDecodeError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _sx(draft: RestDraft, **kw) -> None:
+    data = _x(draft)
+    data.update(kw)
+    draft.extra = json.dumps(data, ensure_ascii=False)
+
+
+def _spec(key: str):
+    return next(s for s in _SPECS if s[0] == key)
+
+
+def _match(norm: str):
+    hits = []
+    for spec in _SPECS:
+        if not all(re.search(p, norm) for p in spec[1]):
+            continue
+        if spec[0] == "se_price" and re.search(r"kurs", norm):
+            continue
+        if spec[0] == "pf_formula" and re.search(r"fenn", norm):
+            continue
+        hits.append(spec)
+    return hits[0] if hits else None
+
+
+def _bool(text: str) -> bool | None:
+    n = norm_az(text)
+    if re.search(r"\b(beli|he|aktiv|ac|var|true|1)\b", n):
+        return True
+    if re.search(r"\b(xeyr|yox|deaktiv|bagla|false|0)\b", n):
+        return False
+    return None
+
+
+def _opts(text: str) -> dict:
+    out = {}
+    for m in re.finditer(r"\b([A-Ea-e])\s*[=:]\s*([^,;]+)", text):
+        out[m.group(1).upper()] = m.group(2).strip()
+    return out
+
+
+def _ids(text: str) -> list[int]:
+    return [int(n) for n in re.findall(r"\d+", text)]
+
+
+async def _rows(db, model, order=None, limit=20):
+    col = order if order is not None else model.id
+    return list((await db.scalars(select(model).order_by(col.desc()).limit(limit))).all())
+
+
+async def _need(db, user, draft, text, pending, need: str):
+    raw = text.strip()
+    if need == "exam" and draft.exam_id is None:
+        exam, ask = await _pick_exam(db, user, draft, raw if pending is None or draft.stage == "exam" else "", _PREFIX, "Hansı imtahan?")
+        return ask
+    if need == "course" and draft.course_id is None:
+        return await _need_course(db, user, draft, raw if pending is None or draft.stage == "course" else "", _PREFIX, "Hansı kurs?")
+    catalog = {
+        "student": (Student, lambda r: r.full_name, "student_id", "Şagird"),
+        "post": (ContentPost, lambda r: r.title, "order_id", "Xəbər"),
+        "ticket": (ExamTicket, lambda r: r.title, "order_id", "Bilet"),
+        "session": (ExamSession, lambda r: r.title, "order_id", "Sessiya"),
+        "bankq": (BankQuestion, lambda r: (r.stem or "")[:40], "order_id", "Bank sualı"),
+        "material": (AiBrainMaterial, lambda r: r.title, "order_id", "Material"),
+        "topic": (AiBrainTopic, lambda r: r.topic_title, "order_id", "Mövzu"),
+        "book": (AiBrainBook, lambda r: r.title, "order_id", "Dərslik"),
+        "test": (AiBrainTest, lambda r: r.title, "order_id", "Test"),
+        "sample": (AiBrainSample, lambda r: r.title, "order_id", "Nümunə"),
+        "set": (AiBrainSet, lambda r: r.title, "order_id", "Dəst"),
+        "reward": (BonusReward, lambda r: r.title, "order_id", "Bonus"),
+        "rule": (BonusRule, lambda r: r.name, "order_id", "Qayda"),
+        "etype": (ExamType, lambda r: r.label, "order_id", "İmtahan növü"),
+        "formula": (ScoringFormulaPreset, lambda r: r.label, "order_id", "Formula"),
+        "profile": (ExamScoringProfile, lambda r: r.name, "order_id", "Profil"),
+        "subject": (BankSubject, lambda r: r.name, "order_id", "Fənn"),
+        "stock": (AnswerSheetStock, lambda r: r.name, "order_id", "Stok"),
+        "preset": (AnswerSheetLayoutPreset, lambda r: r.name, "order_id", "Şablon"),
+        "program": (CertificateProgram, lambda r: r.name, "program_id", "Proqram"),
+        "pack": (ExamTopicPack, lambda r: r.title, "order_id", "Paket"),
+        "source": (AiBrainSource, lambda r: r.name, "order_id", "Mənbə"),
+        "region": (Region, lambda r: r.name, "order_id", "Bölgə"),
+        "area": (Area, lambda r: r.name, "order_id", "Ərazi"),
+        "venue": (ExamVenue, lambda r: r.name, "order_id", "Məkan"),
+        "scan": (ScanSession, lambda r: f"Skan {r.id}", "order_id", "Partiya"),
+        "task": (EssayTaskAssignment, lambda r: f"Tapşırıq {r.id}", "order_id", "Tapşırıq"),
+        "award": (StudentBonusAward, lambda r: f"Bonus {r.id}", "order_id", "Bonus"),
+        "listing": (CourseExamListing, lambda r: f"Siyahı {r.id}", "order_id", "Siyahı"),
+        "offer": (BookletCourseOffer, lambda r: f"Təklif {r.id}", "order_id", "Təklif"),
+        "catalog": (BookletCatalogItem, lambda r: r.title, "order_id", "Kataloq"),
+        "entitlement": (BookletCourseEntitlement, lambda r: f"Hüquq {r.id}", "order_id", "Hüquq"),
+        "border": (BookletOrder, lambda r: f"Sifariş {r.id}", "order_id", "Sifariş"),
+        "attempt": (ExamAttempt, lambda r: f"Cəhd {r.id}", "order_id", "Cəhd"),
+        "comment": (ContentPostComment, lambda r: (r.body or "")[:40], "order_id", "Şərh"),
+        "payment": (PaymentIntent, lambda r: r.public_id, "order_id", "Ödəniş"),
+        "application": (ExamSaleApplication, lambda r: f"Müraciət {r.id}", "order_id", "Müraciət"),
+        "marker": (MarkerProfile, lambda r: f"Marker {r.id}", "user_id", "Marker"),
+        "essayop": (EssayOperatorPermission, lambda r: f"Operator {r.id}", "user_id", "Operator"),
+        "staff": (User, lambda r: r.full_name, "user_id", "İşçi"),
+    }
+    if need == "qnum" and draft.from_q is None:
+        num = re.search(r"\b(\d{1,3})\b", text)
+        if pending is not None and draft.stage == "qnum" and num:
+            draft.from_q = int(num.group(1))
+        else:
+            draft.stage = "qnum"
+            return _ask(_PREFIX, draft, "Sual nömrəsini yazın.", "Sual?", ["Ləğv et"])
+        return None
+    if need == "testq" and draft.student_id is None:
+        items = list((await db.scalars(select(AiBrainTestQuestion).where(AiBrainTestQuestion.test_id == int(draft.order_id)).order_by(AiBrainTestQuestion.order_no))).all())
+        num = re.search(r"\b(\d{1,3})\b", text)
+        hit = next((r for r in items if num and (r.order_no == int(num.group(1)) or r.id == int(num.group(1)))), None) if pending is not None and draft.stage == "item" else None
+        if hit:
+            draft.student_id = hit.id
+        elif len(items) == 1:
+            draft.student_id = items[0].id
+        if draft.student_id is None:
+            if not items:
+                return BrainActionResult(answer="Testdə sual yoxdur.", spoken_text="Sual yoxdur.")
+            draft.stage = "item"
+            return _ask(_PREFIX, draft, "Hansı test sualı?", "Sual?", [f"Sual №{r.order_no}" for r in items[:6]])
+        return None
+    if need == "setitem" and draft.student_id is None:
+        items = list((await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.set_id == int(draft.order_id)).order_by(AiBrainSetItem.number))).all())
+        num = re.search(r"\b(\d{1,3})\b", text)
+        hit = next((r for r in items if num and (r.number == int(num.group(1)) or r.id == int(num.group(1)))), None) if pending is not None and draft.stage == "item" else None
+        if hit:
+            draft.student_id = hit.id
+        elif len(items) == 1:
+            draft.student_id = items[0].id
+        if draft.student_id is None:
+            if not items:
+                return BrainActionResult(answer="Dəstdə sual yoxdur.", spoken_text="Sual yoxdur.")
+            draft.stage = "item"
+            return _ask(_PREFIX, draft, "Hansı dəst sualı?", "Sual?", [f"Sual №{r.number}" for r in items[:6]])
+        return None
+    if need not in catalog:
+        return None
+    model, label, field, title = catalog[need]
+    if getattr(draft, field) is not None:
+        return None
+    rows = await _rows(db, model)
+    if need == "staff":
+        rows = [r for r in rows if r.role in (UserRole.MANAGER, UserRole.OPERATOR, UserRole.ADMIN) and r.deleted_at is None]
+    if need == "marker":
+        if len(rows) == 1:
+            draft.user_id = rows[0].id
+            return None
+    hits = _pick_hits(rows, raw if pending is None or draft.stage == need else "", label)
+    if len(hits) == 1:
+        setattr(draft, field, hits[0].id)
+        draft.name = label(hits[0])
+    elif len(rows) == 1:
+        setattr(draft, field, rows[0].id)
+        draft.name = label(rows[0])
+    if getattr(draft, field) is None:
+        if not rows:
+            return BrainActionResult(answer=f"{title} yoxdur.", spoken_text=f"{title} yoxdur.")
+        draft.stage = need
+        return _ask(_PREFIX, draft, f"Hansı {title.lower()}?", f"{title}?", [f"{label(r)} №{r.id}" for r in rows[:6]])
+    return None
+
+
+def _take_value(draft: RestDraft, text: str, pending, kind: str):
+    if kind == "none":
+        return True
+    if kind == "secret" and draft.password:
+        return True
+    if kind != "secret" and draft.body is not None:
+        return True
+    if pending is None or draft.stage != "value":
+        return False
+    raw = text.strip()
+    if not raw:
+        return False
+    if kind == "secret":
+        draft.password = raw[:128]
+        return True
+    if kind == "bool":
+        flag = _bool(raw)
+        if flag is None:
+            return False
+        draft.body = "1" if flag else "0"
+        return True
+    if kind == "int":
+        hit = re.search(r"-?\d+", raw)
+        if not hit:
+            return False
+        draft.body = hit.group(0)
+        return True
+    if kind == "float":
+        hit = re.search(r"-?\d+(?:[.,]\d+)?", raw.replace(",", "."))
+        if not hit:
+            return False
+        draft.body = hit.group(0)
+        return True
+    if kind == "time":
+        dt = _parse_baku(raw)
+        if dt is None:
+            return False
+        draft.body = dt.isoformat()
+        return True
+    draft.body = raw[:4000]
+    return True
+
+
+async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActionResult | None:
+    pending = await _last(db, user, _PREFIX)
+    norm = norm_az(text)
+    spec = _spec(pending.role) if pending is not None and pending.role else _match(norm)
+    if pending is None and spec is None:
+        return None
+    if spec is None:
+        return None
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Yazı dayandırıldı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli yaz", "beli deyis", "beli et", "yaz", "deyis", "et"):
+        return await _write(db, user, pending)
+    draft = pending or RestDraft(role=spec[0], stage="value")
+    draft.role = spec[0]
+    for need in [n for n in spec[2].split(",") if n]:
+        ask = await _need(db, user, draft, text, pending, need)
+        if ask:
+            return ask
+        picked = {
+            "exam": draft.exam_id,
+            "course": draft.course_id,
+            "student": draft.student_id,
+            "program": draft.program_id,
+            "pack": draft.order_id,
+            "session": draft.order_id,
+            "ticket": draft.order_id,
+            "qnum": draft.from_q,
+        }.get(need)
+        if picked is not None:
+            _sx(draft, **{need: picked})
+        if need == "pack" and "session" in spec[2]:
+            draft.order_id = None
+    if not _take_value(draft, text, pending, spec[3]):
+        draft.stage = "value"
+        return _ask(_PREFIX, draft, spec[4] or "Dəyəri yazın.", "Dəyər?", ["Ləğv et"])
+    draft.stage = "confirm"
+    shown = "gizli" if spec[3] == "secret" else (draft.body or draft.name or spec[0])
+    return _ask(_PREFIX, draft, f"Yazılsın: {shown}?", "Yazım?", ["Bəli, yaz", "Ləğv et"])
+
+
+def _dt(draft: RestDraft):
+    if not draft.body:
+        return None
+    try:
+        return as_utc_naive(datetime.fromisoformat(draft.body))
+    except ValueError:
+        parsed = _parse_baku(draft.body)
+        return as_utc_naive(parsed) if parsed else None
+
+
+def _diff(text: str) -> str:
+    n = norm_az(text)
+    if "asan" in n or "easy" in n:
+        return "easy"
+    if "cetin" in n or "hard" in n:
+        return "hard"
+    return "medium"
+
+
+async def _subject_id(db, name: str) -> int | None:
+    rows = list((await db.scalars(select(BankSubject).where(BankSubject.name.ilike(f"%{name.strip()}%")).limit(4))).all())
+    return rows[0].id if len(rows) == 1 else None
+
+
+async def _write(db, user, draft: RestDraft):
+    key = draft.role or ""
+    val = draft.body or ""
+    flag = val == "1"
+    try:
+        return await _apply(db, user, draft, key, val, flag)
+    except HTTPException as exc:
+        return _detail(exc, "Yazı alınmadı.")
+    except Exception:
+        return BrainActionResult(answer="Yazı alınmadı.", spoken_text="Yazı alınmadı.")
+
+
+async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
+    if key.startswith("me_"):
+        from app.routers.auth import delete_my_account, update_me
+        from app.schemas.auth import ProfileUpdateRequest
+        from app.security import revoke_all_user_refresh_tokens
+
+        if key == "me_delete":
+            await delete_my_account(_req(), user, db)
+            return _done("Hesab silindi.", "/", "Hesab")
+        await update_me(
+            ProfileUpdateRequest(
+                full_name=val if key == "me_name" else user.full_name,
+                email=val if key == "me_email" else user.email,
+                phone=val if key == "me_phone" else user.phone,
+            ),
+            user,
+            db,
+        )
+        return _done("Öz məlumatınız dəyişdi.", "/profile", "Profil")
+    if key.startswith("news_"):
+        from app.routers.content import admin_update_content
+        from app.schemas.content import ContentPostUpdate
+
+        payload = {
+            "news_body": lambda: ContentPostUpdate(body=val),
+            "news_summary": lambda: ContentPostUpdate(summary=val),
+            "news_kind": lambda: ContentPostUpdate(kind="announcement" if "elan" in norm_az(val) or "announcement" in val else "promo" if "reklam" in norm_az(val) or "promo" in val else "blog"),
+            "news_badge": lambda: ContentPostUpdate(badge=val),
+            "news_sort": lambda: ContentPostUpdate(sort_order=int(val or 0)),
+            "news_pin": lambda: ContentPostUpdate(is_pinned=flag),
+            "news_cta": lambda: ContentPostUpdate(cta_label=val),
+            "news_link": lambda: ContentPostUpdate(cta_url=val),
+            "news_unpub": lambda: ContentPostUpdate(is_published=False),
+            "news_push": lambda: ContentPostUpdate(is_published=True, send_push=flag),
+        }[key]()
+        await admin_update_content(int(draft.order_id), payload, user, db)
+        return _done("Xəbər dəyişdi.", "/admin/content", "Xəbərlər")
+    if key.startswith("eq_"):
+        from app.models.entities import QuestionDifficulty, QuestionType
+        from app.routers.questions import update_question
+        from app.schemas.questions import QuestionUpdate
+
+        q = await db.scalar(select(Question).where(Question.exam_id == int(draft.exam_id), Question.order_index == int(draft.from_q)))
+        if q is None:
+            return BrainActionResult(answer="Sual tapılmadı.", spoken_text="Sual yoxdur.")
+        meta = dict(q.metadata_json or {})
+        payload = QuestionUpdate()
+        if key == "eq_answer":
+            meta["correct_answer"] = val
+            payload = QuestionUpdate(metadata=meta)
+        elif key == "eq_options":
+            payload = QuestionUpdate(options=_opts(val) or None)
+        elif key == "eq_points":
+            payload = QuestionUpdate(points=float(val))
+        elif key == "eq_subject":
+            sid = await _subject_id(db, val)
+            payload = QuestionUpdate(subject_id=sid)
+        elif key == "eq_diff":
+            payload = QuestionUpdate(difficulty=QuestionDifficulty(_diff(val)))
+        elif key == "eq_expl":
+            payload = QuestionUpdate(explanation_text=val)
+        elif key == "eq_type":
+            payload = QuestionUpdate(qtype=QuestionType(val.strip().lower()))
+        elif key == "eq_order":
+            payload = QuestionUpdate(order_index=int(val))
+        await update_question(int(draft.exam_id), q.id, payload, db, user)
+        return _done("İmtahan sualı dəyişdi.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    if key.startswith("bq_"):
+        from app.models.entities import QuestionDifficulty, QuestionType
+        from app.routers.question_bank import update_bank_question
+        from app.schemas.question_bank import BankQuestionUpdate
+
+        row = await db.get(BankQuestion, int(draft.order_id))
+        meta = dict((row.metadata_json if row else {}) or {})
+        payload = BankQuestionUpdate()
+        if key == "bq_answer":
+            meta["correct_answer"] = val
+            payload = BankQuestionUpdate(metadata=meta)
+        elif key == "bq_options":
+            payload = BankQuestionUpdate(options=_opts(val) or None)
+        elif key == "bq_points":
+            payload = BankQuestionUpdate(points=float(val))
+        elif key == "bq_subject":
+            payload = BankQuestionUpdate(subject_id=await _subject_id(db, val))
+        elif key == "bq_diff":
+            payload = BankQuestionUpdate(difficulty=QuestionDifficulty(_diff(val)))
+        elif key == "bq_expl":
+            payload = BankQuestionUpdate(explanation_text=val)
+        elif key == "bq_type":
+            payload = BankQuestionUpdate(qtype=QuestionType(val.strip().lower()))
+        await update_bank_question(int(draft.order_id), payload, db, user, None)
+        return _done("Bank sualı dəyişdi.", "/question-bank", "Bank")
+    if key.startswith("tq_"):
+        from app.routers.ai_brain_tests import update_question
+        from app.schemas.ai_brain import AiBrainTestQuestionUpdate
+
+        payload = {
+            "tq_answer": lambda: AiBrainTestQuestionUpdate(correct_key=val),
+            "tq_expl": lambda: AiBrainTestQuestionUpdate(explanation=val),
+            "tq_status": lambda: AiBrainTestQuestionUpdate(status=val if val in {"draft", "approved", "rejected"} else "draft"),
+            "tq_topic": lambda: AiBrainTestQuestionUpdate(topic_id=int(val)),
+        }[key]()
+        await update_question(int(draft.student_id), payload, db, user)
+        return _done("Test sualı dəyişdi.", "/ai-brain", "AI Beyni")
+    if key.startswith("si_"):
+        from app.routers.ai_brain_sets import update_item
+        from app.schemas.ai_brain import AiBrainSetItemUpdate
+
+        choices = [{"key": k, "text": v} for k, v in _opts(val).items()] if key == "si_choices" else None
+        payload = {
+            "si_answer": lambda: AiBrainSetItemUpdate(correct_key=val),
+            "si_expl": lambda: AiBrainSetItemUpdate(explanation=val),
+            "si_status": lambda: AiBrainSetItemUpdate(status=val if val in {"draft", "approved", "rejected"} else "draft"),
+            "si_choices": lambda: AiBrainSetItemUpdate(choices=choices),
+            "si_passage": lambda: AiBrainSetItemUpdate(passage=val),
+        }[key]()
+        await update_item(int(draft.student_id), payload, db, user)
+        return _done("Dəst sualı dəyişdi.", "/ai-brain", "AI Beyni")
+    if key.startswith("mat_"):
+        from app.routers.ai_brain import update_material
+        from app.schemas.ai_brain import AiBrainMaterialUpdate
+
+        payload = {
+            "mat_grade": lambda: AiBrainMaterialUpdate(grade_level=int(val)),
+            "mat_subject": lambda: AiBrainMaterialUpdate(subject_name=val),
+            "mat_date": lambda: AiBrainMaterialUpdate(material_date=val),
+            "mat_notes": lambda: AiBrainMaterialUpdate(notes=val),
+        }[key]()
+        await update_material(int(draft.order_id), payload, db, user)
+        return _done("Material dəyişdi.", "/ai-brain", "AI Beyni")
+    if key.startswith("top_"):
+        from app.routers.ai_brain import update_topic
+        from app.schemas.ai_brain import AiBrainTopicUpdate
+
+        payload = {
+            "top_grade": lambda: AiBrainTopicUpdate(grade_level=int(val)),
+            "top_subject": lambda: AiBrainTopicUpdate(subject_name=val),
+            "top_sub": lambda: AiBrainTopicUpdate(subtopic_title=val),
+            "top_sort": lambda: AiBrainTopicUpdate(sort_order=int(val)),
+        }[key]()
+        await update_topic(int(draft.order_id), payload, db, user)
+        return _done("Mövzu dəyişdi.", "/ai-brain", "AI Beyni")
+    if key.startswith("book_"):
+        from app.routers.ai_brain_books import update_book
+        from app.schemas.ai_brain import AiBrainBookUpdate
+
+        payload = {
+            "book_sector": lambda: AiBrainBookUpdate(sector="ru" if "ru" in norm_az(val) else "az"),
+            "book_subject": lambda: AiBrainBookUpdate(subject=val),
+            "book_grade": lambda: AiBrainBookUpdate(grade_level=int(val)),
+        }[key]()
+        await update_book(int(draft.order_id), payload, db, user)
+        return _done("Dərslik dəyişdi.", "/ai-brain", "AI Beyni")
+    if key.startswith("test_"):
+        from app.routers.ai_brain_tests import update_test
+        from app.schemas.ai_brain import AiBrainTestUpdate
+
+        payload = AiBrainTestUpdate(format=val) if key == "test_fmt" else AiBrainTestUpdate(subjects=[p.strip() for p in val.split(",") if p.strip()])
+        await update_test(int(draft.order_id), payload, db, user)
+        return _done("Test dəyişdi.", "/ai-brain", "AI Beyni")
+    if key.startswith("smp_"):
+        from app.routers.ai_brain_samples import update_sample
+        from app.schemas.ai_brain import AiBrainSampleUpdate
+
+        payload = {
+            "smp_fmt": lambda: AiBrainSampleUpdate(format=val),
+            "smp_sector": lambda: AiBrainSampleUpdate(sector="ru" if "ru" in norm_az(val) else "az"),
+            "smp_grade": lambda: AiBrainSampleUpdate(grade_level=int(val)),
+            "smp_subjects": lambda: AiBrainSampleUpdate(subjects=[p.strip() for p in val.split(",") if p.strip()]),
+        }[key]()
+        await update_sample(int(draft.order_id), payload, db, user)
+        return _done("Nümunə dəyişdi.", "/ai-brain", "AI Beyni")
+    if key == "set_pdf":
+        from app.routers.ai_brain_sets import start_pdf
+
+        kind = "teacher" if "muellim" in norm_az(val) or "teacher" in val else "key" if "key" in val or "acar" in norm_az(val) else "student"
+        await start_pdf(int(draft.order_id), kind, "tesdiq" in norm_az(val), db, user)
+        return _done("Dəst PDF hazırlığı başladı.", "/ai-brain", "AI Beyni")
+    if key in {"brain_pdf", "brain_docx"}:
+        from app.routers.ai_brain import download_brain_booklet_docx, download_brain_booklet_pdf
+        from app.schemas.ai_brain import BrainBookletRequest, BrainGeneratedItem
+
+        body = BrainBookletRequest(
+            exam_kind="buraxilis_9",
+            title=val or "AI Beyni imtahanı",
+            questions=[BrainGeneratedItem(qtype="mcq", difficulty="medium", stem="Nümunə sual", options={"A": "1", "B": "2", "C": "3", "D": "4", "E": "5"})],
+        )
+        if key == "brain_pdf":
+            await download_brain_booklet_pdf(body, user)
+        else:
+            await download_brain_booklet_docx(body, user)
+        return _done("Kitabça hazırlandı.", "/ai-brain", "AI Beyni")
+    if key == "online_essay":
+        from app.routers.online_exams import grade_essay
+        from app.schemas.online_exams import GradeEssayIn
+
+        qid = int(draft.from_q or 0) or int((await db.scalar(select(Question.id).where(Question.exam_id == (await db.get(ExamAttempt, int(draft.order_id))).exam_id).limit(1))) or 0)
+        await grade_essay(int(draft.order_id), GradeEssayIn(question_id=qid, awarded_points=float(val)), db, user)
+        return _done("Onlayn esse balı yazıldı.", "/online", "Onlayn")
+    if key in {"csv_grade", "csv_key"}:
+        from app.routers.answer_sheets import grade_mcq_csv
+        from app.schemas.answer_sheets import GradeMcqCsvRequest
+
+        key_map = {}
+        for m in re.finditer(r"(\d+)\s*[=:]\s*([A-Ea-e0-9./-]+)", val):
+            key_map[m.group(1)] = m.group(2).upper()
+        csv_text = val if key == "csv_grade" else "1\n"
+        await grade_mcq_csv(GradeMcqCsvRequest(exam_id=int(draft.exam_id), csv_text=csv_text, answer_key=key_map or {"1": "A"}), db, user)
+        return _done("CSV qiymətləndirildi.", f"/scan?exam={draft.exam_id}", "Skan")
+    if key == "tix_order":
+        from app.routers.tickets import create_order
+        from app.schemas.tickets import TicketOrderCreate
+
+        parts = [p.strip() for p in val.split(",") if p.strip()]
+        email = next((p for p in parts if "@" in p), "buyer@local.az")
+        name = next((p for p in parts if "@" not in p), "Alıcı")
+        await create_order(int(draft.order_id), TicketOrderCreate(buyer_name=name, buyer_email=email), db, user)
+        return _done("Bilet sifarişi yazıldı.", "/students", "Biletlər")
+    if key == "tix_person":
+        from app.routers.tickets import create_in_person_sale
+        from app.schemas.tickets import InPersonTicketSaleCreate
+
+        fin = re.search(r"[A-Za-z0-9]{7}", val)
+        await create_in_person_sale(int(draft.order_id), InPersonTicketSaleCreate(fin_code=(fin.group(0) if fin else val)[:7]), db, user)
+        return _done("Yerində sifariş yazıldı.", "/students", "Biletlər")
+    if key == "marker_read":
+        from app.routers.open_questions import post_mark_marker_notifications_read
+        from app.schemas.open_questions import MarkNotificationsReadIn
+
+        await post_mark_marker_notifications_read(MarkNotificationsReadIn(), db, user)
+        return _done("Marker bildirişləri oxundu.", "/open-questions", "Açıq sual")
+    if key == "bonus_claim":
+        from app.routers.bonuses import claim_bonus
+
+        await claim_bonus(int(draft.order_id), db, user)
+        return _done("Bonus tələb olundu.", "/bonuses", "Bonuslar")
+    if key == "feed_like":
+        from app.routers.content import toggle_feed_like
+
+        await toggle_feed_like(int(draft.order_id), user, db)
+        return _done("Bəyənmə dəyişdi.", "/feed", "Lent")
+    if key == "feed_comment":
+        from app.routers.content import create_feed_comment
+        from app.schemas.content import ContentCommentCreate
+
+        await create_feed_comment(int(draft.order_id), ContentCommentCreate(body=val), user, db)
+        return _done("Şərh yazıldı.", "/feed", "Lent")
+    if key == "feed_cdel":
+        from app.routers.content import delete_feed_comment
+
+        await delete_feed_comment(int(draft.order_id), user, db)
+        return _done("Şərh silindi.", "/feed", "Lent")
+    if key == "stu_profile":
+        from app.routers.student_portal import update_my_student_profile
+        from app.schemas.student_portal import StudentProfileUpdate
+
+        n = norm_az(val)
+        payload = StudentProfileUpdate()
+        if "telefon" in n:
+            payload = StudentProfileUpdate(phone=val.split()[-1])
+        elif "mekteb" in n:
+            payload = StudentProfileUpdate(school_name=val)
+        elif "sinif" in n:
+            hit = re.search(r"\d+", val)
+            payload = StudentProfileUpdate(grade_level=int(hit.group(0)) if hit else None)
+        elif "bio" in n:
+            payload = StudentProfileUpdate(bio=val)
+        else:
+            payload = StudentProfileUpdate(full_name=val)
+        await update_my_student_profile(payload, user, db)
+        return _done("Kabinet profili dəyişdi.", "/me", "Kabinet")
+    if key == "stu_prefs":
+        from app.routers.student_portal import update_notification_prefs
+        from app.schemas.notifications import NotificationPrefsUpdate
+
+        name = next((k for k in ("results", "news", "promos", "broadcast", "tickets") if k in norm_az(val)), "news")
+        await update_notification_prefs(NotificationPrefsUpdate(**{name: _bool(val) is not False}), user, db)
+        return _done("Bildiriş ayarı dəyişdi.", "/me", "Kabinet")
+    if key == "stu_nread":
+        from app.routers.student_portal import mark_all_notifications_read
+
+        await mark_all_notifications_read(user, db)
+        return _done("Bildirişlər oxundu.", "/me", "Kabinet")
+    if key == "q_chat":
+        from app.routers.student_portal import post_question_ai_chat
+        from app.schemas.question_ai import QuestionAIChatRequest
+
+        q = await db.scalar(select(Question).where(Question.exam_id == int(draft.exam_id), Question.order_index == int(draft.from_q)))
+        if q is None:
+            return BrainActionResult(answer="Sual tapılmadı.", spoken_text="Sual yoxdur.")
+        out = await post_question_ai_chat(q.id, QuestionAIChatRequest(message=val), user, db)
+        return _done(getattr(out, "reply", "Cavab alındı."), "/me", "Kabinet")
+    if key == "self_check":
+        from app.routers.student_self_check import SelfCheckIn, run_self_check
+
+        answers = {m.group(1): m.group(2).upper() for m in re.finditer(r"(\d+)\s*([A-Ea-e])", val)}
+        variant = "A"
+        hit = re.search(r"\b([A-D])\b", val)
+        if hit:
+            variant = hit.group(1)
+        await run_self_check(int(draft.exam_id), SelfCheckIn(variant=variant, answers=answers), user, db)
+        return _done("Özünü yoxlama yazıldı.", "/self-check", "Yoxlama")
+    if key == "online_enroll":
+        from app.routers.online_exams import online_exam_enroll
+
+        await online_exam_enroll(int(draft.exam_id), _req(), db, user)
+        return _done("Onlayn imtahana yazıldınız.", "/online", "Onlayn")
+    if key == "online_start":
+        from app.routers.online_exams import start_online_exam
+
+        await start_online_exam(int(draft.exam_id), db, user)
+        return _done("Onlayn imtahan başladı.", "/online", "Onlayn")
+    if key == "online_save":
+        from app.routers.online_exams import save_answers
+        from app.schemas.online_exams import SaveAnswersIn
+
+        answers = {m.group(1): m.group(2).upper() for m in re.finditer(r"(\d+)\s*([A-Ea-e0-9./-]+)", val)}
+        await save_answers(int(draft.order_id), SaveAnswersIn(answers=answers), db, user)
+        return _done("Onlayn cavablar yazıldı.", "/online", "Onlayn")
+    if key == "online_submit":
+        from app.routers.online_exams import submit_attempt
+
+        await submit_attempt(int(draft.order_id), db, user)
+        return _done("Onlayn imtahan təslim edildi.", "/online", "Onlayn")
+    if key == "online_beat":
+        from app.routers.online_exams import heartbeat
+        from app.schemas.online_exams import HeartbeatIn, ProctorEventIn
+
+        await heartbeat(int(draft.order_id), HeartbeatIn(events=[ProctorEventIn(event=val or "heartbeat")]), db, user)
+        return _done("Nəzarət hadisəsi yazıldı.", "/online", "Onlayn")
+    if key == "stu_create_x":
+        from app.routers.students_admin import admin_create_student
+        from app.schemas.courses import AdminStudentCreate
+
+        fin = re.search(r"\b[A-Za-z0-9]{7}\b", val)
+        email = re.search(r"\S+@\S+", val)
+        await admin_create_student(AdminStudentCreate(full_name=val.split(",")[0][:255], fin_code=fin.group(0) if fin else None, email=email.group(0) if email else None, password=draft.password), db, user)
+        return _done("Şagird yaradıldı. Şifrə burada göstərilmir.", "/students", "Şagirdlər")
+    if key.startswith("stu_"):
+        from app.routers.students_admin import admin_update_student
+        from app.schemas.courses import AdminStudentUpdate
+
+        payload = {
+            "stu_number": lambda: AdminStudentUpdate(student_number=val),
+            "stu_fin": lambda: AdminStudentUpdate(fin_code=val[:7]),
+            "stu_phone": lambda: AdminStudentUpdate(phone=val),
+            "stu_email": lambda: AdminStudentUpdate(email=val),
+            "stu_school": lambda: AdminStudentUpdate(school_name=val),
+            "stu_grade": lambda: AdminStudentUpdate(grade_level=int(val)),
+            "stu_lang": lambda: AdminStudentUpdate(language_section="rus" if "rus" in norm_az(val) else "az"),
+            "stu_foreign": lambda: AdminStudentUpdate(foreign_language=next((x for x in ("ingilis", "alman", "fransiz", "rus") if x in norm_az(val)), "ingilis")),
+            "stu_bio": lambda: AdminStudentUpdate(bio=val),
+            "stu_region": lambda: AdminStudentUpdate(preferred_region_id=int(val)),
+            "stu_area": lambda: AdminStudentUpdate(preferred_area_id=int(val)),
+            "stu_move": lambda: AdminStudentUpdate(course_id=int(draft.course_id)),
+        }[key]()
+        await admin_update_student(int(draft.student_id), payload, db, user)
+        return _done("Şagird məlumatı dəyişdi.", "/students", "Şagirdlər")
+    if key.startswith("ex_"):
+        from app.routers.exams import create_exam, update_exam
+        from app.schemas.exams import ExamCreate, ExamUpdate
+        if key == "ex_create_x":
+            created = await create_exam(
+                ExamCreate(
+                    title=val.split(",")[0][:255] or "İmtahan",
+                    description=val if "tesvir" in norm_az(val) else None,
+                    question_count=20,
+                    options_per_question=4,
+                    columns_count=1,
+                    content_mode="answer_key_only",
+                    delivery_mode="in_person",
+                    list_price_amount=float(re.search(r"\d+(?:[.,]\d+)?", val).group(0)) if re.search(r"\d+", val) and "qiymet" in norm_az(val) else 0,
+                    use_dim_preset="dim" in norm_az(val),
+                    venue=val if "mekan" in norm_az(val) else None,
+                ),
+                db,
+                user,
+            )
+            exam_id = getattr(created, "id", None) or (created.get("id") if isinstance(created, dict) else None)
+            if exam_id and ("rus" in norm_az(val) or "dil" in norm_az(val)):
+                row = await db.get(Exam, int(exam_id))
+                if row is not None:
+                    row.language_section = "rus" if "rus" in norm_az(val) else "az"
+                    await db.commit()
+            return _done("İmtahan yaradıldı.", "/exams", "İmtahanlar")
+        payload = ExamUpdate()
+        if key == "ex_neg":
+            payload = ExamUpdate(negative_marking=flag, negative_ratio=0.25 if flag else 0)
+        elif key == "ex_start":
+            payload = ExamUpdate(scheduled_at=_dt(draft))
+        elif key == "ex_end":
+            payload = ExamUpdate(ends_at=_dt(draft))
+        elif key == "ex_delivery":
+            payload = ExamUpdate(delivery_mode=val.strip())
+        elif key == "ex_content":
+            payload = ExamUpdate(content_mode="answer_key_only" if "acar" in norm_az(val) or "answer" in val else "questions")
+        elif key == "ex_shufopt":
+            payload = ExamUpdate(shuffle_options=flag)
+        elif key == "ex_nav":
+            payload = ExamUpdate(navigation_mode="no_back" if "geri" in norm_az(val) or "no_back" in val else "free")
+        elif key == "ex_results":
+            payload = ExamUpdate(results_policy=val.strip())
+        elif key == "ex_pool":
+            payload = ExamUpdate(question_pool_size=int(val))
+        elif key == "ex_timing":
+            payload = ExamUpdate(timing_mode="flexible" if "flex" in val or "cevik" in norm_az(val) else "sync")
+        elif key == "ex_cat":
+            payload = ExamUpdate(exam_category=val.strip())
+        elif key == "ex_preset":
+            payload = ExamUpdate(answer_sheet_preset_id=int(val))
+        elif key == "ex_stock":
+            payload = ExamUpdate(stock_sheet_id=int(val))
+        elif key == "ex_capacity":
+            payload = ExamUpdate(capacity_matrix={"raw": val})
+        elif key == "ex_pubat":
+            payload = ExamUpdate(results_published_at=_dt(draft))
+        elif key == "ex_region":
+            payload = ExamUpdate(region_id=int(val))
+        elif key == "ex_area":
+            payload = ExamUpdate(area_id=int(val))
+        elif key == "ex_venueid":
+            payload = ExamUpdate(venue_id=int(val))
+        elif key == "ex_price":
+            payload = ExamUpdate(list_price_amount=float(val))
+        elif key == "ex_currency":
+            payload = ExamUpdate(list_price_currency=val.strip()[:8])
+        elif key == "ex_policy":
+            try:
+                payload = ExamUpdate(grading_policy=json.loads(val))
+            except json.JSONDecodeError:
+                payload = ExamUpdate(grading_policy={"note": val})
+        elif key == "ex_subjord":
+            exam = await db.get(Exam, int(draft.exam_id))
+            if exam is not None:
+                cfg = dict(exam.grading_config or {})
+                cfg["subject_order"] = [p.strip() for p in val.split(",") if p.strip()]
+                payload = ExamUpdate(grading_config=cfg)
+        elif key == "ex_kinds":
+            exam = await db.get(Exam, int(draft.exam_id))
+            if exam is not None:
+                cfg = dict(exam.grading_config or {})
+                try:
+                    cfg["kind_runs"] = json.loads(val)
+                except json.JSONDecodeError:
+                    cfg["kind_runs"] = [{"kind": "mcq", "from": 1, "to": exam.question_count}]
+                payload = ExamUpdate(grading_config=cfg)
+        await update_exam(int(draft.exam_id), payload, db, user)
+        return _done("İmtahan dəyişdi.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    if key.startswith("se_"):
+        from app.routers.exam_sessions import SessionCoursePatchIn, create_session, patch_session_course, update_session
+        from app.schemas.exam_sessions import ExamSessionCreate, ExamSessionUpdate, SessionGradeSpec
+
+        if key == "se_create_x":
+            await create_session(
+                ExamSessionCreate(
+                    title=val.split(",")[0][:255] or "Sessiya",
+                    grades=[SessionGradeSpec(grade_level=9, language_section="rus" if "rus" in norm_az(val) else "az")],
+                    list_price_amount=float(re.search(r"\d+(?:[.,]\d+)?", val).group(0)) if re.search(r"\d+", val) else 0,
+                    use_dim_preset="dim" in norm_az(val),
+                    venue=val if "mekan" in norm_az(val) else None,
+                ),
+                db,
+                user,
+            )
+            return _done("Sessiya yaradıldı.", "/exams", "Sessiyalar")
+        if key == "se_scan":
+            await patch_session_course(int(draft.order_id), int(draft.course_id), SessionCoursePatchIn(per_scan_amount=float(val)), db, user)
+            return _done("Sessiya skan qiyməti dəyişdi.", "/sales-tools", "Satış")
+        payload = ExamSessionUpdate()
+        if key == "se_end":
+            payload = ExamSessionUpdate(ends_at=_dt(draft))
+        elif key == "se_region":
+            payload = ExamSessionUpdate(region_id=int(val))
+        elif key == "se_area":
+            payload = ExamSessionUpdate(area_id=int(val))
+        elif key == "se_venue":
+            payload = ExamSessionUpdate(venue_id=int(val))
+        elif key == "se_cat":
+            payload = ExamSessionUpdate(exam_category=val)
+        elif key == "se_mode":
+            payload = ExamSessionUpdate(delivery_mode=val)
+        elif key == "se_price":
+            payload = ExamSessionUpdate(list_price_amount=float(val))
+        elif key == "se_cap":
+            payload = ExamSessionUpdate(capacity_matrix={"raw": val})
+        elif key == "se_prop":
+            payload = ExamSessionUpdate(propagate_schedule=True)
+        await update_session(int(draft.order_id), payload, db, user)
+        return _done("Sessiya dəyişdi.", "/exams", "Sessiyalar")
+    if key.startswith("co_"):
+        from app.routers.courses import update_course
+        from app.schemas.courses import CourseUpdate
+
+        payload = {
+            "co_own": lambda: CourseUpdate(can_create_own_exams=flag),
+            "co_check": lambda: CourseUpdate(can_check_answers=flag),
+            "co_design": lambda: CourseUpdate(can_design_sheets=flag),
+            "co_scan": lambda: CourseUpdate(scan_price_cents=int(val)),
+        }[key]()
+        await update_course(int(draft.course_id), payload, db, user)
+        return _done("Kurs dəyişdi.", f"/courses/{draft.course_id}", "Kurs")
+    if key.startswith("bo_"):
+        from app.models.entities import BonusRewardType
+        from app.routers.bonuses import create_reward, update_reward
+        from app.schemas.bonuses import BonusRewardCreate, BonusRewardUpdate
+
+        if key == "bo_create_x":
+            await create_reward(BonusRewardCreate(title=val.split(",")[0][:255], description=val, reward_type=BonusRewardType.OTHER), db, user)
+            return _done("Bonus yaradıldı.", "/admin/bonuses", "Bonuslar")
+        payload = {
+            "bo_desc": lambda: BonusRewardUpdate(description=val),
+            "bo_type": lambda: BonusRewardUpdate(reward_type=BonusRewardType(val) if val in {e.value for e in BonusRewardType} else BonusRewardType.OTHER),
+            "bo_stock": lambda: BonusRewardUpdate(stock_limit=int(val)),
+            "bo_course": lambda: BonusRewardUpdate(course_id=int(draft.course_id) if draft.course_id else None),
+        }[key]()
+        await update_reward(int(draft.order_id), payload, db, user)
+        return _done("Bonus dəyişdi.", "/admin/bonuses", "Bonuslar")
+    if key.startswith("br_"):
+        from app.routers.bonuses import update_rule
+        from app.schemas.bonuses import BonusRuleUpdate
+
+        payload = {
+            "br_cond": lambda: BonusRuleUpdate(conditions=json.loads(val) if val.startswith("{") else {"note": val}),
+            "br_reward": lambda: BonusRuleUpdate(reward_id=int(val)),
+            "br_active": lambda: BonusRuleUpdate(is_active=flag),
+            "br_course": lambda: BonusRuleUpdate(course_id=int(draft.course_id) if draft.course_id else None),
+        }[key]()
+        await update_rule(int(draft.order_id), payload, db, user)
+        return _done("Bonus qaydası dəyişdi.", "/admin/bonuses", "Bonuslar")
+    if key.startswith("cp_"):
+        from app.routers.certificates import ProgramIn, update_program
+
+        row = await db.get(CertificateProgram, int(draft.program_id))
+        if row is None:
+            return BrainActionResult(answer="Proqram tapılmadı.", spoken_text="Proqram yoxdur.")
+        payload = ProgramIn(
+            course_id=int(draft.course_id) if key == "cp_course" and draft.course_id else row.course_id,
+            name=row.name,
+            is_active=flag if key == "cp_active" else row.is_active,
+            rule_type=val if key == "cp_rule" else row.rule_type,
+            rule_value=row.rule_value,
+            title=val if key == "cp_title" else row.title,
+            subtitle=val if key == "cp_sub" else row.subtitle,
+            body_text=val if key == "cp_body" else row.body_text,
+            signer_name=val if key == "cp_sign" else row.signer_name,
+            signer_title=row.signer_title,
+            fields=[p.strip() for p in val.split(",") if p.strip()] if key == "cp_fields" else list(row.fields or []),
+        )
+        await update_program(row.id, payload, user, db)
+        return _done("Sertifikat proqramı dəyişdi.", "/certificates", "Sertifikatlar")
+    if key.startswith("pk_"):
+        from app.routers.exam_topics import AdminPackUpdateIn, ManagerPackPatchIn, StudentProgressIn, admin_update_pack, manager_update_pack, student_save_progress
+
+        if key == "pk_progress":
+            await student_save_progress(int(draft.order_id), StudentProgressIn(checked_keys=[p.strip() for p in val.split(",") if p.strip()]), db, user)
+            return _done("Mövzu irəliləyişi yazıldı.", "/topics", "Mövzular")
+        if key == "pk_poster":
+            await manager_update_pack(int(draft.order_id), ManagerPackPatchIn(poster_theme=val), draft.course_id, db, user)
+            return _done("Afişa dizaynı dəyişdi.", "/topics", "Mövzular")
+        payload = AdminPackUpdateIn()
+        if key == "pk_text":
+            payload = AdminPackUpdateIn(raw_text=val)
+        elif key == "pk_sub":
+            payload = AdminPackUpdateIn(subtitle=val)
+        elif key == "pk_grade":
+            payload = AdminPackUpdateIn(grade_level=int(val))
+        elif key == "pk_date":
+            payload = AdminPackUpdateIn(exam_date_label=val)
+        elif key == "pk_session":
+            payload = AdminPackUpdateIn(session_id=int(_x(draft).get("session") or draft.order_id))
+        elif key == "pk_theme":
+            payload = AdminPackUpdateIn(default_theme=val)
+        elif key == "pk_targets":
+            payload = AdminPackUpdateIn(target_all_courses=False, course_ids=_ids(val))
+        elif key == "pk_pub":
+            payload = AdminPackUpdateIn(is_published_to_courses=flag)
+        pack_id = int(_x(draft).get("pack") or draft.order_id)
+        await admin_update_pack(pack_id, payload, db, user)
+        return _done("Mövzu paketi dəyişdi.", "/topics", "Mövzular")
+    if key.startswith("ty_"):
+        from app.routers.exam_types import create_exam_type, update_exam_type
+        from app.schemas.exam_types import ExamTypeCreate, ExamTypeUpdate
+
+        if key == "ty_create_x":
+            slug = re.sub(r"[^a-z0-9]+", "_", norm_az(val.split(",")[0]))[:32] or "nov"
+            await create_exam_type(ExamTypeCreate(slug=slug, label=val.split(",")[0][:128], description=val), db, user)
+            return _done("İmtahan növü yaradıldı.", "/admin/exam-types", "Növlər")
+        payload = {
+            "ty_desc": lambda: ExamTypeUpdate(description=val),
+            "ty_code": lambda: ExamTypeUpdate(slug=val),
+            "ty_sort": lambda: ExamTypeUpdate(sort_order=int(val)),
+            "ty_profile": lambda: ExamTypeUpdate(default_scoring_profile_id=int(val)),
+        }[key]()
+        await update_exam_type(int(draft.order_id), payload, db, user)
+        return _done("İmtahan növü dəyişdi.", "/admin/exam-types", "Növlər")
+    if key == "view_token":
+        from app.routers.booklet_sales import issue_entitlement_view_token
+
+        await issue_entitlement_view_token(int(draft.order_id), _req(), db, user)
+        return _done("Kitabça baxış açarı hazırlandı. Açarı burada göstərmirəm.", "/sales-tools", "Satış")
+    if key in {"sheet_audit", "sheet_prev", "sheet_ppdf", "sheet_tpl", "sheet_struct"}:
+        from app.routers.answer_sheets import audit_answer_sheet, generate_answer_sheet, preview_answer_sheet, preview_answer_sheet_pdf, save_answer_sheet_draft
+        from app.schemas.answer_sheets import AnswerSheetDraftRequest, AnswerSheetGenerateRequest, AnswerSheetPreviewRequest
+
+        preset = int(val) if val.isdigit() else None
+        page = int(val) if key == "sheet_prev" and val.isdigit() else 0
+        req = AnswerSheetPreviewRequest(exam_id=int(draft.exam_id), layout_preset_id=preset, page_index=page)
+        if key == "sheet_audit":
+            await audit_answer_sheet(req, db, user)
+        elif key == "sheet_prev":
+            await preview_answer_sheet(req, db, user)
+        elif key == "sheet_ppdf":
+            await preview_answer_sheet_pdf(req, db, user)
+        elif key == "sheet_tpl":
+            await save_answer_sheet_draft(AnswerSheetDraftRequest(exam_id=int(draft.exam_id), layout_preset_id=int(val)), db, user)
+        else:
+            await generate_answer_sheet(AnswerSheetGenerateRequest(exam_id=int(draft.exam_id), from_structure=True, layout_preset_id=preset), db, user)
+        return _done("Cavab kartı hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    if key in {"stock_pdf", "stock_kind"}:
+        from app.routers.answer_sheet_stocks import answer_sheet_stock_for_kinds, catalog_card_pdf
+        from app.schemas.answer_sheet_stocks import CatalogCardPdfBody, StockKindsBody
+
+        if key == "stock_kind":
+            await answer_sheet_stock_for_kinds(int(draft.order_id), StockKindsBody(question_count=int(re.search(r"\d+", val).group(0)) if re.search(r"\d+", val) else 0), "pdf", db, user)
+        else:
+            row = await db.get(AnswerSheetStock, int(draft.order_id))
+            await catalog_card_pdf(CatalogCardPdfBody(card_name=(row.name if row else "Kart"), question_count=int(row.max_question_count if row else 0)), "pdf", db, user)
+        return _done("Stok kartı hazırlandı.", "/answer-sheets", "Kartlar")
+    if key == "sale_covers":
+        from app.routers.tickets import course_sales_booklet_covers
+        from app.schemas.tickets import TicketOrderCoversRequest
+
+        await course_sales_booklet_covers(int(draft.course_id), TicketOrderCoversRequest(order_ids=_ids(val) or [1]), db, user)
+        return _done("Satış kitabça üzlükləri hazırlandı.", f"/courses/{draft.course_id}?tab=sales", "Satış")
+    if key == "book_print":
+        from app.routers.course_booklets import record_course_booklet_print
+
+        await record_course_booklet_print(int(draft.exam_id), _req(), int(draft.course_id), db, user)
+        return _done("Kitabça çapı qeyd olundu.", "/question-booklets", "Kitabça")
+    if key in {"dev_reg", "dev_ver"}:
+        from app.routers.student_portal import register_device
+        from app.schemas.student_portal import StudentDeviceRegister
+
+        parts = val.split()
+        platform = next((p for p in parts if p in {"ios", "android", "web", "windows"}), "web")
+        token = next((p for p in parts if len(p) >= 8 and p != platform), "brain-device")
+        await register_device(StudentDeviceRegister(platform=platform, push_token=token, app_version=val if key == "dev_ver" else None), user, db)
+        return _done("Cihaz qeydə alındı.", "/me", "Kabinet")
+    if key == "logout":
+        from app.security import revoke_all_user_refresh_tokens
+
+        await revoke_all_user_refresh_tokens(db, user.id)
+        await db.commit()
+        return _done("Sessiyalar bağlandı.", "/login", "Giriş")
+    if key == "register":
+        from app.routers.auth import register_student
+        from app.schemas.auth import StudentRegisterRequest
+
+        fin = re.search(r"\b[A-Za-z0-9]{7}\b", val)
+        email = re.search(r"\S+@\S+", val)
+        await register_student(_req(), StudentRegisterRequest(full_name=val.split(",")[0][:255], fin_code=fin.group(0) if fin else None, email=email.group(0) if email else None), db)
+        return _done("Şagird qeydiyyatı yazıldı. Şifrə burada göstərilmir.", "/login", "Giriş")
+    if key == "app_create":
+        from app.routers.course_exam_sales import create_application
+        from app.schemas.exam_sale_applications import ExamSaleApplicationCreate
+
+        await create_application(ExamSaleApplicationCreate(listing_id=int(draft.order_id)), db, user)
+        return _done("Satış müraciəti yaradıldı.", "/sales", "Satış")
+    if key in {"staff_pass", "staff_edit"}:
+        from app.routers.courses import reset_course_staff_password, update_course_staff
+        from app.schemas.courses import CourseStaffPasswordReset, CourseStaffUpdate
+
+        if key == "staff_pass":
+            await reset_course_staff_password(int(draft.course_id), int(draft.user_id), CourseStaffPasswordReset(password=draft.password or "local12"), db, user)
+            return _done("İşçi şifrəsi sıfırlandı.", f"/courses/{draft.course_id}", "Kurs")
+        payload = CourseStaffUpdate(full_name=val) if "ad" in key or "@" not in val else CourseStaffUpdate(email=val)
+        if "@" in val:
+            payload = CourseStaffUpdate(email=val)
+        elif re.search(r"\d{7,}", val):
+            payload = CourseStaffUpdate(phone=val)
+        await update_course_staff(int(draft.course_id), int(draft.user_id), payload, db, user)
+        return _done("İşçi məlumatı dəyişdi.", f"/courses/{draft.course_id}", "Kurs")
+    if key.startswith("tk_"):
+        from app.routers.tickets import create_ticket, update_ticket
+        from app.schemas.tickets import ExamTicketCreate, ExamTicketUpdate
+
+        if key == "tk_create_x":
+            await create_ticket(int(draft.course_id), ExamTicketCreate(title=val.split(",")[0][:255], description=val, quota=int(re.search(r"\d+", val).group(0)) if "kvota" in norm_az(val) and re.search(r"\d+", val) else None), db, user)
+            return _done("Bilet yaradıldı.", "/students", "Biletlər")
+        payload = ExamTicketUpdate()
+        if key == "tk_title":
+            payload = ExamTicketUpdate(title=val)
+        elif key == "tk_desc":
+            payload = ExamTicketUpdate(description=val)
+        elif key == "tk_quota":
+            payload = ExamTicketUpdate(quota=int(val))
+        elif key == "tk_cur":
+            payload = ExamTicketUpdate(currency=val[:8])
+        elif key == "tk_sale":
+            payload = ExamTicketUpdate(starts_at=_dt(draft))
+        elif key == "tk_event":
+            payload = ExamTicketUpdate(event_starts_at=_dt(draft))
+        elif key == "tk_venue":
+            payload = ExamTicketUpdate(event_venue=val)
+        elif key == "tk_city":
+            payload = ExamTicketUpdate(event_city=val)
+        elif key == "tk_active":
+            payload = ExamTicketUpdate(is_active=flag)
+        elif key == "tk_exam":
+            payload = ExamTicketUpdate(exam_id=int(draft.exam_id))
+        await update_ticket(int(draft.order_id), payload, db, user)
+        return _done("Bilet dəyişdi.", "/students", "Biletlər")
+    if key.startswith("mk_"):
+        from app.routers.open_questions import patch_update_marker, post_create_marker, post_grade_my_marker_task
+        from app.schemas.open_questions import MarkerGradeTaskIn, MarkerProfileCreateIn, MarkerProfileUpdateIn
+
+        if key == "mk_create_x":
+            email = re.search(r"\S+@\S+", val)
+            await post_create_marker(MarkerProfileCreateIn(full_name=val.split(",")[0][:255], email=email.group(0) if email else "marker@local.az", password=draft.password or "local12", phone=val if "telefon" in norm_az(val) else None), db, user)
+            return _done("Marker yaradıldı. Şifrə burada göstərilmir.", "/yoxlama", "Yoxlama")
+        if key == "mk_note":
+            nums = re.findall(r"\d+(?:[.,]\d+)?", val.replace(",", "."))
+            await post_grade_my_marker_task(int(draft.order_id), MarkerGradeTaskIn(awarded_points=float(nums[0]) if nums else 0, notes=val), db, user)
+            return _done("Marker balı və qeydi yazıldı.", "/open-questions", "Açıq sual")
+        payload = MarkerProfileUpdateIn()
+        if key == "mk_phone":
+            payload = MarkerProfileUpdateIn(phone=val)
+        elif key == "mk_pass":
+            payload = MarkerProfileUpdateIn(password=draft.password)
+        elif key == "mk_subj":
+            payload = MarkerProfileUpdateIn(subjects=[p.strip() for p in val.split(",") if p.strip()])
+        elif key == "mk_grade":
+            payload = MarkerProfileUpdateIn(grades=_ids(val))
+        elif key == "mk_rate":
+            name, _, amount = val.partition("=")
+            payload = MarkerProfileUpdateIn(subject_rates={name.strip(): float(amount or 0)})
+        elif key == "mk_limit":
+            payload = MarkerProfileUpdateIn(daily_limit=int(val))
+        elif key == "mk_notes":
+            payload = MarkerProfileUpdateIn(notes=val)
+        await patch_update_marker(int(draft.user_id), payload, db, user)
+        return _done("Marker dəyişdi. Şifrə burada göstərilmir.", "/yoxlama", "Yoxlama")
+    if key.startswith("op_"):
+        from app.routers.open_questions import patch_update_essay_operator, post_create_essay_operator
+        from app.schemas.open_questions import EssayOperatorCreateIn, EssayOperatorUpdateIn
+
+        if key == "op_create_x":
+            email = re.search(r"\S+@\S+", val)
+            await post_create_essay_operator(EssayOperatorCreateIn(full_name=val.split(",")[0][:255], email=email.group(0) if email else "operator@local.az", password=draft.password or "local12"), db, user)
+            return _done("Esse operatoru yaradıldı. Şifrə burada göstərilmir.", "/yoxlama", "Yoxlama")
+        payload = EssayOperatorUpdateIn()
+        if key == "op_phone":
+            payload = EssayOperatorUpdateIn(phone=val)
+        elif key == "op_pass":
+            payload = EssayOperatorUpdateIn(password=draft.password)
+        elif key == "op_course":
+            payload = EssayOperatorUpdateIn(course_ids=_ids(val))
+        elif key == "op_subj":
+            payload = EssayOperatorUpdateIn(subjects=[p.strip() for p in val.split(",") if p.strip()])
+        elif key == "op_perm":
+            payload = EssayOperatorUpdateIn(can_approve_results=_bool(val) is not False)
+        await patch_update_essay_operator(int(draft.user_id), payload, db, user)
+        return _done("Esse operatoru dəyişdi.", "/yoxlama", "Yoxlama")
+    if key.startswith("st_"):
+        from app.routers.answer_sheet_stocks import update_answer_sheet_stock
+        from app.schemas.answer_sheet_stocks import AnswerSheetStockUpdate
+
+        payload = AnswerSheetStockUpdate(description=val) if key == "st_desc" else AnswerSheetStockUpdate(is_active=flag)
+        await update_answer_sheet_stock(int(draft.order_id), payload, db, user)
+        return _done("Stok dəyişdi.", "/answer-sheets", "Kartlar")
+    if key.startswith("pr_"):
+        from app.routers.answer_sheet_presets import update_answer_sheet_preset
+        from app.schemas.sheet_presets import AnswerSheetPresetUpdate
+
+        payload = AnswerSheetPresetUpdate(description=val) if key == "pr_desc" else AnswerSheetPresetUpdate(is_active=flag)
+        await update_answer_sheet_preset(int(draft.order_id), payload, db, user)
+        return _done("Şablon dəyişdi.", "/answer-sheets", "Kartlar")
+    if key.startswith("fm_"):
+        from app.routers.scoring_formula_presets import create_formula_preset, update_formula_preset
+        from app.schemas.scoring_formula_presets import ScoringFormulaPresetCreate, ScoringFormulaPresetUpdate
+
+        if key == "fm_create_x":
+            slug = re.sub(r"[^a-z0-9]+", "_", norm_az(val.split(",")[0]))[:48] or "formul"
+            await create_formula_preset(ScoringFormulaPresetCreate(slug=slug, label=val.split(",")[0][:128], description=val, engine="weighted_linear" if "weighted" in val else "raw_sum"), db, user)
+            return _done("Formula yaradıldı.", "/admin/scoring", "Formula")
+        payload = {
+            "fm_code": lambda: ScoringFormulaPresetUpdate(slug=val),
+            "fm_desc": lambda: ScoringFormulaPresetUpdate(description=val),
+            "fm_sort": lambda: ScoringFormulaPresetUpdate(sort_order=int(val)),
+        }[key]()
+        await update_formula_preset(int(draft.order_id), payload, db, user)
+        return _done("Formula dəyişdi.", "/admin/scoring", "Formula")
+    if key.startswith("pf_"):
+        from app.routers.exam_scoring_profiles import update_scoring_profile
+        from app.schemas.exam_scoring_profiles import ExamScoringProfileUpdate
+
+        payload = ExamScoringProfileUpdate(description=val) if key == "pf_desc" else ExamScoringProfileUpdate(category=val) if key == "pf_bind" else ExamScoringProfileUpdate(formula_config=json.loads(val) if val.startswith("{") else {"note": val})
+        await update_scoring_profile(int(draft.order_id), payload, None, db, user)
+        return _done("Profil dəyişdi.", "/admin/scoring", "Profil")
+    if key.startswith("sb_"):
+        from app.routers.question_bank import update_bank_subject
+        from app.schemas.bank_subjects import BankSubjectUpdate
+
+        payload = {
+            "sb_code": lambda: BankSubjectUpdate(short_code=val),
+            "sb_desc": lambda: BankSubjectUpdate(description=val),
+            "sb_sort": lambda: BankSubjectUpdate(sort_order=int(val)),
+            "sb_active": lambda: BankSubjectUpdate(is_active=flag),
+        }[key]()
+        await update_bank_subject(int(draft.order_id), payload, db, user, None)
+        return _done("Bank fənni dəyişdi.", "/question-bank", "Bank")
+    if key == "of_cur":
+        from app.routers.booklet_sales import patch_offer
+        from app.schemas.booklet_sales import BookletCourseOfferPatch
+
+        await patch_offer(int(draft.order_id), BookletCourseOfferPatch(currency=val[:8]), db, user)
+        return _done("Kitabça valyutası dəyişdi.", "/sales-tools", "Satış")
+    if key == "ls_cur":
+        from app.routers.course_exam_sales import patch_listing
+        from app.schemas.course_exam_sales import CourseExamListingPatch
+
+        await patch_listing(int(draft.order_id), CourseExamListingPatch(currency=val[:8]), db, user)
+        return _done("Satış siyahısı valyutası dəyişdi.", "/courses/1?tab=exam-sales", "Satış")
+    if key.startswith("key_"):
+        from app.routers.exams import save_answer_key
+        from app.schemas.exams import AnswerKeyItem
+
+        exam = await db.get(Exam, int(draft.exam_id))
+        rows = list((await db.scalars(select(AnswerKey).where(AnswerKey.exam_id == int(draft.exam_id), AnswerKey.variant == "A"))).all())
+        by_n = {int(r.question_number): r for r in rows}
+        payload = []
+        count = int(exam.question_count or 0) if exam else 0
+        for n in range(1, count + 1):
+            row = by_n.get(n)
+            item = AnswerKeyItem(
+                question_number=n,
+                correct_answer=(row.correct_answer if row else ""),
+                points=float(val) if key == "key_points" and n == int(draft.from_q) else float(row.points if row else 1),
+                accepted_answers=[p.strip() for p in val.split(",") if p.strip()] if key == "key_extra" and n == int(draft.from_q) else (row.accepted_answers if row else None),
+                tolerance=float(val) if key == "key_tol" and n == int(draft.from_q) else (row.tolerance if row else None),
+            )
+            payload.append(item)
+        await save_answer_key(int(draft.exam_id), payload, "A", "", db, user)
+        return _done("Cavab açarı dəyişdi.", f"/exams/yarat?exam={draft.exam_id}&wizardStep=2", "Cavab açarı")
+    if key.startswith("rv_") or key == "task_status":
+        from app.routers.open_questions import patch_reassign_task, post_approval_task_decision, post_bulk_approve_tasks
+        from app.schemas.open_questions import BulkApproveTasksIn, ReassignTaskIn, ReviewTaskActionIn
+
+        if key == "rv_bulk":
+            ids = list((await db.scalars(select(EssayTaskAssignment.id).limit(20))).all())
+            await post_bulk_approve_tasks(BulkApproveTasksIn(task_ids=ids or [1], review_notes=val), db, user)
+            return _done("Toplu təsdiq qeydi yazıldı.", "/yoxlama", "Yoxlama")
+        if key == "task_status":
+            await patch_reassign_task(int(draft.order_id), ReassignTaskIn(status=val if val in {"pending", "assigned", "revision_requested"} else "revision_requested"), db, user)
+            return _done("Tapşırıq statusu dəyişdi.", "/yoxlama", "Yoxlama")
+        action = {"rv_reject": "reject", "rv_return": "return_revision", "rv_edit": "edit_approve", "rv_note": "approve", "rv_reopen": "return_revision"}[key]
+        await post_approval_task_decision(
+            int(draft.order_id),
+            ReviewTaskActionIn(action=action, approved_points=float(val) if key == "rv_edit" else None, review_notes=None if key == "rv_edit" else val),
+            db,
+            user,
+        )
+        return _done("Yoxlama qərarı yazıldı.", "/yoxlama", "Yoxlama")
+    if key == "cert_reason":
+        from app.routers.certificates import RevokeIn, revoke
+
+        cert = await db.scalar(select(Certificate).where(Certificate.student_id == int(draft.student_id)).order_by(Certificate.id.desc()))
+        if cert is None:
+            return BrainActionResult(answer="Sertifikat tapılmadı.", spoken_text="Sertifikat yoxdur.")
+        await revoke(cert.id, RevokeIn(reason=val), user, db)
+        return _done("Sertifikat ləğv olundu.", "/certificates", "Sertifikatlar")
+    if key == "pay_note":
+        from app.routers.open_questions import post_create_marker_payout
+        from app.schemas.open_questions import CreateMarkerPayoutIn
+
+        amount = re.search(r"\d+(?:[.,]\d+)?", val.replace(",", "."))
+        marker = await db.get(MarkerProfile, int(draft.user_id))
+        await post_create_marker_payout(CreateMarkerPayoutIn(marker_user_id=int(marker.user_id if marker else draft.user_id), amount_azn=float(amount.group(0)) if amount else 1, note=val), db, user)
+        return _done("Yoxlayan ödənişi yazıldı.", "/yoxlama", "Yoxlama")
+    if key == "award_note":
+        from app.routers.bonuses import manual_award
+        from app.schemas.bonuses import ManualAwardCreate
+
+        await manual_award(ManualAwardCreate(student_id=int(draft.student_id), reward_id=int(draft.order_id), note=val, exam_id=draft.exam_id), db, user)
+        return _done("Bonus qeydlə verildi.", "/admin/bonuses", "Bonuslar")
+    if key == "wallet_note":
+        from app.routers.courses import adjust_course_wallet
+        from app.schemas.courses import CourseWalletAdjustRequest
+
+        amount = re.search(r"-?\d+(?:[.,]\d+)?", val.replace(",", "."))
+        await adjust_course_wallet(int(draft.course_id), CourseWalletAdjustRequest(amount=float(amount.group(0)) if amount else 1, note=val), db, user)
+        return _done("Balans qeydlə düzəldi.", f"/courses/{draft.course_id}", "Kurs")
+    if key in {"nt_kind", "nt_data"}:
+        from app.routers.admin_notifications import create_broadcast
+        from app.schemas.notifications import PushCampaignCreate
+
+        data = None
+        if key == "nt_data":
+            try:
+                data = json.loads(val)
+            except json.JSONDecodeError:
+                data = {"note": val}
+        await create_broadcast(PushCampaignCreate(title="Bildiriş", body=val, kind=val[:32] if key == "nt_kind" else "broadcast", data=data), user, db)
+        return _done("Bildiriş göndərildi.", "/admin/notifications", "Bildiriş")
+    if key == "src_name":
+        denied = _admin_only(user)
+        if denied:
+            return denied
+        row = await db.get(AiBrainSource, int(draft.order_id))
+        if row is None:
+            return BrainActionResult(answer="Mənbə tapılmadı.", spoken_text="Mənbə yoxdur.")
+        row.name = val[:255]
+        await db.commit()
+        return _done("Mənbə adı dəyişdi.", "/ai-brain", "AI Beyni")
+    if key in {"plat_scan", "plat_close"}:
+        from app.routers.tickets import set_exam_course_price
+        from app.schemas.tickets import ExamCoursePriceSet
+
+        exam = await db.get(Exam, int(draft.exam_id))
+        await set_exam_course_price(
+            int(draft.exam_id),
+            ExamCoursePriceSet(course_id=int(draft.course_id), price_amount=float(exam.list_price_amount or 0) if exam else 0, is_active=False if key == "plat_close" else True, grant_scan_price_cents=int(val) if key == "plat_scan" else None),
+            db,
+            user,
+        )
+        return _done("Platform imtahan qiyməti dəyişdi.", "/admin/ticket-sales", "Satış")
+    if key == "as_exam":
+        from app.routers.courses import create_course_sheet_assignment
+        from app.schemas.courses import CourseSheetAssignmentCreate
+
+        await create_course_sheet_assignment(int(draft.course_id), CourseSheetAssignmentCreate(preset_id=int(val), exam_id=int(draft.exam_id), note="Beyin"), db, user)
+        return _done("Kart təyin olundu.", f"/courses/{draft.course_id}", "Kurs")
+    if key == "bk_pay":
+        from app.routers.booklet_sales import confirm_order
+        from app.schemas.booklet_sales import BookletOrderConfirm
+
+        await confirm_order(int(draft.order_id), _req(), BookletOrderConfirm(payment_method=val.strip()), db, user)
+        return _done("Kitabça sifarişi təsdiqləndi.", "/sales-tools", "Satış")
+    if key == "ai_run":
+        from app.routers.open_questions import post_configure_exam_grading
+        from app.schemas.open_questions import ConfigureExamGradingIn
+
+        await post_configure_exam_grading(int(draft.exam_id), ConfigureExamGradingIn(mode="ai", run_ai_now=True), db, user)
+        return _done("Yoxlama quruldu və AI işə salındı.", "/yoxlama", "Yoxlama")
+    if key == "book_claude":
+        from app.routers.ai_brain_books import reread_page
+
+        await reread_page(int(draft.order_id), int(val), True, db, user)
+        return _done("Dərslik səhifəsi Claude ilə oxundu.", "/ai-brain", "AI Beyni")
+    if key == "open_note":
+        from app.routers.scans import save_essay_grade
+        from app.schemas.scans import EssayGradeRequest
+
+        nums = re.findall(r"\d+(?:[.,]\d+)?", val.replace(",", "."))
+        result = await db.scalar(select(ScanResult).join(ScanSession, ScanResult.session_id == ScanSession.id).where(ScanSession.exam_id == int(draft.exam_id)).order_by(ScanResult.id.desc()))
+        if result is None:
+            return BrainActionResult(answer="Skan nəticəsi yoxdur.", spoken_text="Nəticə yoxdur.")
+        await save_essay_grade(result.id, EssayGradeRequest(question_number=int(float(nums[0])) if nums else 1, awarded_points=float(nums[1]) if len(nums) > 1 else 1, notes=val), db, user)
+        return _done("Açıq sual balı və qeydi yazıldı.", f"/yoxlama/{draft.exam_id}", "Yoxlama")
+    if key == "bulk_now":
+        from app.routers.tickets import create_bulk_orders
+        from app.schemas.tickets import TicketBulkOrderCreate
+
+        await create_bulk_orders(int(draft.order_id), TicketBulkOrderCreate(student_ids=_ids(val) or [1], auto_confirm=True, notes=val), db, user)
+        return _done("Toplu sifariş dərhal təsdiqləndi.", "/students", "Biletlər")
+    if key == "app_reason":
+        from app.routers.course_exam_sales import cancel_application, reject_application
+        from app.schemas.exam_sale_applications import ExamSaleApplicationCancel, ExamSaleApplicationReject
+
+        if "legv" in (draft.role or "") or True:
+            try:
+                await reject_application(int(draft.order_id), ExamSaleApplicationReject(reason=val), db, user)
+            except HTTPException:
+                await cancel_application(int(draft.order_id), ExamSaleApplicationCancel(reason=val), db, user)
+        return _done("Müraciət səbəblə bağlandı.", "/sales-tools?tab=applications", "Satış")
+    if key == "room_name":
+        from app.routers.course_rooms import RoomIn, add_room
+
+        nums = _ids(val)
+        await add_room(int(draft.course_id), RoomIn(name=(val.split()[0] if val else "Otaq")[:32], capacity=nums[-1] if nums else 20), db, user)
+        return _done("Otaq yaradıldı.", f"/courses/{draft.course_id}?tab=exam-sales", "Oturacaq")
+    if key == "topic_ai":
+        from app.routers.exam_topics import AiStructureIn, ai_structure_topics
+
+        grade = re.search(r"\b([1-9]|1[01])\b", val)
+        await ai_structure_topics(AiStructureIn(raw_text=val, title=val.split(",")[0][:255], grade_level=int(grade.group(1)) if grade else None), db, user)
+        return _done("Mövzu strukturu alındı.", "/topics", "Mövzular")
+    if key in {"rg_slug", "ar_slug", "vn_addr"}:
+        from app.routers.regions import AreaCreate, RegionCreate, VenueCreate, admin_create_area, admin_create_region, admin_create_venue
+
+        parts = [p.strip() for p in val.split(",") if p.strip()]
+        name = parts[0] if parts else "Yer"
+        slug = re.sub(r"[^a-z0-9]+", "-", norm_az(parts[1] if len(parts) > 1 else name))[:64] or "yer"
+        sort = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+        if key == "rg_slug":
+            await admin_create_region(RegionCreate(name=name, slug=slug, sort_order=sort), db, user)
+        elif key == "ar_slug":
+            await admin_create_area(int(draft.order_id), AreaCreate(name=name, slug=slug, sort_order=sort), db, user)
+        else:
+            await admin_create_venue(int(draft.order_id), VenueCreate(name=name, address=parts[1] if len(parts) > 1 else val), db, user)
+        return _done("Yer yaradıldı.", "/admin/regions", "Yerlər")
+    if key == "sale_courses":
+        from app.routers.admin_course_exam_sales import admin_publish_exam
+        from app.schemas.course_exam_sales import AdminSalePublishPatch
+
+        await admin_publish_exam(int(draft.exam_id), AdminSalePublishPatch(published=True, all_courses=False, course_ids=_ids(val)), db, user)
+        return _done("Satış seçilmiş kurslara açıldı.", "/admin/exam-sales", "Satış")
+    if key == "ai_design":
+        from app.routers.answer_sheets import AnswerSheetAiDesignIn, ai_design_answer_sheet
+
+        await ai_design_answer_sheet(AnswerSheetAiDesignIn(prompt=val, exam_hint=val[:500]), db, user)
+        return _done("Kart dizaynı hazırlandı.", "/answer-sheets", "Kartlar")
+    if key == "pay_sync":
+        from app.routers.payments import sync_payment_intent
+
+        row = await db.get(PaymentIntent, int(draft.order_id))
+        if row is None:
+            return BrainActionResult(answer="Ödəniş tapılmadı.", spoken_text="Ödəniş yoxdur.")
+        out = await sync_payment_intent(row.public_id, db)
+        return _done(f"Ödəniş vəziyyəti: {getattr(out, 'status', 'yoxlandı')}.", "/payments", "Ödəniş")
+    if key == "tix_pay":
+        from app.routers.payments import student_ticket_checkout
+        from app.schemas.payments import StudentTicketCheckoutCreate
+
+        out = await student_ticket_checkout(int(draft.order_id), _req(), StudentTicketCheckoutCreate(), db, user, None)
+        url = getattr(out, "checkout_url", "") or ""
+        return _done(f"Bilet ödənişi başladıldı. {url}".strip(), "/payments", "Ödəniş")
+    if key == "wallet_top":
+        from app.routers.payments import wallet_topup
+        from app.schemas.payments import WalletTopupCreate
+
+        out = await wallet_topup(WalletTopupCreate(course_id=int(draft.course_id), amount=float(val)), _req(), db, user)
+        url = getattr(out, "checkout_url", "") or ""
+        return _done(f"Balans artırma başladıldı. {url}".strip(), "/payments", "Ödəniş")
+    if key == "set_create_x":
+        from app.routers.ai_brain_sets import create_set
+        from app.schemas.ai_brain import AiBrainSetCreate, AiBrainSetSubjectIn
+
+        await create_set(AiBrainSetCreate(title=val.split(",")[0][:255], format="buraxilis_9", sector="az", grade_level=9, subjects=[AiBrainSetSubjectIn(code="riyaziyyat", subject="riyaziyyat", count=10)], order="topic" if "movzu" in norm_az(val) else "difficulty", sample_id=int(re.search(r"\d+", val).group(0)) if "numune" in norm_az(val) and re.search(r"\d+", val) else None), db, user)
+        return _done("Dəst yaradıldı.", "/ai-brain", "AI Beyni")
+    if key == "top_create_x":
+        from app.routers.ai_brain import create_topic
+        from app.schemas.ai_brain import AiBrainTopicCreate
+
+        await create_topic(AiBrainTopicCreate(exam_kind="buraxilis_9", subject_name="Riyaziyyat", topic_title=val.split(",")[0][:512], subtopic_title=val if "alt" in norm_az(val) else None, sort_order=int(re.search(r"\d+", val).group(0)) if re.search(r"\d+", val) else 0), db, user)
+        return _done("Mövzu yaradıldı.", "/ai-brain", "AI Beyni")
+    if key == "bookent_x":
+        from app.routers.courses import create_booklet_entry
+        from app.schemas.courses import CourseBookletEntryCreate
+
+        await create_booklet_entry(int(draft.course_id), CourseBookletEntryCreate(mode="anonymous" if "adsiz" in norm_az(val) or "anon" in norm_az(val) else "named", grade_level=9, language_section="az", exam_type_slug="sinif", block_code=val if "blok" in norm_az(val) else None, display_name=val[:255]), db, user)
+        return _done("Kitabça qeydiyyatı yazıldı.", f"/courses/{draft.course_id}", "Kurs")
+    if key == "dist_x":
+        from app.routers.open_questions import post_distribute_tasks
+        from app.schemas.open_questions import DistributeTasksIn
+
+        mode = "manual" if "manual" in val or "el" in norm_az(val) else "mixed" if "qaris" in norm_az(val) else "auto"
+        await post_distribute_tasks(DistributeTasksIn(exam_id=int(draft.exam_id), distribution_mode=mode, subject_name=val, quantity=int(re.search(r"\d+", val).group(0)) if re.search(r"\d+", val) else None), db, user)
+        return _done("Açıq suallar paylandı.", "/yoxlama", "Yoxlama")
+    if key == "scan_tgt":
+        from app.routers.scans import set_session_courses
+        from app.schemas.scans import ScanSessionCoursesUpdate
+
+        await set_session_courses(int(draft.order_id), ScanSessionCoursesUpdate(course_ids=[int(draft.course_id)]), db, user)
+        return _done("Skan partiyasının hədəf kursu yazıldı.", "/scan", "Skan")
+    if key == "commit_set":
+        from app.routers.ai_brain_sets import commit_set
+        from app.schemas.ai_brain import AiBrainSetCommit
+
+        await commit_set(int(draft.order_id), AiBrainSetCommit(course_id=draft.course_id, exam_id=draft.exam_id, only_approved="tesdiq" in norm_az(val)), db, user)
+        return _done("Dəst banka yazıldı.", "/ai-brain", "AI Beyni")
+    if key == "commit_test":
+        from app.routers.ai_brain_tests import commit_questions
+        from app.schemas.ai_brain import AiBrainTestCommit
+
+        ids = _ids(val)
+        if not ids:
+            ids = list((await db.scalars(select(AiBrainTestQuestion.id).where(AiBrainTestQuestion.test_id == int(draft.order_id)))).all())
+        await commit_questions(int(draft.order_id), AiBrainTestCommit(question_ids=ids), db, user)
+        return _done("Seçilmiş test sualları banka yazıldı.", "/ai-brain", "AI Beyni")
+    if key == "import_tgt":
+        from app.models.entities import AiBrainSourceItem
+        from app.routers.ai_brain_sources import import_items
+        from app.schemas.ai_brain import AiBrainImportItem, AiBrainImportRequest
+
+        item = await db.scalar(select(AiBrainSourceItem).where(AiBrainSourceItem.source_id == int(draft.order_id)).limit(1))
+        if item is None:
+            return BrainActionResult(answer="Mənbədə kitab yoxdur.", spoken_text="Kitab yoxdur.")
+        target = "test" if "test" in norm_az(val) else "sample" if "numune" in norm_az(val) else "book"
+        await import_items(int(draft.order_id), AiBrainImportRequest(items=[AiBrainImportItem(id=item.id, sector=item.sector or "az", subject=item.subject or "riyaziyyat", grade_level=item.grade_level or 9, title=item.title)], target=target, format="buraxilis_9" if target != "book" else None), db, user)
+        return _done("Mənbə idxalı başladı.", "/ai-brain", "AI Beyni")
+    if key in {"ai_gen_x", "compose_x", "brain_gen_x", "free_counts", "commit_ai"}:
+        if key == "ai_gen_x":
+            from app.routers.question_bank import ai_generate_questions
+
+            await ai_generate_questions(db, user, "prompt", val, None, 5, "essay" if "esse" in norm_az(val) or "essay" in val else "mcq", "hard" if "cetin" in norm_az(val) else "medium", await _subject_id(db, val), "dim" if "dim" in norm_az(val) else None, None, None, None)
+        elif key == "compose_x":
+            from app.routers.exams import compose_from_materials
+
+            await compose_from_materials(val, "", int(re.search(r"\d+", val).group(0)) if re.search(r"\d+", val) else 10, "essay" if "esse" in norm_az(val) else "mcq", "hard" if "cetin" in norm_az(val) else "medium", "prompt", val if "fenn" in norm_az(val) else "", None, db, user)
+        elif key == "brain_gen_x":
+            from app.routers.ai_brain import generate_brain_questions
+            from app.schemas.ai_brain import BrainGenerateRequest, BrainGenerateSubjectSpec
+
+            await generate_brain_questions(BrainGenerateRequest(exam_kind="buraxilis_9", subjects=[BrainGenerateSubjectSpec(subject_name=val.split(",")[0][:128] or "Riyaziyyat", count=5, difficulty="hard" if "cetin" in norm_az(val) else "medium")], qtype="essay" if "esse" in norm_az(val) else "mcq"), db, user)
+        elif key == "commit_ai":
+            from app.routers.question_bank import ai_commit_questions
+            from app.schemas.ai_question_generate import AiCommitItem, AiCommitRequest
+
+            await ai_commit_questions(AiCommitRequest(questions=[AiCommitItem(stem=val or "Sual")], subject_id=await _subject_id(db, val), exam_id=draft.exam_id, start_order_index=int(re.search(r"\d+", val).group(0)) if re.search(r"\d+", val) else None), db, user)
+        return _done("AI yazısı tamamlandı.", "/ai-brain", "AI")
+    if key == "child_x":
+        from app.routers.exam_sessions import add_children
+        from app.schemas.exam_sessions import ExamSessionChildrenAdd, SessionGradeSpec
+
+        grade = int(re.search(r"\b([1-9]|1[01])\b", val).group(1)) if re.search(r"\b([1-9]|1[01])\b", val) else 9
+        await add_children(int(draft.order_id), ExamSessionChildrenAdd(grades=[SessionGradeSpec(grade_level=grade, language_section="az", question_count=int(re.search(r"\d+", val).group(0)) if "sual" in norm_az(val) and re.search(r"\d+", val) else None, label=val[:64])], use_dim_preset="dim" in norm_az(val)), db, user)
+        return _done("Sessiyaya sinif əlavə olundu.", "/exams", "Sessiyalar")
+    if key == "kassa_price":
+        from app.routers.tickets import ensure_course_kassa_ticket
+        from app.schemas.tickets import KassaEnsureIn
+
+        await ensure_course_kassa_ticket(int(draft.course_id), KassaEnsureIn(exam_id=int(draft.exam_id), price_amount=float(val)), db, user)
+        return _done("Kassa bileti qiymətlə hazırlandı.", f"/courses/{draft.course_id}", "Kassa")
+    if key == "se_create_x":
+        pass
+    return BrainActionResult(answer="Bu yazı hələ bağlanmayıb.", spoken_text="Yazı yoxdur.")

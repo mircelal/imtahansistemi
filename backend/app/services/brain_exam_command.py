@@ -423,6 +423,12 @@ async def _create(db: AsyncSession, user: User, draft: ExamDraft) -> BrainAction
 async def try_exam_create_command(db: AsyncSession, user: User, text: str) -> BrainActionResult | None:
     pending = await _last_draft(db, user)
     starting = looks_like_create(text)
+    if pending is None:
+        from app.services.brain_gap_commands import try_gap_commands
+
+        gap_res = await try_gap_commands(db, user, text)
+        if gap_res is not None:
+            return gap_res
     if pending is None and not starting:
         key_res = await try_exam_key_command(db, user, text)
         if key_res is not None:
