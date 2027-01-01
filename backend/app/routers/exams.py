@@ -1232,7 +1232,30 @@ async def download_question_booklet_docx(
         variant=variant,
         duration_minutes=duration_minutes,
     )
-    docx_bytes = generate_question_booklet_docx(**params, db_questions_by_order=by_order)
+    docx_keys = (
+        "exam_title",
+        "question_count",
+        "options_per_question",
+        "grading_config",
+        "cover_subtitle",
+        "cover_line1",
+        "cover_line2",
+        "cover_institution",
+        "exam_code",
+        "exam_id",
+        "variant",
+        "scheduled_at",
+        "venue",
+        "city",
+        "duration_minutes",
+        "organiser",
+        "sector",
+        "exam_series",
+    )
+    docx_bytes = generate_question_booklet_docx(
+        **{key: params[key] for key in docx_keys},
+        db_questions_by_order=by_order,
+    )
     fn = f"imtahan-{exam_id}-v{variant.upper()}-sual-kitabcasi.docx"
     return StreamingResponse(
         BytesIO(docx_bytes),

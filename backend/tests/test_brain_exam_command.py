@@ -3865,3 +3865,46 @@ def test_voice_gap_four_writes_wait_for_confirm():
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_gap_exports_wait_for_confirm():
+    pytest.importorskip("aiosqlite")
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(Course(id=1, name="Kurs", manager_id=1, is_active=True))
+                db.add(Exam(id=1, course_id=1, title="Sınaq", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=1, content_mode="answer_key_only"))
+                await db.commit()
+                admin = await db.get(User, 1)
+
+                async def say(text):
+                    res = await try_exam_create_command(db, admin, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=1, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                asked = await say("Nəticə hesabatı Excel")
+                if "Hansı" in asked.answer:
+                    asked = await say("Sınaq №1")
+                asked = await say("Excel")
+                assert "Yazılsın" in asked.answer
+                done = await say("Bəli, yaz")
+                assert "Excel" in done.answer
+
+                key = await say("Cavab açarı şablonu Excel")
+                if "Hansı" in key.answer:
+                    key = await say("Sınaq №1")
+                assert "Yazılsın" in key.answer
+                made = await say("Bəli, yaz")
+                assert "şablonu" in made.answer
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())

@@ -351,6 +351,16 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("free_counts", (r"serbest", r"imtahan", r"yarat|fenn"), "course", "text", "Ad və fənn sayları. Məsələn: Sınaq, Riyaziyyat 20, İngilis 10"),
     ("child_x", (r"sessiya", r"sinif", r"elave", r"sual|kateqoriya|hesablama|variant|dim|etiket"), "session", "text", "Sinif və əlavəni yazın."),
     ("kassa_price", (r"kassa", r"bilet", r"qiymet"), "course,exam", "float", "Qiyməti yazın."),
+    ("sold_pdf", (r"satilmis|bilet", r"\buz|cavab\s*kart", r"pdf"), "", "none", ""),
+    ("report_x", (r"netic", r"hesabat", r"pdf|excel"), "exam", "text", "PDF və ya Excel yazın."),
+    ("sold_xlsx", (r"bilet", r"alan", r"excel"), "", "none", ""),
+    ("sess_xlsx", (r"sessiya", r"cavab\s*acar", r"excel"), "session", "none", ""),
+    ("tpl_xlsx", (r"cavab\s*acar", r"sablon", r"excel"), "exam", "none", ""),
+    ("set_office", (r"dest", r"word|excel|docx|xlsx"), "set", "text", "Word və ya Excel yazın."),
+    ("preset_pdf", (r"sablon", r"pdf"), "preset", "none", ""),
+    ("cert_pdf", (r"sertifikat", r"pdf"), "cert", "none", ""),
+    ("booklet_docx", (r"imtahan", r"kitabca", r"word|docx"), "exam", "none", ""),
+    ("course_card", (r"kurs", r"imtahan", r"cavab\s*kart", r"pdf"), "exam,course", "none", ""),
 ]
 
 
@@ -421,7 +431,8 @@ async def _rows(db, model, order=None, limit=20):
 async def _need(db, user, draft, text, pending, need: str):
     raw = text.strip()
     if need == "exam" and draft.exam_id is None:
-        exam, ask = await _pick_exam(db, user, draft, raw if pending is None or draft.stage == "exam" else "", _PREFIX, "Hansı imtahan?")
+        pick = "" if draft.role == "course_card" and pending is None else (raw if pending is None or draft.stage == "exam" else "")
+        exam, ask = await _pick_exam(db, user, draft, pick, _PREFIX, "Hansı imtahan?")
         return ask
     if need == "course" and draft.course_id is None:
         return await _need_course(db, user, draft, raw if pending is None or draft.stage == "course" else "", _PREFIX, "Hansı kurs?")
@@ -466,6 +477,7 @@ async def _need(db, user, draft, text, pending, need: str):
         "marker": (MarkerProfile, lambda r: f"Marker {r.id}", "user_id", "Marker"),
         "essayop": (EssayOperatorPermission, lambda r: f"Operator {r.id}", "user_id", "Operator"),
         "staff": (User, lambda r: r.full_name, "user_id", "İşçi"),
+        "cert": (Certificate, lambda r: r.code, "order_id", "Sertifikat"),
     }
     if need == "qnum" and draft.from_q is None:
         num = re.search(r"\b(\d{1,3})\b", text)
@@ -526,6 +538,8 @@ async def _need(db, user, draft, text, pending, need: str):
     rows = await _rows(db, model)
     if need == "staff":
         rows = [r for r in rows if r.role in (UserRole.MANAGER, UserRole.OPERATOR, UserRole.ADMIN) and r.deleted_at is None]
+    if need == "cert" and user.role == UserRole.STUDENT:
+        rows = [r for r in rows if r.student_id == user.linked_student_id]
     if need == "marker":
         if len(rows) == 1:
             draft.user_id = rows[0].id
@@ -618,8 +632,16 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         }.get(need)
         if picked is not None:
             _sx(draft, **{need: picked})
+        if need == "exam" and spec[0] == "course_card" and draft.exam_id and draft.course_id is None:
+            exam_row = await db.get(Exam, int(draft.exam_id))
+            if exam_row is not None and exam_row.course_id:
+                draft.course_id = int(exam_row.course_id)
         if need == "pack" and "session" in spec[2]:
             draft.order_id = None
+    if spec[0] in {"sold_pdf", "sold_xlsx"} and user.role != UserRole.ADMIN and draft.course_id is None:
+        ask = await _need_course(db, user, draft, text if pending is None or draft.stage == "course" else "", _PREFIX, "Hansı kurs?")
+        if ask:
+            return ask
     if spec[0] == "dev_unreg" and not draft.body:
         devices = list((await db.scalars(select(StudentDevice).where(StudentDevice.user_id == user.id, StudentDevice.is_active.is_(True)).order_by(StudentDevice.id.desc()))).all())
         if pending is not None and draft.stage == "value":
@@ -637,7 +659,15 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         draft.stage = "value"
         return _ask(_PREFIX, draft, spec[4] or "Dəyəri yazın.", "Dəyər?", ["Ləğv et"])
     draft.stage = "confirm"
-    shown = "gizli" if spec[3] == "secret" or spec[0] == "dev_unreg" else (draft.body or draft.name or spec[0])
+    shown = "gizli" if spec[3] == "secret" or spec[0] == "dev_unreg" else (draft.body or draft.name or {
+        "sold_pdf": "satılmış bilet PDF",
+        "sold_xlsx": "bilet alanlar Excel",
+        "tpl_xlsx": "cavab açarı şablonu",
+        "sess_xlsx": "sessiya cavab açarı",
+        "booklet_docx": "sual kitabçası Word",
+        "course_card": "kurs cavab kartı",
+        "cert_pdf": "sertifikat PDF",
+    }.get(spec[0], spec[0]))
     return _ask(_PREFIX, draft, f"Yazılsın: {shown}?", "Yazım?", ["Bəli, yaz", "Ləğv et"])
 
 
@@ -1839,6 +1869,107 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
 
         await ensure_course_kassa_ticket(int(draft.course_id), KassaEnsureIn(exam_id=int(draft.exam_id), price_amount=float(val)), db, user)
         return _done("Kassa bileti qiymətlə hazırlandı.", f"/courses/{draft.course_id}", "Kassa")
+    if key in {"sold_pdf", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card"}:
+        return await _export(db, user, draft, key, val)
     if key == "se_create_x":
         pass
     return BrainActionResult(answer="Bu yazı hələ bağlanmayıb.", spoken_text="Yazı yoxdur.")
+
+
+def _sale_params():
+    from app.models.entities import TicketOrderStatus
+
+    return {
+        "date_from": None,
+        "date_to": None,
+        "exam_id": None,
+        "grade_level": None,
+        "language_section": None,
+        "exam_category": None,
+        "foreign_language": None,
+        "search": None,
+        "status": TicketOrderStatus.CONFIRMED,
+    }
+
+
+async def _export(db, user, draft: RestDraft, key: str, val: str):
+    n = norm_az(val)
+    if key == "sold_pdf":
+        parts = "both"
+        if re.search(r"kart", n) and not re.search(r"\buz", n):
+            parts = "sheet"
+        elif re.search(r"\buz", n) and not re.search(r"kart", n):
+            parts = "cover"
+        if user.role == UserRole.ADMIN and draft.course_id is None:
+            from app.models.entities import TicketOrderStatus
+            from app.routers.admin_ticket_orders import admin_sales_covers
+
+            await admin_sales_covers(None, None, TicketOrderStatus.CONFIRMED, None, None, None, None, None, None, None, parts, db, user)
+        else:
+            from app.routers.tickets import course_sales_covers
+
+            await course_sales_covers(int(draft.course_id), db, user, _sale_params(), parts)
+        return _done("Satılmış bilet PDF-i hazırlandı.", "/admin/ticket-sales", "Satış")
+    if key == "sold_xlsx":
+        if user.role == UserRole.ADMIN and draft.course_id is None:
+            from app.models.entities import TicketOrderStatus
+            from app.routers.admin_ticket_orders import admin_sales_excel
+
+            await admin_sales_excel(None, None, TicketOrderStatus.CONFIRMED, None, None, None, None, None, None, None, db, user)
+        else:
+            from app.routers.tickets import course_sales_excel
+
+            await course_sales_excel(int(draft.course_id), db, user, _sale_params())
+        return _done("Bilet alanlar Excel-i hazırlandı.", "/admin/ticket-sales", "Satış")
+    if key == "report_x":
+        from app.routers.reports import export_excel, export_pdf
+
+        if "excel" in n:
+            await export_excel(int(draft.exam_id), db, user)
+            return _done("Nəticə hesabatı Excel hazırlandı.", f"/reports?exam={draft.exam_id}", "Nəticələr")
+        await export_pdf(int(draft.exam_id), db, user)
+        return _done("Nəticə hesabatı PDF hazırlandı.", f"/reports?exam={draft.exam_id}", "Nəticələr")
+    if key == "tpl_xlsx":
+        from app.routers.exams import download_answer_key_template
+
+        await download_answer_key_template(int(draft.exam_id), db, user)
+        return _done("Cavab açarı şablonu hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    if key == "sess_xlsx":
+        from app.routers.exam_sessions import download_session_answer_key_template
+
+        await download_session_answer_key_template(int(draft.order_id), db, user)
+        return _done("Sessiya cavab açarı şablonu hazırlandı.", "/exams", "Sessiyalar")
+    if key == "set_office":
+        from app.routers.ai_brain_sets import export_docx, export_xlsx
+
+        if "excel" in n or "xlsx" in n:
+            await export_xlsx(int(draft.order_id), db, user)
+            return _done("Dəst Excel hazırlandı.", "/ai-brain", "AI Beyni")
+        await export_docx(int(draft.order_id), False, False, db, user)
+        return _done("Dəst Word hazırlandı.", "/ai-brain", "AI Beyni")
+    if key == "preset_pdf":
+        from app.routers.answer_sheet_presets import preview_answer_sheet_preset_pdf
+
+        await preview_answer_sheet_preset_pdf(int(draft.order_id), db, user)
+        return _done("Şablon PDF hazırlandı.", "/designer", "Şablon")
+    if key == "cert_pdf":
+        from app.routers.certificates import my_certificate_pdf, staff_pdf
+
+        if user.role == UserRole.STUDENT:
+            await my_certificate_pdf(int(draft.order_id), _req(), user, db)
+        else:
+            await staff_pdf(int(draft.order_id), _req(), user, db)
+        return _done("Sertifikat PDF hazırlandı.", "/certificates", "Sertifikatlar")
+    if key == "booklet_docx":
+        from app.routers.exams import download_question_booklet_docx
+
+        await download_question_booklet_docx(int(draft.exam_id), db, user, "", "", "", "", "", "A", None)
+        return _done("İmtahan sual kitabçası Word hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    from app.routers.course_exams import course_exam_card
+
+    course_id = draft.course_id
+    if course_id is None:
+        exam_row = await db.get(Exam, int(draft.exam_id))
+        course_id = exam_row.course_id if exam_row is not None else None
+    await course_exam_card(int(draft.exam_id), int(course_id), "", "", db, user)
+    return _done("Kurs imtahanı cavab kartı hazırlandı.", f"/courses/{draft.course_id}", "Kurs")
