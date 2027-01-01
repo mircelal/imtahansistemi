@@ -438,6 +438,26 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("bk_top", (r"dersli", r"movzu", r"baxis"), "book", "none", ""),
     ("over_see", (r"kurs", r"icmal", r"baxis"), "course", "none", ""),
     ("rate_see", (r"kurs", r"reytinq", r"baxis"), "course", "none", ""),
+    ("home_see", (r"idare", r"panel", r"baxis"), "", "none", ""),
+    ("rep_see", (r"netic", r"umumi", r"icmal"), "", "none", ""),
+    ("summ_see", (r"hesabat", r"umumi", r"baxis"), "exam", "none", ""),
+    ("fin_look", (r"\bfin\b", r"netic", r"yoxla"), "", "text", "FİN kodunu yazın."),
+    ("ast_see", (r"dersli", r"sek", r"baxis"), "book", "none", ""),
+    ("att_see", (r"onlayn", r"cehd", r"siyahi"), "exam", "none", ""),
+    ("scn_see", (r"skan", r"netic", r"baxis"), "scan", "none", ""),
+    ("qst_see", (r"imtahan", r"sual", r"baxis"), "exam", "none", ""),
+    ("bnk_see", (r"sual", r"baza", r"baxis"), "", "none", ""),
+    ("oq_see", (r"aciq", r"sual", r"panel"), "", "none", ""),
+    ("que_see", (r"muellim", r"yoxlama", r"novbe"), "", "none", ""),
+    ("mrk_see", (r"marker", r"kabinet", r"baxis"), "", "none", ""),
+    ("fin_see", (r"maliyye", r"icmal", r"baxis"), "", "none", ""),
+    ("ent_see", (r"elde", r"kitabca", r"siyahi"), "course", "none", ""),
+    ("prt_see", (r"kurs", r"istirak", r"siyahi"), "course", "none", ""),
+    ("mkt_see", (r"marketpleys", r"kurs", r"baxis"), "", "none", ""),
+    ("chk_see", (r"ozunu", r"yoxlama", r"imtahan"), "", "none", ""),
+    ("apl_see", (r"sagird", r"muraciet", r"baxis"), "", "none", ""),
+    ("iss_see", (r"verilmis", r"sertifikat", r"baxis"), "program", "none", ""),
+    ("map_see", (r"istifadec", r"xerite", r"baxis"), "", "none", ""),
 ]
 
 
@@ -782,6 +802,12 @@ def _match(norm: str):
             continue
         if spec[0] == "qc_pdf" and re.search(r"cap", norm):
             continue
+        if spec[0] == "onl_see" and re.search(r"siyahi", norm):
+            continue
+        if spec[0] == "acq_view" and re.search(r"siyahi", norm):
+            continue
+        if spec[0] == "ast_see" and re.search(r"sehife|cixar", norm):
+            continue
         if spec[0] == "sheet_prev" and re.search(r"png", norm):
             continue
         if spec[0] == "af_html" and re.search(r"png", norm):
@@ -1049,6 +1075,12 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         return BrainActionResult(answer="Onlayn cəhdə şagird və ya administrator baxa bilər.", spoken_text="İcazə yoxdur.")
     if spec[0] == "bk_top" and user.role != UserRole.ADMIN:
         return BrainActionResult(answer="Dərslik mövzularına administrator baxa bilər.", spoken_text="İcazə yoxdur.")
+    if spec[0] in {"mkt_see", "chk_see", "apl_see"} and user.role != UserRole.STUDENT:
+        return BrainActionResult(answer="Bu baxış şagird üçündür.", spoken_text="İcazə yoxdur.")
+    if spec[0] in {"ast_see", "att_see", "fin_see", "map_see"} and user.role != UserRole.ADMIN:
+        return BrainActionResult(answer="Bu baxış administrator üçündür.", spoken_text="İcazə yoxdur.")
+    if spec[0] == "home_see" and user.role in (UserRole.STUDENT, UserRole.TEACHER):
+        return BrainActionResult(answer="İdarə panelinə işçi baxa bilər.", spoken_text="İcazə yoxdur.")
     if _stop(pending, norm):
         return BrainActionResult(answer="Yazı dayandırıldı.", spoken_text="Dayandırıldı.")
     if pending is not None and pending.stage == "confirm" and _yes(norm, "beli yaz", "beli deyis", "beli et", "yaz", "deyis", "et"):
@@ -1435,6 +1467,26 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         "bk_top": "dərslik mövzuları",
         "over_see": "kurs icmalı",
         "rate_see": "kurs reytinqi",
+        "home_see": "idarə paneli",
+        "rep_see": "nəticələr icmalı",
+        "summ_see": "imtahan hesabatı ümumi",
+        "fin_look": "FİN ilə nəticə",
+        "ast_see": "dərslik şəkilləri",
+        "att_see": "onlayn cəhd siyahısı",
+        "scn_see": "skan nəticələri",
+        "qst_see": "imtahan sualları",
+        "bnk_see": "sual bazası",
+        "oq_see": "açıq sual paneli",
+        "que_see": "müəllim yoxlama növbəsi",
+        "mrk_see": "marker kabineti",
+        "fin_see": "maliyyə icmalı",
+        "ent_see": "əldə edilmiş kitabça siyahısı",
+        "prt_see": "kurs iştirakçı siyahısı",
+        "mkt_see": "marketpleys kursları",
+        "chk_see": "özünü yoxlama imtahanları",
+        "apl_see": "şagird müraciətləri",
+        "iss_see": "verilmiş sertifikatlar",
+        "map_see": "istifadəçi xəritəsi",
     }.get(spec[0], spec[0]))
     return _ask(_PREFIX, draft, f"Yazılsın: {shown}?", "Yazım?", ["Bəli, yaz", "Ləğv et"])
 
@@ -2644,7 +2696,7 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
 
         await ensure_course_kassa_ticket(int(draft.course_id), KassaEnsureIn(exam_id=int(draft.exam_id), price_amount=float(val)), db, user)
         return _done("Kassa bileti qiymətlə hazırlandı.", f"/courses/{draft.course_id}", "Kassa")
-    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_2cd", "bkl_html", "html_doc", "bkl_doc", "bkl_dim", "dz_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "adm_fcsv", "crs_fcsv", "set_file", "admit_jpg", "set_ok", "af_html", "af_look", "af_brand", "bkv_page", "cov_view", "png_exam", "png_dz", "skn_img", "pg_img", "as_img", "ds_img", "crp_img", "rev_scan", "cnt_prev", "acq_view", "ext_look", "bkl_prt", "room_prt", "bk_read", "fmt_page", "bon_open", "own_look", "det_look", "crs_res", "nq_look", "pg_list", "qc_prt", "note_see", "seas_see", "cert_see", "rdy_see", "dash_see", "item_see", "rank_see", "onl_see", "bk_top", "over_see", "rate_see"}:
+    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_2cd", "bkl_html", "html_doc", "bkl_doc", "bkl_dim", "dz_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "adm_fcsv", "crs_fcsv", "set_file", "admit_jpg", "set_ok", "af_html", "af_look", "af_brand", "bkv_page", "cov_view", "png_exam", "png_dz", "skn_img", "pg_img", "as_img", "ds_img", "crp_img", "rev_scan", "cnt_prev", "acq_view", "ext_look", "bkl_prt", "room_prt", "bk_read", "fmt_page", "bon_open", "own_look", "det_look", "crs_res", "nq_look", "pg_list", "qc_prt", "note_see", "seas_see", "cert_see", "rdy_see", "dash_see", "item_see", "rank_see", "onl_see", "bk_top", "over_see", "rate_see", "home_see", "rep_see", "summ_see", "fin_look", "ast_see", "att_see", "scn_see", "qst_see", "bnk_see", "oq_see", "que_see", "mrk_see", "fin_see", "ent_see", "prt_see", "mkt_see", "chk_see", "apl_see", "iss_see", "map_see"}:
         return await _export(db, user, draft, key, val)
     if key == "se_create_x":
         pass
@@ -3296,6 +3348,135 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
         title = str(data.get("exam_title") or "")
         extra = f" {title}." if title else ""
         return _done(f"Kurs reytinqi hazırlandı. {len(groups)} qrup.{extra}", f"/courses/{draft.course_id}", "Reytinq")
+    if key == "home_see":
+        from app.routers.dashboard import dashboard_overview
+
+        data = await dashboard_overview(db, user)
+        totals = data.get("totals") if isinstance(data, dict) else getattr(data, "totals", None)
+        if isinstance(totals, dict):
+            exams = int(totals.get("exams_total") or 0)
+            students = int(totals.get("students_total") or 0)
+        else:
+            exams = int(getattr(totals, "exams_total", 0) or 0)
+            students = int(getattr(totals, "students_total", 0) or 0)
+        return _done(f"İdarə paneli hazırlandı. {exams} imtahan, {students} şagird.", "/", "İdarə")
+    if key == "rep_see":
+        from app.routers.reports import reports_overview
+
+        data = await reports_overview(db, user)
+        totals = (data or {}).get("totals") or {}
+        exams = int(totals.get("exam_count") or totals.get("exams_with_results") or 0)
+        return _done(f"Nəticələr icmalı hazırlandı. {exams} imtahan.", "/reports", "Nəticələr")
+    if key == "summ_see":
+        from app.routers.reports import exam_report_detail
+
+        data = await exam_report_detail(int(draft.exam_id), db, user)
+        if isinstance(data, dict):
+            title = str((data.get("exam") or {}).get("title") or "")
+            part = int((data.get("summary") or {}).get("participation") or 0)
+        else:
+            exam = getattr(data, "exam", None)
+            summary = getattr(data, "summary", None)
+            title = str(getattr(exam, "title", "") or "")
+            part = int(getattr(summary, "participation", 0) or 0)
+        return _done(f"İmtahan hesabatının ümumi baxışı hazırlandı. {title}. İştirak: {part}.", f"/reports?exam={draft.exam_id}", "Nəticələr")
+    if key == "fin_look":
+        from app.routers.public_results import lookup_results
+        from app.schemas.public_results import PublicResultLookupIn
+
+        data = await lookup_results(_req(), PublicResultLookupIn(fin_code=val.strip().upper()), db)
+        rows = list(getattr(data, "results", None) or [])
+        name = str(getattr(data, "student_name", "") or "")
+        extra = f" {rows[0].exam_title}." if rows else ""
+        return _done(f"FİN nəticəsi hazırlandı. {name}.{extra}", "/", "Nəticə")
+    if key == "ast_see":
+        from app.routers.ai_brain_books import list_assets
+
+        rows = await list_assets(int(draft.order_id), None, db, user)
+        titles = [str(getattr(r, "title", "") or "") for r in rows[:4] if getattr(r, "title", None)]
+        extra = f" {', '.join(titles)}." if titles else ""
+        return _done(f"Dərslik şəkilləri hazırlandı. {len(rows)} şəkil.{extra}", "/exams", "AI Beyni")
+    if key == "att_see":
+        from app.routers.online_exams import list_attempts
+
+        rows = await list_attempts(int(draft.exam_id), db, user)
+        return _done(f"Onlayn cəhd siyahısı hazırlandı. {len(rows)} cəhd.", f"/exams/{draft.exam_id}/online", "Onlayn")
+    if key == "scn_see":
+        from app.routers.scans import list_results
+
+        rows = await list_results(int(draft.order_id), db, user)
+        return _done(f"Skan nəticələri hazırlandı. {len(rows)} nəticə.", "/scan", "Skan")
+    if key == "qst_see":
+        from app.routers.questions import list_questions
+
+        rows = await list_questions(int(draft.exam_id), db, user)
+        return _done(f"İmtahan sualları hazırlandı. {len(rows)} sual.", f"/exams?exam={draft.exam_id}", "Cavablar")
+    if key == "bnk_see":
+        from app.routers.question_bank import list_bank_questions
+
+        data = await list_bank_questions(db, user, None, None, None, None, 50, 0, None)
+        total = int(getattr(data, "total", 0) or 0)
+        return _done(f"Sual bazası hazırlandı. {total} sual.", "/question-bank", "Sual bazası")
+    if key == "oq_see":
+        from app.routers.open_questions import get_open_question_dashboard
+
+        data = await get_open_question_dashboard(db, user)
+        total = int(getattr(data, "total_questions", 0) or 0)
+        return _done(f"Açıq sual paneli hazırlandı. {total} sual.", "/yoxlama", "Açıq suallar")
+    if key == "que_see":
+        from app.routers.essay_grading import grading_queue
+
+        rows = await grading_queue("active", db, user)
+        return _done(f"Yoxlama növbəsi hazırlandı. {len(rows)} imtahan.", "/yoxlama", "Yoxlama")
+    if key == "mrk_see":
+        from app.routers.open_questions import get_my_marker_cabinet
+
+        data = await get_my_marker_cabinet(db, user)
+        pending = int(getattr(data, "pending_count", 0) or 0)
+        return _done(f"Marker kabineti hazırlandı. Gözləyən: {pending}.", "/yoxlama?tab=cabinet", "Marker")
+    if key == "fin_see":
+        from app.routers.finance import admin_finance_overview
+
+        data = await admin_finance_overview(db, user)
+        revenue = (data or {}).get("total_revenue") or 0
+        return _done(f"Maliyyə icmalı hazırlandı. Gəlir: {revenue}.", "/admin/finance", "Maliyyə")
+    if key == "ent_see":
+        from app.routers.booklet_sales import list_my_entitlements
+
+        rows = await list_my_entitlements(int(draft.course_id), db, user)
+        return _done(f"Əldə edilmiş kitabça siyahısı hazırlandı. {len(rows)} kitabça.", f"/courses/{draft.course_id}", "Kitabça")
+    if key == "prt_see":
+        from app.routers.course_exam_sales import list_participants
+
+        rows = await list_participants(int(draft.course_id), None, db, user)
+        return _done(f"Kurs iştirakçı siyahısı hazırlandı. {len(rows)} iştirakçı.", "/sales-tools", "Satış")
+    if key == "mkt_see":
+        from app.routers.course_exam_sales import marketplace_courses
+
+        rows = await marketplace_courses(None, None, None, db, user)
+        return _done(f"Marketpleys kursları hazırlandı. {len(rows)} kurs.", "/kurs-imtahanlari", "Kurslar")
+    if key == "chk_see":
+        from app.routers.student_self_check import list_self_check_exams
+
+        data = await list_self_check_exams(user, db)
+        rows = list((data or {}).get("exams") or [])
+        return _done(f"Özünü yoxlama imtahanları hazırlandı. {len(rows)} imtahan.", "/yoxlama", "Yoxlama")
+    if key == "apl_see":
+        from app.routers.course_exam_sales import list_my_applications
+
+        rows = await list_my_applications(db, user)
+        return _done(f"Şagird müraciətləri hazırlandı. {len(rows)} müraciət.", "/kurs-imtahanlari?muraciet=1", "Müraciət")
+    if key == "iss_see":
+        from app.routers.certificates import list_issued
+
+        rows = await list_issued(int(draft.program_id), None, None, 300, user, db)
+        return _done(f"Verilmiş sertifikatlar hazırlandı. {len(rows)} sertifikat.", "/certificates", "Sertifikat")
+    if key == "map_see":
+        from app.routers.users import users_map
+
+        data = await users_map(user, db)
+        groups = list((data or {}).get("groups") or [])
+        return _done(f"İstifadəçi xəritəsi hazırlandı. {len(groups)} qrup.", "/admin/users", "Xəritə")
     if key == "set_file":
         from app.routers.ai_brain_sets import export_pdf
 
