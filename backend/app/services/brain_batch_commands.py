@@ -189,7 +189,7 @@ def looks_like_sheet(text: str) -> bool:
 
 def looks_like_bank(text: str) -> bool:
     norm = norm_az(text)
-    if re.search(r"\bimtahan", norm) or re.search(r"\boperator", norm) or re.search(r"\bfenn", norm):
+    if re.search(r"\bimtahan", norm) or re.search(r"\boperator", norm) or re.search(r"\bfenn", norm) or re.search(r"\bai\b", norm):
         return False
     return bool(re.search(r"\bsual", norm) and re.search(r"\b(elave|yarat)", norm))
 

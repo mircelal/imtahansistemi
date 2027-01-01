@@ -3172,3 +3172,168 @@ def test_voice_still_writes_wait_for_confirm(monkeypatch):
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_next_writes_wait_for_confirm(monkeypatch):
+    pytest.importorskip("aiosqlite")
+    from app.models.entities import AiBrainTopic, AnswerSheetLayoutPreset, AnswerSheetTemplate, BonusReward, BookletCatalogItem, BookletCourseOffer
+    from app.schemas.ai_question_generate import AiCommitResult, AiGenerateResult, AiGeneratedDraft
+    from app.services.course_menu import MENU_KEYS
+
+    async def fake_draft(payload, db, user):
+        db.add(AnswerSheetTemplate(exam_id=payload.exam_id, sheet_uuid="draft-next", template_config={}, is_draft=True))
+        await db.commit()
+        return type("D", (), {"id": 9, "sheet_uuid": "draft-next"})()
+
+    async def fake_pdf(payload, db, user):
+        return type("P", (), {"id": 1})()
+
+    async def fake_scan(payload, db, user):
+        row = ScanSession(id=7, exam_id=payload.exam_id, operator_id=payload.operator_id)
+        db.add(row)
+        await db.commit()
+        return row
+
+    async def fake_tasks(db, user, status=None, limit=12):
+        return [type("T", (), {"task_id": 3, "anonymous_code": "MX-1"})()]
+
+    async def fake_grade(task_id, payload, db, user):
+        return type("G", (), {"task_id": task_id})()
+
+    async def fake_gen(*args, **kwargs):
+        return AiGenerateResult(questions=[AiGeneratedDraft(stem="2+2", options={"A": "4", "B": "3"})])
+
+    async def fake_commit(payload, db, user):
+        return AiCommitResult(bank_created=len(payload.questions))
+
+    monkeypatch.setattr("app.routers.answer_sheets.save_answer_sheet_draft", fake_draft)
+    monkeypatch.setattr("app.routers.answer_sheets.generate_answer_sheet", fake_pdf)
+    monkeypatch.setattr("app.routers.scans.create_session", fake_scan)
+    monkeypatch.setattr("app.services.open_questions.list_my_marker_tasks", fake_tasks)
+    monkeypatch.setattr("app.routers.open_questions.post_grade_my_marker_task", fake_grade)
+    monkeypatch.setattr("app.routers.question_bank.ai_generate_questions", fake_gen)
+    monkeypatch.setattr("app.routers.question_bank.ai_commit_questions", fake_commit)
+    monkeypatch.setattr(
+        "app.routers.booklet_sales.get_settings",
+        lambda: type("S", (), {"booklet_course_sales_enabled": True})(),
+    )
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(User(id=5, email="op2@local.az", password_hash="x", full_name="Yeni Operator", role=UserRole.OPERATOR))
+                db.add(Course(id=1, name="Test Kurs", manager_id=1, is_active=True, menu_permissions=list(MENU_KEYS)))
+                db.add(Exam(id=4, course_id=1, title="İmtahan", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=1, is_active=True, exam_category="sinif"))
+                db.add(AnswerSheetLayoutPreset(id=1, course_id=1, name="Köhnə şablon", template_config={"columns_count": 1}))
+                db.add(AnswerSheetLayoutPreset(id=2, course_id=1, name="Yeni şablon", template_config={"columns_count": 2}))
+                db.add(BonusReward(id=1, title="Hədiyyə", reward_type="other", payload_json={}, is_active=False, created_by_id=1))
+                db.add(ExamSession(id=1, title="Sessiya 1", course_id=None, created_by_id=1, is_active=True, exam_category="sinif"))
+                db.add(BookletCatalogItem(id=1, session_id=1, exam_id=4, exam_type_slug="sinif", grade_level=6, title="Kitabça", object_key="k", is_published=True))
+                db.add(BookletCourseOffer(id=1, catalog_item_id=1, course_id=1, price_amount=3, is_active=False))
+                await db.commit()
+                admin = await db.get(User, 1)
+
+                async def say(text):
+                    res = await try_exam_create_command(db, admin, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=1, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                draft = await say("Cavab kartı qaralamasını saxla")
+                if "Hansı imtahan" in draft.answer:
+                    draft = await say("İmtahan №4")
+                assert "saxlanılsın" in draft.answer
+                draft_done = await say("Bəli, saxla")
+                assert "saxlanıldı" in draft_done.answer
+
+                pdf = await say("Dizayndan cavab kartı PDF yarat")
+                if "Hansı imtahan" in pdf.answer:
+                    pdf = await say("İmtahan №4")
+                assert "PDF yaradılsın" in pdf.answer
+                pdf_done = await say("Bəli, yarat")
+                assert "yaradıldı" in pdf_done.answer
+
+                design = await say("Cavab kartı şablonunun dizaynını dəyiş")
+                if "Hansı şablon" in design.answer:
+                    design = await say("Köhnə şablon №1")
+                if "hansı şablondan" in design.answer.lower() or "Dizayn hansı" in design.answer:
+                    design = await say("Yeni şablon №2")
+                assert "götürülsün" in design.answer
+                design_done = await say("Bəli, dəyiş")
+                assert "dəyişdi" in design_done.answer
+                assert (await db.get(AnswerSheetLayoutPreset, 1)).template_config.get("columns_count") == 2
+
+                scan = await say("Başqa operator üçün skan partiyası aç")
+                if "Hansı imtahan" in scan.answer:
+                    scan = await say("İmtahan №4")
+                if "hansı operator" in scan.answer.lower():
+                    scan = await say("Yeni Operator №5")
+                assert "üçün skan partiyası açılsın" in scan.answer
+                scan_done = await say("Bəli, aç")
+                assert "açıldı" in scan_done.answer
+                assert (await db.get(ScanSession, 7)).operator_id == 5
+
+                bonus = await say("Bağlı bonusu yenidən aç")
+                if "Hansı" in bonus.answer:
+                    bonus = await say("Hədiyyə")
+                assert "açılsın" in bonus.answer
+                bonus_done = await say("Bəli, aç")
+                assert "açıldı" in bonus_done.answer
+                assert (await db.get(BonusReward, 1)).is_active is True
+
+                offer = await say("Bağlı kitabça təklifini yenidən aç")
+                if "Hansı" in offer.answer:
+                    offer = await say("Kitabça / Test Kurs")
+                assert "açılsın" in offer.answer
+                offer_done = await say("Bəli, aç")
+                assert "açıldı" in offer_done.answer
+                assert (await db.get(BookletCourseOffer, 1)).is_active is True
+
+                course = await say("Özümü menecer edərək kurs yarat")
+                if "adını" in course.answer:
+                    course = await say("Öz kursum")
+                assert "yaradılsın" in course.answer
+                course_done = await say("Bəli, yarat")
+                assert "yaradıldı" in course_done.answer
+                made = await db.scalar(select(Course).where(Course.name == "Öz kursum"))
+                assert made is not None and made.manager_id == 1
+
+                mark = await say("Marker tapşırığına bal yaz")
+                if "Hansı" in mark.answer:
+                    mark = await say("Tapşırıq №3")
+                if "Balı" in mark.answer:
+                    mark = await say("8")
+                assert "yazılsın" in mark.answer
+                mark_done = await say("Bəli, yaz")
+                assert "yazıldı" in mark_done.answer
+
+                aiq = await say("AI ilə sual yarat")
+                if "prompt" in aiq.answer.lower() or "mətn" in aiq.answer:
+                    aiq = await say("Toplama sualı")
+                if "Neçə sual" in aiq.answer:
+                    aiq = await say("5")
+                assert "yazılsın" in aiq.answer
+                aiq_done = await say("Bəli, yaz")
+                assert "yazıldı" in aiq_done.answer
+
+                topic = await say("AI Beyni mövzu yarat")
+                if "növünə" in topic.answer:
+                    topic = await say("9-buraxılış")
+                if "Fənn" in topic.answer:
+                    topic = await say("Riyaziyyat")
+                if "Mövzu adını" in topic.answer:
+                    topic = await say("Tənlik")
+                assert "edilsin" in topic.answer
+                topic_done = await say("Bəli, yaz")
+                assert "yaradıldı" in topic_done.answer
+                assert await db.scalar(select(AiBrainTopic).where(AiBrainTopic.topic_title == "Tənlik")) is not None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
