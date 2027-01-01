@@ -2259,3 +2259,256 @@ def test_voice_left_writes_wait_for_confirm(monkeypatch):
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_batch_writes_wait_for_confirm(monkeypatch):
+    pytest.importorskip("aiosqlite")
+    from app.config import get_settings
+    from app.models.entities import (
+        AnswerSheetLayoutPreset,
+        AnswerSheetStock,
+        BankSubject,
+        BookletCatalogItem,
+        BookletOrder,
+        CourseWallet,
+        EssayOperatorPermission,
+        EssayTaskAssignment,
+        ExamType,
+        MarkerProfile,
+        Region,
+        Area,
+        ExamVenue,
+        WalletTransaction,
+    )
+
+    monkeypatch.setattr(get_settings(), "booklet_course_sales_enabled", True)
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(User(id=2, email="kurs@local.az", password_hash="x", full_name="Menecer", role=UserRole.MANAGER))
+                db.add(User(id=3, email="yox@local.az", password_hash="x", full_name="Yoxlayan", role=UserRole.TEACHER))
+                db.add(User(id=5, email="op@local.az", password_hash="x", full_name="Nigar", role=UserRole.OPERATOR))
+                db.add(Course(id=1, name="Test Kurs", manager_id=2, is_active=True, booklet_mode="anonymous", booklet_unit_price=0, free_ticket_quota=0))
+                db.add(ExamSession(id=1, title="Sessiya 1", course_id=None, created_by_id=1, is_active=True, exam_category="sinif"))
+                db.add(Exam(id=4, course_id=1, session_id=1, title="İmtahan", question_count=10, options_per_question=5, columns_count=1, grade_level=6, language_section="az", created_by_id=1, is_active=True, exam_category="sinif"))
+                db.add(Exam(id=5, course_id=1, session_id=1, title="Kitabça iki", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=1, is_active=True))
+                db.add(Exam(id=6, course_id=1, session_id=1, title="Kitabça üç", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=1, is_active=True))
+                db.add(ExamType(id=1, slug="sinif", label="Sinif", is_active=True))
+                db.add(ExamType(id=2, slug="custom", label="Sərbəst", is_active=True))
+                db.add(BookletCatalogItem(id=1, session_id=1, exam_id=4, exam_type_slug="sinif", grade_level=6, title="Kitabça bir", object_key="k1", is_published=True))
+                db.add(BookletCatalogItem(id=2, session_id=1, exam_id=5, exam_type_slug="sinif", grade_level=6, title="Kitabça iki", object_key="k2", is_published=False))
+                db.add(BookletCatalogItem(id=3, session_id=1, exam_id=6, exam_type_slug="sinif", grade_level=6, title="Kitabça üç", object_key="k3", is_published=True))
+                db.add(BookletOrder(id=9, course_id=1, catalog_item_id=3, unit_price_amount=3, status="confirmed", payment_method="wallet"))
+                db.add(CourseWallet(course_id=1, balance_cents=0))
+                db.add(WalletTransaction(course_id=1, amount_cents=-300, tx_type="booklet_debit", ref_type="booklet_order", ref_id=9))
+                db.add(AnswerSheetStock(id=1, stock_uuid="stock-1", name="Köhnə stok", template_config={}, max_question_count=20, options_per_question=5, course_id=1))
+                db.add(AnswerSheetLayoutPreset(id=1, name="Köhnə şablon", template_config={}, course_id=1))
+                db.add(EssayOperatorPermission(id=1, user_id=5, is_active=True))
+                db.add(MarkerProfile(id=1, user_id=3, is_active=True, default_rate_azn=0.03))
+                db.add(Question(id=5, exam_id=4, order_index=1, qtype=QuestionType.ESSAY, stem="Paytaxtı yaz", points=2.0))
+                db.add(Question(id=6, exam_id=4, order_index=2, qtype=QuestionType.ESSAY, stem="İkinci sual", points=2.0))
+                db.add(ScanSession(id=3, exam_id=4, operator_id=2, status=SessionStatus.DONE))
+                db.add(ScanResult(id=11, session_id=3, student_id=1, image_path="sheet.jpg", detected_answers={}, score=0.0, max_score=4.0))
+                db.add(Student(id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6))
+                db.add(EssayTaskAssignment(id=1, exam_id=4, course_id=1, item_id="p-11-1", question_number=1, status="assigned", marker_user_id=3))
+                db.add(EssayTaskAssignment(id=2, exam_id=4, course_id=1, item_id="p-11-2", question_number=2, status="graded", marker_points=1, marker_user_id=3))
+                await db.commit()
+                admin = await db.get(User, 1)
+                manager = await db.get(User, 2)
+
+                async def say(user, text):
+                    res = await try_exam_create_command(db, user, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=user.id, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                gone = await say(admin, "Kataloqdan sil")
+                if "Hansı" in gone.answer:
+                    gone = await say(admin, "Kitabça iki №2")
+                assert "silinsin" in gone.answer
+                assert await db.get(BookletCatalogItem, 2) is not None
+                gone_done = await say(admin, "Bəli, sil")
+                assert "silindi" in gone_done.answer
+                assert await db.get(BookletCatalogItem, 2) is None
+
+                grant = await say(admin, "Kitabçanı ödənişsiz ver")
+                if "Hansı" in grant.answer:
+                    grant = await say(admin, "Kitabça bir №1")
+                if "Hansı kurs" in grant.answer:
+                    grant = await say(admin, "Test Kurs №1")
+                assert "verilsin" in grant.answer
+                assert await db.scalar(select(BookletOrder).where(BookletOrder.catalog_item_id == 1)) is None
+                grant_done = await say(admin, "Bəli, ver")
+                assert "verildi" in grant_done.answer
+                granted = await db.scalar(select(BookletOrder).where(BookletOrder.catalog_item_id == 1))
+                assert granted is not None and granted.status == "confirmed" and granted.payment_method == "admin_grant"
+
+                refund = await say(admin, "Kitabça geri ödəniş")
+                if "Hansı" in refund.answer:
+                    refund = await say(admin, "№9")
+                assert "qaytarılsın" in refund.answer
+                order = await db.get(BookletOrder, 9)
+                assert order is not None and order.status == "confirmed"
+                refund_done = await say(admin, "Bəli, qaytar")
+                assert "ödənildi" in refund_done.answer
+                order = await db.get(BookletOrder, 9)
+                assert order is not None and order.status == "cancelled"
+
+                stock = await say(manager, "Stoku dəyiş")
+                if "yazın" in stock.answer:
+                    stock = await say(manager, "Yeni stok")
+                assert "olsun" in stock.answer
+                row = await db.get(AnswerSheetStock, 1)
+                assert row is not None and row.name == "Köhnə stok"
+                stock_done = await say(manager, "Bəli, dəyiş")
+                assert "dəyişdi" in stock_done.answer
+                row = await db.get(AnswerSheetStock, 1)
+                assert row is not None and row.name == "Yeni stok"
+
+                preset = await say(manager, "Şablonu sil")
+                if "Hansı" in preset.answer:
+                    preset = await say(manager, "Köhnə şablon")
+                assert "silinsin" in preset.answer
+                assert await db.get(AnswerSheetLayoutPreset, 1) is not None
+                preset_done = await say(manager, "Bəli, sil")
+                assert "silindi" in preset_done.answer
+                assert await db.get(AnswerSheetLayoutPreset, 1) is None
+
+                subj = await say(admin, "Sual bazasında fənn yarat")
+                if "yazın" in subj.answer:
+                    subj = await say(admin, "Riyaziyyat")
+                assert "yaradılsın" in subj.answer
+                assert await db.scalar(select(BankSubject)) is None
+                subj_done = await say(admin, "Bəli, yaz")
+                assert "yazıldı" in subj_done.answer
+                created_subj = await db.scalar(select(BankSubject))
+                assert created_subj is not None and created_subj.name == "Riyaziyyat"
+
+                subj_del = await say(admin, "Sual bazasında fənn sil")
+                assert "silinsin" in subj_del.answer
+                subj_del_done = await say(admin, "Bəli, sil")
+                assert "silindi" in subj_del_done.answer
+                assert await db.scalar(select(BankSubject)) is None
+
+                op = await say(admin, "Açıq sual operatorunu redaktə et")
+                if "yazın" in op.answer:
+                    op = await say(admin, "Nigar Yeni")
+                assert "olsun" in op.answer
+                op_user = await db.get(User, 5)
+                assert op_user is not None and op_user.full_name == "Nigar"
+                op_done = await say(admin, "Bəli, dəyiş")
+                assert "dəyişdi" in op_done.answer
+                op_user = await db.get(User, 5)
+                assert op_user is not None and op_user.full_name == "Nigar Yeni"
+
+                move = await say(admin, "Tapşırığı yenidən təyin et")
+                if "Hansı tapşır" in move.answer:
+                    move = await say(admin, "İmtahan №1")
+                if "yoxlayan" in move.answer.lower():
+                    move = await say(admin, "Yoxlayan №3")
+                assert "təyin olunsun" in move.answer
+                move_done = await say(admin, "Bəli, dəyiş")
+                assert "təyin olundu" in move_done.answer
+                task = await db.get(EssayTaskAssignment, 1)
+                assert task is not None and task.marker_user_id == 3
+
+                bulk = await say(admin, "Toplu təsdiq")
+                assert "təsdiqlənsin" in bulk.answer
+                graded = await db.get(EssayTaskAssignment, 2)
+                assert graded is not None and graded.status == "graded"
+                bulk_done = await say(admin, "Bəli, təsdiqlə")
+                assert "təsdiqləndi" in bulk_done.answer
+                graded = await db.get(EssayTaskAssignment, 2)
+                assert graded is not None and graded.status == "approved"
+
+                child = await say(admin, "Sessiyaya sinif imtahanı əlavə et")
+                if "sinif" in child.answer.lower():
+                    child = await say(admin, "7")
+                assert "əlavə olunsun" in child.answer
+                before = await db.scalar(select(func.count()).select_from(Exam).where(Exam.session_id == 1))
+                child_done = await say(admin, "Bəli, əlavə et")
+                assert "əlavə olundu" in child_done.answer
+                after = await db.scalar(select(func.count()).select_from(Exam).where(Exam.session_id == 1))
+                assert after == before + 1
+
+                fmt = await say(admin, "Formatı yenidən tətbiq et")
+                assert "tətbiq olunsun" in fmt.answer
+                fmt_done = await say(admin, "Bəli, tətbiq et")
+                assert "tətbiq olundu" in fmt_done.answer
+
+                region = await say(admin, "Bölgə yarat")
+                if "yazın" in region.answer:
+                    region = await say(admin, "Gəncə")
+                assert "yaradılsın" in region.answer
+                assert await db.scalar(select(Region)) is None
+                region_done = await say(admin, "Bəli, yarat")
+                assert "yaradıldı" in region_done.answer
+                assert await db.scalar(select(Region).where(Region.name == "Gəncə")) is not None
+
+                area = await say(admin, "Ərazi yarat")
+                if "yazın" in area.answer:
+                    area = await say(admin, "Kəpəz")
+                assert "yaradılsın" in area.answer
+                area_done = await say(admin, "Bəli, yarat")
+                assert "yaradıldı" in area_done.answer
+                assert await db.scalar(select(Area).where(Area.name == "Kəpəz")) is not None
+
+                venue = await say(admin, "Məkan yarat")
+                if "yazın" in venue.answer:
+                    venue = await say(admin, "Məktəb 1")
+                assert "yaradılsın" in venue.answer
+                venue_done = await say(admin, "Bəli, yarat")
+                assert "yaradıldı" in venue_done.answer
+                assert await db.scalar(select(ExamVenue).where(ExamVenue.name == "Məktəb 1")) is not None
+
+                kind = await say(admin, "İmtahan növü əlavə et")
+                if "yazın" in kind.answer:
+                    kind = await say(admin, "Sınaq növü")
+                assert "yaradılsın" in kind.answer
+                kind_done = await say(admin, "Bəli, yarat")
+                assert "yaradıldı" in kind_done.answer
+                assert await db.scalar(select(ExamType).where(ExamType.slug == "sinaq_novu")) is not None
+
+                quota = await say(admin, "Pulsuz bilet limiti")
+                if "yazın" in quota.answer or "Limit" in quota.answer:
+                    quota = await say(admin, "5")
+                assert "olsun" in quota.answer
+                course = await db.get(Course, 1)
+                assert course is not None and course.free_ticket_quota == 0
+                quota_done = await say(admin, "Bəli, dəyiş")
+                assert "dəyişdi" in quota_done.answer
+                course = await db.get(Course, 1)
+                assert course is not None and course.free_ticket_quota == 5
+
+                mode = await say(admin, "Kursun kitabça rejimini dəyiş")
+                if "yazın" in mode.answer:
+                    mode = await say(admin, "adlı")
+                assert "olsun" in mode.answer
+                course = await db.get(Course, 1)
+                assert course is not None and course.booklet_mode == "anonymous"
+                mode_done = await say(admin, "Bəli, dəyiş")
+                assert "dəyişdi" in mode_done.answer
+                course = await db.get(Course, 1)
+                assert course is not None and course.booklet_mode == "named"
+
+                price = await say(admin, "Kursun kitabça qiymətini dəyiş")
+                if "yazın" in price.answer:
+                    price = await say(admin, "4")
+                assert "olsun" in price.answer
+                course = await db.get(Course, 1)
+                assert course is not None and float(course.booklet_unit_price or 0) == 0
+                price_done = await say(admin, "Bəli, dəyiş")
+                assert "dəyişdi" in price_done.answer
+                course = await db.get(Course, 1)
+                assert course is not None and float(course.booklet_unit_price) == 4
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
