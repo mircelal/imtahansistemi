@@ -58,6 +58,7 @@ from app.models.entities import (
     ScanSession,
     ScoringFormulaPreset,
     Student,
+    SystemBrainMessage,
     StudentBonusAward,
     StudentDevice,
     StudentNotification,
@@ -134,8 +135,8 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("smp_grade", (r"numune", r"sinif", r"deyis"), "sample", "int", "Sinifi yazın."),
     ("smp_subjects", (r"numune", r"fenn", r"deyis"), "sample", "text", "Fənnləri vergüllə yazın."),
     ("set_pdf", (r"dest", r"pdf"), "set", "text", "Növ: student, teacher və ya key. Yalnız təsdiqlənənlər üçün təsdiq yazın."),
-    ("brain_pdf", (r"ai\s*beyni", r"kitabca", r"pdf"), "", "text", "Kitabça adını yazın."),
-    ("brain_docx", (r"ai\s*beyni", r"kitabca", r"docx|word"), "", "text", "Kitabça adını yazın."),
+    ("brain_pdf", (r"ai\s*beyni", r"kitabca", r"pdf"), "", "none", ""),
+    ("brain_docx", (r"ai\s*beyni", r"kitabca", r"docx|word"), "", "none", ""),
     ("online_essay", (r"onlayn", r"esse", r"bal"), "attempt", "float", "Balı yazın."),
     ("csv_grade", (r"csv", r"coxvariant|mcq", r"qiymet|yoxla"), "exam", "text", "CSV mətnini yazın. Cavab açarı ayrıca soruşulacaq."),
     ("tix_order", (r"bilet", r"sifaris", r"yarat|ver"), "ticket", "text", "Alıcının adı və e-poçtunu yazın."),
@@ -404,6 +405,48 @@ def _sx(draft: RestDraft, **kw) -> None:
     data = _x(draft)
     data.update(kw)
     draft.extra = json.dumps(data, ensure_ascii=False)
+
+
+def _brain_item(q) -> dict:
+    return {"qtype": q.qtype, "difficulty": q.difficulty or "medium", "stem": q.stem or "", "options": q.options, "subject_name": q.subject_name}
+
+
+def _pick_brain(questions: list, phrase: str) -> list:
+    nums = [int(n) for n in re.findall(r"\b\d{1,3}\b", phrase)] if re.search(r"yalniz|sec", phrase) else []
+    if not nums:
+        return questions
+    return [questions[n - 1] for n in nums if 1 <= n <= len(questions)]
+
+
+async def _last_brainq(db, user) -> dict | None:
+    from app.services.system_brain import unpack_message_content
+
+    rows = list((await db.scalars(select(SystemBrainMessage).where(SystemBrainMessage.user_id == user.id).order_by(SystemBrainMessage.id.desc()).limit(40))).all())
+    for row in rows:
+        if "assistant" not in (row.role or ""):
+            continue
+        for card in unpack_message_content(row.content)[1]:
+            to = str(card.get("to") or "")
+            if card.get("kind") == "pending" and to.startswith("brainq:"):
+                try:
+                    data = json.loads(to[7:])
+                except json.JSONDecodeError:
+                    return None
+                return data if isinstance(data, dict) else None
+    return None
+
+
+def _cover_grade(text: str) -> int | None:
+    hit = re.search(r"\b([1-9]|1[01])\s*(?:ci|cu|cı|cü)?\s*sinif", text) or re.search(r"sinif\s*([1-9]|1[01])\b", text)
+    return int(hit.group(1)) if hit else None
+
+
+def _cover_section(text: str) -> str | None:
+    if re.search(r"azerbaycan|\baz\b", text):
+        return "az"
+    if re.search(r"\brus\b", text):
+        return "rus"
+    return None
 
 
 def _spec(key: str):
@@ -748,6 +791,36 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         exam_row = await db.get(Exam, int(draft.exam_id))
         if exam_row is None or not exam_row.stock_sheet_id:
             return BrainActionResult(answer="Bu imtahana bağlı stok kartı yoxdur.", spoken_text="Stok yoxdur.")
+    if spec[0] in {"brain_pdf", "brain_docx"}:
+        if user.role != UserRole.ADMIN:
+            return BrainActionResult(answer="AI Beyni kitabçasını administrator hazırlaya bilər.", spoken_text="İcazə yoxdur.")
+        if not _x(draft).get("questions"):
+            stored = await _last_brainq(db, user)
+            questions = list((stored or {}).get("questions") or [])
+            picked = _pick_brain(questions, str(_x(draft).get("phrase") or ""))
+            if not picked:
+                return BrainActionResult(answer="Əvvəl AI Beyni sualları yaradın.", spoken_text="Sual yoxdur.")
+            _sx(draft, questions=picked, exam_kind=str((stored or {}).get("kind") or "buraxilis_9"))
+    if spec[0] == "crs_covers" and draft.course_id and re.search(r"sinif|bolme|suzgec", str(_x(draft).get("phrase") or "")):
+        phrase = str(_x(draft).get("phrase") or "")
+        answering = pending is not None and draft.stage == "value"
+        n = norm_az(text)
+        if "grade" not in _x(draft):
+            grade = _cover_grade(phrase) or (_cover_grade(n) if answering else None) or (int(n) if answering and re.fullmatch(r"([1-9]|1[01])", n) else None)
+            if grade is None and answering and re.search(r"hamisi|butun", n):
+                grade = 0
+            if grade is None and re.search(r"sinif|suzgec", phrase):
+                draft.stage = "value"
+                return _ask(_PREFIX, draft, "Hansı sinif? Hamısı üçün hamısı yazın.", "Sinif?", ["Hamısı", "Ləğv et"])
+            _sx(draft, grade=grade or 0)
+        if "section" not in _x(draft):
+            section = _cover_section(phrase) or (_cover_section(n) if answering else None)
+            if section is None and answering and re.search(r"hamisi|butun", n):
+                section = ""
+            if section is None and re.search(r"bolme|suzgec", phrase):
+                draft.stage = "value"
+                return _ask(_PREFIX, draft, "Hansı bölmə? Azərbaycan, rus və ya hamısı.", "Bölmə?", ["Azərbaycan", "Rus", "Hamısı"])
+            _sx(draft, section=section or "")
     if spec[0] in {"sold_pdf", "sold_xlsx"} and user.role != UserRole.ADMIN and draft.course_id is None:
         ask = await _need_course(db, user, draft, text if pending is None or draft.stage == "course" else "", _PREFIX, "Hansı kurs?")
         if ask:
@@ -780,6 +853,8 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         "bkl_pdf": "sual kitabçası PDF",
         "bkl_cover": "kitabça üz qapağı PDF",
         "crs_covers": "kurs kitabça üz qapaqları PDF",
+        "brain_pdf": "seçilmiş sualların PDF kitabçası",
+        "brain_docx": "seçilmiş sualların Word kitabçası",
         "sale_one": "tək satılmış bilet PDF",
         "admit_pdf": "şagird giriş bileti PDF",
         "cert_prev": "sertifikat önizləmə PDF",
@@ -1021,16 +1096,17 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
         from app.routers.ai_brain import download_brain_booklet_docx, download_brain_booklet_pdf
         from app.schemas.ai_brain import BrainBookletRequest, BrainGeneratedItem
 
-        body = BrainBookletRequest(
-            exam_kind="buraxilis_9",
-            title=val or "AI Beyni imtahanı",
-            questions=[BrainGeneratedItem(qtype="mcq", difficulty="medium", stem="Nümunə sual", options={"A": "1", "B": "2", "C": "3", "D": "4", "E": "5"})],
-        )
+        bag = _x(draft)
+        questions = [BrainGeneratedItem(**q) for q in list(bag.get("questions") or []) if isinstance(q, dict) and q.get("stem")]
+        if not questions:
+            return BrainActionResult(answer="Əvvəl AI Beyni sualları yaradın.", spoken_text="Sual yoxdur.")
+        kind = str(bag.get("exam_kind") or "buraxilis_9")
+        body = BrainBookletRequest(exam_kind=kind, title=f"AI Beyni · {kind}", questions=questions)
         if key == "brain_pdf":
             await download_brain_booklet_pdf(body, user)
         else:
             await download_brain_booklet_docx(body, user)
-        return _done("Kitabça hazırlandı.", "/ai-brain", "AI Beyni")
+        return _done("Seçilmiş sualların kitabçası hazırlandı.", "/ai-brain", "AI Beyni")
     if key == "online_essay":
         from app.routers.online_exams import grade_essay
         from app.schemas.online_exams import GradeEssayIn
@@ -1962,7 +2038,13 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
             from app.routers.ai_brain import generate_brain_questions
             from app.schemas.ai_brain import BrainGenerateRequest, BrainGenerateSubjectSpec
 
-            await generate_brain_questions(BrainGenerateRequest(exam_kind="buraxilis_9", subjects=[BrainGenerateSubjectSpec(subject_name=val.split(",")[0][:128] or "Riyaziyyat", count=5, difficulty="hard" if "cetin" in norm_az(val) else "medium")], qtype="essay" if "esse" in norm_az(val) else "mcq"), db, user)
+            out = await generate_brain_questions(BrainGenerateRequest(exam_kind="buraxilis_9", subjects=[BrainGenerateSubjectSpec(subject_name=val.split(",")[0][:128] or "Riyaziyyat", count=5, difficulty="hard" if "cetin" in norm_az(val) else "medium")], qtype="essay" if "esse" in norm_az(val) else "mcq"), db, user)
+            items = [_brain_item(q) for q in out.questions]
+            done = _done(f"{len(items)} sual hazırlandı." if items else "Sual yaranmadı.", "/ai-brain", "AI Beyni")
+            payload = json.dumps({"kind": "buraxilis_9", "questions": items}, ensure_ascii=False)
+            if items and len(payload) <= 7900:
+                done.cards = list(done.cards or []) + [{"kind": "pending", "title": "", "to": "brainq:" + payload}]
+            return done
         elif key == "commit_ai":
             from app.routers.question_bank import ai_commit_questions
             from app.schemas.ai_question_generate import AiCommitItem, AiCommitRequest
@@ -2133,7 +2215,9 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
     if key == "crs_covers":
         from app.routers.courses import download_booklet_covers_pdf
 
-        await download_booklet_covers_pdf(int(draft.course_id), db, user, None, None)
+        grade = _x(draft).get("grade") or None
+        section = _x(draft).get("section") or None
+        await download_booklet_covers_pdf(int(draft.course_id), db, user, int(grade) if grade else None, section if section in {"az", "rus"} else None)
         return _done("Kurs kitabça üz qapaqları PDF hazırlandı.", f"/courses/{draft.course_id}", "Kurs")
     if key == "sale_one":
         from app.routers.tickets import course_sale_cover_pdf

@@ -3939,6 +3939,43 @@ def test_voice_gap_exports_wait_for_confirm():
                 if "Növ" in approved.answer:
                     approved = await say("PDF student")
                 assert "Yazılsın" in approved.answer
+
+                from app.models.entities import CourseBookletEntry
+
+                db.add(CourseBookletEntry(course_id=1, mode="anonymous", grade_level=9, language_section="az", exam_type_slug="buraxilis", display_name="A"))
+                db.add(CourseBookletEntry(course_id=1, mode="anonymous", grade_level=10, language_section="rus", exam_type_slug="buraxilis", display_name="B"))
+                db.add(
+                    SystemBrainMessage(
+                        user_id=1,
+                        role="local_assistant",
+                        content=pack_message_content(
+                            "2 sual hazırlandı.",
+                            [{"kind": "pending", "title": "", "to": "brainq:" + __import__("json").dumps({"kind": "buraxilis_9", "questions": [{"qtype": "mcq", "difficulty": "medium", "stem": "Birinci sual", "options": {"choices": [{"key": "A", "html": "1"}, {"key": "B", "html": "2"}], "correct_key": "A"}}, {"qtype": "mcq", "difficulty": "medium", "stem": "İkinci sual", "options": {"choices": [{"key": "A", "html": "3"}, {"key": "B", "html": "4"}], "correct_key": "B"}}]}, ensure_ascii=False)}],
+                        ),
+                    )
+                )
+                await db.commit()
+
+                picked = await say("AI Beynində seçilmiş sualların PDF kitabçası")
+                assert "Yazılsın" in picked.answer
+                picked_done = await say("Bəli, yaz")
+                assert "kitabçası" in picked_done.answer
+
+                word = await say("AI Beynində seçilmiş sualların Word kitabçası")
+                assert "Yazılsın" in word.answer
+                word_done = await say("Bəli, yaz")
+                assert "kitabçası" in word_done.answer
+
+                covers = await say("Kurs kitabça üz qapaqlarının sinif və bölmə süzgəcli PDF-i")
+                if "Hansı kurs" in covers.answer:
+                    covers = await say("Kurs №1")
+                if "Hansı sinif" in covers.answer:
+                    covers = await say("9")
+                if "Hansı bölmə" in covers.answer:
+                    covers = await say("Azərbaycan")
+                assert "Yazılsın" in covers.answer
+                covers_done = await say("Bəli, yaz")
+                assert "qapaqları" in covers_done.answer
         finally:
             await engine.dispose()
 
