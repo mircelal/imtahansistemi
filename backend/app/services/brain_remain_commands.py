@@ -15,6 +15,8 @@ from app.models.entities import (
     BankQuestion,
     BonusAwardStatus,
     BonusReward,
+    ContentPost,
+    MarkerProfile,
     BonusRule,
     StudentBonusAward,
     BookletCatalogItem,
@@ -2326,6 +2328,296 @@ async def _write_topic_structure(db, user, draft: RestDraft):
     return BrainActionResult(answer=f"Mövzu mətni {used} struktura çevrildi.", spoken_text="Struktur hazırdır.")
 
 
+async def try_bonus_rename_command(db, user, text):
+    prefix = "bonusren:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"bonus", norm) and re.search(r"ad", norm) and re.search(r"deyis", norm) and not re.search(r"qayda|status", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
+        return BrainActionResult(answer="Bonus adını administrator və ya menecer dəyişə bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Bonus adı dəyişmədi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli deyis", "deyis"):
+        return await _write_bonus_rename(db, user, pending)
+    draft = pending or RestDraft()
+    rows = list((await db.scalars(select(BonusReward).order_by(BonusReward.id.desc()).limit(12))).all())
+    if draft.order_id is None:
+        hits = _pick_hits(rows, text if pending is None or draft.stage == "who" else "", lambda r: r.title)
+        if len(hits) == 1:
+            draft.order_id = hits[0].id
+            draft.name = hits[0].title
+        elif len(rows) == 1:
+            draft.order_id = rows[0].id
+            draft.name = rows[0].title
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="Bonus yoxdur.", spoken_text="Bonus yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı bonusun adını dəyişək?", "Hansı bonus?", [r.title for r in rows[:6]])
+    if draft.body is None:
+        if pending is not None and draft.stage == "name" and text.strip():
+            draft.body = text.strip()[:255]
+        else:
+            draft.stage = "name"
+            return _ask(prefix, draft, "Bonusun yeni adını yazın.", "Yeni ad?", ["Ləğv et"])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"«{draft.name}» adı «{draft.body}» olsun?", "Dəyişim?", ["Bəli, dəyiş", "Ləğv et"])
+
+
+async def _write_bonus_rename(db, user, draft: RestDraft):
+    from app.routers.bonuses import update_reward
+    from app.schemas.bonuses import BonusRewardUpdate
+
+    try:
+        await update_reward(int(draft.order_id), BonusRewardUpdate(title=draft.body or ""), db, user)
+    except HTTPException as exc:
+        return _detail(exc, "Bonus adı dəyişmədi.")
+    return _done(f"Bonus adı {draft.body} oldu.", "/admin/bonuses", "Bonuslar")
+
+
+async def try_open_grade_setup_command(db, user, text):
+    prefix = "ograde:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"aciq\s*sual", norm) and re.search(r"yoxlama", norm) and re.search(r"qur", norm)
+    if pending is None and not start:
+        return None
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Yoxlama qurulmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli qur", "qur"):
+        return await _write_open_grade_setup(db, user, pending)
+    draft = pending or RestDraft()
+    exam, ask = await _pick_exam(db, user, draft, text if pending is None or draft.stage == "exam" else "", prefix, "Hansı imtahanın açıq sual yoxlamasını quraq?")
+    if ask:
+        return ask
+    draft.name = exam.title
+    if draft.role is None:
+        if pending is not None and draft.stage == "mode":
+            if re.search(r"\bai\b", norm):
+                draft.role = "ai"
+            elif re.search(r"qarisiq|mixed", norm):
+                draft.role = "mixed"
+            elif re.search(r"marker|muellim", norm):
+                draft.role = "marker"
+        if draft.role is None:
+            draft.stage = "mode"
+            return _ask(prefix, draft, "Yoxlama üsulu: AI, marker, yoxsa qarışıq?", "Üsul?", ["AI", "Marker", "Qarışıq", "Ləğv et"])
+    if draft.role in {"marker", "mixed"} and draft.user_id is None:
+        markers = list((await db.scalars(select(MarkerProfile).where(MarkerProfile.is_active.is_(True)).order_by(MarkerProfile.id.desc()).limit(8))).all())
+        users = {u.id: u for u in (await db.scalars(select(User).where(User.id.in_([m.user_id for m in markers])))).all()} if markers else {}
+        if pending is not None and draft.stage == "who":
+            hits = [m for m in markers if text.strip() == f"{users[m.user_id].full_name} №{m.user_id}" or (users.get(m.user_id) and norm_az(text) in norm_az(users[m.user_id].full_name))]
+            if len(hits) == 1:
+                draft.user_id = hits[0].user_id
+                draft.body = users[hits[0].user_id].full_name
+        elif len(markers) == 1 and markers[0].user_id in users:
+            draft.user_id = markers[0].user_id
+            draft.body = users[markers[0].user_id].full_name
+        if draft.user_id is None:
+            if not markers:
+                return BrainActionResult(answer="Marker yoxdur.", spoken_text="Marker yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı markerə təyin edək?", "Hansı marker?", [f"{users[m.user_id].full_name} №{m.user_id}" for m in markers[:6] if m.user_id in users])
+    draft.stage = "confirm"
+    who = f" · {draft.body}" if draft.body else ""
+    return _ask(prefix, draft, f"{draft.name}: {draft.role} açıq sual yoxlaması{who} qurulsun?", "Qurum?", ["Bəli, qur", "Ləğv et"])
+
+
+async def _write_open_grade_setup(db, user, draft: RestDraft):
+    from app.routers.open_questions import post_configure_exam_grading
+    from app.schemas.open_questions import ConfigureExamGradingIn
+
+    markers = [int(draft.user_id)] if draft.user_id else []
+    try:
+        out = await post_configure_exam_grading(
+            int(draft.exam_id),
+            ConfigureExamGradingIn(mode=draft.role or "ai", marker_user_ids=markers, run_ai_now=False),
+            db,
+            user,
+        )
+    except HTTPException as exc:
+        return _detail(exc, "Yoxlama qurulmadı.")
+    return _done(out.message or f"{draft.name}: açıq sual yoxlaması quruldu.", "/yoxlama", "Yoxlama")
+
+
+async def try_essay_grader_command(db, user, text):
+    prefix = "essegr:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"esse", norm) and re.search(r"yoxlayan|muellim", norm) and re.search(r"teyin", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
+        return BrainActionResult(answer="Esse yoxlayanı administrator və ya menecer təyin edə bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Esse yoxlayanı təyin olunmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli teyin et", "teyin et"):
+        return await _write_essay_grader(db, user, pending)
+    draft = pending or RestDraft()
+    exam, ask = await _pick_exam(db, user, draft, text if pending is None or draft.stage == "exam" else "", prefix, "Hansı imtahana esse yoxlayanı təyin edək?")
+    if ask:
+        return ask
+    draft.name = exam.title
+    rows = list((await db.scalars(select(User).where(User.role == UserRole.TEACHER, User.deleted_at.is_(None)).order_by(User.full_name).limit(20))).all())
+    if draft.user_id is None:
+        hits = _pick_hits(rows, text if pending is None or draft.stage == "who" else "", lambda r: r.full_name)
+        if len(hits) == 1:
+            draft.user_id = hits[0].id
+            draft.body = hits[0].full_name
+        elif len(rows) == 1:
+            draft.user_id = rows[0].id
+            draft.body = rows[0].full_name
+        if draft.user_id is None:
+            if not rows:
+                return BrainActionResult(answer="Esse yoxlayan müəllim yoxdur.", spoken_text="Müəllim yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı müəllimi təyin edək?", "Hansı müəllim?", [f"{r.full_name} №{r.id}" for r in rows[:6]])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"{draft.name} üçün {draft.body} esse yoxlayanı olsun?", "Təyin edim?", ["Bəli, təyin et", "Ləğv et"])
+
+
+async def _write_essay_grader(db, user, draft: RestDraft):
+    from app.routers.essay_grading import put_exam_graders
+    from app.schemas.essay_grading import ExamGradersPutIn
+
+    try:
+        await put_exam_graders(int(draft.exam_id), ExamGradersPutIn(teacher_ids=[int(draft.user_id)]), db, user)
+    except HTTPException as exc:
+        return _detail(exc, "Esse yoxlayanı təyin olunmadı.")
+    return _done(f"{draft.body} esse yoxlayanı təyin olundu.", "/yoxlama", "Yoxlama")
+
+
+async def try_student_cabinet_command(db, user, text):
+    prefix = "sagkab:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"sagird", norm) and re.search(r"kabinet", norm) and re.search(r"\bgir", norm) and not re.search(r"bagla|sil", norm)
+    if pending is None and not start:
+        return None
+    denied = _admin_only(user)
+    if denied:
+        return denied
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Şagird kabinetinə girilmədi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli gir", "gir"):
+        return await _write_student_cabinet(db, user, pending)
+    draft = pending or RestDraft()
+    rows = list((await db.scalars(select(Student).order_by(Student.id.desc()).limit(20))).all())
+    if draft.student_id is None:
+        hits = _pick_hits(rows, text if pending is None or draft.stage == "who" else "", lambda r: r.full_name)
+        if len(hits) == 1:
+            draft.student_id = hits[0].id
+            draft.name = hits[0].full_name
+        elif len(rows) == 1:
+            draft.student_id = rows[0].id
+            draft.name = rows[0].full_name
+        if draft.student_id is None:
+            if not rows:
+                return BrainActionResult(answer="Şagird yoxdur.", spoken_text="Şagird yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı şagirdin kabinetinə girək?", "Hansı şagird?", [f"{r.full_name} №{r.id}" for r in rows[:6]])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"«{draft.name}» kabinetinə giriş açılsın?", "Girim?", ["Bəli, gir", "Ləğv et"])
+
+
+async def _write_student_cabinet(db, user, draft: RestDraft):
+    from app.routers.students_admin import impersonate_student
+
+    login = await db.scalar(select(User).where(User.linked_student_id == int(draft.student_id), User.role == UserRole.STUDENT))
+    if login is None:
+        return BrainActionResult(answer="Bu şagirdin kabinet hesabı yoxdur.", spoken_text="Kabinet yoxdur.")
+    try:
+        await impersonate_student(int(login.id), user, db)
+    except HTTPException as exc:
+        return _detail(exc, "Şagird kabinetinə girilmədi.")
+    return _done(f"{draft.name} kabinetinə giriş hazırlandı. Şagirdlər səhifəsindən kabinetə keçin.", "/students", "Şagirdlər")
+
+
+async def try_demo_news_command(db, user, text):
+    prefix = "demoxeber:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"demo", norm) and re.search(r"xeber|elan", norm)
+    if pending is None and not start:
+        return None
+    denied = _admin_only(user)
+    if denied:
+        return denied
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Demo xəbər yaradılmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli yarat", "yarat"):
+        return await _write_demo_news(db, user)
+    draft = pending or RestDraft()
+    draft.stage = "confirm"
+    return _ask(prefix, draft, "Demo xəbərlər yaradılsın?", "Yaradım?", ["Bəli, yarat", "Ləğv et"])
+
+
+async def _write_demo_news(db, user):
+    from app.routers.content import admin_seed_demo_content
+
+    try:
+        rows = await admin_seed_demo_content(user, db)
+    except HTTPException as exc:
+        return _detail(exc, "Demo xəbər yaradılmadı.")
+    count = len(rows) if isinstance(rows, list) else await db.scalar(select(ContentPost.id).limit(1))
+    if not count:
+        return BrainActionResult(answer="Demo xəbər yaradılmadı.", spoken_text="Yazılmadı.")
+    return _done("Demo xəbərlər hazırdır.", "/admin/content", "Xəbərlər")
+
+
+async def try_own_password_command(db, user, text):
+    prefix = "ozsifre:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"\boz\b", norm) and re.search(r"sifre", norm) and re.search(r"deyis", norm)
+    if pending is None and not start:
+        return None
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Şifrə dəyişmədi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli deyis", "deyis"):
+        return await _write_own_password(db, user, pending)
+    draft = pending or RestDraft()
+    raw = text.strip()
+    if draft.password is None:
+        if pending is not None and draft.stage == "old" and raw:
+            draft.password = raw[:128]
+        else:
+            draft.stage = "old"
+            return _ask(prefix, draft, "İndiki şifrəni yazın.", "İndiki şifrə?", ["Ləğv et"])
+    if draft.body is None:
+        if pending is not None and draft.stage == "new" and len(raw) >= 8:
+            draft.body = raw[:128]
+        else:
+            retry = pending is not None and draft.stage == "new"
+            draft.stage = "new"
+            hint = "Yeni şifrə ən azı 8 simvol olmalıdır." if retry else "Yeni şifrəni yazın. Ən azı 8 simvol."
+            return _ask(prefix, draft, hint, "Yeni şifrə?", ["Ləğv et"])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, "Öz şifrəniz dəyişsin?", "Dəyişim?", ["Bəli, dəyiş", "Ləğv et"])
+
+
+async def _write_own_password(db, user, draft: RestDraft):
+    from starlette.requests import Request
+
+    from app.routers.auth import change_password
+    from app.schemas.auth import ChangePasswordRequest
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    request = Request(
+        {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "POST", "scheme": "http", "path": "/", "raw_path": b"/", "query_string": b"", "headers": [], "client": ("127.0.0.1", 0), "server": ("127.0.0.1", 80)},
+        receive,
+    )
+    try:
+        await change_password(request, ChangePasswordRequest(current_password=draft.password or "", new_password=draft.body or ""), user, db)
+    except HTTPException as exc:
+        return _detail(exc, "Şifrə dəyişmədi.")
+    return _done("Şifrəniz dəyişdi.", "/", "Kabinet")
+
+
 async def try_remain_commands(db: AsyncSession, user: User, text: str) -> BrainActionResult | None:
     from app.services.brain_ai_commands import try_ai_commands
 
@@ -2333,6 +2625,12 @@ async def try_remain_commands(db: AsyncSession, user: User, text: str) -> BrainA
     if ai is not None:
         return ai
     for fn in (
+        try_own_password_command,
+        try_bonus_rename_command,
+        try_open_grade_setup_command,
+        try_essay_grader_command,
+        try_student_cabinet_command,
+        try_demo_news_command,
         try_sheet_draft_command,
         try_sheet_pdf_command,
         try_preset_design_command,

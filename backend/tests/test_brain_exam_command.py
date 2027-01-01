@@ -3598,3 +3598,147 @@ def test_voice_ai_brain_left_writes_wait_for_confirm(monkeypatch):
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_hand_writes_wait_for_confirm(monkeypatch):
+    pytest.importorskip("aiosqlite")
+    from app.models.entities import (
+        AiBrainAsset,
+        AiBrainBook,
+        AiBrainBookTopic,
+        AiBrainSample,
+        AiBrainTest,
+        AiBrainTestQuestion,
+        BonusReward,
+        ContentPost,
+        ExamGradingAssignment,
+        MarkerProfile,
+    )
+    from app.security import hash_password, verify_password
+    from app.services.course_menu import MENU_KEYS
+
+    async def fake_base(sample_id, db, user):
+        return type("R", (), {"id": 2})()
+
+    monkeypatch.setattr("app.routers.ai_brain_samples.sample_to_base", fake_base)
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash=hash_password("localtest1"), full_name="Admin", role=UserRole.ADMIN))
+                db.add(User(id=2, email="muellim@local.az", password_hash="x", full_name="Aygün Müəllim", role=UserRole.TEACHER))
+                db.add(User(id=3, email="sagird@local.az", password_hash="x", full_name="Əli Vəliyev", role=UserRole.STUDENT, linked_student_id=1))
+                db.add(Course(id=1, name="Test Kurs", manager_id=1, is_active=True, menu_permissions=list(MENU_KEYS)))
+                db.add(Student(id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6))
+                db.add(Exam(id=4, course_id=1, title="İmtahan", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=1, is_active=True, exam_category="sinif"))
+                db.add(BonusReward(id=1, title="Hədiyyə", reward_type="other", payload_json={}, is_active=True, created_by_id=1))
+                db.add(MarkerProfile(id=1, user_id=2, is_active=True))
+                db.add(AiBrainBook(id=1, title="Köhnə dərslik", sector="az", subject="riyaziyyat", grade_level=9, status="ready", page_count=2, topics_status="ready"))
+                db.add(AiBrainAsset(id=1, book_id=1, kind="image", page_no=1, title="Şəkil A", description="Köhnə"))
+                db.add(AiBrainSample(id=1, title="Köhnə nümunə", format="buraxilis_9", original_filename="s.pdf", object_key="s", status="ready"))
+                db.add(AiBrainTest(id=1, title="Köhnə test", sector="az", subject="riyaziyyat", grade_level=8, original_filename="t.pdf", object_key="t", status="ready"))
+                db.add(AiBrainTestQuestion(id=1, test_id=1, order_no=1, stem="Sual", status="draft", stem_hash="h1"))
+                await db.commit()
+                admin = await db.get(User, 1)
+
+                async def say(text):
+                    res = await try_exam_create_command(db, admin, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=1, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                bonus = await say("Bonusun adını dəyiş")
+                if "yeni ad" in bonus.answer:
+                    bonus = await say("Yeni hədiyyə")
+                assert "olsun" in bonus.answer
+                bonus_done = await say("Bəli, dəyiş")
+                assert "oldu" in bonus_done.answer
+                assert (await db.get(BonusReward, 1)).title == "Yeni hədiyyə"
+
+                sample = await say("Nümunəni ümumi bazaya qoy")
+                assert "edilsin" in sample.answer
+                sdone = await say("Bəli, yaz")
+                assert "bazaya qoyuldu" in sdone.answer
+
+                qedit = await say("AI Beyni test sualını düzəlt")
+                if "mətnini" in qedit.answer:
+                    qedit = await say("Yeni sual")
+                assert "edilsin" in qedit.answer
+                qdone = await say("Bəli, yaz")
+                assert "düzəldi" in qdone.answer
+                assert (await db.get(AiBrainTestQuestion, 1)).stem == "Yeni sual"
+
+                topics = await say("Dərslik mövzularını əl ilə yaz")
+                if "vergüllə" in topics.answer:
+                    topics = await say("Tənlik, Funksiya")
+                assert "edilsin" in topics.answer
+                tdone = await say("Bəli, yaz")
+                assert "yazıldı" in tdone.answer
+                assert await db.scalar(select(AiBrainBookTopic).where(AiBrainBookTopic.title == "Tənlik")) is not None
+
+                hide = await say("Dərslik şəklini gizlət")
+                assert "edilsin" in hide.answer
+                hdone = await say("Bəli, yaz")
+                assert "gizlədildi" in hdone.answer
+                assert (await db.get(AiBrainAsset, 1)).hidden is True
+
+                desc = await say("Dərslik şəklinin təsvirini dəyiş")
+                if "təsvirini" in desc.answer:
+                    desc = await say("Yeni təsvir")
+                assert "edilsin" in desc.answer
+                ddone = await say("Bəli, yaz")
+                assert "dəyişdi" in ddone.answer
+                assert (await db.get(AiBrainAsset, 1)).description == "Yeni təsvir"
+
+                grade = await say("Açıq sual yoxlamasını qur")
+                if "Hansı imtahan" in grade.answer:
+                    grade = await say("İmtahan №4")
+                if "üsulu" in grade.answer:
+                    grade = await say("Marker")
+                if "Hansı marker" in grade.answer:
+                    grade = await say("Aygün Müəllim №2")
+                assert "qurulsun" in grade.answer
+                gdone = await say("Bəli, qur")
+                assert "quruldu" in gdone.answer or "təyin" in gdone.answer.lower() or "yoxlama" in gdone.answer.lower()
+
+                essay = await say("Esse yoxlayan müəllimi təyin et")
+                if "Hansı imtahan" in essay.answer:
+                    essay = await say("İmtahan №4")
+                if "Hansı müəllim" in essay.answer:
+                    essay = await say("Aygün Müəllim №2")
+                assert "olsun" in essay.answer
+                edone = await say("Bəli, təyin et")
+                assert "təyin olundu" in edone.answer
+                assert await db.scalar(select(ExamGradingAssignment).where(ExamGradingAssignment.teacher_id == 2)) is not None
+
+                cab = await say("Şagird kabinetinə gir")
+                assert "açılsın" in cab.answer
+                cdone = await say("Bəli, gir")
+                assert "hazırlandı" in cdone.answer
+                assert "access_token" not in cdone.answer
+
+                demo = await say("Demo xəbər yarat")
+                assert "yaradılsın" in demo.answer
+                dnews = await say("Bəli, yarat")
+                assert "hazırdır" in dnews.answer
+                assert await db.scalar(select(ContentPost.id).limit(1)) is not None
+
+                pw = await say("Öz şifrəni dəyiş")
+                if "İndiki" in pw.answer:
+                    pw = await say("localtest1")
+                if "Yeni şifrə" in pw.answer:
+                    pw = await say("localtest2")
+                assert "dəyişsin" in pw.answer
+                assert "localtest" not in pw.answer
+                pdone = await say("Bəli, dəyiş")
+                assert "dəyişdi" in pdone.answer
+                assert verify_password("localtest2", (await db.get(User, 1)).password_hash)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
