@@ -385,6 +385,8 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("adm_csv", (r"admin", r"bilet", r"csv"), "", "none", ""),
     ("crs_csv", (r"kurs", r"satis", r"csv"), "course", "none", ""),
     ("set_file", (r"dest", r"pdf", r"endir"), "set", "text", "Növ: student, teacher və ya key."),
+    ("admit_jpg", (r"giris", r"bilet", r"jpg"), "order", "none", ""),
+    ("set_ok", (r"dest", r"tesdiq"), "set", "text", "Növ: PDF, Word və ya Excel. student, teacher və ya key."),
 ]
 
 
@@ -440,6 +442,8 @@ def _match(norm: str):
         if spec[0] == "poster_story" and not re.search(r"story", norm):
             continue
         if spec[0] == "sale_jpg" and not re.search(r"jpg", norm):
+            continue
+        if spec[0] == "set_ok" and re.search(r"pdf|word|excel|docx|xlsx|endir", norm):
             continue
         hits.append(spec)
     return hits[0] if hits else None
@@ -681,6 +685,8 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         return await _write(db, user, pending)
     draft = pending or RestDraft(role=spec[0], stage="value")
     draft.role = spec[0]
+    if pending is None:
+        _sx(draft, phrase=norm)
     for need in [n for n in spec[2].split(",") if n]:
         ask = await _need(db, user, draft, text, pending, need)
         if ask:
@@ -791,6 +797,8 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         "adm_csv": "admin bilet satışları CSV",
         "crs_csv": "kurs satışları CSV",
         "set_file": "dəst PDF faylı",
+        "admit_jpg": "giriş bileti JPG",
+        "set_ok": "dəst yalnız təsdiqlənənlər",
     }.get(spec[0], spec[0]))
     return _ask(_PREFIX, draft, f"Yazılsın: {shown}?", "Yazım?", ["Bəli, yaz", "Ləğv et"])
 
@@ -1007,7 +1015,7 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
         from app.routers.ai_brain_sets import start_pdf
 
         kind = "teacher" if "muellim" in norm_az(val) or "teacher" in val else "key" if "key" in val or "acar" in norm_az(val) else "student"
-        await start_pdf(int(draft.order_id), kind, "tesdiq" in norm_az(val), db, user)
+        await start_pdf(int(draft.order_id), kind, "tesdiq" in norm_az(val) or "tesdiq" in str(_x(draft).get("phrase") or ""), db, user)
         return _done("Dəst PDF hazırlığı başladı.", "/ai-brain", "AI Beyni")
     if key in {"brain_pdf", "brain_docx"}:
         from app.routers.ai_brain import download_brain_booklet_docx, download_brain_booklet_pdf
@@ -1993,7 +2001,7 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
 
         await ensure_course_kassa_ticket(int(draft.course_id), KassaEnsureIn(exam_id=int(draft.exam_id), price_amount=float(val)), db, user)
         return _done("Kassa bileti qiymətlə hazırlandı.", f"/courses/{draft.course_id}", "Kassa")
-    if key in {"sold_pdf", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "set_file"}:
+    if key in {"sold_pdf", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "set_file", "admit_jpg", "set_ok"}:
         return await _export(db, user, draft, key, val)
     if key == "se_create_x":
         pass
@@ -2066,11 +2074,14 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
     if key == "set_office":
         from app.routers.ai_brain_sets import export_docx, export_xlsx
 
-        if "excel" in n or "xlsx" in n:
+        phrase = str(_x(draft).get("phrase") or "")
+        approved = "tesdiq" in phrase or "tesdiq" in n
+        if "excel" in n or "xlsx" in n or "excel" in phrase or "xlsx" in phrase:
             await export_xlsx(int(draft.order_id), db, user)
             return _done("Dəst Excel hazırlandı.", "/ai-brain", "AI Beyni")
-        await export_docx(int(draft.order_id), False, False, db, user)
-        return _done("Dəst Word hazırlandı.", "/ai-brain", "AI Beyni")
+        teacher = "muellim" in phrase or "teacher" in phrase or "muellim" in n or "teacher" in n
+        await export_docx(int(draft.order_id), teacher, approved, db, user)
+        return _done("Dəst müəllim Word hazırlandı." if teacher else "Dəst Word hazırlandı.", "/ai-brain", "AI Beyni")
     if key == "preset_pdf":
         from app.routers.answer_sheet_presets import preview_answer_sheet_preset_pdf
 
@@ -2127,7 +2138,13 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
     if key == "sale_one":
         from app.routers.tickets import course_sale_cover_pdf
 
-        await course_sale_cover_pdf(int(draft.course_id), int(draft.order_id), db, user, "both")
+        phrase = str(_x(draft).get("phrase") or "")
+        parts = "both"
+        if "yalniz" in phrase and re.search(r"\buz", phrase) and "kart" not in phrase:
+            parts = "cover"
+        elif "yalniz" in phrase and "kart" in phrase:
+            parts = "sheet"
+        await course_sale_cover_pdf(int(draft.course_id), int(draft.order_id), db, user, parts)
         return _done("Tək satılmış bilet PDF hazırlandı.", f"/courses/{draft.course_id}", "Satış")
     if key == "admit_pdf":
         if user.role == UserRole.STUDENT:
@@ -2146,6 +2163,23 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
             await ensure_course_access(int(ticket.course_id), user, db)
             await public_admit_pdf(admit_token(int(draft.order_id)), db)
         return _done("Şagird giriş bileti PDF hazırlandı.", "/tickets", "Bilet")
+    if key == "admit_jpg":
+        if user.role == UserRole.STUDENT:
+            from app.routers.student_portal import download_admit_pdf
+
+            await download_admit_pdf(int(draft.order_id), "jpg", user, db)
+        else:
+            from app.deps import ensure_course_access
+            from app.routers.tickets import public_admit_jpeg
+            from app.services.admit_card import admit_token
+
+            order = await db.get(TicketOrder, int(draft.order_id))
+            ticket = await db.get(ExamTicket, order.ticket_id) if order is not None else None
+            if ticket is None:
+                raise HTTPException(status_code=404, detail="Bilet tapılmadı")
+            await ensure_course_access(int(ticket.course_id), user, db)
+            await public_admit_jpeg(admit_token(int(draft.order_id)), db)
+        return _done("Giriş bileti JPG hazırlandı.", "/tickets", "Bilet")
     if key == "cert_prev":
         from app.routers.certificates import preview_pdf
 
@@ -2232,7 +2266,21 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
         from app.routers.ai_brain_sets import export_pdf
 
         kind = "teacher" if "muellim" in norm_az(val) or "teacher" in val else "key" if "key" in val or "acar" in norm_az(val) else "student"
-        await export_pdf(int(draft.order_id), kind, False, db, user)
+        approved = "tesdiq" in norm_az(val) or "tesdiq" in str(_x(draft).get("phrase") or "")
+        await export_pdf(int(draft.order_id), kind, approved, db, user)
+        return _done("Dəst PDF faylı hazırlandı.", "/ai-brain", "AI Beyni")
+    if key == "set_ok":
+        from app.routers.ai_brain_sets import export_docx, export_pdf, export_xlsx
+
+        if "excel" in n or "xlsx" in n:
+            await export_xlsx(int(draft.order_id), db, user)
+            return _done("Dəst Excel hazırlandı.", "/ai-brain", "AI Beyni")
+        if "word" in n or "docx" in n:
+            teacher = "muellim" in n or "teacher" in n
+            await export_docx(int(draft.order_id), teacher, True, db, user)
+            return _done("Dəst Word hazırlandı.", "/ai-brain", "AI Beyni")
+        kind = "teacher" if "muellim" in n or "teacher" in n else "key" if "key" in n or "acar" in n else "student"
+        await export_pdf(int(draft.order_id), kind, True, db, user)
         return _done("Dəst PDF faylı hazırlandı.", "/ai-brain", "AI Beyni")
     from app.routers.answer_sheets import download_sheet_by_uuid
 

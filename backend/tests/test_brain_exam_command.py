@@ -33,6 +33,7 @@ from app.models.entities import (
     TicketOrderStatus,
     User,
     UserRole,
+    AiBrainSet,
 )
 from app.services.brain_exam_command import (
     ExamDraft,
@@ -3880,6 +3881,7 @@ def test_voice_gap_exports_wait_for_confirm():
                 db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
                 db.add(Course(id=1, name="Kurs", manager_id=1, is_active=True))
                 db.add(Exam(id=1, course_id=1, title="Sınaq", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=1, content_mode="answer_key_only"))
+                db.add(AiBrainSet(id=1, title="Dəst", format="buraxilis_9", sector="az", grade_level=9))
                 await db.commit()
                 admin = await db.get(User, 1)
 
@@ -3930,6 +3932,13 @@ def test_voice_gap_exports_wait_for_confirm():
                 assert "Yazılsın" in sales.answer
                 sales_done = await say("Bəli, yaz")
                 assert "CSV" in sales_done.answer
+
+                approved = await say("Dəst çıxarışında yalnız təsdiqlənənlər")
+                if "Hansı" in approved.answer:
+                    approved = await say("Dəst №1")
+                if "Növ" in approved.answer:
+                    approved = await say("PDF student")
+                assert "Yazılsın" in approved.answer
         finally:
             await engine.dispose()
 
