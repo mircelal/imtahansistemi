@@ -4183,6 +4183,42 @@ def test_voice_gap_exports_wait_for_confirm():
 
                 own = await hold("Şagirdin öz nəticələrinə baxış", [])
                 assert "Yazılsın" in own.answer
+
+                from app.models.entities import AiBrainSampleQuestion
+
+                db.add(AiBrainSampleQuestion(id=1, sample_id=1, number=1, text="Nümunə sual"))
+                db.add(User(id=9, email="sagird@local.az", password_hash="x", full_name="Şagird", role=UserRole.STUDENT, linked_student_id=1))
+                await db.commit()
+                pupil = await db.get(User, 9)
+
+                async def pupil_say(text):
+                    res = await try_exam_create_command(db, pupil, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=9, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                detail = await pupil_say("Şagird imtahan detalına baxış")
+                if "Hansı" in detail.answer:
+                    detail = await pupil_say("Sınaq №1")
+                assert "Yazılsın" in detail.answer
+                detail_done = await pupil_say("Bəli, yaz")
+                assert "detalı" in detail_done.answer
+
+                course_res = await walk("Kurs şagird nəticələrinə baxış", ["Kurs №1"])
+                course_res_done = await say("Bəli, yaz")
+                assert "nəticə" in course_res_done.answer
+
+                sample_qs = await walk("Nümunə imtahanın oxunmuş suallarına baxış", ["Nümunə №1"])
+                sample_qs_done = await say("Bəli, yaz")
+                assert "Nümunə sual" in sample_qs_done.answer
+
+                pages = await walk("Dərslik səhifələrinin oxunma siyahısına baxış", ["Dərslik №1"])
+                pages_done = await say("Bəli, yaz")
+                assert "səhifə" in pages_done.answer
+
+                card_print = await hold("İmtahan quruluşundakı hazır kartın çapı", ["Sınaq №1"])
+                assert "Yazılsın" in card_print.answer
         finally:
             await engine.dispose()
 

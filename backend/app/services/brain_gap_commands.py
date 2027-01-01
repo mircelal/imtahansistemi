@@ -422,6 +422,11 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("fmt_page", (r"numune", r"sehife"), "sample", "int", "Səhifə nömrəsini yazın."),
     ("bon_open", (r"bonus", r"material"), "award", "none", ""),
     ("own_look", (r"\boz\b", r"netice", r"baxis"), "", "none", ""),
+    ("det_look", (r"sagird", r"imtahan", r"detal"), "exam", "none", ""),
+    ("crs_res", (r"kurs", r"sagird", r"netice"), "course", "none", ""),
+    ("nq_look", (r"numune", r"oxun", r"sual"), "sample", "none", ""),
+    ("pg_list", (r"dersli", r"sehife", r"siyahi"), "book", "none", ""),
+    ("qc_prt", (r"imtahan", r"qurulus", r"kart", r"cap"), "exam", "none", ""),
 ]
 
 
@@ -762,6 +767,10 @@ def _match(norm: str):
             continue
         if spec[0] == "book_print" and not re.search(r"qeyd", norm):
             continue
+        if spec[0] == "bk_read" and re.search(r"siyahi", norm):
+            continue
+        if spec[0] == "qc_pdf" and re.search(r"cap", norm):
+            continue
         if spec[0] == "sheet_prev" and re.search(r"png", norm):
             continue
         if spec[0] == "af_html" and re.search(r"png", norm):
@@ -798,6 +807,27 @@ async def _rows(db, model, order=None, limit=20):
 async def _need(db, user, draft, text, pending, need: str):
     raw = text.strip()
     if need == "exam" and draft.exam_id is None:
+        if draft.role == "det_look":
+            if user.role != UserRole.STUDENT or not user.linked_student_id:
+                return BrainActionResult(answer="İmtahan detalına şagird baxa bilər.", spoken_text="İcazə yoxdur.")
+            from app.routers.student_portal import my_student_profile
+
+            profile = await my_student_profile(user, db)
+            exams = list(getattr(profile, "exam_summaries", None) or [])
+            pick = raw if pending is None or draft.stage == "exam" else ""
+            hits = [ex for ex in exams if f"{ex.exam_title} №{ex.exam_id}" == pick] or [ex for ex in exams if norm_az(ex.exam_title) and norm_az(ex.exam_title) in norm_az(pick)]
+            if len(hits) == 1:
+                draft.exam_id = hits[0].exam_id
+                draft.name = hits[0].exam_title
+            elif len(exams) == 1:
+                draft.exam_id = exams[0].exam_id
+                draft.name = exams[0].exam_title
+            if draft.exam_id is None:
+                if not exams:
+                    return BrainActionResult(answer="İmtahan nəticəsi yoxdur.", spoken_text="Nəticə yoxdur.")
+                draft.stage = "exam"
+                return _ask(_PREFIX, draft, "Hansı imtahan?", "İmtahan?", [f"{ex.exam_title} №{ex.exam_id}" for ex in exams[:6]])
+            return None
         pick = "" if draft.role in {"course_card", "tix_card"} and pending is None else (raw if pending is None or draft.stage == "exam" else "")
         exam, ask = await _pick_exam(db, user, draft, pick, _PREFIX, "Hansı imtahan?")
         return ask
@@ -1177,7 +1207,7 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
             else:
                 draft.stage = "value"
                 return _ask(_PREFIX, draft, "Axtarış sözünü yazın. Hamısı üçün hamısı yazın.", "Axtarış?", ["Hamısı"])
-    if spec[0] == "qc_pdf" and draft.exam_id:
+    if spec[0] in {"qc_pdf", "qc_prt"} and draft.exam_id:
         exam_row = await db.get(Exam, int(draft.exam_id))
         if exam_row is None or not _ready_card_name(exam_row):
             return BrainActionResult(answer="Bu imtahanın hazır kartı yoxdur.", spoken_text="Kart yoxdur.")
@@ -1370,6 +1400,11 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         "fmt_page": "nümunə imtahan səhifəsi",
         "bon_open": "bonus material",
         "own_look": "şagirdin öz nəticələri",
+        "det_look": "şagird imtahan detalı",
+        "crs_res": "kurs şagird nəticələri",
+        "nq_look": "nümunə imtahan sualları",
+        "pg_list": "dərslik səhifə siyahısı",
+        "qc_prt": "imtahan quruluşu hazır kart çap",
     }.get(spec[0], spec[0]))
     return _ask(_PREFIX, draft, f"Yazılsın: {shown}?", "Yazım?", ["Bəli, yaz", "Ləğv et"])
 
@@ -2579,7 +2614,7 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
 
         await ensure_course_kassa_ticket(int(draft.course_id), KassaEnsureIn(exam_id=int(draft.exam_id), price_amount=float(val)), db, user)
         return _done("Kassa bileti qiymətlə hazırlandı.", f"/courses/{draft.course_id}", "Kassa")
-    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_2cd", "bkl_html", "html_doc", "bkl_doc", "bkl_dim", "dz_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "adm_fcsv", "crs_fcsv", "set_file", "admit_jpg", "set_ok", "af_html", "af_look", "af_brand", "bkv_page", "cov_view", "png_exam", "png_dz", "skn_img", "pg_img", "as_img", "ds_img", "crp_img", "rev_scan", "cnt_prev", "acq_view", "ext_look", "bkl_prt", "room_prt", "bk_read", "fmt_page", "bon_open", "own_look"}:
+    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_2cd", "bkl_html", "html_doc", "bkl_doc", "bkl_dim", "dz_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "adm_fcsv", "crs_fcsv", "set_file", "admit_jpg", "set_ok", "af_html", "af_look", "af_brand", "bkv_page", "cov_view", "png_exam", "png_dz", "skn_img", "pg_img", "as_img", "ds_img", "crp_img", "rev_scan", "cnt_prev", "acq_view", "ext_look", "bkl_prt", "room_prt", "bk_read", "fmt_page", "bon_open", "own_look", "det_look", "crs_res", "nq_look", "pg_list", "qc_prt"}:
         return await _export(db, user, draft, key, val)
     if key == "se_create_x":
         pass
@@ -2811,7 +2846,7 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
 
         await preview_pdf(int(draft.program_id), _req(), user, db)
         return _done("Sertifikat proqramı önizləmə PDF hazırlandı.", "/certificates", "Sertifikatlar")
-    if key == "qc_pdf":
+    if key in {"qc_pdf", "qc_prt"}:
         from app.routers.answer_sheet_stocks import catalog_card_pdf
         from app.schemas.answer_sheet_stocks import CatalogCardPdfBody
 
@@ -2835,7 +2870,7 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
             db,
             user,
         )
-        return _done("İmtahan quruluşundakı hazır kart PDF hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+        return _done("İmtahan quruluşundakı hazır kart çapı hazırlandı." if key == "qc_prt" else "İmtahan quruluşundakı hazır kart PDF hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
     if key == "bound_pdf":
         from app.routers.answer_sheet_stocks import download_answer_sheet_stock_pdf
 
@@ -3112,6 +3147,36 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
         title = getattr(latest, "exam_title", "") if latest is not None else ""
         extra = f" Son: {title}." if title else ""
         return _done(f"Öz nəticələriniz hazırlandı. {len(rows)} nəticə.{extra}", "/neticelerim", "Nəticələr")
+    if key == "det_look":
+        from app.routers.student_portal import my_student_exam_detail
+
+        detail = await my_student_exam_detail(int(draft.exam_id), user, db)
+        best = getattr(detail, "best_percent", None)
+        attempts = int(getattr(detail, "attempt_count", 0) or 0)
+        title = str(getattr(detail, "exam_title", "") or "")
+        pct = f" Ən yaxşı: {best}%." if best is not None else ""
+        return _done(f"Şagird imtahan detalı hazırlandı. {title}. {attempts} cəhd.{pct}", f"/profil/imtahan/{draft.exam_id}", "Nəticə")
+    if key == "crs_res":
+        from app.routers.courses import list_course_student_results
+
+        rows = await list_course_student_results(int(draft.course_id), None, 100, db, user)
+        names = [str(getattr(r, "student_name", "") or "") for r in rows[:5] if getattr(r, "student_name", None)]
+        extra = f" {', '.join(names)}." if names else ""
+        return _done(f"Kurs şagird nəticələri hazırlandı. {len(rows)} nəticə.{extra}", f"/courses/{draft.course_id}", "Nəticələr")
+    if key == "nq_look":
+        from app.routers.ai_brain_samples import list_sample_questions
+
+        rows = await list_sample_questions(int(draft.order_id), db, user)
+        bits = [f"№{r.number} {(r.text or '')[:40]}".strip() for r in rows[:4]]
+        extra = f" {'; '.join(bits)}" if bits else ""
+        return _done(f"Nümunə imtahan sualları hazırlandı. {len(rows)} sual.{extra}", "/ai-brain", "AI Beyni")
+    if key == "pg_list":
+        from app.routers.ai_brain_books import list_pages
+
+        rows = await list_pages(int(draft.order_id), db, user)
+        bits = [f"{r.page_no}:{r.method}" for r in rows[:8]]
+        extra = f" {', '.join(bits)}" if bits else ""
+        return _done(f"Dərslik səhifə siyahısı hazırlandı. {len(rows)} səhifə.{extra}", "/ai-brain", "AI Beyni")
     if key == "set_file":
         from app.routers.ai_brain_sets import export_pdf
 
