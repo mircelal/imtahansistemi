@@ -4013,6 +4013,42 @@ def test_voice_gap_exports_wait_for_confirm():
                 if "Hansı" in card.answer:
                     card = await say("Sınaq №1")
                 assert "Yazılsın" in card.answer
+
+                html = await say("Sual kitabçasının canlı HTML preview-i")
+                if "Hansı" in html.answer:
+                    html = await say("Sınaq №1")
+                if "variant" in html.answer.lower():
+                    html = await say("A")
+                assert "Yazılsın" in html.answer
+
+                doc = await say("Sənəd səhifəsindəki sual kitabçası PDF və Word-ün müəssisə, imtahan kodu, müddət və qeyd sətirləri")
+                if "Hansı" in doc.answer:
+                    doc = await say("Sınaq №1")
+                if "variant" in doc.answer.lower():
+                    doc = await say("A")
+                if "PDF və ya Word" in doc.answer:
+                    doc = await say("PDF")
+                if "Müəssisə" in doc.answer:
+                    doc = await say("Standart")
+                assert "Yazılsın" in doc.answer
+
+                dim = await say("Sənəd səhifəsindəki DİM üz qapağı PDF-inin eyni parametrləri")
+                if "Hansı" in dim.answer:
+                    dim = await say("Sınaq №1")
+                if "variant" in dim.answer.lower():
+                    dim = await say("A")
+                if "Müəssisə" in dim.answer:
+                    dim = await say("Standart")
+                assert "Yazılsın" in dim.answer
+
+                from app.models.entities import AnswerSheetLayoutPreset
+
+                db.add(AnswerSheetLayoutPreset(id=1, name="Köhnə şablon", template_config={"columns_count": 1}, course_id=1))
+                await db.commit()
+                design = await say("Dizaynerdə imtahana bağlanmamış cavab kartı PDF-i")
+                if "Hansı" in design.answer:
+                    design = await say("Köhnə şablon №1")
+                assert "Yazılsın" in design.answer
         finally:
             await engine.dispose()
 

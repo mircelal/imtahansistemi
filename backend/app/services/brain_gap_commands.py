@@ -366,6 +366,10 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("cert_pdf", (r"sertifikat", r"pdf"), "cert", "none", ""),
     ("booklet_docx", (r"imtahan", r"kitabca", r"word|docx"), "exam", "none", ""),
     ("course_card", (r"kurs", r"imtahan", r"cavab\s*kart", r"pdf"), "exam,course", "none", ""),
+    ("bkl_html", (r"sual\s*kitabca", r"html|preview"), "exam", "none", ""),
+    ("bkl_doc", (r"sened|muessise", r"kitabca", r"pdf|word|docx"), "exam", "none", ""),
+    ("bkl_dim", (r"sened|\bdim\b", r"uz\s*qapa", r"pdf"), "exam", "none", ""),
+    ("dz_pdf", (r"dizayner", r"baglanmamis|imtahansiz", r"cavab\s*kart", r"pdf"), "preset", "none", ""),
     ("bkl_2c", (r"sual\s*kitabca", r"2|iki", r"sutun", r"pdf"), "exam", "none", ""),
     ("bkl_pdf", (r"imtahan", r"sual\s*kitabca", r"pdf"), "exam", "none", ""),
     ("bkl_cover", (r"imtahan", r"kitabca", r"uz\s*qapa", r"pdf"), "exam", "none", ""),
@@ -513,6 +517,25 @@ def _sale_category(text: str) -> str | None:
     return None
 
 
+def _doc_fields(text: str) -> dict | None:
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    if re.search(r"standart|hamisi|butun", norm_az(raw)):
+        return {"inst": "Təhsil müəssisəsi", "code": "", "dur": 0, "line1": "", "line2": ""}
+    parts = [p.strip() for p in re.split(r"[,;]", raw)]
+    if len(parts) < 3 or not parts[0]:
+        return None
+    hit = re.search(r"\d+", parts[2])
+    return {
+        "inst": parts[0][:400],
+        "code": parts[1][:64],
+        "dur": int(hit.group(0)) if hit else 0,
+        "line1": parts[3][:400] if len(parts) > 3 else "",
+        "line2": parts[4][:400] if len(parts) > 4 else "",
+    }
+
+
 def _sale_lang(text: str) -> str | None:
     if "ingilis" in text:
         return "ingilis"
@@ -548,7 +571,13 @@ def _match(norm: str):
             continue
         if spec[0] == "sold_xlsx" and re.search(r"suzgec", norm):
             continue
-        if spec[0] == "bkl_pdf" and re.search(r"sutun", norm):
+        if spec[0] == "bkl_pdf" and re.search(r"sutun|html|preview|sened|muessise", norm):
+            continue
+        if spec[0] == "booklet_docx" and re.search(r"sened|muessise", norm):
+            continue
+        if spec[0] == "bkl_cover" and re.search(r"sened|\bdim\b", norm):
+            continue
+        if spec[0] == "preset_pdf" and re.search(r"dizayner", norm):
             continue
         if spec[0] == "cert_pdf" and re.search(r"onizleme", norm):
             continue
@@ -836,7 +865,7 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         ask = await _need_course(db, user, draft, text if pending is None or draft.stage == "course" else "", _PREFIX, "Hansı kurs?")
         if ask:
             return ask
-    if spec[0] in {"bkl_pdf", "bkl_2c", "bkl_cover", "booklet_docx"} and draft.exam_id and not draft.body:
+    if spec[0] in {"bkl_pdf", "bkl_2c", "bkl_cover", "booklet_docx", "bkl_html", "bkl_doc", "bkl_dim"} and draft.exam_id and not draft.body:
         from app.services.booklet_layout_spec import resolve_booklet_config
 
         exam_row = await db.get(Exam, int(draft.exam_id))
@@ -853,6 +882,27 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         if not draft.body:
             draft.stage = "value"
             return _ask(_PREFIX, draft, "Hansı variant?", "Variant?", variants[:6])
+    if spec[0] == "bkl_doc" and draft.exam_id and draft.body and not _x(draft).get("fmt"):
+        phrase = str(_x(draft).get("phrase") or "")
+        answering = pending is not None and draft.stage == "value"
+        n = norm_az(text)
+        if "pdf" in phrase and re.search(r"word|docx", phrase):
+            if answering and re.search(r"word|docx", n):
+                _sx(draft, fmt="word")
+            elif answering and "pdf" in n:
+                _sx(draft, fmt="pdf")
+            else:
+                draft.stage = "value"
+                return _ask(_PREFIX, draft, "PDF və ya Word?", "Növ?", ["PDF", "Word"])
+        else:
+            _sx(draft, fmt="word" if re.search(r"word|docx", phrase) else "pdf")
+    if spec[0] in {"bkl_doc", "bkl_dim"} and draft.exam_id and draft.body and "inst" not in _x(draft):
+        answering = pending is not None and draft.stage == "value"
+        parsed = _doc_fields(text) if answering else None
+        if parsed is None:
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Müəssisə, imtahan kodu, müddət, qeyd 1, qeyd 2 yazın. Standart üçün standart yazın.", "Parametr?", ["Standart"])
+        _sx(draft, **parsed)
     if spec[0] == "sheet_old" and draft.exam_id and not draft.body:
         rows = list((await db.scalars(select(AnswerSheetTemplate).where(AnswerSheetTemplate.exam_id == int(draft.exam_id), AnswerSheetTemplate.is_draft.is_(False), AnswerSheetTemplate.pdf_path.is_not(None)).order_by(AnswerSheetTemplate.id.desc()).limit(12))).all())
         raw = text.strip()
@@ -988,6 +1038,10 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         "booklet_docx": "sual kitabçası Word",
         "course_card": "kurs cavab kartı",
         "cert_pdf": "sertifikat PDF",
+        "bkl_html": "sual kitabçası HTML preview",
+        "bkl_doc": "sənəd kitabçası",
+        "bkl_dim": "DİM üz qapağı PDF",
+        "dz_pdf": "dizayner cavab kartı PDF",
         "bkl_2c": "2 sütunlu sual kitabçası PDF",
         "bkl_pdf": "sual kitabçası PDF",
         "qc_pdf": "imtahan quruluşu hazır kart PDF",
@@ -2223,7 +2277,7 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
 
         await ensure_course_kassa_ticket(int(draft.course_id), KassaEnsureIn(exam_id=int(draft.exam_id), price_amount=float(val)), db, user)
         return _done("Kassa bileti qiymətlə hazırlandı.", f"/courses/{draft.course_id}", "Kassa")
-    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "set_file", "admit_jpg", "set_ok"}:
+    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_html", "bkl_doc", "bkl_dim", "dz_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "set_file", "admit_jpg", "set_ok"}:
         return await _export(db, user, draft, key, val)
     if key == "se_create_x":
         pass
@@ -2355,6 +2409,43 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
         columns = 2 if key == "bkl_2c" else 1
         await download_question_booklet_full(int(draft.exam_id), db, user, "", "", "", "", "", variant, None, columns, True, True, "auto")
         return _done("2 sütunlu sual kitabçası PDF hazırlandı." if key == "bkl_2c" else "İmtahan sual kitabçası PDF hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    if key == "bkl_html":
+        from app.routers.exams import preview_question_booklet_html
+
+        variant = (val or "A").strip().upper()[:1] or "A"
+        exam_row = await db.get(Exam, int(draft.exam_id))
+        await preview_question_booklet_html(int(draft.exam_id), db, user, str(exam_row.description or "") if exam_row else "", "", "", "Təhsil müəssisəsi", "", variant, None, 1, True, True)
+        return _done("Sual kitabçası HTML preview hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    if key == "bkl_doc":
+        exam_row = await db.get(Exam, int(draft.exam_id))
+        extra = _x(draft)
+        variant = (val or "A").strip().upper()[:1] or "A"
+        subtitle = str(exam_row.description or "") if exam_row else ""
+        duration = int(extra.get("dur") or 0) or None
+        if extra.get("fmt") == "word":
+            from app.routers.exams import download_question_booklet_docx
+
+            await download_question_booklet_docx(int(draft.exam_id), db, user, subtitle, str(extra.get("line1") or ""), str(extra.get("line2") or ""), str(extra.get("inst") or ""), str(extra.get("code") or ""), variant, duration)
+            return _done("Sənəd səhifəsi sual kitabçası Word hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+        from app.routers.exams import download_question_booklet_full
+
+        await download_question_booklet_full(int(draft.exam_id), db, user, subtitle, str(extra.get("line1") or ""), str(extra.get("line2") or ""), str(extra.get("inst") or ""), str(extra.get("code") or ""), variant, duration, 1, True, True, "auto")
+        return _done("Sənəd səhifəsi sual kitabçası PDF hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    if key == "bkl_dim":
+        from app.routers.exams import download_question_booklet_cover
+
+        exam_row = await db.get(Exam, int(draft.exam_id))
+        extra = _x(draft)
+        variant = (val or "A").strip().upper()[:1] or "A"
+        duration = int(extra.get("dur") or 0) or None
+        await download_question_booklet_cover(int(draft.exam_id), db, user, str(exam_row.description or "") if exam_row else "", str(extra.get("line1") or ""), str(extra.get("line2") or ""), str(extra.get("inst") or ""), str(extra.get("code") or ""), variant, duration, int(exam_row.course_id) if exam_row and exam_row.course_id else None)
+        return _done("DİM üz qapağı PDF hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    if key == "dz_pdf":
+        from app.routers.answer_sheets import preview_answer_sheet_pdf
+        from app.schemas.answer_sheets import AnswerSheetPreviewRequest
+
+        await preview_answer_sheet_pdf(AnswerSheetPreviewRequest(exam_id=0, layout_preset_id=int(draft.order_id), page_index=0), db, user)
+        return _done("Dizayner cavab kartı PDF hazırlandı.", "/designer", "Dizayner")
     if key == "bkl_cover":
         from app.routers.exams import download_question_booklet_cover
 
