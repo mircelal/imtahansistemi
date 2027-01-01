@@ -355,6 +355,7 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("free_counts", (r"serbest", r"imtahan", r"yarat|fenn"), "course", "text", "Ad və fənn sayları. Məsələn: Sınaq, Riyaziyyat 20, İngilis 10"),
     ("child_x", (r"sessiya", r"sinif", r"elave", r"sual|kateqoriya|hesablama|variant|dim|etiket"), "session", "text", "Sinif və əlavəni yazın."),
     ("kassa_price", (r"kassa", r"bilet", r"qiymet"), "course,exam", "float", "Qiyməti yazın."),
+    ("sold_f", (r"satilmis", r"bilet", r"suzgec"), "", "none", ""),
     ("sold_pdf", (r"satilmis|bilet", r"\buz|cavab\s*kart", r"pdf"), "", "none", ""),
     ("report_x", (r"netic", r"hesabat", r"pdf|excel"), "exam", "text", "PDF və ya Excel yazın."),
     ("sold_xlsx", (r"bilet", r"alan", r"excel"), "", "none", ""),
@@ -365,12 +366,14 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("cert_pdf", (r"sertifikat", r"pdf"), "cert", "none", ""),
     ("booklet_docx", (r"imtahan", r"kitabca", r"word|docx"), "exam", "none", ""),
     ("course_card", (r"kurs", r"imtahan", r"cavab\s*kart", r"pdf"), "exam,course", "none", ""),
+    ("bkl_2c", (r"sual\s*kitabca", r"2|iki", r"sutun", r"pdf"), "exam", "none", ""),
     ("bkl_pdf", (r"imtahan", r"sual\s*kitabca", r"pdf"), "exam", "none", ""),
     ("bkl_cover", (r"imtahan", r"kitabca", r"uz\s*qapa", r"pdf"), "exam", "none", ""),
     ("crs_covers", (r"kurs", r"kitabca", r"uz\s*qapa", r"pdf"), "course", "none", ""),
     ("sale_one", (r"\btek\b", r"satilmis|bilet", r"pdf"), "course,order", "none", ""),
     ("admit_pdf", (r"giris", r"bilet", r"pdf"), "order", "none", ""),
     ("cert_prev", (r"sertifikat", r"onizleme", r"pdf"), "program", "none", ""),
+    ("qc_pdf", (r"imtahan", r"qurulus", r"kart", r"pdf"), "exam", "none", ""),
     ("bound_pdf", (r"imtahan", r"stok", r"pdf"), "exam", "none", ""),
     ("sheet_get", (r"cavab\s*kart", r"endir"), "exam", "none", ""),
     ("scan_csv", (r"skan", r"csv"), "scan", "none", ""),
@@ -449,6 +452,79 @@ def _cover_section(text: str) -> str | None:
     return None
 
 
+_FORMAT_SLUGS = ("buraxilis_9", "buraxilis_11_format", "blok", "monitorinq_iv", "monitorinq_vi", "serbest_1", "serbest_2", "serbest_3", "serbest_4")
+
+
+def _canon_format(raw: str) -> str | None:
+    slug = (raw or "").strip().lower()
+    if slug in {"buraxilis_10", "buraxilis_11_format"}:
+        return "buraxilis_11_format"
+    if slug in {"monitorinq_iv", "monitorinq_4"}:
+        return "monitorinq_iv"
+    if slug in {"monitorinq_vi", "monitorinq_6"}:
+        return "monitorinq_vi"
+    return slug if slug in _FORMAT_SLUGS else None
+
+
+def _exam_format_slug(exam) -> str | None:
+    gc = dict(getattr(exam, "grading_config", None) or {})
+    stored = str(gc.get("score_rule") or "").strip().lower()
+    if stored in {"buraxilis_10", "buraxilis_11_format"}:
+        return "buraxilis_11_format"
+    if stored in _FORMAT_SLUGS:
+        return stored
+    policy = dict(getattr(exam, "grading_policy", None) or {})
+    mode = _canon_format(str(policy.get("session_scoring_mode") or policy.get("scoring_mode") or ""))
+    if mode:
+        return mode
+    category = str(getattr(exam, "exam_category", None) or "").strip().lower()
+    grade = getattr(exam, "grade_level", None)
+    if category == "blok":
+        return "blok"
+    if category == "buraxilis" and grade == 9:
+        return "buraxilis_9"
+    if category == "buraxilis" and grade in (10, 11):
+        return "buraxilis_11_format"
+    return None
+
+
+def _ready_card_name(exam) -> str:
+    gc = dict(getattr(exam, "grading_config", None) or {})
+    stored = str(gc.get("answer_card") or "").strip()
+    if stored:
+        return stored
+    from app.services.exam_score_rules import get_rule
+
+    rule = get_rule(_exam_format_slug(exam))
+    return (rule.answer_card or "").strip() if rule else ""
+
+
+def _sale_category(text: str) -> str | None:
+    if re.search(r"monitorinq\s*4|4\s*monitorinq", text):
+        return "monitorinq_4"
+    if re.search(r"monitorinq\s*6|6\s*monitorinq", text):
+        return "monitorinq_6"
+    if "buraxilis" in text:
+        return "buraxilis"
+    if re.search(r"\bblok\b", text):
+        return "blok"
+    if re.search(r"1.?8|sinif_1_8", text):
+        return "sinif_1_8"
+    return None
+
+
+def _sale_lang(text: str) -> str | None:
+    if "ingilis" in text:
+        return "ingilis"
+    if "alman" in text:
+        return "alman"
+    if "fransiz" in text:
+        return "fransiz"
+    if re.search(r"(xarici|dil).*\brus\b|\brus\b.*(xarici|dil)", text):
+        return "rus"
+    return None
+
+
 def _spec(key: str):
     return next(s for s in _SPECS if s[0] == key)
 
@@ -468,7 +544,11 @@ def _match(norm: str):
             continue
         if spec[0] == "free_counts" and re.search(r"serbest\s*[2-4]", norm):
             continue
-        if spec[0] == "sold_pdf" and re.search(r"\btek\b", norm):
+        if spec[0] == "sold_pdf" and re.search(r"\btek\b|suzgec", norm):
+            continue
+        if spec[0] == "sold_xlsx" and re.search(r"suzgec", norm):
+            continue
+        if spec[0] == "bkl_pdf" and re.search(r"sutun", norm):
             continue
         if spec[0] == "cert_pdf" and re.search(r"onizleme", norm):
             continue
@@ -756,7 +836,7 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         ask = await _need_course(db, user, draft, text if pending is None or draft.stage == "course" else "", _PREFIX, "Hansı kurs?")
         if ask:
             return ask
-    if spec[0] in {"bkl_pdf", "bkl_cover", "booklet_docx"} and draft.exam_id and not draft.body:
+    if spec[0] in {"bkl_pdf", "bkl_2c", "bkl_cover", "booklet_docx"} and draft.exam_id and not draft.body:
         from app.services.booklet_layout_spec import resolve_booklet_config
 
         exam_row = await db.get(Exam, int(draft.exam_id))
@@ -821,10 +901,67 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
                 draft.stage = "value"
                 return _ask(_PREFIX, draft, "Hansı bölmə? Azərbaycan, rus və ya hamısı.", "Bölmə?", ["Azərbaycan", "Rus", "Hamısı"])
             _sx(draft, section=section or "")
-    if spec[0] in {"sold_pdf", "sold_xlsx"} and user.role != UserRole.ADMIN and draft.course_id is None:
+    if spec[0] in {"sold_pdf", "sold_xlsx", "sold_f"} and user.role != UserRole.ADMIN and draft.course_id is None:
         ask = await _need_course(db, user, draft, text if pending is None or draft.stage == "course" else "", _PREFIX, "Hansı kurs?")
         if ask:
             return ask
+    if spec[0] == "sold_f":
+        phrase = str(_x(draft).get("phrase") or "")
+        answering = pending is not None and draft.stage == "value"
+        n = norm_az(text)
+        if not _x(draft).get("fmt"):
+            if "pdf" in phrase and "excel" in phrase:
+                if answering and "excel" in n:
+                    _sx(draft, fmt="excel")
+                elif answering and "pdf" in n:
+                    _sx(draft, fmt="pdf")
+                else:
+                    draft.stage = "value"
+                    return _ask(_PREFIX, draft, "PDF və ya Excel?", "Növ?", ["PDF", "Excel"])
+            else:
+                _sx(draft, fmt="excel" if "excel" in phrase else "pdf")
+        if "grade" not in _x(draft):
+            grade = _cover_grade(phrase) or (_cover_grade(n) if answering else None) or (int(n) if answering and re.fullmatch(r"([1-9]|1[01])", n) else None)
+            if grade is None and answering and re.search(r"hamisi|butun", n):
+                grade = 0
+            if grade is None:
+                draft.stage = "value"
+                return _ask(_PREFIX, draft, "Hansı sinif? Hamısı üçün hamısı yazın.", "Sinif?", ["Hamısı", "Ləğv et"])
+            _sx(draft, grade=grade or 0)
+        if "section" not in _x(draft):
+            section = _cover_section(phrase) or (_cover_section(n) if answering else None)
+            if section is None and answering and re.search(r"hamisi|butun", n):
+                section = ""
+            if section is None:
+                draft.stage = "value"
+                return _ask(_PREFIX, draft, "Hansı bölmə? Azərbaycan, rus və ya hamısı.", "Bölmə?", ["Azərbaycan", "Rus", "Hamısı"])
+            _sx(draft, section=section or "")
+        if "category" not in _x(draft) and re.search(r"kateqoriya|buraxilis|blok|monitorinq", phrase):
+            category = _sale_category(phrase) or (_sale_category(n) if answering else None)
+            if category is None and answering and re.search(r"hamisi|butun", n):
+                category = ""
+            if category is None:
+                draft.stage = "value"
+                return _ask(_PREFIX, draft, "Hansı kateqoriya? Hamısı üçün hamısı yazın.", "Kateqoriya?", ["Hamısı", "Buraxılış", "Blok"])
+            _sx(draft, category=category or "")
+        if "language" not in _x(draft) and re.search(r"xarici|\bdil\b|ingilis|alman|fransiz", phrase):
+            language = _sale_lang(phrase) or (_sale_lang(n) if answering else None)
+            if language is None and answering and re.search(r"hamisi|butun", n):
+                language = ""
+            if language is None:
+                draft.stage = "value"
+                return _ask(_PREFIX, draft, "Hansı xarici dil? Hamısı üçün hamısı yazın.", "Dil?", ["Hamısı", "İngilis", "Alman"])
+            _sx(draft, language=language or "")
+        if "search" not in _x(draft) and re.search(r"axtar", phrase):
+            if answering and text.strip():
+                _sx(draft, search="" if re.search(r"hamisi|butun", n) else text.strip()[:120])
+            else:
+                draft.stage = "value"
+                return _ask(_PREFIX, draft, "Axtarış sözünü yazın. Hamısı üçün hamısı yazın.", "Axtarış?", ["Hamısı"])
+    if spec[0] == "qc_pdf" and draft.exam_id:
+        exam_row = await db.get(Exam, int(draft.exam_id))
+        if exam_row is None or not _ready_card_name(exam_row):
+            return BrainActionResult(answer="Bu imtahanın hazır kartı yoxdur.", spoken_text="Kart yoxdur.")
     if spec[0] == "dev_unreg" and not draft.body:
         devices = list((await db.scalars(select(StudentDevice).where(StudentDevice.user_id == user.id, StudentDevice.is_active.is_(True)).order_by(StudentDevice.id.desc()))).all())
         if pending is not None and draft.stage == "value":
@@ -843,6 +980,7 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         return _ask(_PREFIX, draft, spec[4] or "Dəyəri yazın.", "Dəyər?", ["Ləğv et"])
     draft.stage = "confirm"
     shown = "gizli" if spec[3] == "secret" or spec[0] == "dev_unreg" else (draft.body or draft.name or {
+        "sold_f": "süzgəcli satılmış bilet",
         "sold_pdf": "satılmış bilet PDF",
         "sold_xlsx": "bilet alanlar Excel",
         "tpl_xlsx": "cavab açarı şablonu",
@@ -850,7 +988,9 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         "booklet_docx": "sual kitabçası Word",
         "course_card": "kurs cavab kartı",
         "cert_pdf": "sertifikat PDF",
+        "bkl_2c": "2 sütunlu sual kitabçası PDF",
         "bkl_pdf": "sual kitabçası PDF",
+        "qc_pdf": "imtahan quruluşu hazır kart PDF",
         "bkl_cover": "kitabça üz qapağı PDF",
         "crs_covers": "kurs kitabça üz qapaqları PDF",
         "brain_pdf": "seçilmiş sualların PDF kitabçası",
@@ -2083,58 +2223,66 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
 
         await ensure_course_kassa_ticket(int(draft.course_id), KassaEnsureIn(exam_id=int(draft.exam_id), price_amount=float(val)), db, user)
         return _done("Kassa bileti qiymətlə hazırlandı.", f"/courses/{draft.course_id}", "Kassa")
-    if key in {"sold_pdf", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "set_file", "admit_jpg", "set_ok"}:
+    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "set_file", "admit_jpg", "set_ok"}:
         return await _export(db, user, draft, key, val)
     if key == "se_create_x":
         pass
     return BrainActionResult(answer="Bu yazı hələ bağlanmayıb.", spoken_text="Yazı yoxdur.")
 
 
-def _sale_params():
+def _sale_params(draft: RestDraft | None = None):
     from app.models.entities import TicketOrderStatus
 
+    extra = _x(draft) if draft is not None else {}
+    grade = extra.get("grade") or None
+    section = extra.get("section") or None
+    category = extra.get("category") or None
+    language = extra.get("language") or None
+    search = extra.get("search") or None
     return {
         "date_from": None,
         "date_to": None,
         "exam_id": None,
-        "grade_level": None,
-        "language_section": None,
-        "exam_category": None,
-        "foreign_language": None,
-        "search": None,
+        "grade_level": int(grade) if grade else None,
+        "language_section": section if section in {"az", "rus"} else None,
+        "exam_category": str(category) if category else None,
+        "foreign_language": language if language in {"ingilis", "alman", "fransiz", "rus"} else None,
+        "search": str(search) if search else None,
         "status": TicketOrderStatus.CONFIRMED,
     }
 
 
 async def _export(db, user, draft: RestDraft, key: str, val: str):
     n = norm_az(val)
-    if key == "sold_pdf":
+    if key in {"sold_pdf", "sold_f"} and not (key == "sold_f" and _x(draft).get("fmt") == "excel"):
         parts = "both"
         if re.search(r"kart", n) and not re.search(r"\buz", n):
             parts = "sheet"
         elif re.search(r"\buz", n) and not re.search(r"kart", n):
             parts = "cover"
+        params = _sale_params(draft if key == "sold_f" else None)
         if user.role == UserRole.ADMIN and draft.course_id is None:
             from app.models.entities import TicketOrderStatus
             from app.routers.admin_ticket_orders import admin_sales_covers
 
-            await admin_sales_covers(None, None, TicketOrderStatus.CONFIRMED, None, None, None, None, None, None, None, parts, db, user)
+            await admin_sales_covers(None, None, TicketOrderStatus.CONFIRMED, None, None, params["grade_level"], params["language_section"], params["exam_category"], params["foreign_language"], params["search"], parts, db, user)
         else:
             from app.routers.tickets import course_sales_covers
 
-            await course_sales_covers(int(draft.course_id), db, user, _sale_params(), parts)
-        return _done("Satılmış bilet PDF-i hazırlandı.", "/admin/ticket-sales", "Satış")
-    if key == "sold_xlsx":
+            await course_sales_covers(int(draft.course_id), db, user, params, parts)
+        return _done("Satılmış bilet PDF-i hazırlandı.", "/students" if key == "sold_f" else "/admin/ticket-sales", "Satış")
+    if key == "sold_xlsx" or (key == "sold_f" and _x(draft).get("fmt") == "excel"):
+        params = _sale_params(draft if key == "sold_f" else None)
         if user.role == UserRole.ADMIN and draft.course_id is None:
             from app.models.entities import TicketOrderStatus
             from app.routers.admin_ticket_orders import admin_sales_excel
 
-            await admin_sales_excel(None, None, TicketOrderStatus.CONFIRMED, None, None, None, None, None, None, None, db, user)
+            await admin_sales_excel(None, None, TicketOrderStatus.CONFIRMED, None, None, params["grade_level"], params["language_section"], params["exam_category"], params["foreign_language"], params["search"], db, user)
         else:
             from app.routers.tickets import course_sales_excel
 
-            await course_sales_excel(int(draft.course_id), db, user, _sale_params())
-        return _done("Bilet alanlar Excel-i hazırlandı.", "/admin/ticket-sales", "Satış")
+            await course_sales_excel(int(draft.course_id), db, user, params)
+        return _done("Bilet alanlar Excel-i hazırlandı.", "/students" if key == "sold_f" else "/admin/ticket-sales", "Satış")
     if key == "report_x":
         from app.routers.reports import export_excel, export_pdf
 
@@ -2200,12 +2348,13 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
             return _done("Şagird adına cavab kartı hazırlandı.", f"/courses/{course_id}", "Kurs")
         await course_exam_card(int(draft.exam_id), int(course_id), "", "", db, user)
         return _done("Kurs imtahanı cavab kartı hazırlandı.", f"/courses/{draft.course_id}", "Kurs")
-    if key == "bkl_pdf":
+    if key in {"bkl_pdf", "bkl_2c"}:
         from app.routers.exams import download_question_booklet_full
 
         variant = (val or "A").strip().upper()[:1] or "A"
-        await download_question_booklet_full(int(draft.exam_id), db, user, "", "", "", "", "", variant, None, 1, True, True, "auto")
-        return _done("İmtahan sual kitabçası PDF hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+        columns = 2 if key == "bkl_2c" else 1
+        await download_question_booklet_full(int(draft.exam_id), db, user, "", "", "", "", "", variant, None, columns, True, True, "auto")
+        return _done("2 sütunlu sual kitabçası PDF hazırlandı." if key == "bkl_2c" else "İmtahan sual kitabçası PDF hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
     if key == "bkl_cover":
         from app.routers.exams import download_question_booklet_cover
 
@@ -2269,6 +2418,29 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
 
         await preview_pdf(int(draft.program_id), _req(), user, db)
         return _done("Sertifikat proqramı önizləmə PDF hazırlandı.", "/certificates", "Sertifikatlar")
+    if key == "qc_pdf":
+        from app.routers.answer_sheet_stocks import catalog_card_pdf
+        from app.schemas.answer_sheet_stocks import CatalogCardPdfBody
+
+        exam_row = await db.get(Exam, int(draft.exam_id))
+        gc = dict(exam_row.grading_config or {}) if exam_row is not None else {}
+        runs = gc.get("kind_runs") if isinstance(gc.get("kind_runs"), list) and gc.get("kind_runs") else gc.get("booklet_sections")
+        kind_runs = [row for row in (runs or []) if isinstance(row, dict)]
+        title = str(gc.get("answer_card_title") or "").strip() or None
+        subtitle = str(gc.get("answer_card_subtitle") or "").strip() or None
+        await catalog_card_pdf(
+            CatalogCardPdfBody(
+                card_name=_ready_card_name(exam_row),
+                kind_runs=kind_runs,
+                question_count=int(exam_row.question_count or 0) if exam_row is not None else 0,
+                header_title=title,
+                header_subtitle=subtitle,
+            ),
+            "pdf",
+            db,
+            user,
+        )
+        return _done("İmtahan quruluşundakı hazır kart PDF hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
     if key == "bound_pdf":
         from app.routers.answer_sheet_stocks import download_answer_sheet_stock_pdf
 

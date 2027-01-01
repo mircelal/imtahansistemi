@@ -3976,6 +3976,43 @@ def test_voice_gap_exports_wait_for_confirm():
                 assert "Yazılsın" in covers.answer
                 covers_done = await say("Bəli, yaz")
                 assert "qapaqları" in covers_done.answer
+
+                two = await say("Sual kitabçasının 2 sütunlu PDF-i")
+                if "Hansı" in two.answer:
+                    two = await say("Sınaq №1")
+                if "variant" in two.answer.lower():
+                    two = await say("A")
+                assert "Yazılsın" in two.answer
+
+                db.add(Student(id=1, course_id=1, student_number="1", full_name="Əli", grade_level=6, language_section="az"))
+                db.add(ExamTicket(id=1, course_id=1, exam_id=1, title="Bilet", price_amount=10, is_active=True))
+                db.add(TicketOrder(id=1, ticket_id=1, buyer_name="Əli", buyer_email="a@t.az", student_id=1, status=TicketOrderStatus.CONFIRMED, language_section="az"))
+                exam = await db.get(Exam, 1)
+                exam.grading_config = {"score_rule": "serbest_1", "kind_runs": [{"from_q": 1, "to_q": 10, "qtype": "mcq", "choices": 5}]}
+                await db.commit()
+
+                sold = await say("Satılmış biletlərin səhifə süzgəcli PDF-i")
+                if "Hansı sinif" in sold.answer:
+                    sold = await say("6")
+                if "Hansı bölmə" in sold.answer:
+                    sold = await say("Azərbaycan")
+                assert "Yazılsın" in sold.answer
+                sold_done = await say("Bəli, yaz")
+                assert "PDF" in sold_done.answer
+
+                sold_x = await say("Satılmış biletlərin səhifə süzgəcli Excel-i")
+                if "Hansı sinif" in sold_x.answer:
+                    sold_x = await say("6")
+                if "Hansı bölmə" in sold_x.answer:
+                    sold_x = await say("Azərbaycan")
+                assert "Yazılsın" in sold_x.answer
+                sold_x_done = await say("Bəli, yaz")
+                assert "Excel" in sold_x_done.answer
+
+                card = await say("İmtahan quruluşundakı hazır kart PDF-i")
+                if "Hansı" in card.answer:
+                    card = await say("Sınaq №1")
+                assert "Yazılsın" in card.answer
         finally:
             await engine.dispose()
 
