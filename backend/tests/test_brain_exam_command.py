@@ -4219,6 +4219,60 @@ def test_voice_gap_exports_wait_for_confirm():
 
                 card_print = await hold("İmtahan quruluşundakı hazır kartın çapı", ["Sınaq №1"])
                 assert "Yazılsın" in card_print.answer
+
+                from app.models.entities import AiBrainBookTopic, ExamAttempt, StudentNotification
+
+                db.add(StudentNotification(id=1, user_id=9, kind="news", title="Yeni xəbər", body="Mətn", is_read=False))
+                db.add(AiBrainBookTopic(id=1, book_id=1, order_no=1, title="Tənlik", start_page=1, source="manual"))
+                db.add(ExamAttempt(id=1, exam_id=1, user_id=9, student_id=1, attempt_no=1, status="submitted", deadline_at=datetime.utcnow(), score=8.0, max_score=10.0))
+                await db.commit()
+
+                notes = await pupil_say("Şagird bildirişlərinə baxış")
+                assert "Yazılsın" in notes.answer
+                notes_done = await pupil_say("Bəli, yaz")
+                assert "Yeni xəbər" in notes_done.answer
+
+                season = await pupil_say("Şagird mövsüm reytinqinə baxış")
+                assert "Yazılsın" in season.answer
+                season_done = await pupil_say("Bəli, yaz")
+                assert "reytinqi" in season_done.answer
+
+                certs = await pupil_say("Şagirdin öz sertifikatlarına baxış")
+                assert "Yazılsın" in certs.answer
+                certs_done = await pupil_say("Bəli, yaz")
+                assert "sertifikat" in certs_done.answer
+
+                ready = await walk("İmtahan hazırlığına baxış", ["Sınaq №1"])
+                ready_done = await say("Bəli, yaz")
+                assert "hazırlığı" in ready_done.answer
+
+                dash = await walk("İmtahan dashboarduna baxış", ["Sınaq №1"])
+                dash_done = await say("Bəli, yaz")
+                assert "dashboard" in dash_done.answer
+
+                items = await walk("İmtahan hesabatının sual analizinə baxış", ["Sınaq №1"])
+                items_done = await say("Bəli, yaz")
+                assert "analizi" in items_done.answer
+
+                rank = await walk("İmtahan hesabatının reytinqinə baxış", ["Sınaq №1"])
+                rank_done = await say("Bəli, yaz")
+                assert "reytinqi" in rank_done.answer
+
+                online = await walk("Onlayn imtahan cəhdinə baxış", ["Cəhd 1 №1"])
+                online_done = await say("Bəli, yaz")
+                assert "cəhdi" in online_done.answer
+
+                topics = await walk("Dərslik mövzularına baxış", ["Dərslik №1"])
+                topics_done = await say("Bəli, yaz")
+                assert "Tənlik" in topics_done.answer
+
+                overview = await walk("Kurs icmalına baxış", ["Kurs №1"])
+                overview_done = await say("Bəli, yaz")
+                assert "icmalı" in overview_done.answer
+
+                course_rank = await walk("Kurs reytinqinə baxış", ["Kurs №1"])
+                course_rank_done = await say("Bəli, yaz")
+                assert "reytinqi" in course_rank_done.answer
         finally:
             await engine.dispose()
 
