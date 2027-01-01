@@ -3925,6 +3925,11 @@ def test_voice_gap_exports_wait_for_confirm():
                 assert "Yazılsın" in csv.answer
                 csv_done = await say("Bəli, yaz")
                 assert "CSV" in csv_done.answer
+
+                sales = await say("Admin bilet satışlarının CSV ixracı")
+                assert "Yazılsın" in sales.answer
+                sales_done = await say("Bəli, yaz")
+                assert "CSV" in sales_done.answer
         finally:
             await engine.dispose()
 

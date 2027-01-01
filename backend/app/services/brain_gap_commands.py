@@ -380,6 +380,11 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("poster_png", (r"afisa", r"png"), "pack", "none", ""),
     ("sheet_old", (r"kohne", r"cavab\s*kart", r"endir"), "exam", "none", ""),
     ("tix_card", (r"bilet", r"sagird", r"cavab\s*kart"), "exam,course", "none", ""),
+    ("poster_story", (r"afisa", r"story|png"), "pack", "none", ""),
+    ("sale_jpg", (r"tek", r"satilmis|bilet", r"jpg|uz\s*qapa"), "course,order", "none", ""),
+    ("adm_csv", (r"admin", r"bilet", r"csv"), "", "none", ""),
+    ("crs_csv", (r"kurs", r"satis", r"csv"), "course", "none", ""),
+    ("set_file", (r"dest", r"pdf", r"endir"), "set", "text", "Növ: student, teacher və ya key."),
 ]
 
 
@@ -427,6 +432,14 @@ def _match(norm: str):
         if spec[0] == "sheet_get" and re.search(r"kohne", norm):
             continue
         if spec[0] == "csv_key" and re.search(r"ixrac|saxlan", norm):
+            continue
+        if spec[0] == "set_pdf" and re.search(r"endir", norm):
+            continue
+        if spec[0] == "poster_png" and re.search(r"story", norm):
+            continue
+        if spec[0] == "poster_story" and not re.search(r"story", norm):
+            continue
+        if spec[0] == "sale_jpg" and not re.search(r"jpg", norm):
             continue
         hits.append(spec)
     return hits[0] if hits else None
@@ -690,7 +703,7 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
                 draft.course_id = int(exam_row.course_id)
         if need == "pack" and "session" in spec[2]:
             draft.order_id = None
-    if spec[0] == "poster_png" and user.role not in (UserRole.ADMIN, UserRole.STUDENT) and draft.course_id is None:
+    if spec[0] in {"poster_png", "poster_story"} and user.role not in (UserRole.ADMIN, UserRole.STUDENT) and draft.course_id is None:
         ask = await _need_course(db, user, draft, text if pending is None or draft.stage == "course" else "", _PREFIX, "Hansı kurs?")
         if ask:
             return ask
@@ -773,6 +786,11 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         "poster_png": "mövzu afişası PNG",
         "sheet_old": "köhnə cavab kartı PDF",
         "tix_card": "şagird adına cavab kartı",
+        "poster_story": "afişa Story PNG",
+        "sale_jpg": "tək bilet üz qapağı JPG",
+        "adm_csv": "admin bilet satışları CSV",
+        "crs_csv": "kurs satışları CSV",
+        "set_file": "dəst PDF faylı",
     }.get(spec[0], spec[0]))
     return _ask(_PREFIX, draft, f"Yazılsın: {shown}?", "Yazım?", ["Bəli, yaz", "Ləğv et"])
 
@@ -1975,7 +1993,7 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
 
         await ensure_course_kassa_ticket(int(draft.course_id), KassaEnsureIn(exam_id=int(draft.exam_id), price_amount=float(val)), db, user)
         return _done("Kassa bileti qiymətlə hazırlandı.", f"/courses/{draft.course_id}", "Kassa")
-    if key in {"sold_pdf", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card"}:
+    if key in {"sold_pdf", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "set_file"}:
         return await _export(db, user, draft, key, val)
     if key == "se_create_x":
         pass
@@ -2185,6 +2203,37 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
         else:
             await manager_poster_png(int(draft.order_id), draft.course_id, None, "post", None, db, user)
         return _done("Mövzu afişası PNG hazırlandı.", "/topics", "Mövzular")
+    if key == "poster_story":
+        from app.routers.exam_topics import admin_poster_png, manager_poster_png, student_poster_png
+
+        if user.role == UserRole.STUDENT:
+            await student_poster_png(int(draft.order_id), "story", db, user)
+        elif user.role == UserRole.ADMIN:
+            await admin_poster_png(int(draft.order_id), draft.course_id, None, "story", db, user)
+        else:
+            await manager_poster_png(int(draft.order_id), draft.course_id, None, "story", None, db, user)
+        return _done("Mövzu afişası Story PNG hazırlandı.", "/topics", "Mövzular")
+    if key == "sale_jpg":
+        from app.routers.tickets import course_sale_cover_jpg
+
+        await course_sale_cover_jpg(int(draft.course_id), int(draft.order_id), db, user)
+        return _done("Tək satılmış bilet üz qapağı JPG hazırlandı.", f"/courses/{draft.course_id}", "Satış")
+    if key == "adm_csv":
+        from app.routers.admin_ticket_orders import list_admin_ticket_orders
+
+        await list_admin_ticket_orders(None, None, None, None, None, None, None, None, None, None, 200, 0, db, user)
+        return _done("Admin bilet satışları CSV hazırlandı.", "/admin/ticket-sales", "Satış")
+    if key == "crs_csv":
+        from app.routers.tickets import list_course_sales
+
+        await list_course_sales(int(draft.course_id), None, None, None, None, None, None, None, None, None, 100, 0, db, user)
+        return _done("Kurs satışları CSV hazırlandı.", f"/courses/{draft.course_id}?tab=sales", "Satış")
+    if key == "set_file":
+        from app.routers.ai_brain_sets import export_pdf
+
+        kind = "teacher" if "muellim" in norm_az(val) or "teacher" in val else "key" if "key" in val or "acar" in norm_az(val) else "student"
+        await export_pdf(int(draft.order_id), kind, False, db, user)
+        return _done("Dəst PDF faylı hazırlandı.", "/ai-brain", "AI Beyni")
     from app.routers.answer_sheets import download_sheet_by_uuid
 
     await download_sheet_by_uuid(int(draft.exam_id), str(draft.body), db, user)
