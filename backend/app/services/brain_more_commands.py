@@ -9,17 +9,25 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
+    AnswerSheetLayoutPreset,
     AnswerSheetStock,
     Area,
+    BankQuestion,
     BankSubject,
     BookletCatalogItem,
     BookletOrder,
+    CertificateProgram,
     Course,
     Exam,
+    ExamScoringProfile,
     ExamSession,
+    ExamTicket,
     ExamTopicPack,
+    ExamType,
     ExamVenue,
+    MarkerProfile,
     Region,
+    ScoringFormulaPreset,
     User,
     UserRole,
 )
@@ -2032,8 +2040,781 @@ async def _write_course_booklet(db, user, draft: RestDraft):
     return _done(f"{draft.name} dəyişdi.", f"/courses/{draft.course_id}", "Kurs")
 
 
+def _money(text: str) -> str | None:
+    hit = re.search(r"\b(\d+(?:[.,]\d+)?)\b", text.replace(",", "."))
+    return hit.group(1) if hit else None
+
+
+def _pick_hits(rows, text: str, label):
+    raw = text.strip()
+    hits = [row for row in rows if raw == f"{label(row)} №{row.id}" or (norm_az(raw) and norm_az(raw) in norm_az(label(row)))]
+    return hits
+
+
+async def try_exam_type_edit_command(db, user, text):
+    prefix = "typed:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"imtahan\s*nov", norm) and re.search(r"deyis|redakte|bagla|deaktiv", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
+        return BrainActionResult(answer="İmtahan növünü menecer və ya administrator dəyişə bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="İmtahan növü dəyişmədi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli deyis", "beli bagla", "deyis", "bagla"):
+        return await _write_exam_type_edit(db, user, pending)
+    draft = pending or RestDraft()
+    if draft.role is None:
+        draft.role = "off" if re.search(r"bagla|deaktiv", norm) else "edit"
+    rows = list((await db.scalars(select(ExamType).where(ExamType.is_active.is_(True)).order_by(ExamType.id.desc()).limit(12))).all())
+    if draft.order_id is None:
+        if pending is not None and draft.stage == "who":
+            hits = _pick_hits(rows, text, lambda r: r.label)
+            if len(hits) == 1:
+                draft.order_id = hits[0].id
+                draft.name = hits[0].label
+        elif len(rows) == 1:
+            draft.order_id = rows[0].id
+            draft.name = rows[0].label
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="İmtahan növü yoxdur.", spoken_text="Növ yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı imtahan növünü dəyişək?", "Hansı növ?", [f"{r.label} №{r.id}" for r in rows[:6]])
+    if draft.role == "edit" and draft.body is None:
+        if pending is not None and draft.stage == "value" and text.strip():
+            draft.body = text.strip()[:128]
+        else:
+            draft.stage = "value"
+            return _ask(prefix, draft, f"{draft.name}: yeni adı yazın.", "Yeni ad?", ["Ləğv et"])
+    draft.stage = "confirm"
+    if draft.role == "off":
+        return _ask(prefix, draft, f"{draft.name} növü bağlansın?", "Bağlayım?", ["Bəli, bağla", "Ləğv et"])
+    return _ask(prefix, draft, f"{draft.name} → {draft.body}. Dəyişim?", "Dəyişim?", ["Bəli, dəyiş", "Ləğv et"])
+
+
+async def _write_exam_type_edit(db, user, draft: RestDraft):
+    from app.routers.exam_types import deactivate_exam_type, update_exam_type
+    from app.schemas.exam_types import ExamTypeUpdate
+
+    try:
+        if draft.role == "off":
+            await deactivate_exam_type(int(draft.order_id), db, user)
+        else:
+            await update_exam_type(int(draft.order_id), ExamTypeUpdate(label=draft.body or ""), db, user)
+    except HTTPException as exc:
+        return _fail(exc, "İmtahan növü dəyişmədi.")
+    return _done("İmtahan növü bağlandı." if draft.role == "off" else "İmtahan növü dəyişdi.", "/scoring-profiles", "İmtahan növləri")
+
+
+async def try_subject_edit_command(db, user, text):
+    prefix = "subjedit:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"fenn", norm) and re.search(r"deyis|redakte", norm) and not re.search(r"imtahan|qurulus", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR):
+        return BrainActionResult(answer="Fənni işçi dəyişə bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Fənn dəyişmədi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli deyis", "deyis"):
+        return await _write_subject_edit(db, user, pending)
+    draft = pending or RestDraft()
+    if user.role != UserRole.ADMIN and draft.course_id is None:
+        need = await _need_course(db, user, draft, text, prefix, "Hansı kursun fənnini dəyişək?")
+        if need:
+            return need
+    scope = None if user.role == UserRole.ADMIN else draft.course_id
+    rows = list((await db.scalars(select(BankSubject).where(BankSubject.course_id == scope).order_by(BankSubject.id.desc()).limit(8))).all())
+    if draft.order_id is None:
+        if pending is not None and draft.stage == "who":
+            hits = _pick_hits(rows, text, lambda r: r.name)
+            if len(hits) == 1:
+                draft.order_id = hits[0].id
+                draft.name = hits[0].name
+        elif len(rows) == 1:
+            draft.order_id = rows[0].id
+            draft.name = rows[0].name
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="Fənn yoxdur.", spoken_text="Fənn yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı fənni dəyişək?", "Hansı fənn?", [f"{r.name} №{r.id}" for r in rows[:6]])
+    if draft.body is None:
+        if pending is not None and draft.stage == "value" and text.strip():
+            draft.body = text.strip()[:255]
+        else:
+            draft.stage = "value"
+            return _ask(prefix, draft, f"{draft.name}: yeni adı yazın.", "Yeni ad?", ["Ləğv et"])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"{draft.name} → {draft.body}. Dəyişim?", "Dəyişim?", ["Bəli, dəyiş", "Ləğv et"])
+
+
+async def _write_subject_edit(db, user, draft: RestDraft):
+    from app.routers.question_bank import update_bank_subject
+    from app.schemas.bank_subjects import BankSubjectUpdate
+
+    course_id = None if user.role == UserRole.ADMIN else draft.course_id
+    try:
+        await update_bank_subject(int(draft.order_id), BankSubjectUpdate(name=draft.body or ""), db, user, course_id)
+    except HTTPException as exc:
+        return _fail(exc, "Fənn dəyişmədi.")
+    return _done("Fənn dəyişdi.", "/question-bank", "Sual bazası")
+
+
+async def try_formula_command(db, user, text):
+    prefix = "formula:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"formul", norm) and re.search(r"yarat|elave|deyis|redakte|sil", norm)
+    if pending is None and not start:
+        return None
+    denied = _admin_only(user)
+    if denied:
+        return denied
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Formula yazılmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli yaz", "beli deyis", "beli sil", "yaz", "deyis", "sil"):
+        return await _write_formula(db, user, pending)
+    draft = pending or RestDraft()
+    if draft.role is None:
+        draft.role = "del" if re.search(r"\bsil", norm) else "edit" if re.search(r"deyis|redakte", norm) else "add"
+    if draft.role != "add" and draft.order_id is None:
+        rows = list((await db.scalars(select(ScoringFormulaPreset).where(ScoringFormulaPreset.is_active.is_(True)).order_by(ScoringFormulaPreset.id.desc()).limit(8))).all())
+        if pending is not None and draft.stage == "who":
+            hits = _pick_hits(rows, text, lambda r: r.label)
+            if len(hits) == 1:
+                draft.order_id = hits[0].id
+                draft.name = hits[0].label
+        elif len(rows) == 1:
+            draft.order_id = rows[0].id
+            draft.name = rows[0].label
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="Formula yoxdur.", spoken_text="Formula yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı formanı seçək?", "Hansı formula?", [f"{r.label} №{r.id}" for r in rows[:6]])
+    if draft.role == "del":
+        draft.stage = "confirm"
+        return _ask(prefix, draft, f"{draft.name} formulu silinsin?", "Silim?", ["Bəli, sil", "Ləğv et"])
+    if draft.body is None:
+        if pending is not None and draft.stage == "value" and text.strip():
+            draft.body = text.strip()[:128]
+        else:
+            draft.stage = "value"
+            return _ask(prefix, draft, "Formulun adını yazın.", "Ad?", ["Ləğv et"])
+    draft.stage = "confirm"
+    verb = "dəyişsin" if draft.role == "edit" else "yaradılsın"
+    yes = "Bəli, dəyiş" if draft.role == "edit" else "Bəli, yaz"
+    return _ask(prefix, draft, f"{draft.body} formulu {verb}?", "Yazım?", [yes, "Ləğv et"])
+
+
+async def _write_formula(db, user, draft: RestDraft):
+    from app.routers.scoring_formula_presets import create_formula_preset, deactivate_formula_preset, update_formula_preset
+    from app.schemas.scoring_formula_presets import ScoringFormulaPresetCreate, ScoringFormulaPresetUpdate
+
+    try:
+        if draft.role == "del":
+            await deactivate_formula_preset(int(draft.order_id), db, user)
+        elif draft.role == "edit":
+            await update_formula_preset(int(draft.order_id), ScoringFormulaPresetUpdate(label=draft.body or ""), db, user)
+        else:
+            await create_formula_preset(
+                ScoringFormulaPresetCreate(slug=_slug(draft.body or "")[:48], label=draft.body or "", engine="raw_sum"),
+                db,
+                user,
+            )
+    except HTTPException as exc:
+        return _fail(exc, "Formula yazılmadı.")
+    msg = "Formula silindi." if draft.role == "del" else "Formula dəyişdi." if draft.role == "edit" else "Formula yazıldı."
+    return _done(msg, "/scoring-profiles", "Formulalar")
+
+
+async def try_apply_profile_command(db, user, text):
+    prefix = "profapply:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"imtahan", norm) and re.search(r"profil", norm) and re.search(r"tetbiq", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR):
+        return BrainActionResult(answer="Profili işçi tətbiq edə bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Profil tətbiq olunmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli tetbiq et", "tetbiq et"):
+        return await _write_apply_profile(db, user, pending)
+    draft = pending or RestDraft()
+    exam, ask = await _pick_exam(db, user, draft, text if pending is None or draft.stage == "exam" else "", prefix, "Hansı imtahana profil tətbiq edək?")
+    if ask:
+        return ask
+    draft.name = exam.title
+    rows = list((await db.scalars(select(ExamScoringProfile).where(ExamScoringProfile.is_active.is_(True)).order_by(ExamScoringProfile.id.desc()))).all())
+    if user.role != UserRole.ADMIN:
+        ids = {c.id for c in await _courses(db, user)}
+        rows = [r for r in rows if r.course_id in ids or r.course_id is None]
+    if draft.order_id is None:
+        if pending is not None and draft.stage == "who":
+            hits = _pick_hits(rows, text, lambda r: r.name)
+            if len(hits) == 1:
+                draft.order_id = hits[0].id
+                draft.body = hits[0].name
+        elif len(rows) == 1:
+            draft.order_id = rows[0].id
+            draft.body = rows[0].name
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="Hesablama profili yoxdur.", spoken_text="Profil yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı profili tətbiq edək?", "Hansı profil?", [f"{r.name} №{r.id}" for r in rows[:6]])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"{draft.name}: {draft.body} profili tətbiq olunsun?", "Tətbiq edim?", ["Bəli, tətbiq et", "Ləğv et"])
+
+
+async def _write_apply_profile(db, user, draft: RestDraft):
+    from app.routers.exams import apply_scoring_profile
+    from app.schemas.exam_scoring_profiles import ApplyScoringProfileRequest
+
+    try:
+        await apply_scoring_profile(int(draft.exam_id), int(draft.order_id), ApplyScoringProfileRequest(), db, user)
+    except HTTPException as exc:
+        return _fail(exc, "Profil tətbiq olunmadı.")
+    return _done(f"{draft.name}: profil tətbiq olundu.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+
+
+async def try_grading_assign_command(db, user, text):
+    prefix = "gradeasg:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"yoxlama", norm) and re.search(r"teyin", norm) and not re.search(r"yeniden", norm)
+    if pending is None and not start:
+        return None
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Yoxlama təyin olunmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli teyin et", "teyin et"):
+        return await _write_grading_assign(db, user, pending)
+    draft = pending or RestDraft()
+    exam, ask = await _pick_exam(db, user, draft, text if pending is None or draft.stage == "exam" else "", prefix, "Hansı imtahana yoxlama təyin edək?")
+    if ask:
+        return ask
+    draft.name = exam.title
+    if draft.role is None:
+        if pending is not None and draft.stage == "mode":
+            if re.search(r"\bai\b", norm):
+                draft.role = "ai"
+            elif re.search(r"qarisiq|mixed", norm):
+                draft.role = "mixed"
+            elif re.search(r"marker|muellim", norm):
+                draft.role = "marker"
+        if draft.role is None:
+            draft.stage = "mode"
+            return _ask(prefix, draft, "Yoxlama üsulu: AI, marker, yoxsa qarışıq?", "Üsul?", ["AI", "Marker", "Qarışıq", "Ləğv et"])
+    if draft.role in {"marker", "mixed"} and draft.user_id is None:
+        markers = list((await db.scalars(select(MarkerProfile).where(MarkerProfile.is_active.is_(True)).order_by(MarkerProfile.id.desc()).limit(8))).all())
+        users = {u.id: u for u in (await db.scalars(select(User).where(User.id.in_([m.user_id for m in markers])))).all()} if markers else {}
+        if pending is not None and draft.stage == "who":
+            hits = [m for m in markers if text.strip() == f"{users[m.user_id].full_name} №{m.user_id}" or norm_az(text) in norm_az(users.get(m.user_id).full_name if users.get(m.user_id) else "")]
+            if len(hits) == 1:
+                draft.user_id = hits[0].user_id
+                draft.body = users[hits[0].user_id].full_name
+        elif len(markers) == 1:
+            draft.user_id = markers[0].user_id
+            draft.body = users[markers[0].user_id].full_name
+        if draft.user_id is None:
+            if not markers:
+                return BrainActionResult(answer="Marker yoxdur.", spoken_text="Marker yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı markerə təyin edək?", "Hansı marker?", [f"{users[m.user_id].full_name} №{m.user_id}" for m in markers[:6] if m.user_id in users])
+    draft.stage = "confirm"
+    who = f" · {draft.body}" if draft.body else ""
+    return _ask(prefix, draft, f"{draft.name}: {draft.role} yoxlaması{who} təyin olunsun?", "Təyin edim?", ["Bəli, təyin et", "Ləğv et"])
+
+
+async def _write_grading_assign(db, user, draft: RestDraft):
+    from app.routers.open_questions import post_configure_exam_grading
+    from app.schemas.open_questions import ConfigureExamGradingIn
+
+    markers = [int(draft.user_id)] if draft.user_id else []
+    try:
+        out = await post_configure_exam_grading(
+            int(draft.exam_id),
+            ConfigureExamGradingIn(mode=draft.role or "ai", marker_user_ids=markers, run_ai_now=draft.role != "marker"),
+            db,
+            user,
+        )
+    except HTTPException as exc:
+        return _fail(exc, "Yoxlama təyin olunmadı.")
+    return _done(out.message or f"{draft.name}: yoxlama təyin olundu.", "/yoxlama", "Yoxlama")
+
+
+async def try_bank_to_exam_command(db, user, text):
+    prefix = "bankexam:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"imtahan", norm) and re.search(r"sual", norm) and re.search(r"baza|bank", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR):
+        return BrainActionResult(answer="Sualı işçi gətirə bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Sual gətirilmədi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli getir", "getir"):
+        return await _write_bank_to_exam(db, user, pending)
+    draft = pending or RestDraft()
+    exam, ask = await _pick_exam(db, user, draft, text if pending is None or draft.stage == "exam" else "", prefix, "Hansı imtahana sual gətirək?")
+    if ask:
+        return ask
+    draft.name = exam.title
+    rows = list((await db.scalars(select(BankQuestion).order_by(BankQuestion.id.desc()).limit(8))).all())
+    if user.role != UserRole.ADMIN:
+        ids = {c.id for c in await _courses(db, user)}
+        rows = [r for r in rows if r.course_id in ids or r.course_id is None]
+    if draft.order_id is None:
+        if pending is not None and draft.stage == "who":
+            hits = [r for r in rows if text.strip() == f"№{r.id}" or text.strip().endswith(f"№{r.id}") or norm_az(text) in norm_az(r.stem)]
+            if len(hits) == 1:
+                draft.order_id = hits[0].id
+                draft.body = hits[0].stem[:80]
+        elif len(rows) == 1:
+            draft.order_id = rows[0].id
+            draft.body = rows[0].stem[:80]
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="Bazada sual yoxdur.", spoken_text="Sual yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı sualı gətirək?", "Hansı sual?", [f"{r.stem[:40]} №{r.id}" for r in rows[:6]])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"{draft.name}: «{draft.body}» gətirilsin?", "Gətirim?", ["Bəli, gətir", "Ləğv et"])
+
+
+async def _write_bank_to_exam(db, user, draft: RestDraft):
+    from sqlalchemy import func
+
+    from app.models.entities import Question
+    from app.routers.questions import create_question_from_bank
+    from app.schemas.question_bank import QuestionFromBankCreate
+
+    nxt = int(await db.scalar(select(func.max(Question.order_index)).where(Question.exam_id == int(draft.exam_id))) or 0) + 1
+    try:
+        await create_question_from_bank(int(draft.exam_id), QuestionFromBankCreate(bank_question_id=int(draft.order_id), order_index=nxt), db, user)
+    except HTTPException as exc:
+        return _fail(exc, "Sual gətirilmədi.")
+    return _done(f"{draft.name} imtahanına sual gətirildi.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+
+
+async def try_course_grant_command(db, user, text):
+    prefix = "grant:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"yoxlama", norm) and re.search(r"icaze", norm)
+    if pending is None and not start:
+        return None
+    denied = _admin_only(user)
+    if denied:
+        return denied
+    if _stop(pending, norm):
+        return BrainActionResult(answer="İcazə dəyişmədi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli deyis", "deyis"):
+        return await _write_course_grant(db, user, pending)
+    draft = pending or RestDraft()
+    if draft.role is None:
+        draft.role = "off" if re.search(r"bagla|gotur|sil", norm) else "on"
+    exams = list((await db.scalars(select(Exam).where(Exam.course_id.is_(None), Exam.is_active.is_(True)).order_by(Exam.id.desc()).limit(12))).all())
+    if draft.exam_id is None:
+        if pending is not None and draft.stage == "exam":
+            hits = _pick_hits(exams, text, lambda r: r.title)
+            if len(hits) == 1:
+                draft.exam_id = hits[0].id
+                draft.name = hits[0].title
+        elif len(exams) == 1:
+            draft.exam_id = exams[0].id
+            draft.name = exams[0].title
+        if draft.exam_id is None:
+            if not exams:
+                return BrainActionResult(answer="Platform imtahanı yoxdur.", spoken_text="İmtahan yoxdur.")
+            draft.stage = "exam"
+            return _ask(prefix, draft, "Hansı platform imtahanına icazə verək?", "Hansı imtahan?", [f"{r.title} №{r.id}" for r in exams[:6]])
+    need = await _need_course(db, user, draft, text if pending is not None and draft.stage == "course" else "", prefix, "Hansı kursa icazə?")
+    if need:
+        return need
+    course = await db.get(Course, int(draft.course_id))
+    draft.stage = "confirm"
+    verb = "bağlansın" if draft.role == "off" else "verilsin"
+    return _ask(prefix, draft, f"{draft.name}: {course.name if course else 'kurs'} yoxlama icazəsi {verb}?", "Dəyişim?", ["Bəli, dəyiş", "Ləğv et"])
+
+
+async def _write_course_grant(db, user, draft: RestDraft):
+    from app.routers.tickets import set_exam_course_grant
+    from app.schemas.courses import CourseExamGrantSet
+
+    try:
+        await set_exam_course_grant(int(draft.exam_id), CourseExamGrantSet(course_id=int(draft.course_id), can_check=draft.role != "off"), db, user)
+    except HTTPException as exc:
+        return _fail(exc, "İcazə dəyişmədi.")
+    return _done("Yoxlama icazəsi dəyişdi.", "/sales-tools", "Satış")
+
+
+async def try_session_course_command(db, user, text):
+    prefix = "sesscrs:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"sessiya", norm) and re.search(r"kurs", norm) and re.search(r"qiymet|satis", norm) and re.search(r"deyis|yaz", norm)
+    if pending is None and not start:
+        return None
+    denied = _admin_only(user)
+    if denied:
+        return denied
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Sessiya kursu dəyişmədi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli deyis", "deyis"):
+        return await _write_session_course(db, user, pending)
+    draft = pending or RestDraft()
+    if draft.role is None:
+        draft.role = "mode" if re.search(r"satis", norm) and not re.search(r"qiymet", norm) else "price"
+    _session, ask = await _pick_session(db, user, draft, text if pending is None or draft.stage == "who" else "", prefix, "Hansı sessiyanın kursunu dəyişək?", True)
+    if ask:
+        return ask
+    need = await _need_course(db, user, draft, text if pending is not None and draft.stage == "course" else "", prefix, "Hansı kurs?")
+    if need:
+        return need
+    if draft.body is None:
+        if pending is not None and draft.stage == "value":
+            if draft.role == "mode":
+                if re.search(r"pdf", norm):
+                    draft.body = "pdf_and_scan"
+                elif re.search(r"skan", norm):
+                    draft.body = "scan_only"
+                elif re.search(r"bilet", norm):
+                    draft.body = "ticket"
+            else:
+                draft.body = _money(text)
+        if draft.body is None:
+            draft.stage = "value"
+            hint = "Satış növü: bilet, pdf, yoxsa skan?" if draft.role == "mode" else "Yeni qiyməti yazın."
+            opts = ["Bilet", "PDF", "Skan", "Ləğv et"] if draft.role == "mode" else ["Ləğv et"]
+            return _ask(prefix, draft, hint, "Dəyər?", opts)
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"{draft.name}: kurs {draft.body} olsun?", "Dəyişim?", ["Bəli, dəyiş", "Ləğv et"])
+
+
+async def _write_session_course(db, user, draft: RestDraft):
+    from app.routers.exam_sessions import SessionCoursePatchIn, patch_session_course
+
+    payload = SessionCoursePatchIn(effective_mode=draft.body) if draft.role == "mode" else SessionCoursePatchIn(per_ticket_amount=float(draft.body or 0))
+    try:
+        await patch_session_course(int(draft.order_id), int(draft.course_id), payload, db, user)
+    except HTTPException as exc:
+        return _fail(exc, "Sessiya kursu dəyişmədi.")
+    return _done("Sessiya kursu dəyişdi.", "/sales-tools", "Satış")
+
+
+async def try_booklet_entry_command(db, user, text):
+    prefix = "bookent:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"kitabca", norm) and re.search(r"qeydiyyat", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR):
+        return BrainActionResult(answer="Kitabça qeydiyyatını işçi yaza bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Qeydiyyat yazılmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli yaz", "yaz"):
+        return await _write_booklet_entry(db, user, pending)
+    draft = pending or RestDraft()
+    need = await _need_course(db, user, draft, text, prefix, "Hansı kursun kitabçasına qeydiyyat?")
+    if need:
+        return need
+    course = await db.get(Course, int(draft.course_id))
+    mode = (getattr(course, "booklet_mode", None) or "anonymous").strip().lower()
+    if draft.role is None:
+        grade = None
+        if pending is not None and draft.stage == "grade":
+            from app.services.brain_exam_command import _grade_of
+
+            grade = _grade_of(norm) or (int(text) if text.strip().isdigit() else None)
+        if grade:
+            draft.role = str(grade)
+        else:
+            draft.stage = "grade"
+            return _ask(prefix, draft, "Hansı sinif?", "Sinif?", ["Ləğv et"])
+    if draft.email is None:
+        if pending is not None and draft.stage == "section":
+            draft.email = "rus" if re.search(r"rus", norm) else "az" if re.search(r"\baz|azerbaycan", norm) else None
+        if draft.email is None:
+            draft.stage = "section"
+            return _ask(prefix, draft, "Bölmə: Azərbaycan, yoxsa Rus?", "Bölmə?", ["Azərbaycan", "Rus", "Ləğv et"])
+    if draft.body is None:
+        types = list((await db.scalars(select(ExamType).where(ExamType.is_active.is_(True)).order_by(ExamType.id).limit(8))).all())
+        if pending is not None and draft.stage == "type":
+            hits = [t for t in types if text.strip() == f"{t.label} №{t.id}" or norm_az(text) in {norm_az(t.label), t.slug}]
+            if len(hits) == 1:
+                draft.body = hits[0].slug
+        elif len(types) == 1:
+            draft.body = types[0].slug
+        if draft.body is None:
+            if not types:
+                return BrainActionResult(answer="İmtahan növü yoxdur.", spoken_text="Növ yoxdur.")
+            draft.stage = "type"
+            return _ask(prefix, draft, "Hansı imtahan növü?", "Növ?", [f"{t.label} №{t.id}" for t in types[:6]])
+    if mode in {"named", "both"} and not draft.name:
+        if pending is not None and draft.stage == "person" and text.strip():
+            draft.name = text.strip()[:128]
+        else:
+            draft.stage = "person"
+            return _ask(prefix, draft, "Soyad, ad və ata adını yazın.", "Ad?", ["Ləğv et"])
+    if mode in {"named", "both"} and not draft.password:
+        fin = re.search(r"\b([A-Za-z0-9]{7})\b", text) if pending is not None and draft.stage == "fin" else None
+        if fin:
+            draft.password = fin.group(1)
+        else:
+            draft.stage = "fin"
+            return _ask(prefix, draft, "FİN kodunu yazın.", "FİN?", ["Ləğv et"])
+    draft.stage = "confirm"
+    who = draft.name or "adsız"
+    return _ask(prefix, draft, f"{course.name if course else 'Kurs'}: {who}, {draft.role}-ci sinif qeydiyyatı yazılsın?", "Yazım?", ["Bəli, yaz", "Ləğv et"])
+
+
+async def _write_booklet_entry(db, user, draft: RestDraft):
+    from app.routers.courses import create_booklet_entry
+    from app.schemas.courses import CourseBookletEntryCreate
+
+    course = await db.get(Course, int(draft.course_id))
+    mode = (getattr(course, "booklet_mode", None) or "anonymous").strip().lower()
+    parts = (draft.name or "").split()
+    payload = CourseBookletEntryCreate(
+        mode="named" if mode in {"named", "both"} else "anonymous",
+        grade_level=int(draft.role or 0),
+        language_section=draft.email or "az",
+        exam_type_slug=draft.body or "",
+        last_name=parts[0] if mode in {"named", "both"} and parts else None,
+        first_name=parts[1] if mode in {"named", "both"} and len(parts) > 1 else None,
+        father_name=" ".join(parts[2:]) if mode in {"named", "both"} and len(parts) > 2 else None,
+        fin_code=draft.password if mode in {"named", "both"} else None,
+    )
+    try:
+        await create_booklet_entry(int(draft.course_id), payload, db, user)
+    except HTTPException as exc:
+        return _fail(exc, "Qeydiyyat yazılmadı.")
+    return _done("Kitabça qeydiyyatı yazıldı.", f"/courses/{draft.course_id}?tab=booklet", "Kitabça")
+
+
+async def try_ticket_edit_command(db, user, text):
+    prefix = "tixed:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"\bbilet", norm) and re.search(r"deyis|sil", norm) and not re.search(r"pulsuz|odenissiz|limit|kvota", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR):
+        return BrainActionResult(answer="Bileti işçi dəyişə bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Bilet dəyişmədi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli deyis", "beli sil", "deyis", "sil"):
+        return await _write_ticket_edit(db, user, pending)
+    draft = pending or RestDraft()
+    if draft.role is None:
+        draft.role = "del" if re.search(r"\bsil", norm) else "edit"
+    need = await _need_course(db, user, draft, text, prefix, "Hansı kursun biletini dəyişək?")
+    if need:
+        return need
+    rows = list((await db.scalars(select(ExamTicket).where(ExamTicket.course_id == int(draft.course_id)).order_by(ExamTicket.id.desc()).limit(8))).all())
+    if draft.order_id is None:
+        if pending is not None and draft.stage == "who":
+            hits = _pick_hits(rows, text, lambda r: r.title)
+            if len(hits) == 1:
+                draft.order_id = hits[0].id
+                draft.name = hits[0].title
+        elif len(rows) == 1:
+            draft.order_id = rows[0].id
+            draft.name = rows[0].title
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="Bilet yoxdur.", spoken_text="Bilet yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı bileti seçək?", "Hansı bilet?", [f"{r.title} №{r.id}" for r in rows[:6]])
+    if draft.role == "del":
+        draft.stage = "confirm"
+        return _ask(prefix, draft, f"{draft.name} bileti silinsin?", "Silim?", ["Bəli, sil", "Ləğv et"])
+    if draft.body is None:
+        if pending is not None and draft.stage == "value":
+            draft.body = _money(text)
+        if draft.body is None:
+            draft.stage = "value"
+            return _ask(prefix, draft, f"{draft.name}: yeni qiyməti yazın.", "Qiymət?", ["Ləğv et"])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"{draft.name}: qiymət {draft.body} olsun?", "Dəyişim?", ["Bəli, dəyiş", "Ləğv et"])
+
+
+async def _write_ticket_edit(db, user, draft: RestDraft):
+    from app.routers.tickets import delete_ticket, update_ticket
+    from app.schemas.tickets import ExamTicketUpdate
+
+    try:
+        if draft.role == "del":
+            await delete_ticket(int(draft.order_id), db, user)
+        else:
+            await update_ticket(int(draft.order_id), ExamTicketUpdate(price_amount=float(draft.body or 0)), db, user)
+    except HTTPException as exc:
+        return _fail(exc, "Bilet dəyişmədi.")
+    return _done("Bilet silindi." if draft.role == "del" else "Bilet dəyişdi.", f"/courses/{draft.course_id}?tab=tickets", "Biletlər")
+
+
+async def try_sheet_assign_command(db, user, text):
+    prefix = "sheetasg:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"kurs", norm) and re.search(r"kart|sablon|stok", norm) and re.search(r"teyin", norm)
+    if pending is None and not start:
+        return None
+    denied = _admin_only(user)
+    if denied:
+        return denied
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Kart təyin olunmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli teyin et", "teyin et"):
+        return await _write_sheet_assign(db, user, pending)
+    draft = pending or RestDraft()
+    need = await _need_course(db, user, draft, text, prefix, "Hansı kursa kart təyin edək?")
+    if need:
+        return need
+    if draft.role is None:
+        draft.role = "stock" if re.search(r"stok", norm) else "preset"
+    if draft.order_id is None:
+        if draft.role == "stock":
+            rows = list((await db.scalars(select(AnswerSheetStock).order_by(AnswerSheetStock.id.desc()).limit(8))).all())
+            label = lambda r: r.name
+        else:
+            rows = list((await db.scalars(select(AnswerSheetLayoutPreset).order_by(AnswerSheetLayoutPreset.id.desc()).limit(8))).all())
+            label = lambda r: r.name
+        if pending is not None and draft.stage == "who":
+            hits = _pick_hits(rows, text, label)
+            if len(hits) == 1:
+                draft.order_id = hits[0].id
+                draft.name = hits[0].name
+        elif len(rows) == 1:
+            draft.order_id = rows[0].id
+            draft.name = rows[0].name
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="Kart yoxdur.", spoken_text="Kart yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı kartı təyin edək?", "Hansı kart?", [f"{label(r)} №{r.id}" for r in rows[:6]])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"Kursa {draft.name} təyin olunsun?", "Təyin edim?", ["Bəli, təyin et", "Ləğv et"])
+
+
+async def _write_sheet_assign(db, user, draft: RestDraft):
+    from app.routers.courses import create_course_sheet_assignment
+    from app.schemas.courses import CourseSheetAssignmentCreate
+
+    payload = CourseSheetAssignmentCreate(stock_id=int(draft.order_id)) if draft.role == "stock" else CourseSheetAssignmentCreate(preset_id=int(draft.order_id))
+    try:
+        await create_course_sheet_assignment(int(draft.course_id), payload, db, user)
+    except HTTPException as exc:
+        return _fail(exc, "Kart təyin olunmadı.")
+    return _done("Kart təyin olundu.", f"/courses/{draft.course_id}", "Kurs")
+
+
+async def try_cert_sync_command(db, user, text):
+    prefix = "certsync:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"sertifikat", norm) and re.search(r"sinxron", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR):
+        return BrainActionResult(answer="Sertifikatı işçi sinxronlaşdıra bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Sinxron dayanıb.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli sinxron et", "sinxron et"):
+        return await _write_cert_sync(db, user, pending)
+    draft = pending or RestDraft()
+    rows = list((await db.scalars(select(CertificateProgram).where(CertificateProgram.is_active.is_(True)).order_by(CertificateProgram.id.desc()).limit(8))).all())
+    if user.role != UserRole.ADMIN:
+        ids = {c.id for c in await _courses(db, user)}
+        rows = [r for r in rows if r.course_id in ids]
+    if draft.program_id is None:
+        if pending is not None and draft.stage == "who":
+            hits = _pick_hits(rows, text, lambda r: r.name)
+            if len(hits) == 1:
+                draft.program_id = hits[0].id
+                draft.name = hits[0].name
+        elif len(rows) == 1:
+            draft.program_id = rows[0].id
+            draft.name = rows[0].name
+        if draft.program_id is None:
+            if not rows:
+                return BrainActionResult(answer="Sertifikat proqramı yoxdur.", spoken_text="Proqram yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı proqramı sinxronlaşdıraq?", "Hansı proqram?", [f"{r.name} №{r.id}" for r in rows[:6]])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"{draft.name} sertifikatları sinxronlaşsın?", "Sinxron edim?", ["Bəli, sinxron et", "Ləğv et"])
+
+
+async def _write_cert_sync(db, user, draft: RestDraft):
+    from app.routers.certificates import run_sync
+
+    try:
+        await run_sync(int(draft.program_id), user, db)
+    except HTTPException as exc:
+        return _fail(exc, "Sinxron alınmadı.")
+    return _done(f"{draft.name} sinxronlaşdı.", "/certificates", "Sertifikatlar")
+
+
+async def try_storage_command(db, user, text):
+    prefix = "storage:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"saxlama", norm) and re.search(r"muddet|ay", norm)
+    if pending is None and not start:
+        return None
+    denied = _admin_only(user)
+    if denied:
+        return denied
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Saxlama müddəti dəyişmədi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli deyis", "deyis"):
+        return await _write_storage(db, pending)
+    draft = pending or RestDraft()
+    from app.services.scan_storage_cleanup import get_retention_settings
+
+    current = await get_retention_settings(db)
+    if draft.body is None:
+        hit = re.search(r"\b(\d{1,2})\b", text) if pending is not None and draft.stage == "value" else None
+        if hit and 0 <= int(hit.group(1)) <= 60:
+            draft.body = hit.group(1)
+        else:
+            draft.stage = "value"
+            return _ask(prefix, draft, f"İndiki saxlama müddəti {current['retention_months']} ay. Yeni ay sayını yazın.", "Ay?", ["Ləğv et"])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"Saxlama müddəti {draft.body} ay olsun?", "Dəyişim?", ["Bəli, dəyiş", "Ləğv et"])
+
+
+async def _write_storage(db, draft: RestDraft):
+    from app.routers.admin_storage import StorageSettingsUpdate, update_storage_settings
+
+    months = int(draft.body or 0)
+    await update_storage_settings(StorageSettingsUpdate(retention_enabled=months > 0, retention_months=months), None, db)
+    return _done(f"Saxlama müddəti {months} ay oldu.", "/admin/settings", "Ayarlar")
+
+
 async def try_more_commands(db: AsyncSession, user: User, text: str) -> BrainActionResult | None:
     for fn in (
+        try_storage_command,
+        try_cert_sync_command,
+        try_sheet_assign_command,
+        try_ticket_edit_command,
+        try_booklet_entry_command,
+        try_session_course_command,
+        try_course_grant_command,
+        try_bank_to_exam_command,
+        try_grading_assign_command,
+        try_apply_profile_command,
+        try_formula_command,
+        try_subject_edit_command,
+        try_exam_type_edit_command,
         try_course_booklet_command,
         try_booklet_grant_command,
         try_booklet_refund_command,
