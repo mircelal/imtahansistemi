@@ -3908,6 +3908,8 @@ def test_voice_gap_exports_wait_for_confirm():
                 cover = await say("İmtahan kitabça üz qapağı PDF")
                 if "Hansı" in cover.answer:
                     cover = await say("Sınaq №1")
+                if "variant" in cover.answer.lower():
+                    cover = await say("A")
                 assert "Yazılsın" in cover.answer
                 cover_done = await say("Bəli, yaz")
                 assert "qapağı" in cover_done.answer
@@ -3916,6 +3918,13 @@ def test_voice_gap_exports_wait_for_confirm():
                 assert "marker" in fin.answer
                 fin = await say("marker")
                 assert "Yazılsın" in fin.answer
+
+                csv = await say("Saxlanmış cavab açarının CSV ixracı")
+                if "Hansı" in csv.answer:
+                    csv = await say("Sınaq №1")
+                assert "Yazılsın" in csv.answer
+                csv_done = await say("Bəli, yaz")
+                assert "CSV" in csv_done.answer
         finally:
             await engine.dispose()
 
