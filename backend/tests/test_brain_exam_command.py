@@ -4551,6 +4551,92 @@ def test_voice_gap_exports_wait_for_confirm(monkeypatch):
                 platform = await walk("Platforma imtahanlarına baxış", ["Kurs №1"])
                 platform_done = await say("Bəli, yaz")
                 assert "imtahan" in platform_done.answer
+
+                from app.models.entities import AiBrainTest, AiBrainTestQuestion
+
+                db.add(AiBrainTest(id=1, title="Test", subject="riyaziyyat", original_filename="t.pdf", object_key="s", sector="az", grade_level=9))
+                db.add(AiBrainTestQuestion(id=1, test_id=1, order_no=1, stem="Test sualı", stem_hash="t1"))
+                await db.commit()
+
+                notes = await walk("Kitabça qeydlərinə baxış", ["Kurs №1"])
+                notes_done = await say("Bəli, yaz")
+                assert "qeyd" in notes_done.answer
+
+                booklet_sum = await walk("Kitabça qeydiyyat xülasəsinə baxış", ["Kurs №1"])
+                booklet_sum_done = await say("Bəli, yaz")
+                assert "xülasə" in booklet_sum_done.answer
+
+                cards = await walk("Kurs kart təyinatlarına baxış", ["Kurs №1"])
+                cards_done = await say("Bəli, yaz")
+                assert "təyinat" in cards_done.answer
+
+                users = await walk("İstifadəçilər siyahısına baxış", [])
+                users_done = await say("Bəli, yaz")
+                assert "istifadəçi" in users_done.answer
+
+                subjects = await walk("Sual bazası fənlərinə baxış", [])
+                subjects_done = await say("Bəli, yaz")
+                assert "fənn" in subjects_done.answer
+
+                bank_q = await walk("Bank sualına baxış", ["Bank sualı №21"])
+                bank_q_done = await say("Bəli, yaz")
+                assert "Bank sualı" in bank_q_done.answer
+
+                markers = await walk("Marker siyahısına baxış", [])
+                markers_done = await say("Bəli, yaz")
+                assert "marker" in markers_done.answer
+
+                essay_ops = await walk("Esse operatorlarına baxış", [])
+                essay_ops_done = await say("Bəli, yaz")
+                assert "operator" in essay_ops_done.answer
+
+                tasks = await walk("Açıq sual tapşırıqlarına baxış", [])
+                tasks_done = await say("Bəli, yaz")
+                assert "tapşırıq" in tasks_done.answer
+
+                ai_ov = await walk("Açıq sual AI icmalına baxış", [])
+                ai_ov_done = await say("Bəli, yaz")
+                assert "icmal" in ai_ov_done.answer
+
+                approvals = await walk("Mərkəzi təsdiq növbəsinə baxış", [])
+                approvals_done = await say("Bəli, yaz")
+                assert "təsdiq" in approvals_done.answer
+
+                oq_fin = await walk("Açıq sual maliyyəsinə baxış", [])
+                oq_fin_done = await say("Bəli, yaz")
+                assert "maliyyə" in oq_fin_done.answer
+
+                publish = await walk("Nəticə yayım hazırlığına baxış", [])
+                publish_done = await say("Bəli, yaz")
+                assert "hazırlığı" in publish_done.answer
+
+                stocks = await walk("Stok cavab kartlarına baxış", [])
+                stocks_done = await say("Bəli, yaz")
+                assert "stok" in stocks_done.answer
+
+                tests = await walk("AI test siyahısına baxış", [])
+                tests_done = await say("Bəli, yaz")
+                assert "test" in tests_done.answer
+
+                test_qs = await walk("AI test suallarına baxış", ["Test №1"])
+                test_qs_done = await say("Bəli, yaz")
+                assert "sual" in test_qs_done.answer
+
+                samples = await walk("AI nümunə siyahısına baxış", [])
+                samples_done = await say("Bəli, yaz")
+                assert "nümunə" in samples_done.answer
+
+                sources = await walk("AI mənbə siyahısına baxış", [])
+                sources_done = await say("Bəli, yaz")
+                assert "mənbə" in sources_done.answer
+
+                materials = await walk("AI materiallarına baxış", [])
+                materials_done = await say("Bəli, yaz")
+                assert "material" in materials_done.answer
+
+                topics = await walk("AI mövzularına baxış", [])
+                topics_done = await say("Bəli, yaz")
+                assert "mövzu" in topics_done.answer
         finally:
             await engine.dispose()
 
