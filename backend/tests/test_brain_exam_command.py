@@ -3337,3 +3337,122 @@ def test_voice_next_writes_wait_for_confirm(monkeypatch):
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_cabinet_left_writes_wait_for_confirm(monkeypatch):
+    pytest.importorskip("aiosqlite")
+    from app.models.entities import BonusReward, BonusRule, StudentBonusAward
+    from app.services.course_menu import MENU_KEYS
+
+    async def fake_purge(session_id, confirm, user, db):
+        return type("P", (), {"objects_deleted": 2})()
+
+    async def fake_design(payload, db, user):
+        return {"summary": "Kart dizaynı hazırdır."}
+
+    async def fake_compose(**kwargs):
+        return {"question_count": 3}
+
+    async def fake_structure(body, db, user):
+        return type("S", (), {"used_ai": True, "structured": {}})()
+
+    monkeypatch.setattr("app.routers.admin_storage.delete_session_storage_api", fake_purge)
+    monkeypatch.setattr("app.routers.answer_sheets.ai_design_answer_sheet", fake_design)
+    monkeypatch.setattr("app.routers.exams.compose_from_materials", fake_compose)
+    monkeypatch.setattr("app.routers.exam_topics.ai_structure_topics", fake_structure)
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(Course(id=1, name="Test Kurs", manager_id=1, is_active=True, menu_permissions=list(MENU_KEYS)))
+                db.add(Student(id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6))
+                db.add(Exam(id=4, course_id=1, title="İmtahan", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=1, is_active=True, exam_category="sinif"))
+                db.add(BonusReward(id=1, title="Hədiyyə", reward_type="other", payload_json={}, is_active=True, created_by_id=1))
+                db.add(BonusRule(id=1, reward_id=1, name="Faiz qaydası", trigger_type="exam_score", conditions_json={"min_percent": 80}, is_active=True))
+                db.add(StudentBonusAward(id=1, student_id=1, reward_id=1, source="manual", status="awarded"))
+                db.add(ScanSession(id=3, exam_id=4, operator_id=1))
+                await db.commit()
+                admin = await db.get(User, 1)
+
+                async def say(text):
+                    res = await try_exam_create_command(db, admin, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=1, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                ticket = await say("Yeni bilet yarat")
+                if "Hansı kurs" in ticket.answer:
+                    ticket = await say("Test Kurs №1")
+                if "Hansı imtahan" in ticket.answer:
+                    ticket = await say("İmtahan №4")
+                if "adını" in ticket.answer:
+                    ticket = await say("Yaz bileti")
+                if "qiymət" in ticket.answer:
+                    ticket = await say("5")
+                assert "yaradılsın" in ticket.answer
+                ticket_done = await say("Bəli, yarat")
+                assert "yaradıldı" in ticket_done.answer
+                assert await db.scalar(select(ExamTicket).where(ExamTicket.title == "Yaz bileti")) is not None
+
+                rule = await say("Bonus qaydasını dəyiş")
+                if "Hansı" in rule.answer:
+                    rule = await say("Faiz qaydası")
+                if "yeni ad" in rule.answer:
+                    rule = await say("Yeni qayda")
+                assert "olsun" in rule.answer
+                rule_done = await say("Bəli, dəyiş")
+                assert "dəyişdi" in rule_done.answer
+                assert (await db.get(BonusRule, 1)).name == "Yeni qayda"
+
+                award = await say("Verilmiş bonusun statusunu dəyiş")
+                if "Hansı" in award.answer:
+                    award = await say("Əli Vəliyev / Hədiyyə")
+                if "status" in award.answer.lower():
+                    award = await say("Təhvil verildi")
+                assert "olsun" in award.answer
+                award_done = await say("Bəli, dəyiş")
+                assert "dəyişdi" in award_done.answer
+                assert (await db.get(StudentBonusAward, 1)).status == "delivered"
+
+                purge = await say("Bir skan partiyasının şəkillərini sil")
+                if "Hansı" in purge.answer:
+                    purge = await say("Skan №3")
+                assert "silinsin" in purge.answer
+                purge_done = await say("Bəli, sil")
+                assert "silindi" in purge_done.answer
+
+                ref = await say("Buraxılış istinad kart şablonunu hazırla")
+                assert "hazırlansın" in ref.answer
+                ref_done = await say("Bəli, hazırla")
+                assert "hazırdır" in ref_done.answer
+
+                design = await say("AI ilə cavab kartı dizaynı")
+                if "istəyi" in design.answer:
+                    design = await say("A4 kart, 20 sual, şagird kodu olsun")
+                assert "edilsin" in design.answer
+                design_done = await say("Bəli, et")
+                assert "hazırdır" in design_done.answer
+
+                compose = await say("Prompt və ya mətndən imtahan suallarını yığ")
+                if "prompt" in compose.answer.lower() or "mətn" in compose.answer:
+                    compose = await say("Toplama sualları")
+                assert "yığılsın" in compose.answer
+                compose_done = await say("Bəli, yığ")
+                assert "yığıldı" in compose_done.answer
+
+                topic = await say("Mövzu mətnini AI ilə struktura çevir")
+                if "mətnini" in topic.answer:
+                    topic = await say("Tənliklər və bərabərsizliklər")
+                assert "çevrilsin" in topic.answer
+                topic_done = await say("Bəli, et")
+                assert "çevrildi" in topic_done.answer
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())

@@ -13,8 +13,10 @@ from app.models.entities import (
     AnswerSheetStock,
     AnswerSheetTemplate,
     BankQuestion,
+    BonusAwardStatus,
     BonusReward,
     BonusRule,
+    StudentBonusAward,
     BookletCatalogItem,
     BookletCourseOffer,
     Course,
@@ -896,7 +898,7 @@ async def try_purge_command(db, user, text):
     prefix = "purge:"
     pending = await _last(db, user, prefix)
     norm = norm_az(text)
-    start = re.search(r"saxlama|skan", norm) and re.search(r"sekil", norm) and re.search(r"sil|temizle", norm) and not re.search(r"\bay", norm)
+    start = re.search(r"saxlama|skan", norm) and re.search(r"sekil", norm) and re.search(r"sil|temizle", norm) and not re.search(r"\bay|partiya", norm)
     if pending is None and not start:
         return None
     denied = _admin_only(user)
@@ -1960,6 +1962,370 @@ async def _write_marker_grade(db, user, draft: RestDraft):
     return _done("Marker tapşırığına bal yazıldı.", "/open-questions", "Açıq sual")
 
 
+async def try_ticket_add_command(db, user, text):
+    prefix = "tixadd:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"bilet", norm) and re.search(r"yarat|elave", norm) and not re.search(r"sat|sifaris|pulsuz", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR):
+        return BrainActionResult(answer="Bileti işçi yarada bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Bilet yaradılmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli yarat", "yarat"):
+        return await _write_ticket_add(db, user, pending)
+    draft = pending or RestDraft()
+    need = await _need_course(db, user, draft, text if pending is None or draft.stage == "course" else "", prefix, "Hansı kursa bilet yaradaq?")
+    if need:
+        return need
+    exam, ask = await _pick_exam(db, user, draft, text if pending is None or draft.stage == "exam" else "", prefix, "Bilet hansı imtahana bağlansın?")
+    if ask:
+        return ask
+    raw = text.strip()
+    if draft.name is None:
+        if pending is not None and draft.stage == "name" and raw:
+            draft.name = raw[:255]
+        else:
+            draft.stage = "name"
+            return _ask(prefix, draft, "Biletin adını yazın.", "Bilet adı?", ["Ləğv et"])
+    if draft.body is None:
+        price = _money(text) if pending is not None and draft.stage == "price" else None
+        if price:
+            draft.body = price
+        else:
+            draft.stage = "price"
+            return _ask(prefix, draft, "Bilet qiymətini yazın.", "Qiymət?", ["Ləğv et"])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"{draft.name} bileti {draft.body} AZN ilə yaradılsın?", "Yaradım?", ["Bəli, yarat", "Ləğv et"])
+
+
+async def _write_ticket_add(db, user, draft: RestDraft):
+    from app.routers.tickets import create_ticket
+    from app.schemas.tickets import ExamTicketCreate
+
+    try:
+        row = await create_ticket(int(draft.course_id), ExamTicketCreate(title=(draft.name or "").strip(), price_amount=float(draft.body or 0), exam_id=int(draft.exam_id) if draft.exam_id else None), db, user)
+    except HTTPException as exc:
+        return _detail(exc, "Bilet yaradılmadı.")
+    title = getattr(row, "title", None) or draft.name
+    return _done(f"{title} bileti yaradıldı.", "/students", "Biletlər")
+
+
+async def try_bonus_rule_edit_command(db, user, text):
+    prefix = "ruleedit:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"qayda", norm) and re.search(r"bonus", norm) and re.search(r"deyis", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
+        return BrainActionResult(answer="Bonus qaydasını administrator və ya menecer dəyişə bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Qayda dəyişmədi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli deyis", "deyis"):
+        return await _write_bonus_rule_edit(db, user, pending)
+    draft = pending or RestDraft()
+    rows = list((await db.scalars(select(BonusRule).order_by(BonusRule.id.desc()).limit(12))).all())
+    if draft.order_id is None:
+        hits = _pick_hits(rows, text if pending is None or draft.stage == "who" else "", lambda r: r.name)
+        if len(hits) == 1:
+            draft.order_id = hits[0].id
+            draft.name = hits[0].name
+        elif len(rows) == 1:
+            draft.order_id = rows[0].id
+            draft.name = rows[0].name
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="Bonus qaydası yoxdur.", spoken_text="Qayda yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı bonus qaydasını dəyişək?", "Hansı qayda?", [r.name for r in rows[:6]])
+    raw = text.strip()
+    if draft.body is None:
+        if pending is not None and draft.stage == "name" and raw:
+            draft.body = raw[:255]
+        else:
+            draft.stage = "name"
+            return _ask(prefix, draft, "Qaydanın yeni adını yazın.", "Yeni ad?", ["Ləğv et"])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"«{draft.name}» qaydasının adı «{draft.body}» olsun?", "Dəyişim?", ["Bəli, dəyiş", "Ləğv et"])
+
+
+async def _write_bonus_rule_edit(db, user, draft: RestDraft):
+    from app.routers.bonuses import update_rule
+    from app.schemas.bonuses import BonusRuleUpdate
+
+    try:
+        await update_rule(int(draft.order_id), BonusRuleUpdate(name=(draft.body or "").strip()), db, user)
+    except HTTPException as exc:
+        return _detail(exc, "Qayda dəyişmədi.")
+    return _done(f"{draft.body} qaydası dəyişdi.", "/admin/bonuses", "Bonuslar")
+
+
+async def try_award_status_command(db, user, text):
+    prefix = "awardst:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"bonus", norm) and re.search(r"status|tehvil|alindi|legv", norm) and re.search(r"deyis|et|ver", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
+        return BrainActionResult(answer="Bonus statusunu administrator və ya menecer dəyişə bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm) and not (pending is not None and pending.stage == "status" and norm in {"legv", "legv et"}):
+        return BrainActionResult(answer="Status dəyişmədi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli deyis", "deyis"):
+        return await _write_award_status(db, user, pending)
+    draft = pending or RestDraft()
+    awards = list((await db.scalars(select(StudentBonusAward).order_by(StudentBonusAward.id.desc()).limit(12))).all())
+    rows = []
+    for award in awards:
+        student = await db.get(Student, award.student_id)
+        reward = await db.get(BonusReward, award.reward_id)
+        rows.append((award, f"{(student.full_name if student else 'Şagird')} / {(reward.title if reward else 'Bonus')}"))
+    if draft.order_id is None:
+        if pending is not None and draft.stage == "who":
+            hits = [pair for pair in rows if norm_az(text) and norm_az(text) in norm_az(pair[1])]
+            if len(hits) == 1:
+                draft.order_id = hits[0][0].id
+                draft.name = hits[0][1]
+        elif len(rows) == 1:
+            draft.order_id = rows[0][0].id
+            draft.name = rows[0][1]
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="Verilmiş bonus yoxdur.", spoken_text="Bonus yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı verilmiş bonusun statusunu dəyişək?", "Hansı bonus?", [label for _a, label in rows[:6]])
+    if draft.role is None:
+        if re.search(r"tehvil", norm):
+            draft.role = BonusAwardStatus.DELIVERED.value
+        elif re.search(r"alindi|gotur", norm):
+            draft.role = BonusAwardStatus.CLAIMED.value
+        elif re.search(r"legv", norm) and pending is not None and draft.stage == "status":
+            draft.role = BonusAwardStatus.REVOKED.value
+        else:
+            draft.stage = "status"
+            return _ask(prefix, draft, "Yeni status hansıdır?", "Status?", ["Təhvil verildi", "Alındı", "Ləğv"])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"{draft.name} statusu {draft.role} olsun?", "Dəyişim?", ["Bəli, dəyiş", "Ləğv et"])
+
+
+async def _write_award_status(db, user, draft: RestDraft):
+    from app.routers.bonuses import update_award_status
+    from app.schemas.bonuses import AwardStatusUpdate
+
+    try:
+        await update_award_status(int(draft.order_id), AwardStatusUpdate(status=BonusAwardStatus(draft.role)), db, user)
+    except HTTPException as exc:
+        return _detail(exc, "Status dəyişmədi.")
+    return _done("Bonus statusu dəyişdi.", "/admin/bonuses", "Bonuslar")
+
+
+async def try_session_purge_command(db, user, text):
+    prefix = "sesspurge:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"skan", norm) and re.search(r"partiya", norm) and re.search(r"sekil", norm) and re.search(r"sil", norm)
+    if pending is None and not start:
+        return None
+    denied = _admin_only(user)
+    if denied:
+        return denied
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Şəkillər silinmedi.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli sil", "sil"):
+        return await _write_session_purge(db, user, pending)
+    draft = pending or RestDraft()
+    rows = list((await db.scalars(select(ScanSession).order_by(ScanSession.id.desc()).limit(12))).all())
+    if draft.order_id is None:
+        if pending is not None and draft.stage == "who":
+            hits = [r for r in rows if text.strip() in {f"Skan №{r.id}", f"№{r.id}", str(r.id)}]
+            if len(hits) == 1:
+                draft.order_id = hits[0].id
+        elif len(rows) == 1:
+            draft.order_id = rows[0].id
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="Skan partiyası yoxdur.", spoken_text="Partiya yoxdur.")
+            draft.stage = "who"
+            return _ask(prefix, draft, "Hansı partiyanın şəkilləri silinsin?", "Hansı partiya?", [f"Skan №{r.id}" for r in rows[:6]])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, f"Skan №{draft.order_id} şəkilləri silinsin? Ballar qalır.", "Silim?", ["Bəli, sil", "Ləğv et"])
+
+
+async def _write_session_purge(db, user, draft: RestDraft):
+    from app.routers.admin_storage import delete_session_storage_api
+
+    try:
+        out = await delete_session_storage_api(int(draft.order_id), True, user, db)
+    except HTTPException as exc:
+        return _detail(exc, "Şəkillər silinmedi.")
+    except Exception:
+        return BrainActionResult(answer="Şəkillər silinmedi.", spoken_text="Şəkillər silinmedi.")
+    return _done(f"Skan şəkilləri silindi: {out.objects_deleted}.", "/admin/storage", "Saxlama")
+
+
+async def try_buraxilis_preset_command(db, user, text):
+    prefix = "burref:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"buraxilis", norm) and re.search(r"istinad|sablon", norm) and re.search(r"hazirla|yarat", norm)
+    if pending is None and not start:
+        return None
+    denied = _admin_only(user)
+    if denied:
+        return denied
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Şablon hazırlanmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli hazirla", "hazirla"):
+        return await _write_buraxilis_preset(db, user, pending)
+    draft = pending or RestDraft(stage="confirm")
+    draft.stage = "confirm"
+    return _ask(prefix, draft, "Buraxılış istinad kart şablonu hazırlansın?", "Hazırlayım?", ["Bəli, hazırla", "Ləğv et"])
+
+
+async def _write_buraxilis_preset(db, user, draft: RestDraft):
+    from app.routers.answer_sheet_presets import ensure_buraxilis_ref_preset
+
+    try:
+        row = await ensure_buraxilis_ref_preset(db, user)
+    except HTTPException as exc:
+        return _detail(exc, "Şablon hazırlanmadı.")
+    name = row.get("name") if isinstance(row, dict) else "Buraxılış istinad"
+    return _done(f"{name} hazırdır.", "/designer", "Dizayner")
+
+
+async def try_ai_sheet_design_command(db, user, text):
+    prefix = "aicard:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"\bai\b", norm) and re.search(r"kart", norm) and re.search(r"dizayn", norm)
+    if pending is None and not start:
+        return None
+    if user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.TEACHER):
+        return BrainActionResult(answer="Kart dizaynını işçi edə bilər.", spoken_text="İcazə yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Dizayn alınmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli et", "et"):
+        return await _write_ai_sheet_design(db, user, pending)
+    draft = pending or RestDraft()
+    raw = text.strip()
+    if draft.body is None:
+        if pending is not None and draft.stage == "prompt" and raw:
+            draft.body = raw[:4000]
+        else:
+            draft.stage = "prompt"
+            return _ask(prefix, draft, "Kart dizaynı üçün istəyi yazın.", "İstək?", ["Ləğv et"])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, "AI ilə cavab kartı dizaynı edilsin?", "Edim?", ["Bəli, et", "Ləğv et"])
+
+
+async def _write_ai_sheet_design(db, user, draft: RestDraft):
+    from app.routers.answer_sheets import AnswerSheetAiDesignIn, ai_design_answer_sheet
+
+    try:
+        out = await ai_design_answer_sheet(AnswerSheetAiDesignIn(prompt=draft.body or ""), db, user)
+    except HTTPException as exc:
+        return _detail(exc, "Dizayn alınmadı.")
+    except Exception:
+        return BrainActionResult(answer="Dizayn alınmadı.", spoken_text="Dizayn alınmadı.")
+    summary = (out or {}).get("summary") or "Kart dizaynı hazırdır."
+    return BrainActionResult(answer=str(summary), spoken_text=str(summary))
+
+
+async def try_exam_compose_command(db, user, text):
+    prefix = "compose:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"imtahan", norm) and re.search(r"sual", norm) and re.search(r"yig|prompt|metn", norm)
+    if pending is None and not start:
+        return None
+    denied = _admin_only(user)
+    if denied:
+        return denied
+    if re.search(r"fayl|pdf|sekil", norm) and pending is None:
+        return BrainActionResult(answer="PDF və şəkil ilə sual yığmaq bu səsdən bağlanıb. Prompt və ya mətn yazın.", spoken_text="Fayl yoxdur.")
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Suallar yığılmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli yig", "yig"):
+        return await _write_exam_compose(db, user, pending)
+    draft = pending or RestDraft()
+    raw = text.strip()
+    if draft.body is None:
+        if pending is not None and draft.stage == "prompt" and raw:
+            draft.body = raw[:4000]
+            draft.role = "text" if len(raw) > 180 else "prompt"
+        else:
+            draft.stage = "prompt"
+            return _ask(prefix, draft, "Suallar üçün prompt və ya mətni yazın.", "Prompt?", ["Ləğv et"])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, "Prompt və ya mətndən imtahan sualları yığılsın?", "Yığım?", ["Bəli, yığ", "Ləğv et"])
+
+
+async def _write_exam_compose(db, user, draft: RestDraft):
+    from app.routers.exams import compose_from_materials
+
+    kind = draft.role or "prompt"
+    try:
+        out = await compose_from_materials(
+            prompt=draft.body if kind == "prompt" else "",
+            text=draft.body if kind == "text" else "",
+            count=10,
+            qtype="mcq",
+            difficulty="medium",
+            source_type=kind,
+            profile_subjects="",
+            file=None,
+            db=db,
+            user=user,
+        )
+    except HTTPException as exc:
+        return _detail(exc, "Suallar yığılmadı.")
+    except Exception:
+        return BrainActionResult(answer="Suallar yığılmadı.", spoken_text="Suallar yığılmadı.")
+    n = int((out or {}).get("question_count") or 0)
+    return BrainActionResult(answer=f"{n} imtahan sualı yığıldı. İmtahan sətri yaradılmadı.", spoken_text=f"{n} sual yığıldı.")
+
+
+async def try_topic_structure_command(db, user, text):
+    prefix = "topicstr:"
+    pending = await _last(db, user, prefix)
+    norm = norm_az(text)
+    start = re.search(r"movzu", norm) and re.search(r"struktur|ai", norm)
+    if pending is None and not start:
+        return None
+    denied = _admin_only(user)
+    if denied:
+        return denied
+    if _stop(pending, norm):
+        return BrainActionResult(answer="Mövzu strukturu alınmadı.", spoken_text="Dayandırıldı.")
+    if pending is not None and pending.stage == "confirm" and _yes(norm, "beli et", "et"):
+        return await _write_topic_structure(db, user, pending)
+    draft = pending or RestDraft()
+    raw = text.strip()
+    if draft.body is None:
+        if pending is not None and draft.stage == "text" and raw:
+            draft.body = raw[:20000]
+        else:
+            draft.stage = "text"
+            return _ask(prefix, draft, "Struktur üçün mövzu mətnini yazın.", "Mətn?", ["Ləğv et"])
+    draft.stage = "confirm"
+    return _ask(prefix, draft, "Mövzu mətni AI ilə struktura çevrilsin?", "Edim?", ["Bəli, et", "Ləğv et"])
+
+
+async def _write_topic_structure(db, user, draft: RestDraft):
+    from app.routers.exam_topics import AiStructureIn, ai_structure_topics
+
+    try:
+        out = await ai_structure_topics(AiStructureIn(raw_text=draft.body or ""), db, user)
+    except HTTPException as exc:
+        return _detail(exc, "Mövzu strukturu alınmadı.")
+    except Exception:
+        return BrainActionResult(answer="Mövzu strukturu alınmadı.", spoken_text="Struktur alınmadı.")
+    used = "AI ilə" if out.used_ai else "AI olmadan"
+    return BrainActionResult(answer=f"Mövzu mətni {used} struktura çevrildi.", spoken_text="Struktur hazırdır.")
+
+
 async def try_remain_commands(db: AsyncSession, user: User, text: str) -> BrainActionResult | None:
     from app.services.brain_ai_commands import try_ai_commands
 
@@ -1975,6 +2341,14 @@ async def try_remain_commands(db: AsyncSession, user: User, text: str) -> BrainA
         try_offer_on_command,
         try_course_self_command,
         try_marker_grade_command,
+        try_ticket_add_command,
+        try_bonus_rule_edit_command,
+        try_award_status_command,
+        try_session_purge_command,
+        try_buraxilis_preset_command,
+        try_ai_sheet_design_command,
+        try_exam_compose_command,
+        try_topic_structure_command,
         try_month_purge_command,
         try_bank_bulk_delete_command,
         try_order_cancel_command,
