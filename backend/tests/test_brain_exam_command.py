@@ -3456,3 +3456,145 @@ def test_voice_cabinet_left_writes_wait_for_confirm(monkeypatch):
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_ai_brain_left_writes_wait_for_confirm(monkeypatch):
+    pytest.importorskip("aiosqlite")
+    from app.models.entities import (
+        AiBrainBook,
+        AiBrainMaterial,
+        AiBrainSample,
+        AiBrainSet,
+        AiBrainSetItem,
+        AiBrainSource,
+        AiBrainSourceItem,
+        AiBrainTest,
+        AiBrainTestQuestion,
+        AiBrainTopic,
+    )
+    from app.schemas.ai_brain import BrainGenerateResult, BrainGeneratedItem
+
+    async def fake_pending(exam_kind, db, user):
+        return [type("M", (), {})()]
+
+    async def fake_gen(body, db, user):
+        return BrainGenerateResult(questions=[BrainGeneratedItem(qtype="mcq", difficulty="medium", stem="2+2")])
+
+    async def fake_ok(*args, **kwargs):
+        return type("R", (), {"created": 1})()
+
+    monkeypatch.setattr("app.routers.ai_brain.process_pending_materials", fake_pending)
+    monkeypatch.setattr("app.routers.ai_brain.generate_brain_questions", fake_gen)
+    monkeypatch.setattr("app.routers.ai_brain_sets.retry_set", fake_ok)
+    monkeypatch.setattr("app.routers.ai_brain_sets.regenerate_item", fake_ok)
+    monkeypatch.setattr("app.routers.ai_brain_tests.recheck_flagged", fake_ok)
+    async def fake_commit_test(*args, **kwargs):
+        return {"created": 1, "skipped": []}
+
+    monkeypatch.setattr("app.routers.ai_brain_tests.commit_questions", fake_commit_test)
+    monkeypatch.setattr("app.routers.ai_brain_tests.test_to_sample", fake_ok)
+    monkeypatch.setattr("app.routers.ai_brain_books.reread_page", fake_ok)
+    monkeypatch.setattr("app.routers.ai_brain_books.reextract_topics", fake_ok)
+    monkeypatch.setattr("app.routers.ai_brain_books.reextract_assets", fake_ok)
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(AiBrainMaterial(id=1, exam_kind="buraxilis_9", title="Köhnə material", original_filename="a.pdf", object_key="k", status="pending"))
+                db.add(AiBrainTopic(id=1, exam_kind="buraxilis_9", subject_name="Riyaziyyat", topic_title="Köhnə mövzu"))
+                db.add(AiBrainBook(id=1, title="Köhnə dərslik", sector="az", subject="riyaziyyat", grade_level=9, status="ready", page_count=2, topics_status="ready"))
+                db.add(AiBrainTest(id=1, title="Köhnə test", sector="az", subject="riyaziyyat", grade_level=8, original_filename="t.pdf", object_key="t", status="ready", n_flagged=1))
+                db.add(AiBrainTestQuestion(id=1, test_id=1, order_no=1, stem="Sual", status="draft", stem_hash="h1"))
+                db.add(AiBrainSample(id=1, title="Köhnə nümunə", format="buraxilis_9", original_filename="s.pdf", object_key="s", status="ready"))
+                db.add(AiBrainSet(id=1, title="Köhnə dəst", format="buraxilis_9", sector="az", grade_level=9, status="error"))
+                db.add(AiBrainSetItem(id=1, set_id=1, number=1, section="A", qtype="mcq", target="easy", status="draft", stem="Köhnə"))
+                db.add(AiBrainSource(id=1, name="Kataloq", url="https://example.com/books", kind="page"))
+                db.add(AiBrainSourceItem(id=1, source_id=1, ref="r1", url="https://example.com/a.pdf", title="Yeni dərslik", sector="az", subject="riyaziyyat", grade_level=9, file_name="a.pdf"))
+                await db.commit()
+                admin = await db.get(User, 1)
+
+                async def say(text):
+                    res = await try_exam_create_command(db, admin, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=1, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                async def go(start, replies, confirm="Bəli, yaz"):
+                    out = await say(start)
+                    for text in replies:
+                        out = await say(text)
+                    assert "edilsin" in out.answer, out.answer
+                    return await say(confirm)
+
+                pending = await say("Gözləyən materialları emal et")
+                assert "edilsin" in pending.answer
+                pending_done = await say("Bəli, yaz")
+                assert "emal olundu" in pending_done.answer
+
+                mat = await go("Materialı dəyiş", ["Yeni material"])
+                assert "dəyişdi" in mat.answer
+                assert (await db.get(AiBrainMaterial, 1)).title == "Yeni material"
+
+                top = await go("Mövzunu dəyiş", ["Yeni mövzu"])
+                assert "dəyişdi" in top.answer
+                assert (await db.get(AiBrainTopic, 1)).topic_title == "Yeni mövzu"
+
+                book = await go("Dərsliyi dəyiş", ["Yeni dərslik"])
+                assert "dəyişdi" in book.answer
+                assert (await db.get(AiBrainBook, 1)).title == "Yeni dərslik"
+
+                test = await go("Testi dəyiş", ["10"])
+                assert "dəyişdi" in test.answer
+                assert (await db.get(AiBrainTest, 1)).grade_level == 10
+
+                sample = await go("Nümunəni dəyiş", ["Yeni nümunə"])
+                assert "dəyişdi" in sample.answer
+                assert (await db.get(AiBrainSample, 1)).title == "Yeni nümunə"
+
+                gen = await say("AI Beyni sualı yarat")
+                if "növünə" in gen.answer:
+                    gen = await say("9-buraxılış")
+                if "Fənn" in gen.answer:
+                    gen = await say("Riyaziyyat")
+                assert "edilsin" in gen.answer
+                gen_done = await say("Bəli, yaz")
+                assert "hazırdır" in gen_done.answer
+
+                retry = await go("Dəsti yenidən işə sal", [])
+                assert "salındı" in retry.answer
+
+                edit = await go("Dəst sualını düzəlt", ["Yeni stem"])
+                assert "düzəldi" in edit.answer
+                assert (await db.get(AiBrainSetItem, 1)).stem == "Yeni stem"
+
+                regen = await go("Dəst sualını yenidən yarat", [])
+                assert "yaradılır" in regen.answer
+
+                recheck = await go("Testi yenidən yoxla", [])
+                assert "yoxlanır" in recheck.answer
+
+                commit = await go("Testi banka yaz", [])
+                assert "yazıldı" in commit.answer
+
+                conv = await go("Testi nümunəyə çevir", [])
+                assert "çevrildi" in conv.answer
+
+                page = await go("Dərslik səhifəsini yenidən oxu", ["1"])
+                assert "oxundu" in page.answer
+
+                both = await go("Dərslik mövzu və şəkilləri yenidən çıxar", [])
+                assert "çıxarılır" in both.answer
+
+                imported = await go("Mənbədən dərslik idxal et", [])
+                assert "idxal olundu" in imported.answer
+                assert await db.scalar(select(AiBrainBook).where(AiBrainBook.source_ref == "r1")) is not None
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())

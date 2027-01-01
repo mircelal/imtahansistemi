@@ -9,7 +9,20 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.entities import AiBrainBook, AiBrainMaterial, AiBrainSample, AiBrainSet, AiBrainSource, AiBrainTest, AiBrainTopic, User, UserRole
+from app.models.entities import (
+    AiBrainBook,
+    AiBrainMaterial,
+    AiBrainSample,
+    AiBrainSet,
+    AiBrainSetItem,
+    AiBrainSource,
+    AiBrainSourceItem,
+    AiBrainTest,
+    AiBrainTestQuestion,
+    AiBrainTopic,
+    User,
+    UserRole,
+)
 from app.services.brain_more_commands import _pick_hits
 from app.services.brain_remain_commands import _detail, _stop
 from app.services.brain_rest_commands import RestDraft, _admin_only, _ask, _done, _last, _yes
@@ -166,9 +179,11 @@ async def try_ai_brain_command(db, user, text):
     prefix = "aibrain:"
     pending = await _last(db, user, prefix)
     norm = norm_az(text)
-    start = re.search(r"ai\s*beyni|beyin", norm) and re.search(
-        r"material|movzu|derslik|dest|test|numune|menbe", norm
-    ) and re.search(r"yarat|elave|sil|emal|oxu|analiz|skan|banka", norm)
+    start = (
+        re.search(r"ai\s*beyni|beyin", norm)
+        and re.search(r"material|movzu|derslik|dest|test|numune|menbe|sual", norm)
+        and re.search(r"yarat|elave|sil|emal|oxu|analiz|skan|banka|deyis|duzelt|yoxla|cevir|cixar|idxal|ise", norm)
+    ) or _left_brain_start(norm)
     if pending is None and not start:
         if pending is None and re.search(r"ai\s*beyni", norm) and re.search(r"yukle|fayl|pdf|telegram|kod|sifre", norm):
             return BrainActionResult(answer="Fayl yükləmə və Telegram girişi bu səsdən bağlanıb.", spoken_text="Bağlıdır.")
@@ -192,7 +207,55 @@ async def try_ai_brain_command(db, user, text):
     return _ask(prefix, draft, f"{draft.name or draft.role} üçün AI Beyni yazısı edilsin?", "Edim?", ["Bəli, yaz", "Ləğv et"])
 
 
+def _left_brain_start(norm: str) -> bool:
+    return bool(
+        (re.search(r"gozleyen", norm) and re.search(r"material", norm) and re.search(r"emal", norm))
+        or (re.search(r"material|movzu|dersli|test|numune", norm) and re.search(r"deyis", norm))
+        or (re.search(r"ai\s*beyni", norm) and re.search(r"sual", norm) and re.search(r"yarat", norm))
+        or (re.search(r"dest", norm) and re.search(r"yeniden|ise\s*sal|duzelt", norm))
+        or (re.search(r"test", norm) and re.search(r"yoxla|banka|numune", norm) and re.search(r"yeniden|yaz|cevir", norm))
+        or (re.search(r"dersli", norm) and re.search(r"sehife|movzu|sekil", norm) and re.search(r"oxu|cixar", norm))
+        or (re.search(r"menbe", norm) and re.search(r"dersli", norm) and re.search(r"idxal", norm))
+    )
+
+
 def _brain_action(norm: str) -> str | None:
+    if re.search(r"gozleyen", norm) and re.search(r"material", norm) and re.search(r"emal", norm):
+        return "material_pending"
+    if re.search(r"sual", norm) and re.search(r"yarat", norm) and re.search(r"beyni|ai\s*beyni", norm) and not re.search(r"dest", norm):
+        return "brain_gen"
+    if re.search(r"menbe", norm) and re.search(r"dersli", norm) and re.search(r"idxal", norm):
+        return "source_import"
+    if re.search(r"dersli", norm) and re.search(r"sehife", norm) and re.search(r"oxu", norm):
+        return "book_page"
+    if re.search(r"dersli", norm) and re.search(r"movzu", norm) and re.search(r"sekil", norm) and re.search(r"cixar", norm):
+        return "book_both"
+    if re.search(r"dersli", norm) and re.search(r"movzu", norm) and re.search(r"cixar", norm):
+        return "book_topics"
+    if re.search(r"dersli", norm) and re.search(r"sekil", norm) and re.search(r"cixar", norm):
+        return "book_assets"
+    if re.search(r"dest", norm) and re.search(r"sual", norm) and re.search(r"yeniden\s*yarat", norm):
+        return "set_item_regen"
+    if re.search(r"dest", norm) and re.search(r"sual", norm) and re.search(r"duzelt", norm):
+        return "set_item_edit"
+    if re.search(r"dest", norm) and re.search(r"yeniden|ise\s*sal", norm):
+        return "set_retry"
+    if re.search(r"test", norm) and re.search(r"yoxla", norm):
+        return "test_recheck"
+    if re.search(r"test", norm) and re.search(r"banka", norm):
+        return "test_commit"
+    if re.search(r"test", norm) and re.search(r"numune", norm) and re.search(r"cevir", norm):
+        return "test_sample"
+    if re.search(r"material", norm) and re.search(r"deyis", norm):
+        return "material_edit"
+    if re.search(r"movzu", norm) and re.search(r"deyis", norm) and not re.search(r"dersli", norm):
+        return "topic_edit"
+    if re.search(r"dersli", norm) and re.search(r"deyis", norm):
+        return "book_edit"
+    if re.search(r"test", norm) and re.search(r"deyis", norm):
+        return "test_edit"
+    if re.search(r"numune", norm) and re.search(r"deyis", norm):
+        return "sample_edit"
     if re.search(r"menbe", norm) and re.search(r"elave|yarat", norm):
         return "source_add"
     if re.search(r"menbe", norm) and re.search(r"skan", norm):
@@ -302,6 +365,29 @@ async def _fill_ai_brain(db, draft: RestDraft, text: str, prefix: str, pending):
                 draft.stage = "subject"
                 return _ask(prefix, draft, "Hansı fənn?", "Fənn?", [lab for _c, lab in _SUBJECTS])
         return None
+    if draft.role == "material_pending":
+        draft.name = "Gözləyən materiallar"
+        return None
+    if draft.role == "brain_gen":
+        if draft.body is None:
+            draft.body = _kind_of(norm) or (norm if pending is not None and draft.stage == "kind" else None)
+            if draft.body not in {c for c, _l in _KINDS}:
+                draft.stage = "kind"
+                return _ask(prefix, draft, "Sual hansı imtahan növünə aiddir?", "Növ?", [lab for _c, lab in _KINDS])
+        if draft.email is None:
+            if pending is not None and draft.stage == "subject" and raw:
+                draft.email = raw[:128]
+            else:
+                draft.stage = "subject"
+                return _ask(prefix, draft, "Fənn adını yazın.", "Fənn?", ["Ləğv et"])
+        if draft.from_q is None:
+            num = re.search(r"\b([1-9]|1[0-9]|20)\b", text)
+            if num and pending is not None and draft.stage == "count":
+                draft.from_q = int(num.group(1))
+            else:
+                draft.from_q = 5
+        draft.name = f"{draft.email} · {draft.from_q} sual"
+        return None
     model, label = _brain_rows(draft.role)
     rows = list((await db.scalars(select(model).order_by(model.id.desc()).limit(20))).all())
     if draft.order_id is None:
@@ -317,6 +403,78 @@ async def _fill_ai_brain(db, draft: RestDraft, text: str, prefix: str, pending):
                 return BrainActionResult(answer="Siyahı boşdur.", spoken_text="Siyahı boşdur.")
             draft.stage = "who"
             return _ask(prefix, draft, "Hansını seçək?", "Hansı?", [f"{label(r)} №{r.id}" for r in rows[:6]])
+    if draft.role in ("set_item_edit", "set_item_regen") and draft.student_id is None:
+        items = list((await db.scalars(select(AiBrainSetItem).where(AiBrainSetItem.set_id == int(draft.order_id)).order_by(AiBrainSetItem.number))).all())
+        num = re.search(r"\b(\d{1,3})\b", text)
+        if pending is not None and draft.stage == "item" and num:
+            hit = next((r for r in items if r.number == int(num.group(1)) or r.id == int(num.group(1))), None)
+            if hit:
+                draft.student_id = hit.id
+        elif len(items) == 1:
+            draft.student_id = items[0].id
+        if draft.student_id is None:
+            if not items:
+                return BrainActionResult(answer="Dəstdə sual yoxdur.", spoken_text="Sual yoxdur.")
+            draft.stage = "item"
+            return _ask(prefix, draft, "Hansı dəst sualını seçək?", "Sual?", [f"Sual №{r.number}" for r in items[:6]])
+    if draft.role == "source_import" and draft.student_id is None:
+        items = list((await db.scalars(select(AiBrainSourceItem).where(AiBrainSourceItem.source_id == int(draft.order_id)).order_by(AiBrainSourceItem.id))).all())
+        hits = _pick_hits(items, text if pending is not None and draft.stage == "item" else "", lambda r: r.title)
+        if len(hits) == 1:
+            draft.student_id = hits[0].id
+            draft.name = hits[0].title
+            draft.password = hits[0].sector or "az"
+            draft.email = hits[0].subject
+            draft.from_q = hits[0].grade_level
+        elif len(items) == 1:
+            draft.student_id = items[0].id
+            draft.name = items[0].title
+            draft.password = items[0].sector or "az"
+            draft.email = items[0].subject
+            draft.from_q = items[0].grade_level
+        if draft.student_id is None:
+            if not items:
+                return BrainActionResult(answer="Mənbədə dərslik yoxdur.", spoken_text="Dərslik yoxdur.")
+            draft.stage = "item"
+            return _ask(prefix, draft, "Hansı dərslik idxal olunsun?", "Dərslik?", [r.title for r in items[:6]])
+    if draft.role == "book_page" and draft.from_q is None:
+        num = re.search(r"\b([1-9]\d{0,3})\b", text)
+        if pending is not None and draft.stage == "page" and num:
+            draft.from_q = int(num.group(1))
+        else:
+            draft.stage = "page"
+            return _ask(prefix, draft, "Hansı səhifə yenidən oxunsun?", "Səhifə?", ["1", "Ləğv et"])
+    if draft.role in ("material_edit", "topic_edit", "book_edit", "sample_edit", "set_item_edit") and draft.body is None:
+        if pending is not None and draft.stage == "name" and raw:
+            draft.body = raw[:512]
+        else:
+            draft.stage = "name"
+            return _ask(prefix, draft, "Yeni adı və ya mətni yazın.", "Yeni mətn?", ["Ləğv et"])
+    if draft.role == "test_edit" and draft.from_q is None:
+        num = re.search(r"\b([1-9]|1[01])\b", text)
+        if pending is not None and draft.stage == "grade" and num:
+            draft.from_q = int(num.group(1))
+        else:
+            draft.stage = "grade"
+            return _ask(prefix, draft, "Testin yeni sinfini yazın.", "Sinif?", ["9", "10", "11", "Ləğv et"])
+    if draft.role == "source_import":
+        if not draft.email:
+            hit = next((code for code, lab in _SUBJECTS if code in norm or norm_az(lab) in norm), None)
+            if pending is not None and draft.stage == "subject" and hit:
+                draft.email = hit
+            elif pending is not None and draft.stage == "subject" and raw:
+                draft.email = "riyaziyyat" if "riyaz" in norm else raw[:32]
+            else:
+                draft.stage = "subject"
+                return _ask(prefix, draft, "Dərsliyin fənnini yazın.", "Fənn?", [lab for _c, lab in _SUBJECTS])
+        if draft.from_q is None:
+            num = re.search(r"\b([1-9]|1[01])\b", text)
+            if pending is not None and draft.stage == "grade" and num:
+                draft.from_q = int(num.group(1))
+            else:
+                draft.stage = "grade"
+                return _ask(prefix, draft, "Dərsliyin sinfini yazın.", "Sinif?", ["9", "10", "11", "Ləğv et"])
+        draft.password = draft.password or "az"
     return None
 
 
@@ -438,6 +596,121 @@ async def _write_ai_brain(db, user, draft: RestDraft):
 
             await delete_sample(int(draft.order_id), db, user)
             return _done("Nümunə silindi.", "/ai-brain", "AI Beyni")
+        if draft.role == "material_pending":
+            from app.routers.ai_brain import process_pending_materials
+
+            rows = await process_pending_materials(None, db, user)
+            return _done(f"{len(rows)} gözləyən material emal olundu.", "/ai-brain", "AI Beyni")
+        if draft.role == "brain_gen":
+            from app.routers.ai_brain import generate_brain_questions
+            from app.schemas.ai_brain import BrainGenerateRequest, BrainGenerateSubjectSpec
+
+            out = await generate_brain_questions(
+                BrainGenerateRequest(
+                    exam_kind=draft.body or "buraxilis_9",
+                    subjects=[BrainGenerateSubjectSpec(subject_name=draft.email or "Riyaziyyat", count=int(draft.from_q or 5))],
+                ),
+                db,
+                user,
+            )
+            return BrainActionResult(answer=f"{len(out.questions)} AI Beyni sualı hazırdır. Banka yazılmadı.", spoken_text="Suallar hazırdır.")
+        if draft.role == "material_edit":
+            from app.routers.ai_brain import update_material
+            from app.schemas.ai_brain import AiBrainMaterialUpdate
+
+            await update_material(int(draft.order_id), AiBrainMaterialUpdate(title=(draft.body or "").strip()), db, user)
+            return _done("Material dəyişdi.", "/ai-brain", "AI Beyni")
+        if draft.role == "topic_edit":
+            from app.routers.ai_brain import update_topic
+            from app.schemas.ai_brain import AiBrainTopicUpdate
+
+            await update_topic(int(draft.order_id), AiBrainTopicUpdate(topic_title=(draft.body or "").strip()), db, user)
+            return _done("Mövzu dəyişdi.", "/ai-brain", "AI Beyni")
+        if draft.role == "book_edit":
+            from app.routers.ai_brain_books import update_book
+            from app.schemas.ai_brain import AiBrainBookUpdate
+
+            await update_book(int(draft.order_id), AiBrainBookUpdate(title=(draft.body or "").strip()), db, user)
+            return _done("Dərslik dəyişdi.", "/ai-brain", "AI Beyni")
+        if draft.role == "test_edit":
+            from app.routers.ai_brain_tests import update_test
+            from app.schemas.ai_brain import AiBrainTestUpdate
+
+            await update_test(int(draft.order_id), AiBrainTestUpdate(grade_level=int(draft.from_q or 9)), db, user)
+            return _done("Test dəyişdi.", "/ai-brain", "AI Beyni")
+        if draft.role == "sample_edit":
+            from app.routers.ai_brain_samples import update_sample
+            from app.schemas.ai_brain import AiBrainSampleUpdate
+
+            await update_sample(int(draft.order_id), AiBrainSampleUpdate(title=(draft.body or "").strip()), db, user)
+            return _done("Nümunə dəyişdi.", "/ai-brain", "AI Beyni")
+        if draft.role == "set_retry":
+            from app.routers.ai_brain_sets import retry_set
+
+            await retry_set(int(draft.order_id), db, user)
+            return _done("Dəst yenidən işə salındı.", "/ai-brain", "AI Beyni")
+        if draft.role == "set_item_edit":
+            from app.routers.ai_brain_sets import update_item
+            from app.schemas.ai_brain import AiBrainSetItemUpdate
+
+            await update_item(int(draft.student_id), AiBrainSetItemUpdate(stem=(draft.body or "").strip()), db, user)
+            return _done("Dəst sualı düzəldi.", "/ai-brain", "AI Beyni")
+        if draft.role == "set_item_regen":
+            from app.routers.ai_brain_sets import regenerate_item
+
+            await regenerate_item(int(draft.student_id), db, user)
+            return _done("Dəst sualı yenidən yaradılır.", "/ai-brain", "AI Beyni")
+        if draft.role == "test_recheck":
+            from app.routers.ai_brain_tests import recheck_flagged
+
+            await recheck_flagged(int(draft.order_id), db, user)
+            return _done("Test yenidən yoxlanır.", "/ai-brain", "AI Beyni")
+        if draft.role == "test_commit":
+            from app.routers.ai_brain_tests import commit_questions
+            from app.schemas.ai_brain import AiBrainTestCommit
+
+            ids = list((await db.scalars(select(AiBrainTestQuestion.id).where(AiBrainTestQuestion.test_id == int(draft.order_id)))).all())
+            if not ids:
+                return BrainActionResult(answer="Testdə banka yazılacaq sual yoxdur.", spoken_text="Sual yoxdur.")
+            out = await commit_questions(int(draft.order_id), AiBrainTestCommit(question_ids=ids), db, user)
+            created = int((out or {}).get("created") or 0)
+            return _done(f"{created} test sualı banka yazıldı.", "/ai-brain", "AI Beyni")
+        if draft.role == "test_sample":
+            from app.routers.ai_brain_tests import test_to_sample
+
+            await test_to_sample(int(draft.order_id), db, user)
+            return _done("Test nümunəyə çevrildi.", "/ai-brain", "AI Beyni")
+        if draft.role == "book_page":
+            from app.routers.ai_brain_books import reread_page
+
+            await reread_page(int(draft.order_id), int(draft.from_q or 1), False, db, user)
+            return _done("Dərslik səhifəsi yenidən oxundu.", "/ai-brain", "AI Beyni")
+        if draft.role in ("book_topics", "book_both"):
+            from app.routers.ai_brain_books import reextract_topics
+
+            await reextract_topics(int(draft.order_id), db, user)
+            if draft.role == "book_both":
+                return _done("Dərslik mövzuları yenidən çıxarılır. Şəkillər mövzular hazır olandan sonra çıxarıla bilər.", "/ai-brain", "AI Beyni")
+            return _done("Dərslik mövzuları yenidən çıxarılır.", "/ai-brain", "AI Beyni")
+        if draft.role == "book_assets":
+            from app.routers.ai_brain_books import reextract_assets
+
+            await reextract_assets(int(draft.order_id), db, user)
+            return _done("Dərslik şəkilləri yenidən çıxarılır.", "/ai-brain", "AI Beyni")
+        if draft.role == "source_import":
+            from app.routers.ai_brain_sources import import_items
+            from app.schemas.ai_brain import AiBrainImportItem, AiBrainImportRequest
+
+            out = await import_items(
+                int(draft.order_id),
+                AiBrainImportRequest(
+                    items=[AiBrainImportItem(id=int(draft.student_id), sector=draft.password or "az", subject=draft.email or "riyaziyyat", grade_level=int(draft.from_q or 9), title=draft.name)],
+                    target="book",
+                ),
+                db,
+                user,
+            )
+            return _done(f"{out.created} dərslik idxal olundu.", "/ai-brain", "AI Beyni")
     except HTTPException as exc:
         return _detail(exc, "AI Beyni yazısı olmadı.")
     except Exception:
