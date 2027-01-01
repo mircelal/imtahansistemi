@@ -196,7 +196,7 @@ def looks_like_bank(text: str) -> bool:
 
 def looks_like_score(text: str) -> bool:
     norm = norm_az(text)
-    if re.search(r"\b(deyis|duzelt|sil|formul|tetbiq|imtahan)", norm):
+    if re.search(r"\b(deyis|duzelt|sil|formul|tetbiq|imtahan|klon)", norm):
         return False
     return bool(re.search(r"\bhesablama", norm) and re.search(r"\b(profil|elave|yarat)", norm))
 

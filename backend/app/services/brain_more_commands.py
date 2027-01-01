@@ -2055,7 +2055,7 @@ async def try_exam_type_edit_command(db, user, text):
     prefix = "typed:"
     pending = await _last(db, user, prefix)
     norm = norm_az(text)
-    start = re.search(r"imtahan\s*nov", norm) and re.search(r"deyis|redakte|bagla|deaktiv", norm)
+    start = re.search(r"imtahan\s*nov", norm) and re.search(r"deyis|redakte|bagla|deaktiv", norm) and not re.search(r"profil", norm)
     if pending is None and not start:
         return None
     if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
@@ -2168,7 +2168,7 @@ async def try_formula_command(db, user, text):
     prefix = "formula:"
     pending = await _last(db, user, prefix)
     norm = norm_az(text)
-    start = re.search(r"formul", norm) and re.search(r"yarat|elave|deyis|redakte|sil", norm)
+    start = re.search(r"formul", norm) and re.search(r"yarat|elave|deyis|redakte|sil", norm) and not re.search(r"muherrik|emsal", norm)
     if pending is None and not start:
         return None
     denied = _admin_only(user)
@@ -2352,7 +2352,7 @@ async def try_bank_to_exam_command(db, user, text):
     prefix = "bankexam:"
     pending = await _last(db, user, prefix)
     norm = norm_az(text)
-    start = re.search(r"imtahan", norm) and re.search(r"sual", norm) and re.search(r"baza|bank", norm)
+    start = re.search(r"imtahan", norm) and re.search(r"sual", norm) and re.search(r"baza|bank", norm) and not re.search(r"toplu", norm)
     if pending is None and not start:
         return None
     if user.role not in (UserRole.ADMIN, UserRole.MANAGER, UserRole.OPERATOR):
@@ -2801,6 +2801,11 @@ async def _write_storage(db, draft: RestDraft):
 
 
 async def try_more_commands(db: AsyncSession, user: User, text: str) -> BrainActionResult | None:
+    from app.services.brain_remain_commands import try_remain_commands
+
+    remain = await try_remain_commands(db, user, text)
+    if remain is not None:
+        return remain
     for fn in (
         try_storage_command,
         try_cert_sync_command,

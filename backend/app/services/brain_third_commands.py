@@ -436,7 +436,7 @@ async def try_menu_command(db, user, text):
     prefix = "menuperm:"
     pending = await _last(db, user, prefix)
     norm = norm_az(text)
-    if pending is None and not (re.search(r"\bmenyu", norm) and re.search(r"icaze|bagla|ac", norm)):
+    if pending is None and not (re.search(r"\bmenyu", norm) and re.search(r"icaze|bagla|ac", norm) and not re.search(r"operator", norm)):
         return None
     denied = _admin_only(user)
     if denied:

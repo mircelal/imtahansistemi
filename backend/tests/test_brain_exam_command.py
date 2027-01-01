@@ -2749,3 +2749,233 @@ def test_voice_remain_writes_wait_for_confirm(monkeypatch):
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_forgot_writes_wait_for_confirm(monkeypatch):
+    pytest.importorskip("aiosqlite")
+    from app.models.entities import (
+        AnswerSheetLayoutPreset,
+        AnswerSheetStock,
+        BankQuestion,
+        CourseOperator,
+        CourseSheetAssignment,
+        ExamScoringProfile,
+        ExamType,
+        ScanSession,
+        ScanSessionCourse,
+        ScoringFormulaPreset,
+    )
+    from app.services.course_menu import MENU_KEYS
+
+    monkeypatch.setattr("app.routers.admin_course_exam_sales.get_settings", lambda: type("S", (), {"course_exam_b2c_sales_enabled": True})())
+    monkeypatch.setattr("app.routers.scans.celery_app.send_task", lambda *a, **k: None)
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(User(id=4, email="op@local.az", password_hash="x", full_name="Operator", role=UserRole.OPERATOR))
+                db.add(Course(id=1, name="Test Kurs", manager_id=1, is_active=True, menu_permissions=list(MENU_KEYS)))
+                db.add(CourseOperator(course_id=1, operator_user_id=4))
+                db.add(Student(id=1, full_name="Əli Vəliyev", student_number="1234560", grade_level=6))
+                db.add(ExamSession(id=1, title="Sessiya 1", course_id=None, created_by_id=1, is_active=True, exam_category="sinif"))
+                db.add(Exam(id=7, course_id=None, session_id=1, title="Platforma", question_count=10, options_per_question=5, columns_count=1, grade_level=6, language_section="az", created_by_id=1, is_active=True, exam_category="sinif", resale_enabled=False))
+                db.add(Exam(id=4, course_id=1, title="İmtahan", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=1, is_active=True, exam_category="sinif"))
+                db.add(Exam(id=8, course_id=1, title="Toplu imtahan", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=1, is_active=True, exam_category="sinif"))
+                db.add(Exam(id=9, course_id=1, title="Sifariş imtahanı", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=1, is_active=True, exam_category="sinif"))
+                db.add(ExamTicket(id=1, course_id=1, exam_id=4, title="Köhnə bilet", price_amount=5, is_active=True))
+                db.add(ExamTicket(id=2, course_id=1, exam_id=9, title="Sifariş bileti", price_amount=6, is_active=True))
+                db.add(ExamTicket(id=3, course_id=1, exam_id=8, title="Toplu bilet", price_amount=6, is_active=True))
+                db.add(TicketOrder(id=1, ticket_id=1, buyer_name="Əli", buyer_email="b@t.az", student_id=1, status=TicketOrderStatus.CONFIRMED))
+                db.add(TicketOrder(id=2, ticket_id=2, buyer_name="Nigar", buyer_email="n@t.az", student_id=1, status=TicketOrderStatus.PENDING))
+                db.add(ExamScoringProfile(id=1, course_id=None, name="Sadə profil", category="custom", formula_config={}, is_active=True, is_builtin=False, created_by_id=1))
+                db.add(ScoringFormulaPreset(id=2, slug="sinaq", label="Sınaq formul", engine="raw_sum", default_params={}, is_active=True, is_builtin=False))
+                db.add(ExamType(id=2, slug="custom", label="Sərbəst", is_active=True, is_builtin=False))
+                db.add(BankQuestion(id=1, course_id=None, stem="Bakı haradadır", qtype=QuestionType.MCQ, options={"A": "a", "B": "b"}, points=1.0))
+                db.add(AnswerSheetLayoutPreset(id=1, name="Köhnə şablon", template_config={}, course_id=1))
+                db.add(AnswerSheetStock(id=1, stock_uuid="stok-1", name="Köhnə stok", course_id=1, template_config={}, max_question_count=10, options_per_question=4))
+                db.add(CourseSheetAssignment(id=1, course_id=1, preset_id=1))
+                db.add(ScanSession(id=1, exam_id=4, operator_id=1))
+                await db.commit()
+                admin = await db.get(User, 1)
+
+                async def say(text):
+                    res = await try_exam_create_command(db, admin, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=1, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                opened = await say("Platform imtahanını onlayn satışa aç")
+                if "Hansı" in opened.answer:
+                    opened = await say("Platforma №7")
+                assert "açılsın" in opened.answer
+                assert (await db.get(Exam, 7)).b2c_sale_published is not True
+                opened_done = await say("Bəli, aç")
+                assert "açıldı" in opened_done.answer
+
+                resale = await say("Platform imtahanda bilet satışını aç")
+                if "Hansı" in resale.answer:
+                    resale = await say("Platforma №7")
+                assert "açılsın" in resale.answer
+                resale_done = await say("Bəli, aç")
+                assert "açıldı" in resale_done.answer
+                assert (await db.get(Exam, 7)).resale_enabled is True
+
+                priced = await say("Platform imtahanda kursun bilet qiyməti və skan tarifi")
+                if "Hansı platform" in priced.answer:
+                    priced = await say("Platforma №7")
+                if "Hansı kurs" in priced.answer:
+                    priced = await say("Test Kurs №1")
+                if "Bilet qiymətini" in priced.answer:
+                    priced = await say("8")
+                if "Skan tarifini" in priced.answer:
+                    priced = await say("2")
+                assert "Yazılsın" in priced.answer
+                priced_done = await say("Bəli, yaz")
+                assert "yazıldı" in priced_done.answer
+
+                confirmed = await say("Gözləyən bilet sifarişini təsdiqlə")
+                if "Hansı" in confirmed.answer:
+                    confirmed = await say("Nigar №2")
+                assert "təsdiqlənsin" in confirmed.answer
+                confirmed_done = await say("Bəli, təsdiqlə")
+                assert "təsdiqləndi" in confirmed_done.answer
+                order = await db.get(TicketOrder, 2)
+                assert order is not None and order.status == TicketOrderStatus.CONFIRMED
+
+                bulk = await say("Toplu bilet sifarişi")
+                if "Hansı kurs" in bulk.answer:
+                    bulk = await say("Test Kurs №1")
+                if "Hansı bilet" in bulk.answer:
+                    bulk = await say("Toplu bilet №3")
+                if "şagird" in bulk.answer:
+                    bulk = await say("Hamısı")
+                assert "yaradılsın" in bulk.answer
+                bulk_done = await say("Bəli, yarat")
+                assert "yaradıldı" in bulk_done.answer
+
+                dim = await say("İmtahana DİM standartını tətbiq et")
+                if "Hansı imtahan" in dim.answer:
+                    dim = await say("İmtahan №4")
+                assert "tətbiq olunsun" in dim.answer
+                dim_done = await say("Bəli, tətbiq et")
+                assert "tətbiq olundu" in dim_done.answer
+
+                brought = await say("Sual bazasından imtahana toplu sual gətir")
+                if "Hansı imtahan" in brought.answer:
+                    brought = await say("İmtahan №4")
+                assert "gətirilsin" in brought.answer
+                brought_done = await say("Bəli, gətir")
+                assert "gətirildi" in brought_done.answer
+
+                cloned = await say("Hesablama profilini klonla")
+                if "Hansı profil" in cloned.answer:
+                    cloned = await say("Sadə profil №1")
+                assert "klonlansın" in cloned.answer
+                cloned_done = await say("Bəli, klonla")
+                assert "yaradıldı" in cloned_done.answer
+
+                body = await say("Profilin fənn və formula məzmununu dəyiş")
+                if "Hansı profil" in body.answer:
+                    body = await say("Sadə profil №1")
+                if "Fənn adını" in body.answer:
+                    body = await say("Riyaziyyat")
+                if "aralığını" in body.answer:
+                    body = await say("1-10")
+                if "Formula" in body.answer:
+                    body = await say("Sadə cəm")
+                assert "Yazılsın" in body.answer
+                body_done = await say("Bəli, yaz")
+                assert "yazıldı" in body_done.answer
+
+                formula = await say("Formulanın mühərrik və əmsallarını dəyiş")
+                if "Hansı formula" in formula.answer:
+                    formula = await say("Sınaq formul №2")
+                if "Mühərrik" in formula.answer:
+                    formula = await say("Xətti")
+                if "əmsalını" in formula.answer:
+                    formula = await say("2")
+                assert "Yazılsın" in formula.answer
+                formula_done = await say("Bəli, yaz")
+                assert "yeniləndi" in formula_done.answer
+                preset = await db.get(ScoringFormulaPreset, 2)
+                assert preset is not None and preset.engine == "weighted_linear"
+
+                typed = await say("İmtahan növünə default profil bağla")
+                if "Hansı imtahan növü" in typed.answer:
+                    typed = await say("Sərbəst №2")
+                if "Hansı profil" in typed.answer:
+                    typed = await say("Sadə profil №1")
+                assert "bağlansın" in typed.answer
+                typed_done = await say("Bəli, bağla")
+                assert "bağlandı" in typed_done.answer
+                row = await db.get(ExamType, 2)
+                assert row is not None and row.default_scoring_profile_id == 1
+
+                copied = await say("Cavab kartı şablonunu kopyala")
+                if "Hansı şablon" in copied.answer:
+                    copied = await say("Köhnə şablon №1")
+                assert "kopyalansın" in copied.answer
+                copied_done = await say("Bəli, kopyala")
+                assert "yaradıldı" in copied_done.answer
+
+                stocked = await say("Stok kartı şablona çevir")
+                if "Hansı stok" in stocked.answer:
+                    stocked = await say("Köhnə stok №1")
+                assert "çevrilsin" in stocked.answer
+                stocked_done = await say("Bəli, çevir")
+                assert "yaradıldı" in stocked_done.answer
+
+                removed = await say("Kursa təyin olunmuş cavab kartını sil")
+                if "Hansı kurs" in removed.answer:
+                    removed = await say("Test Kurs №1")
+                if "Hansı təyinat" in removed.answer:
+                    removed = await say("№1")
+                assert "silinsin" in removed.answer
+                removed_done = await say("Bəli, sil")
+                assert "silindi" in removed_done.answer
+                assert await db.get(CourseSheetAssignment, 1) is None
+
+                menu = await say("Operatorun menyu icazəsini dəyiş")
+                if "Hansı kurs" in menu.answer:
+                    menu = await say("Test Kurs №1")
+                if "Hansı operator" in menu.answer:
+                    menu = await say("Operator")
+                if "Hansı menyu" in menu.answer:
+                    menu = await say("Skan")
+                if "açılsın" in menu.answer:
+                    menu = await say("Bağlansın")
+                assert "bağlansın" in menu.answer
+                menu_done = await say("Bəli, dəyiş")
+                assert "dəyişdi" in menu_done.answer
+
+                scanned = await say("Skan partiyasının nəticə kursunu seç")
+                if "Hansı skan" in scanned.answer:
+                    scanned = await say("Skan №1")
+                if "Hansı kurs" in scanned.answer:
+                    scanned = await say("Test Kurs №1")
+                assert "getsin" in scanned.answer
+                scanned_done = await say("Bəli, seç")
+                assert "seçildi" in scanned_done.answer
+                assert await db.scalar(select(ScanSessionCourse).where(ScanSessionCourse.scan_session_id == 1, ScanSessionCourse.course_id == 1)) is not None
+
+                ran = await say("Yüklənmiş skanı emala göndər")
+                if "Hansı" in ran.answer:
+                    ran = await say("Skan №1")
+                assert "göndərilsin" in ran.answer
+                ran_done = await say("Bəli, göndər")
+                assert "göndərildi" in ran_done.answer
+
+                purged = await say("Saxlamada skan şəkillərini indi sil")
+                assert "silinsin" in purged.answer
+                purged_done = await say("Bəli, sil")
+                assert "silindi" in purged_done.answer
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())

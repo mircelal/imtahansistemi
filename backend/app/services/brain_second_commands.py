@@ -197,7 +197,7 @@ async def try_course_delete_command(db, user, text):
     prefix = "coursedel:"
     pending = await _last(db, user, prefix)
     norm = norm_az(text)
-    if pending is None and not (re.search(r"\bkurs", norm) and re.search(r"\bsil", norm)):
+    if pending is None and not (re.search(r"\bkurs", norm) and re.search(r"\bsil", norm) and not re.search(r"kart", norm)):
         return None
     if user.role not in (UserRole.ADMIN, UserRole.MANAGER):
         return BrainActionResult(answer="Kursu administrator və ya menecer silə bilər.", spoken_text="İcazə yoxdur.")

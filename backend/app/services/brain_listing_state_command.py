@@ -30,6 +30,8 @@ class StateDraft:
 
 def looks_like_listing_state(text: str) -> bool:
     norm = norm_az(text)
+    if re.search(r"onlayn|platform", norm):
+        return False
     if re.search(r"\bdeaktiv", norm):
         return True
     return bool(re.search(r"\bsatis", norm) and re.search(r"\baktiv", norm))
