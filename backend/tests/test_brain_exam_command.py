@@ -3904,6 +3904,18 @@ def test_voice_gap_exports_wait_for_confirm():
                 assert "Yazılsın" in key.answer
                 made = await say("Bəli, yaz")
                 assert "şablonu" in made.answer
+
+                cover = await say("İmtahan kitabça üz qapağı PDF")
+                if "Hansı" in cover.answer:
+                    cover = await say("Sınaq №1")
+                assert "Yazılsın" in cover.answer
+                cover_done = await say("Bəli, yaz")
+                assert "qapağı" in cover_done.answer
+
+                fin = await say("Açıq sual maliyyə CSV ixracı")
+                assert "marker" in fin.answer
+                fin = await say("marker")
+                assert "Yazılsın" in fin.answer
         finally:
             await engine.dispose()
 
