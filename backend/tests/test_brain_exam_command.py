@@ -4729,6 +4729,39 @@ def test_voice_gap_exports_wait_for_confirm(monkeypatch):
                 catalog = await walk("Kitabça satış kataloquna baxış", [])
                 catalog_done = await say("Bəli, yaz")
                 assert "kataloq" in catalog_done.answer
+
+                offers = await walk("Kitabça satış təkliflərinə baxış", [])
+                offers_done = await say("Bəli, yaz")
+                assert "təklif" in offers_done.answer
+
+                booklet_stats = await walk("Kitabça satış statistikasına baxış", [])
+                booklet_stats_done = await say("Bəli, yaz")
+                assert "statistikası" in booklet_stats_done.answer
+
+                b2c_listings = await walk("B2C listinglərə baxış", [])
+                b2c_listings_done = await say("Bəli, yaz")
+                assert "listing" in b2c_listings_done.answer
+
+                b2c_apps = await walk("B2C müraciətlərə baxış", [])
+                b2c_apps_done = await say("Bəli, yaz")
+                assert "müraciət" in b2c_apps_done.answer
+
+                ticket_catalog = await walk("Admin bilet kataloquna baxış", [])
+                ticket_catalog_done = await say("Bəli, yaz")
+                assert "kataloq" in ticket_catalog_done.answer
+
+                admin_sales = await walk("Admin kurs satış icmalına baxış", [])
+                admin_sales_done = await say("Bəli, yaz")
+                assert "icmalı" in admin_sales_done.answer
+
+                cabinet = await pupil_say("Şagird kabinetinə baxış")
+                assert "Yazılsın" in cabinet.answer
+                cabinet_done = await pupil_say("Bəli, yaz")
+                assert "kabinet" in cabinet_done.answer
+
+                scan_sessions = await walk("Skan sessiyalarına baxış", [])
+                scan_sessions_done = await say("Bəli, yaz")
+                assert "sessiya" in scan_sessions_done.answer
         finally:
             await engine.dispose()
 
