@@ -414,6 +414,14 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("crp_img", (r"aciq\s*sual", r"kesim"), "task", "none", ""),
     ("rev_scan", (r"skan", r"cehd", r"cavab"), "exam", "int", "Skan nəticə nömrəsini yazın."),
     ("cnt_prev", (r"mezmun|xeber", r"onbaxis|onizleme"), "post", "none", ""),
+    ("acq_view", (r"elde", r"kitabca", r"baxis"), "entitlement", "none", ""),
+    ("ext_look", (r"xarici", r"kitabca", r"onizleme"), "exam", "none", ""),
+    ("bkl_prt", (r"kurs", r"kitabca", r"cap"), "exam,course", "none", ""),
+    ("room_prt", (r"oturacaq", r"cap"), "course", "none", ""),
+    ("bk_read", (r"dersli", r"sehife", r"oxun|metn"), "book", "int", "Səhifə nömrəsini yazın."),
+    ("fmt_page", (r"numune", r"sehife"), "sample", "int", "Səhifə nömrəsini yazın."),
+    ("bon_open", (r"bonus", r"material"), "award", "none", ""),
+    ("own_look", (r"\boz\b", r"netice", r"baxis"), "", "none", ""),
 ]
 
 
@@ -748,7 +756,11 @@ def _match(norm: str):
             continue
         if spec[0] == "bkl_html" and re.search(r"sened|muessise|sutun", norm):
             continue
-        if spec[0] == "view_token" and re.search(r"qorunan|sual", norm):
+        if spec[0] == "view_token" and re.search(r"qorunan|sual|elde|pdf", norm):
+            continue
+        if spec[0] == "bkv_page" and re.search(r"cap", norm):
+            continue
+        if spec[0] == "book_print" and not re.search(r"qeyd", norm):
             continue
         if spec[0] == "sheet_prev" and re.search(r"png", norm):
             continue
@@ -1293,7 +1305,7 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         draft.stage = "value"
         return _ask(_PREFIX, draft, spec[4] or "Dəyəri yazın.", "Dəyər?", ["Ləğv et"])
     draft.stage = "confirm"
-    shown = "gizli" if spec[3] == "secret" or spec[0] == "dev_unreg" else (draft.body or draft.name or {
+    shown = "gizli" if spec[3] == "secret" or spec[0] == "dev_unreg" else ((f"{ {'bk_read': 'dərslik səhifə mətni', 'fmt_page': 'nümunə imtahan səhifəsi'}.get(spec[0])} {draft.body}" if spec[0] in {"bk_read", "fmt_page"} and draft.body else None) or draft.body or draft.name or {
         "sold_f": "süzgəcli satılmış bilet",
         "sold_pdf": "satılmış bilet PDF",
         "sold_xlsx": "bilet alanlar Excel",
@@ -1350,6 +1362,14 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         "crp_img": "açıq sual kəsim şəkli",
         "rev_scan": "şagird skan cəhdi cavabları",
         "cnt_prev": "məzmun yazısı önbaxış",
+        "acq_view": "əldə edilmiş PDF kitabça baxış",
+        "ext_look": "xarici kitabça önizləmə",
+        "bkl_prt": "kurs sual kitabçası çap",
+        "room_prt": "oturacaq siyahısı çap",
+        "bk_read": "dərslik səhifə mətni",
+        "fmt_page": "nümunə imtahan səhifəsi",
+        "bon_open": "bonus material",
+        "own_look": "şagirdin öz nəticələri",
     }.get(spec[0], spec[0]))
     return _ask(_PREFIX, draft, f"Yazılsın: {shown}?", "Yazım?", ["Bəli, yaz", "Ləğv et"])
 
@@ -2559,7 +2579,7 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
 
         await ensure_course_kassa_ticket(int(draft.course_id), KassaEnsureIn(exam_id=int(draft.exam_id), price_amount=float(val)), db, user)
         return _done("Kassa bileti qiymətlə hazırlandı.", f"/courses/{draft.course_id}", "Kassa")
-    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_2cd", "bkl_html", "html_doc", "bkl_doc", "bkl_dim", "dz_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "adm_fcsv", "crs_fcsv", "set_file", "admit_jpg", "set_ok", "af_html", "af_look", "af_brand", "bkv_page", "cov_view", "png_exam", "png_dz", "skn_img", "pg_img", "as_img", "ds_img", "crp_img", "rev_scan", "cnt_prev"}:
+    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_2cd", "bkl_html", "html_doc", "bkl_doc", "bkl_dim", "dz_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "adm_fcsv", "crs_fcsv", "set_file", "admit_jpg", "set_ok", "af_html", "af_look", "af_brand", "bkv_page", "cov_view", "png_exam", "png_dz", "skn_img", "pg_img", "as_img", "ds_img", "crp_img", "rev_scan", "cnt_prev", "acq_view", "ext_look", "bkl_prt", "room_prt", "bk_read", "fmt_page", "bon_open", "own_look"}:
         return await _export(db, user, draft, key, val)
     if key == "se_create_x":
         pass
@@ -3038,6 +3058,60 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
             raise HTTPException(status_code=404, detail="Yazı tapılmadı")
         preview = " — ".join(p for p in (row.title, row.summary or "", (row.body or "")[:180]) if p)
         return _done(f"Məzmun önbaxışı: {preview}", "/admin/content", "Məzmun")
+    if key == "acq_view":
+        from app.routers.booklet_sales import view_entitlement_pdf
+
+        await view_entitlement_pdf(int(draft.order_id), _req(), None, None, None, db, user)
+        return _done("Əldə edilmiş PDF kitabça baxışı hazırlandı.", "/pdf-booklets", "Kitabça")
+    if key == "ext_look":
+        from app.routers.exams import download_external_booklet
+
+        await download_external_booklet(int(draft.exam_id), db, user)
+        return _done("Xarici kitabça önizləməsi hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    if key == "bkl_prt":
+        from app.routers.course_booklets import get_course_booklet_meta, get_course_booklet_page, record_course_booklet_print
+
+        meta = await get_course_booklet_meta(int(draft.exam_id), _req(), int(draft.course_id), db, user)
+        await get_course_booklet_page(int(draft.exam_id), 1, int(draft.course_id), 150, db, user)
+        await record_course_booklet_print(int(draft.exam_id), _req(), int(draft.course_id), db, user)
+        pages = int(getattr(meta, "page_count", 0) or 0)
+        return _done(f"Kurs sual kitabçası çapı hazırlandı. {pages} səhifə.", "/question-booklets", "Kitabça")
+    if key == "room_prt":
+        from app.routers.course_rooms import get_seating
+
+        data = await get_seating(int(draft.course_id), db, user)
+        rooms = data.get("rooms") or []
+        people = data.get("participants") or []
+        return _done(f"Oturacaq siyahısı hazırlandı. {len(rooms)} otaq, {len(people)} iştirakçı.", f"/courses/{draft.course_id}", "Oturacaq")
+    if key == "bk_read":
+        from app.routers.ai_brain_books import get_page
+
+        page = await get_page(int(draft.order_id), int(val), db, user)
+        text = (getattr(page, "content", None) or "")[:180]
+        return _done(f"Dərslik səhifə mətni: {text}" if text else "Dərslik səhifə mətni hazırlandı.", "/ai-brain", "AI Beyni")
+    if key == "fmt_page":
+        from app.routers.ai_brain_samples import sample_page
+
+        await sample_page(int(draft.order_id), int(val), db, user)
+        return _done("Nümunə imtahan səhifəsi hazırlandı.", "/ai-brain", "AI Beyni")
+    if key == "bon_open":
+        from app.routers.bonuses import my_bonuses
+
+        rows = await my_bonuses(db, user)
+        award = next((r for r in rows if int(r.id) == int(draft.order_id)), None)
+        url = str((award.reward_payload or {}).get("download_url") or "") if award is not None else ""
+        if not url:
+            raise HTTPException(status_code=404, detail="Bonus materialı yoxdur")
+        return _done(f"Bonus materialı açıldı: {url}", "/bonuses", "Bonuslar")
+    if key == "own_look":
+        from app.routers.student_portal import my_student_profile
+
+        profile = await my_student_profile(user, db)
+        rows = list(getattr(profile, "results", None) or [])
+        latest = rows[0] if rows else None
+        title = getattr(latest, "exam_title", "") if latest is not None else ""
+        extra = f" Son: {title}." if title else ""
+        return _done(f"Öz nəticələriniz hazırlandı. {len(rows)} nəticə.{extra}", "/neticelerim", "Nəticələr")
     if key == "set_file":
         from app.routers.ai_brain_sets import export_pdf
 

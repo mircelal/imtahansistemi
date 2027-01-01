@@ -4138,6 +4138,51 @@ def test_voice_gap_exports_wait_for_confirm():
                 content = await walk("Məzmun yazısının canlı önbaxışı", ["Elan №1"])
                 content_done = await say("Bəli, yaz")
                 assert "önbaxışı" in content_done.answer
+
+                from app.models.entities import (
+                    AiBrainBookPage,
+                    AiBrainSample,
+                    BonusReward,
+                    BookletCatalogItem,
+                    BookletCourseEntitlement,
+                    BookletOrder,
+                    StudentBonusAward,
+                )
+
+                db.add(BookletCatalogItem(id=1, session_id=1, exam_id=1, exam_type_slug="sinaq", grade_level=6, title="PDF", object_key="s"))
+                db.add(BookletOrder(id=1, course_id=1, catalog_item_id=1, status="confirmed"))
+                db.add(BookletCourseEntitlement(id=1, course_id=1, catalog_item_id=1, order_id=1))
+                db.add(AiBrainBookPage(id=1, book_id=1, page_no=1, content="Oxunmuş mətn", method="text"))
+                db.add(AiBrainSample(id=1, title="Nümunə", format="buraxilis_9", original_filename="n.pdf", object_key="s"))
+                db.add(BonusReward(id=1, title="Material", reward_type="other", payload_json={"download_url": "https://example.test/m"}))
+                db.add(StudentBonusAward(id=1, student_id=1, reward_id=1, source="manual", status="awarded"))
+                await db.commit()
+
+                acq = await hold("Əldə edilmiş PDF kitabçaya baxış", ["Hüquq №1"])
+                assert "Yazılsın" in acq.answer
+
+                ext = await hold("Xarici kitabça önizləməsi", ["Sınaq №1"])
+                assert "Yazılsın" in ext.answer
+
+                printed = await hold("Kurs sual kitabçasının çapı", ["Sınaq №1", "Kurs №1"])
+                assert "Yazılsın" in printed.answer
+
+                seats = await walk("Oturacaq siyahısının çapı", ["Kurs №1"])
+                seats_done = await say("Bəli, yaz")
+                assert "Oturacaq" in seats_done.answer
+
+                read = await walk("Dərslik səhifəsinin oxunmuş mətninə baxış", ["Dərslik №1", "1"])
+                read_done = await say("Bəli, yaz")
+                assert "Oxunmuş" in read_done.answer
+
+                sample = await hold("Nümunə imtahan səhifəsinə baxış", ["Nümunə №1", "1"])
+                assert "Yazılsın" in sample.answer
+
+                bonus = await hold("Şagird bonus materialını açmaq", ["Bonus №1"])
+                assert "Yazılsın" in bonus.answer
+
+                own = await hold("Şagirdin öz nəticələrinə baxış", [])
+                assert "Yazılsın" in own.answer
         finally:
             await engine.dispose()
 
