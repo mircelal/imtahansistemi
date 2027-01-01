@@ -4049,6 +4049,95 @@ def test_voice_gap_exports_wait_for_confirm():
                 if "Hansı" in design.answer:
                     design = await say("Köhnə şablon №1")
                 assert "Yazılsın" in design.answer
+                await say("Ləğv et")
+
+                from app.models.entities import AiBrainAsset, AiBrainBook, AiBrainSetItem, ContentPost, EssayTaskAssignment, ExamSession, ExamTopicPack, ScanSession
+
+                db.add(ExamTopicPack(id=1, title="Paket", raw_text="Mövzu", structured_json={}))
+                db.add(ContentPost(id=1, kind="blog", title="Elan", summary="Qısa", body="Mətn", is_published=True, created_by_id=1))
+                db.add(ExamSession(id=1, title="Payız"))
+                db.add(ScanSession(id=1, exam_id=1, operator_id=1))
+                db.add(ScanResult(id=1, session_id=1, student_id=1, image_path="x.jpg", detected_answers={}))
+                db.add(AiBrainBook(id=1, title="Dərslik", subject="riyaziyyat", page_count=2))
+                db.add(AiBrainAsset(id=1, book_id=1, kind="image", page_no=1, title="Sxem"))
+                db.add(AiBrainSetItem(id=1, set_id=1, number=1, section="A", qtype="mcq", target="ai", stem="Sual", image_url="/api/media/questions/a.png"))
+                db.add(EssayTaskAssignment(id=1, exam_id=1, item_id="q1", question_number=1))
+                await db.commit()
+
+                async def walk(phrase, answers):
+                    asked = await say(phrase)
+                    for ans in answers:
+                        if "Yazılsın" in asked.answer:
+                            break
+                        asked = await say(ans)
+                    assert "Yazılsın" in asked.answer, asked.answer
+                    return asked
+
+                async def hold(phrase, answers):
+                    asked = await walk(phrase, answers)
+                    await say("Ləğv et")
+                    return asked
+
+                filt = await walk("Admin bilet satışları CSV-nin səhifə süzgəci", ["Hamısı", "Hamısı", "6", "Azərbaycan", "Təsdiq", "Hamısı"])
+                filt_done = await say("Bəli, yaz")
+                assert "CSV" in filt_done.answer
+
+                course_csv = await walk("Kurs satışları CSV-nin səhifə süzgəci", ["Kurs №1", "Hamısı", "6", "Azərbaycan", "Hamısı"])
+                course_done = await say("Bəli, yaz")
+                assert "CSV" in course_done.answer
+
+                poster = await walk("Mövzu afişasının canlı HTML önizləməsi", ["Paket №1"])
+                poster_done = await say("Bəli, yaz")
+                assert "HTML" in poster_done.answer
+
+                look = await hold("Mövzu afişası PNG-nin önizləmədə seçilmiş dizaynı və qeydi", ["Paket №1", "Yaşıl və Qızılı", "Qeyd"])
+                assert "Yazılsın" in look.answer
+
+                brand = await hold("Admin mövzu afişasının kurs brendi seçimi", ["Paket №1", "Kurs №1"])
+                assert "Yazılsın" in brand.answer
+
+                two_doc = await hold("Sənəd səhifəsindəki 2 sütunlu sual kitabçası PDF-inin müəssisə, imtahan kodu, müddət və qeyd sətirləri", ["Sınaq №1", "A", "Standart"])
+                assert "Yazılsın" in two_doc.answer
+
+                html_doc = await hold("Sənəd səhifəsindəki canlı HTML preview-in müəssisə, imtahan kodu, müddət, qeyd və sütun parametrləri", ["Sınaq №1", "A", "Standart", "2"])
+                assert "Yazılsın" in html_doc.answer
+
+                view = await hold("Kurs sual kitabçasına qorunan baxış", ["Sınaq №1", "Kurs №1"])
+                assert "Yazılsın" in view.answer
+
+                cover = await hold("Satılmış bilet üz qapağına baxış", ["Kurs №1", "Əli №1"])
+                assert "Yazılsın" in cover.answer
+
+                sess = await hold("İmtahan quruluşu hazır kart PDF-inin sessiya seçimi", ["Sınaq №1", "Payız №1"])
+                assert "Yazılsın" in sess.answer
+
+                exam_png = await hold("İmtahan addımındakı cavab kartının canlı PNG önizləməsi", ["Sınaq №1", "Köhnə şablon №1"])
+                assert "Yazılsın" in exam_png.answer
+
+                dz_png = await hold("Dizaynerdə cari kanvasın canlı PNG önizləməsi", ["Köhnə şablon №1"])
+                assert "Yazılsın" in dz_png.answer
+
+                scan = await hold("Skan kart şəklinə baxış", ["1"])
+                assert "Yazılsın" in scan.answer
+
+                page = await hold("Dərslik səhifə şəklinə baxış", ["Dərslik №1", "1"])
+                assert "Yazılsın" in page.answer
+
+                asset = await hold("Dərslikdən çıxarılmış şəklə baxış", ["Sxem №1"])
+                assert "Yazılsın" in asset.answer
+
+                item = await hold("AI dəst sual şəklinə baxış", ["Dəst №1", "Sual №1"])
+                assert "Yazılsın" in item.answer
+
+                crop = await hold("Açıq sual kəsim şəklinə baxış", ["Tapşırıq №1"])
+                assert "Yazılsın" in crop.answer
+
+                review = await hold("Şagird skan cəhdinin cavablarına baxış", ["Sınaq №1", "1"])
+                assert "Yazılsın" in review.answer
+
+                content = await walk("Məzmun yazısının canlı önbaxışı", ["Elan №1"])
+                content_done = await say("Bəli, yaz")
+                assert "önbaxışı" in content_done.answer
         finally:
             await engine.dispose()
 

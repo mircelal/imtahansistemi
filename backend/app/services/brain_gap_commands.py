@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.entities import (
+    AiBrainAsset,
     AiBrainBook,
     AiBrainMaterial,
     AiBrainSample,
@@ -395,6 +396,24 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("set_file", (r"dest", r"pdf", r"endir"), "set", "text", "Növ: student, teacher və ya key."),
     ("admit_jpg", (r"giris", r"bilet", r"jpg"), "order", "none", ""),
     ("set_ok", (r"dest", r"tesdiq"), "set", "text", "Növ: PDF, Word və ya Excel. student, teacher və ya key."),
+    ("adm_fcsv", (r"admin", r"bilet", r"csv", r"suzgec"), "", "none", ""),
+    ("crs_fcsv", (r"kurs", r"satis", r"csv", r"suzgec"), "course", "none", ""),
+    ("af_html", (r"afisa", r"html|onizleme"), "pack", "none", ""),
+    ("af_look", (r"afisa", r"png", r"dizayn|qeyd|onizleme"), "pack", "none", ""),
+    ("af_brand", (r"afisa", r"brend"), "pack,course", "none", ""),
+    ("bkl_2cd", (r"sened|muessise", r"2|iki", r"sutun", r"pdf"), "exam", "none", ""),
+    ("html_doc", (r"sened|muessise", r"html|preview", r"sutun|parametr"), "exam", "none", ""),
+    ("bkv_page", (r"kurs", r"kitabca", r"qorunan|baxis"), "exam,course", "none", ""),
+    ("cov_view", (r"satilmis|bilet", r"uz", r"baxis"), "course,order", "none", ""),
+    ("png_exam", (r"imtahan", r"cavab\s*kart", r"png"), "exam", "none", ""),
+    ("png_dz", (r"dizayner", r"png|kanvas"), "preset", "none", ""),
+    ("skn_img", (r"skan", r"kart", r"sekl"), "", "int", "Skan nəticə nömrəsini yazın."),
+    ("pg_img", (r"dersli", r"sehife", r"sekl"), "book", "int", "Səhifə nömrəsini yazın."),
+    ("as_img", (r"dersli", r"cixar", r"sekl"), "", "none", ""),
+    ("ds_img", (r"dest", r"sual", r"sekl"), "set,setitem", "none", ""),
+    ("crp_img", (r"aciq\s*sual", r"kesim"), "task", "none", ""),
+    ("rev_scan", (r"skan", r"cehd", r"cavab"), "exam", "int", "Skan nəticə nömrəsini yazın."),
+    ("cnt_prev", (r"mezmun|xeber", r"onbaxis|onizleme"), "post", "none", ""),
 ]
 
 
@@ -536,6 +555,126 @@ def _doc_fields(text: str) -> dict | None:
     }
 
 
+def _poster_theme(text: str) -> str | None:
+    from app.services.exam_topic_poster import POSTER_THEMES
+
+    n = norm_az(text)
+    for key, meta in POSTER_THEMES.items():
+        if key in n or norm_az(str(meta.get("label") or "")) in n:
+            return key
+    if "yasil" in n or "qizil" in n:
+        return "emerald_gold"
+    if "mavi" in n:
+        return "royal_blue"
+    return None
+
+
+def _csv_status(text: str):
+    n = norm_az(text)
+    if re.search(r"hamisi|butun", n):
+        return ""
+    if re.search(r"gozle|pending", n):
+        return "pending"
+    if re.search(r"tesdiq|confirmed", n):
+        return "confirmed"
+    if re.search(r"legv|cancel", n):
+        return "cancelled"
+    return None
+
+
+async def _csv_filters(db, user, draft, text, pending, key: str):
+    phrase = str(_x(draft).get("phrase") or "")
+    answering = pending is not None and draft.stage == "value"
+    n = norm_az(text)
+    used = False
+    if key == "adm_fcsv" and "course" not in _x(draft):
+        can = answering and not used
+        if can and re.search(r"hamisi|butun", n):
+            _sx(draft, course=0)
+            used = True
+        elif can:
+            ask = await _need_course(db, user, draft, text, _PREFIX, "Hansı kurs?")
+            if draft.course_id:
+                _sx(draft, course=int(draft.course_id))
+                used = True
+            elif ask and "Hamısı" not in str(getattr(ask, "answer", "")):
+                return ask
+        if "course" not in _x(draft):
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Hansı kurs? Hamısı üçün hamısı yazın.", "Kurs?", ["Hamısı", "Ləğv et"])
+    if "exam" not in _x(draft):
+        can = answering and not used
+        if can and re.search(r"hamisi|butun", n):
+            _sx(draft, exam=0)
+            used = True
+        elif can:
+            exam, ask = await _pick_exam(db, user, draft, text, _PREFIX, "Hansı imtahan?")
+            if draft.exam_id:
+                _sx(draft, exam=int(draft.exam_id))
+                used = True
+            elif ask:
+                return ask
+        if "exam" not in _x(draft):
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Hansı imtahan? Hamısı üçün hamısı yazın.", "İmtahan?", ["Hamısı", "Ləğv et"])
+    if "grade" not in _x(draft):
+        can = answering and not used
+        grade = _cover_grade(phrase) or (_cover_grade(n) if can else None) or (int(n) if can and re.fullmatch(r"([1-9]|1[01])", n) else None)
+        if grade is None and can and re.search(r"hamisi|butun", n):
+            grade = 0
+        if grade is None:
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Hansı sinif? Hamısı üçün hamısı yazın.", "Sinif?", ["Hamısı", "Ləğv et"])
+        if can:
+            used = True
+        _sx(draft, grade=grade or 0)
+    if "section" not in _x(draft):
+        can = answering and not used
+        section = _cover_section(phrase) or (_cover_section(n) if can else None)
+        if section is None and can and re.search(r"hamisi|butun", n):
+            section = ""
+        if section is None:
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Hansı bölmə? Azərbaycan, rus və ya hamısı.", "Bölmə?", ["Azərbaycan", "Rus", "Hamısı"])
+        if can:
+            used = True
+        _sx(draft, section=section or "")
+    if key == "adm_fcsv" and "status" not in _x(draft):
+        can = answering and not used
+        status = _csv_status(phrase) or (_csv_status(n) if can else None)
+        if status is None:
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Hansı status? Hamısı, gözləyir, təsdiq və ya ləğv.", "Status?", ["Hamısı", "Təsdiq", "Gözləyir"])
+        if can:
+            used = True
+        _sx(draft, status=status)
+    if "search" not in _x(draft):
+        can = answering and not used
+        if can:
+            _sx(draft, search="" if re.search(r"hamisi|butun", n) else text.strip()[:120])
+            used = True
+        else:
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Axtarış sözünü yazın. Hamısı üçün hamısı yazın.", "Axtarış?", ["Hamısı"])
+    if "dates" not in _x(draft) and re.search(r"tarix", phrase):
+        can = answering and not used
+        if can and re.search(r"hamisi|butun", n):
+            _sx(draft, dates="")
+        elif can:
+            days = re.findall(r"\d{4}-\d{2}-\d{2}", text)
+            if len(days) >= 1:
+                _sx(draft, dates=",".join(days[:2]))
+            else:
+                draft.stage = "value"
+                return _ask(_PREFIX, draft, "Tarixi 2026-01-01,2026-01-31 kimi yazın. Hamısı üçün hamısı yazın.", "Tarix?", ["Hamısı"])
+        else:
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Tarixi 2026-01-01,2026-01-31 kimi yazın. Hamısı üçün hamısı yazın.", "Tarix?", ["Hamısı"])
+    elif "dates" not in _x(draft):
+        _sx(draft, dates="")
+    return None
+
+
 def _sale_lang(text: str) -> str | None:
     if "ingilis" in text:
         return "ingilis"
@@ -575,6 +714,8 @@ def _match(norm: str):
             continue
         if spec[0] == "booklet_docx" and re.search(r"sened|muessise", norm):
             continue
+        if spec[0] == "bkl_doc" and re.search(r"2|iki", norm) and re.search(r"sutun", norm):
+            continue
         if spec[0] == "bkl_cover" and re.search(r"sened|\bdim\b", norm):
             continue
         if spec[0] == "preset_pdf" and re.search(r"dizayner", norm):
@@ -596,6 +737,22 @@ def _match(norm: str):
         if spec[0] == "sale_jpg" and not re.search(r"jpg", norm):
             continue
         if spec[0] == "set_ok" and re.search(r"pdf|word|excel|docx|xlsx|endir", norm):
+            continue
+        if spec[0] == "adm_csv" and re.search(r"suzgec", norm):
+            continue
+        if spec[0] == "crs_csv" and re.search(r"suzgec", norm):
+            continue
+        if spec[0] == "poster_png" and re.search(r"dizayn|qeyd|onizleme|html|brend", norm):
+            continue
+        if spec[0] == "bkl_2c" and re.search(r"sened|muessise", norm):
+            continue
+        if spec[0] == "bkl_html" and re.search(r"sened|muessise|sutun", norm):
+            continue
+        if spec[0] == "view_token" and re.search(r"qorunan|sual", norm):
+            continue
+        if spec[0] == "sheet_prev" and re.search(r"png", norm):
+            continue
+        if spec[0] == "af_html" and re.search(r"png", norm):
             continue
         hits.append(spec)
     return hits[0] if hits else None
@@ -865,7 +1022,7 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         ask = await _need_course(db, user, draft, text if pending is None or draft.stage == "course" else "", _PREFIX, "Hansı kurs?")
         if ask:
             return ask
-    if spec[0] in {"bkl_pdf", "bkl_2c", "bkl_cover", "booklet_docx", "bkl_html", "bkl_doc", "bkl_dim"} and draft.exam_id and not draft.body:
+    if spec[0] in {"bkl_pdf", "bkl_2c", "bkl_2cd", "bkl_cover", "booklet_docx", "bkl_html", "html_doc", "bkl_doc", "bkl_dim"} and draft.exam_id and not draft.body:
         from app.services.booklet_layout_spec import resolve_booklet_config
 
         exam_row = await db.get(Exam, int(draft.exam_id))
@@ -896,7 +1053,7 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
                 return _ask(_PREFIX, draft, "PDF və ya Word?", "Növ?", ["PDF", "Word"])
         else:
             _sx(draft, fmt="word" if re.search(r"word|docx", phrase) else "pdf")
-    if spec[0] in {"bkl_doc", "bkl_dim"} and draft.exam_id and draft.body and "inst" not in _x(draft):
+    if spec[0] in {"bkl_doc", "bkl_dim", "bkl_2cd", "html_doc"} and draft.exam_id and draft.body and "inst" not in _x(draft):
         answering = pending is not None and draft.stage == "value"
         parsed = _doc_fields(text) if answering else None
         if parsed is None:
@@ -1012,6 +1169,113 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         exam_row = await db.get(Exam, int(draft.exam_id))
         if exam_row is None or not _ready_card_name(exam_row):
             return BrainActionResult(answer="Bu imtahanın hazır kartı yoxdur.", spoken_text="Kart yoxdur.")
+        if re.search(r"sessiya", str(_x(draft).get("phrase") or "")) and "session" not in _x(draft):
+            rows = list((await db.scalars(select(ExamSession).order_by(ExamSession.id.desc()).limit(12))).all())
+            answering = pending is not None and draft.stage == "value"
+            n = norm_az(text)
+            num = re.search(r"\b(\d+)\b", text)
+            hit = next((r for r in rows if (num and r.id == int(num.group(1))) or n in norm_az(r.title)), None) if answering else None
+            if hit:
+                _sx(draft, session=hit.id)
+            elif answering and re.search(r"hamisi|butun|yox", n):
+                _sx(draft, session=0)
+            elif len(rows) == 1:
+                _sx(draft, session=rows[0].id)
+            if "session" not in _x(draft):
+                if not rows:
+                    _sx(draft, session=0)
+                else:
+                    draft.stage = "value"
+                    return _ask(_PREFIX, draft, "Hansı sessiya? Hamısı üçün hamısı yazın.", "Sessiya?", [f"{r.title} №{r.id}" for r in rows[:6]] + ["Hamısı"])
+    if spec[0] in {"adm_fcsv", "crs_fcsv"}:
+        ask = await _csv_filters(db, user, draft, text, pending, spec[0])
+        if ask:
+            return ask
+    if spec[0] in {"af_html", "af_look", "af_brand"} and draft.order_id and "theme" not in _x(draft) and spec[0] != "af_brand":
+        answering = pending is not None and draft.stage == "value"
+        theme = _poster_theme(text) if answering or pending is None else None
+        if theme is None and answering and re.search(r"standart|hamisi", norm_az(text)):
+            theme = ""
+        if theme is None and spec[0] == "af_html" and not re.search(r"dizayn|tema", str(_x(draft).get("phrase") or "")):
+            theme = ""
+        if theme is None:
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Hansı dizayn? Standart üçün standart yazın.", "Dizayn?", ["Standart", "Yaşıl və Qızılı", "Klassik Mavi"])
+        _sx(draft, theme=theme)
+        if spec[0] == "af_look" or "qeyd" in str(_x(draft).get("phrase") or ""):
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Qeydi yazın. Boş üçün boş yazın.", "Qeyd?", ["Boş"])
+    if spec[0] in {"af_html", "af_look"} and draft.order_id and "theme" in _x(draft) and "note" not in _x(draft):
+        answering = pending is not None and draft.stage == "value"
+        if answering:
+            _sx(draft, note="" if re.search(r"bos|standart|yox", norm_az(text)) else text.strip()[:300])
+        elif spec[0] == "af_html" and "qeyd" not in str(_x(draft).get("phrase") or ""):
+            _sx(draft, note="")
+        else:
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Qeydi yazın. Boş üçün boş yazın.", "Qeyd?", ["Boş"])
+    if spec[0] == "html_doc" and draft.exam_id and draft.body and "inst" in _x(draft) and "cols" not in _x(draft):
+        answering = pending is not None and draft.stage == "value"
+        n = norm_az(text)
+        cols = 2 if answering and re.search(r"\b2\b|iki", n) else 1 if answering and re.search(r"\b1\b|bir", n) else None
+        if cols is None and re.search(r"\b2\b|iki", str(_x(draft).get("phrase") or "")):
+            cols = 2
+        if cols is None and not re.search(r"sutun", str(_x(draft).get("phrase") or "")):
+            cols = 1
+        if cols is None:
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Neçə sütun? 1 və ya 2.", "Sütun?", ["1", "2"])
+        _sx(draft, cols=cols)
+    if spec[0] == "as_img" and draft.order_id is None:
+        rows = list((await db.scalars(select(AiBrainAsset).where(AiBrainAsset.kind == "image").order_by(AiBrainAsset.id.desc()).limit(20))).all())
+        num = re.search(r"\b(\d+)\b", text)
+        hit = next((r for r in rows if num and r.id == int(num.group(1))), None) if pending is not None and draft.stage == "asset" else None
+        if hit:
+            draft.order_id = hit.id
+            draft.name = hit.title or f"Şəkil {hit.id}"
+        elif len(rows) == 1:
+            draft.order_id = rows[0].id
+            draft.name = rows[0].title or f"Şəkil {rows[0].id}"
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="Çıxarılmış şəkil yoxdur.", spoken_text="Şəkil yoxdur.")
+            draft.stage = "asset"
+            return _ask(_PREFIX, draft, "Hansı çıxarılmış şəkil?", "Şəkil?", [f"{r.title or 'Şəkil'} №{r.id}" for r in rows[:6]])
+    if spec[0] == "png_exam" and draft.exam_id and draft.order_id is None:
+        exam_row = await db.get(Exam, int(draft.exam_id))
+        if exam_row is not None and exam_row.answer_sheet_preset_id:
+            draft.order_id = int(exam_row.answer_sheet_preset_id)
+        elif exam_row is not None:
+            rows = list((await db.scalars(select(AnswerSheetLayoutPreset).order_by(AnswerSheetLayoutPreset.id.desc()).limit(12))).all())
+            num = re.search(r"\b(\d+)\b", text)
+            hit = next((r for r in rows if (num and r.id == int(num.group(1))) or norm_az(text) in norm_az(r.name)), None) if pending is not None and draft.stage == "value" else None
+            if hit:
+                draft.order_id = hit.id
+            elif len(rows) == 1:
+                draft.order_id = rows[0].id
+            if draft.order_id is None:
+                if not rows:
+                    return BrainActionResult(answer="Cavab kartı şablonu yoxdur.", spoken_text="Şablon yoxdur.")
+                draft.stage = "value"
+                return _ask(_PREFIX, draft, "Hansı şablon?", "Şablon?", [f"{r.name} №{r.id}" for r in rows[:6]])
+    if spec[0] in {"skn_img", "rev_scan"} and not draft.body:
+        q = select(ScanResult).order_by(ScanResult.id.desc()).limit(20)
+        if spec[0] == "rev_scan" and draft.exam_id:
+            q = select(ScanResult).join(ScanSession, ScanResult.session_id == ScanSession.id).where(ScanSession.exam_id == int(draft.exam_id)).order_by(ScanResult.id.desc()).limit(20)
+        if user.role == UserRole.STUDENT and user.linked_student_id:
+            q = q.where(ScanResult.student_id == int(user.linked_student_id))
+        rows = list((await db.scalars(q)).all())
+        num = re.search(r"\b(\d+)\b", text)
+        hit = next((r for r in rows if num and r.id == int(num.group(1))), None) if pending is not None and draft.stage == "value" else None
+        if hit:
+            draft.body = str(hit.id)
+        elif len(rows) == 1:
+            draft.body = str(rows[0].id)
+        if not draft.body:
+            if not rows:
+                return BrainActionResult(answer="Skan nəticəsi yoxdur.", spoken_text="Nəticə yoxdur.")
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Hansı skan nəticəsi?", "Nəticə?", [f"Nəticə №{r.id}" for r in rows[:6]])
     if spec[0] == "dev_unreg" and not draft.body:
         devices = list((await db.scalars(select(StudentDevice).where(StudentDevice.user_id == user.id, StudentDevice.is_active.is_(True)).order_by(StudentDevice.id.desc()))).all())
         if pending is not None and draft.stage == "value":
@@ -1068,6 +1332,24 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         "set_file": "dəst PDF faylı",
         "admit_jpg": "giriş bileti JPG",
         "set_ok": "dəst yalnız təsdiqlənənlər",
+        "adm_fcsv": "süzgəcli admin bilet satışları CSV",
+        "crs_fcsv": "süzgəcli kurs satışları CSV",
+        "af_html": "mövzu afişası HTML önizləmə",
+        "af_look": "seçilmiş dizaynlı mövzu afişası PNG",
+        "af_brand": "kurs brendli mövzu afişası",
+        "bkl_2cd": "sənəd 2 sütunlu sual kitabçası PDF",
+        "html_doc": "sənəd HTML preview",
+        "bkv_page": "kurs sual kitabçası qorunan baxış",
+        "cov_view": "satılmış bilet üz qapağı baxış",
+        "png_exam": "imtahan cavab kartı PNG önizləmə",
+        "png_dz": "dizayner canlı PNG önizləmə",
+        "skn_img": "skan kart şəkli",
+        "pg_img": "dərslik səhifə şəkli",
+        "as_img": "dərslikdən çıxarılmış şəkil",
+        "ds_img": "dəst sual şəkli",
+        "crp_img": "açıq sual kəsim şəkli",
+        "rev_scan": "şagird skan cəhdi cavabları",
+        "cnt_prev": "məzmun yazısı önbaxış",
     }.get(spec[0], spec[0]))
     return _ask(_PREFIX, draft, f"Yazılsın: {shown}?", "Yazım?", ["Bəli, yaz", "Ləğv et"])
 
@@ -2277,7 +2559,7 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
 
         await ensure_course_kassa_ticket(int(draft.course_id), KassaEnsureIn(exam_id=int(draft.exam_id), price_amount=float(val)), db, user)
         return _done("Kassa bileti qiymətlə hazırlandı.", f"/courses/{draft.course_id}", "Kassa")
-    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_html", "bkl_doc", "bkl_dim", "dz_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "set_file", "admit_jpg", "set_ok"}:
+    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_2cd", "bkl_html", "html_doc", "bkl_doc", "bkl_dim", "dz_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "adm_fcsv", "crs_fcsv", "set_file", "admit_jpg", "set_ok", "af_html", "af_look", "af_brand", "bkv_page", "cov_view", "png_exam", "png_dz", "skn_img", "pg_img", "as_img", "ds_img", "crp_img", "rev_scan", "cnt_prev"}:
         return await _export(db, user, draft, key, val)
     if key == "se_create_x":
         pass
@@ -2519,11 +2801,13 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
         kind_runs = [row for row in (runs or []) if isinstance(row, dict)]
         title = str(gc.get("answer_card_title") or "").strip() or None
         subtitle = str(gc.get("answer_card_subtitle") or "").strip() or None
+        session_id = int(_x(draft).get("session") or 0) or None
         await catalog_card_pdf(
             CatalogCardPdfBody(
                 card_name=_ready_card_name(exam_row),
                 kind_runs=kind_runs,
                 question_count=int(exam_row.question_count or 0) if exam_row is not None else 0,
+                session_id=session_id,
                 header_title=title,
                 header_subtitle=subtitle,
             ),
@@ -2609,6 +2893,151 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
 
         await list_course_sales(int(draft.course_id), None, None, None, None, None, None, None, None, None, 100, 0, db, user)
         return _done("Kurs satışları CSV hazırlandı.", f"/courses/{draft.course_id}?tab=sales", "Satış")
+    if key in {"adm_fcsv", "crs_fcsv"}:
+        extra = _x(draft)
+        grade = int(extra.get("grade") or 0) or None
+        section = extra.get("section") if extra.get("section") in {"az", "rus"} else None
+        search = str(extra.get("search") or "") or None
+        exam_id = int(extra.get("exam") or 0) or None
+        days = [p for p in str(extra.get("dates") or "").split(",") if p]
+        date_from = datetime.fromisoformat(days[0]) if days else None
+        date_to = datetime.fromisoformat(days[1]) if len(days) > 1 else None
+        if key == "adm_fcsv":
+            from app.models.entities import TicketOrderStatus
+            from app.routers.admin_ticket_orders import list_admin_ticket_orders
+
+            status = {"pending": TicketOrderStatus.PENDING, "confirmed": TicketOrderStatus.CONFIRMED, "cancelled": TicketOrderStatus.CANCELLED}.get(str(extra.get("status") or ""))
+            course_id = int(extra.get("course") or 0) or None
+            await list_admin_ticket_orders(course_id, exam_id, status, date_from, date_to, grade, section, None, None, search, 200, 0, db, user)
+            return _done("Süzgəcli admin bilet satışları CSV hazırlandı.", "/admin/ticket-sales", "Satış")
+        from app.routers.tickets import list_course_sales
+
+        await list_course_sales(int(draft.course_id), date_from, date_to, exam_id, grade, section, None, None, search, None, 100, 0, db, user)
+        return _done("Süzgəcli kurs satışları CSV hazırlandı.", f"/courses/{draft.course_id}?tab=sales", "Satış")
+    if key in {"af_html", "af_look", "af_brand"}:
+        extra = _x(draft)
+        theme = str(extra.get("theme") or "") or None
+        note = str(extra.get("note") or "") or None
+        course_id = int(draft.course_id) if draft.course_id else None
+        if key == "af_html":
+            from app.routers.exam_topics import admin_poster_html, manager_poster_html, student_poster_html
+
+            if user.role == UserRole.STUDENT:
+                await student_poster_html(int(draft.order_id), "post", db, user)
+            elif user.role == UserRole.ADMIN:
+                await admin_poster_html(int(draft.order_id), course_id, theme, "post", db, user)
+            else:
+                await manager_poster_html(int(draft.order_id), course_id, theme, "post", note, db, user)
+            return _done("Mövzu afişası HTML önizləmə hazırlandı.", "/topics", "Mövzular")
+        from app.routers.exam_topics import admin_poster_png, manager_poster_png, student_poster_png
+
+        if user.role == UserRole.STUDENT:
+            await student_poster_png(int(draft.order_id), "post", db, user)
+        elif user.role == UserRole.ADMIN:
+            await admin_poster_png(int(draft.order_id), course_id, theme, "post", db, user)
+        else:
+            await manager_poster_png(int(draft.order_id), course_id, theme, "post", note, db, user)
+        return _done("Kurs brendli mövzu afişası hazırlandı." if key == "af_brand" else "Seçilmiş dizaynlı mövzu afişası PNG hazırlandı.", "/topics", "Mövzular")
+    if key == "bkl_2cd":
+        from app.routers.exams import download_question_booklet_full
+
+        exam_row = await db.get(Exam, int(draft.exam_id))
+        extra = _x(draft)
+        variant = (val or "A").strip().upper()[:1] or "A"
+        duration = int(extra.get("dur") or 0) or None
+        await download_question_booklet_full(int(draft.exam_id), db, user, str(exam_row.description or "") if exam_row else "", str(extra.get("line1") or ""), str(extra.get("line2") or ""), str(extra.get("inst") or ""), str(extra.get("code") or ""), variant, duration, 2, True, True, "auto")
+        return _done("Sənəd 2 sütunlu sual kitabçası PDF hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    if key == "html_doc":
+        from app.routers.exams import preview_question_booklet_html
+
+        exam_row = await db.get(Exam, int(draft.exam_id))
+        extra = _x(draft)
+        variant = (val or "A").strip().upper()[:1] or "A"
+        duration = int(extra.get("dur") or 0) or None
+        await preview_question_booklet_html(int(draft.exam_id), db, user, str(exam_row.description or "") if exam_row else "", str(extra.get("line1") or ""), str(extra.get("line2") or ""), str(extra.get("inst") or ""), str(extra.get("code") or ""), variant, duration, int(extra.get("cols") or 1), True, True)
+        return _done("Sənəd HTML preview hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    if key == "bkv_page":
+        from app.routers.course_booklets import get_course_booklet_meta, get_course_booklet_page
+
+        meta = await get_course_booklet_meta(int(draft.exam_id), _req(), int(draft.course_id), db, user)
+        await get_course_booklet_page(int(draft.exam_id), 1, int(draft.course_id), 150, db, user)
+        pages = int(getattr(meta, "page_count", 0) or 0)
+        return _done(f"Kurs sual kitabçası qorunan baxış hazırlandı. {pages} səhifə.", f"/question-booklets", "Kitabça")
+    if key == "cov_view":
+        from app.routers.tickets import course_sale_cover_jpg
+
+        await course_sale_cover_jpg(int(draft.course_id), int(draft.order_id), db, user)
+        return _done("Satılmış bilet üz qapağı baxışı hazırlandı.", "/students", "Satış")
+    if key == "png_exam":
+        from app.routers.answer_sheets import preview_answer_sheet
+        from app.schemas.answer_sheets import AnswerSheetPreviewRequest
+
+        preset = int(draft.order_id) if draft.order_id else None
+        await preview_answer_sheet(AnswerSheetPreviewRequest(exam_id=int(draft.exam_id), layout_preset_id=preset, page_index=0), db, user)
+        return _done("İmtahan cavab kartı PNG önizləmə hazırlandı.", f"/exams/yarat?exam={draft.exam_id}", "İmtahan")
+    if key == "png_dz":
+        from app.routers.answer_sheets import preview_answer_sheet
+        from app.schemas.answer_sheets import AnswerSheetPreviewRequest
+
+        await preview_answer_sheet(AnswerSheetPreviewRequest(exam_id=0, layout_preset_id=int(draft.order_id), page_index=0), db, user)
+        return _done("Dizayner canlı PNG önizləmə hazırlandı.", "/designer", "Dizayner")
+    if key == "skn_img":
+        from app.routers.scans import get_result_image
+
+        await get_result_image(int(val), db, user)
+        return _done("Skan kart şəkli hazırlandı.", "/scan", "Skan")
+    if key == "pg_img":
+        from app.routers.ai_brain_books import page_image
+
+        await page_image(int(draft.order_id), int(val), _req(), 130, db, user)
+        return _done("Dərslik səhifə şəkli hazırlandı.", "/ai-brain", "AI Beyni")
+    if key == "as_img":
+        from app.routers.ai_brain_books import asset_image
+
+        await asset_image(int(draft.order_id), db, user)
+        return _done("Dərslikdən çıxarılmış şəkil hazırlandı.", "/ai-brain", "AI Beyni")
+    if key == "ds_img":
+        from app.routers.question_media import get_question_media
+
+        item = await db.get(AiBrainSetItem, int(draft.student_id))
+        name = str(getattr(item, "image_url", "") or "").rsplit("/", 1)[-1]
+        if not name:
+            raise HTTPException(status_code=404, detail="Sual şəkli yoxdur")
+        await get_question_media(name, user)
+        return _done("Dəst sual şəkli hazırlandı.", "/ai-brain", "AI Beyni")
+    if key == "crp_img":
+        from app.routers.open_questions import get_approval_task_crop_endpoint, get_my_marker_task_crop_endpoint
+
+        if user.role == UserRole.ADMIN:
+            await get_approval_task_crop_endpoint(int(draft.order_id), db, user)
+        else:
+            await get_my_marker_task_crop_endpoint(int(draft.order_id), db, user)
+        return _done("Açıq sual kəsim şəkli hazırlandı.", "/open-questions", "Yoxlama")
+    if key == "rev_scan":
+        from app.services.answer_review import build_scan_attempt_review
+
+        result = await db.get(ScanResult, int(val))
+        exam_row = await db.get(Exam, int(draft.exam_id))
+        if result is None or exam_row is None:
+            raise HTTPException(status_code=404, detail="Cəhd tapılmadı")
+        if user.role == UserRole.STUDENT:
+            from app.routers.student_portal import my_scan_attempt_review
+
+            review = await my_scan_attempt_review(int(draft.exam_id), int(val), user, db)
+        else:
+            review = await build_scan_attempt_review(db, exam=exam_row, scan_result=result)
+        items = review.get("questions") if isinstance(review, dict) else getattr(review, "questions", None)
+        count = len(items or [])
+        return _done(f"Şagird skan cəhdinin cavabları hazırlandı. {count} sual.", f"/exams", "Nəticə")
+    if key == "cnt_prev":
+        from app.routers.content import admin_list_content
+
+        await admin_list_content(user, db, None, None, "all", None)
+        row = await db.get(ContentPost, int(draft.order_id))
+        if row is None:
+            raise HTTPException(status_code=404, detail="Yazı tapılmadı")
+        preview = " — ".join(p for p in (row.title, row.summary or "", (row.body or "")[:180]) if p)
+        return _done(f"Məzmun önbaxışı: {preview}", "/admin/content", "Məzmun")
     if key == "set_file":
         from app.routers.ai_brain_sets import export_pdf
 
