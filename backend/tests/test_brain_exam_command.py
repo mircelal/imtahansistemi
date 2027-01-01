@@ -4451,6 +4451,106 @@ def test_voice_gap_exports_wait_for_confirm(monkeypatch):
                 sets = await walk("AI beyin dəst siyahısına baxış", [])
                 sets_done = await say("Bəli, yaz")
                 assert "dəst" in sets_done.answer
+
+                from app.models.entities import CourseOperator
+
+                db.add(User(id=4, email="op@local.az", password_hash="x", full_name="Nigar", role=UserRole.OPERATOR))
+                db.add(CourseOperator(course_id=1, operator_user_id=4))
+                exam_online = await db.get(Exam, 1)
+                exam_online.delivery_mode = "online"
+                exam_online.course_id = None
+                await db.commit()
+
+                hard = await walk("Dərslik çətinlik xülasəsinə baxış", [])
+                hard_done = await say("Bəli, yaz")
+                assert "çətinlik" in hard_done.answer
+
+                unread = await pupil_say("Şagird oxunmamış bildiriş sayına baxış")
+                assert "Yazılsın" in unread.answer
+                unread_done = await pupil_say("Bəli, yaz")
+                assert "bildiriş" in unread_done.answer
+
+                chat = await pupil_say("Şagird sual AI söhbətinə baxış")
+                if "Hansı" in chat.answer:
+                    chat = await pupil_say("Sual №21")
+                assert "Yazılsın" in chat.answer
+                chat_done = await pupil_say("Bəli, yaz")
+                assert "söhbət" in chat_done.answer
+
+                essays = await walk("Skan esse ballarına baxış", ["Nəticə №1"])
+                essays_done = await say("Bəli, yaz")
+                assert "esse" in essays_done.answer
+
+                course_ov = await walk("Kurs satış icmalına baxış", [])
+                course_ov_done = await say("Bəli, yaz")
+                assert "satış" in course_ov_done.answer
+
+                course_sales = await walk("Kurs satış siyahısına baxış", ["Kurs №1"])
+                course_sales_done = await say("Bəli, yaz")
+                assert "satış" in course_sales_done.answer
+
+                kassa = await walk("Kassa imtahanlarına baxış", ["Kurs №1"])
+                kassa_done = await say("Bəli, yaz")
+                assert "imtahan" in kassa_done.answer
+
+                admin_orders = await walk("Admin bilet sifarişlərinə baxış", [])
+                admin_orders_done = await say("Bəli, yaz")
+                assert "sifariş" in admin_orders_done.answer
+
+                free = await walk("Pulsuz bilet icazələrinə baxış", [])
+                free_done = await say("Bəli, yaz")
+                assert "icazə" in free_done.answer
+
+                tickets = await walk("Kurs biletlərinə baxış", ["Kurs №1"])
+                tickets_done = await say("Bəli, yaz")
+                assert "bilet" in tickets_done.answer
+
+                ticket_orders = await walk("Bilet sifarişlərinə baxış", ["Bilet №1"])
+                ticket_orders_done = await say("Bəli, yaz")
+                assert "sifariş" in ticket_orders_done.answer
+
+                sessions = await walk("İmtahan sessiyalarına baxış", [])
+                sessions_done = await say("Bəli, yaz")
+                assert "sessiya" in sessions_done.answer
+
+                course_exams = await walk("Kurs imtahanlarına baxış", ["Kurs №1"])
+                course_exams_done = await say("Bəli, yaz")
+                assert "imtahan" in course_exams_done.answer
+
+                market_exams = await pupil_say("Marketpleys kurs imtahanlarına baxış")
+                if "Hansı" in market_exams.answer:
+                    market_exams = await pupil_say("Kurs №1")
+                assert "Yazılsın" in market_exams.answer
+                market_exams_done = await pupil_say("Bəli, yaz")
+                assert "listing" in market_exams_done.answer
+
+                online_sessions = await pupil_say("Şagird onlayn sessiyalarına baxış")
+                assert "Yazılsın" in online_sessions.answer
+                online_sessions_done = await pupil_say("Bəli, yaz")
+                assert "sessiya" in online_sessions_done.answer
+
+                access = await pupil_say("Onlayn imtahan girişinə baxış")
+                if "Hansı" in access.answer:
+                    access = await pupil_say("Sınaq №1")
+                assert "Yazılsın" in access.answer
+                access_done = await pupil_say("Bəli, yaz")
+                assert "giriş" in access_done.answer
+
+                students = await walk("Kurs şagird siyahısına baxış", ["Kurs №1"])
+                students_done = await say("Bəli, yaz")
+                assert "şagird" in students_done.answer
+
+                op_sales = await walk("Operator satışlarına baxış", ["Kurs №1"])
+                op_sales_done = await say("Bəli, yaz")
+                assert "operator" in op_sales_done.answer
+
+                op_act = await walk("Operator fəaliyyətinə baxış", ["Kurs №1", "Nigar №4"])
+                op_act_done = await say("Bəli, yaz")
+                assert "fəaliyyət" in op_act_done.answer
+
+                platform = await walk("Platforma imtahanlarına baxış", ["Kurs №1"])
+                platform_done = await say("Bəli, yaz")
+                assert "imtahan" in platform_done.answer
         finally:
             await engine.dispose()
 
