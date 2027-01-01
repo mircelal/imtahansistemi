@@ -3790,3 +3790,78 @@ def test_voice_gap_writes_wait_for_confirm():
             await engine.dispose()
 
     asyncio.run(run())
+
+
+def test_voice_gap_four_writes_wait_for_confirm():
+    pytest.importorskip("aiosqlite")
+    from app.models.entities import StudentDevice, StudentNotification
+
+    async def run():
+        engine = create_async_engine("sqlite+aiosqlite://")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            Session = async_sessionmaker(engine, expire_on_commit=False)
+            async with Session() as db:
+                db.add(User(id=1, email="admin@local.az", password_hash="x", full_name="Admin", role=UserRole.ADMIN))
+                db.add(Course(id=1, name="Kurs", manager_id=1, is_active=True, can_create_own_exams=True))
+                db.add(ExamType(id=1, slug="custom", label="Fərdi", is_active=True))
+                db.add(ExamType(id=2, slug="sinif", label="Sinif", is_active=True))
+                db.add(Student(id=1, course_id=1, student_number="100001", full_name="Əli"))
+                db.add(User(id=2, email="sagird@local.az", password_hash="x", full_name="Əli", role=UserRole.STUDENT, linked_student_id=1))
+                db.add(StudentNotification(id=1, user_id=2, kind="news", title="Birinci", body="a", is_read=False))
+                db.add(StudentNotification(id=2, user_id=2, kind="news", title="İkinci", body="b", is_read=False))
+                db.add(StudentDevice(id=1, user_id=2, platform="web", push_token="token-bir-123", is_active=True))
+                db.add(ExamTicket(id=1, course_id=1, title="Bilet", price_amount=1))
+                db.add(TicketOrder(id=1, ticket_id=1, buyer_name="Əli", buyer_email="sagird@local.az", status=TicketOrderStatus.CONFIRMED, student_id=1))
+                await db.commit()
+                student = await db.get(User, 2)
+                admin = await db.get(User, 1)
+
+                async def say(user, text):
+                    res = await try_exam_create_command(db, user, text)
+                    assert res is not None, text
+                    db.add(SystemBrainMessage(user_id=user.id, role="local_assistant", content=pack_message_content(res.answer, res.cards)))
+                    await db.commit()
+                    return res
+
+                asked = await say(student, "Bildirişi oxundu et")
+                if "Hansı" in asked.answer:
+                    asked = await say(student, "Birinci №1")
+                assert "Yazılsın" in asked.answer
+                assert (await db.get(StudentNotification, 1)).is_read is False
+                done = await say(student, "Bəli, yaz")
+                assert "oxundu" in done.answer
+                assert (await db.get(StudentNotification, 1)).is_read is True
+                assert (await db.get(StudentNotification, 2)).is_read is False
+
+                dev = await say(student, "Cihazı çıxar")
+                assert "Yazılsın" in dev.answer
+                assert "token-bir-123" not in dev.answer
+                assert (await db.get(StudentDevice, 1)).is_active is True
+                gone = await say(student, "Bəli, yaz")
+                assert "çıxarıldı" in gone.answer
+                assert (await db.get(StudentDevice, 1)).is_active is False
+
+                ready = await say(admin, "Sərbəst imtahan yarat")
+                if "Hansı" in ready.answer:
+                    ready = await say(admin, "Kurs №1")
+                ready = await say(admin, "Sınaq, Riyaziyyat 20, İngilis 10")
+                assert "Yazılsın" in ready.answer
+                assert await db.scalar(select(func.count()).select_from(Exam)) == 0
+                made = await say(admin, "Bəli, yaz")
+                assert "yaradıldı" in made.answer
+                exam = await db.scalar(select(Exam).order_by(Exam.id.desc()))
+                assert exam is not None and exam.title == "Sınaq"
+                subjects = (exam.grading_config or {}).get("subjects") or []
+                assert [s.get("title") for s in subjects] == ["Riyaziyyat", "İngilis"]
+
+                cover = await say(admin, "Bilet kitabça üz qapağı")
+                cover = await say(admin, "1")
+                assert "Yazılsın" in cover.answer
+                pdf = await say(admin, "Bəli, yaz")
+                assert "hazırlandı" in pdf.answer
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())

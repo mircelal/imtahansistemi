@@ -58,6 +58,8 @@ from app.models.entities import (
     ScoringFormulaPreset,
     Student,
     StudentBonusAward,
+    StudentDevice,
+    StudentNotification,
     User,
     UserRole,
 )
@@ -143,6 +145,7 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("stu_profile", (r"kabinet", r"profil", r"deyis"), "", "text", "Sahə və dəyəri yazın: telefon, məktəb, sinif, dil, bio."),
     ("stu_prefs", (r"bildiris", r"ayar", r"deyis"), "", "text", "Açarı yazın: results, news, promos, broadcast, tickets. Sonra bəli/xeyr."),
     ("stu_nread", (r"bildiris", r"oxunmus"), "", "none", ""),
+    ("stu_nread1", (r"bildiris", r"oxundu"), "note", "none", ""),
     ("q_chat", (r"sual", r"ai\s*sohbet|sohbet"), "exam,qnum", "text", "Sualı yazın."),
     ("self_check", (r"ozunu\s*yoxla|yoxlama", r"cavab"), "exam", "text", "Variant və cavabları yazın. Məsələn: A 1C 2B."),
     ("online_enroll", (r"onlayn", r"yazil"), "exam", "none", ""),
@@ -236,7 +239,9 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("stock_pdf", (r"stok", r"pdf"), "stock", "none", ""),
     ("stock_kind", (r"stok", r"nov\s*kart"), "stock", "text", "Sual sayı və tipləri yazın."),
     ("sale_covers", (r"satis", r"kitabca\s*uz"), "course", "text", "Sifariş nömrələrini vergüllə yazın."),
+    ("admin_covers", (r"bilet|admin", r"kitabca\s*uz"), "", "text", "Sifariş nömrələrini vergüllə yazın."),
     ("book_print", (r"kitabca", r"cap", r"qeyd"), "exam,course", "none", ""),
+    ("dev_unreg", (r"cihaz", r"cixar|deaktiv|sil"), "", "none", ""),
     ("dev_reg", (r"cihaz", r"qeyd"), "", "text", "Platforma və push tokeni yazın."),
     ("dev_ver", (r"cihaz", r"versiya", r"deyis"), "", "text", "Versiyanı yazın."),
     ("logout", (r"\bcixis\b",), "", "none", ""),
@@ -343,7 +348,7 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("ai_gen_x", (r"\bai\b", r"sual", r"yarat", r"nov|cetinlik|fenn|dim"), "", "text", "Prompt və əlavəni yazın."),
     ("compose_x", (r"imtahan", r"sual", r"yig", r"say|nov|cetinlik|fenn"), "", "text", "Prompt və əlavəni yazın."),
     ("brain_gen_x", (r"ai\s*beyni", r"sual", r"yarat", r"sinif|movzu|cetinlik|nov|variant|fenn"), "", "text", "Fənn və əlavəni yazın."),
-    ("free_counts", (r"serbest", r"imtahan", r"fenn\s*say"), "", "text", "Fənn saylarını yazın."),
+    ("free_counts", (r"serbest", r"imtahan", r"yarat|fenn"), "course", "text", "Ad və fənn sayları. Məsələn: Sınaq, Riyaziyyat 20, İngilis 10"),
     ("child_x", (r"sessiya", r"sinif", r"elave", r"sual|kateqoriya|hesablama|variant|dim|etiket"), "session", "text", "Sinif və əlavəni yazın."),
     ("kassa_price", (r"kassa", r"bilet", r"qiymet"), "course,exam", "float", "Qiyməti yazın."),
 ]
@@ -377,6 +382,12 @@ def _match(norm: str):
         if spec[0] == "se_price" and re.search(r"kurs", norm):
             continue
         if spec[0] == "pf_formula" and re.search(r"fenn", norm):
+            continue
+        if spec[0] == "dev_reg" and re.search(r"cixar|deaktiv|sil", norm):
+            continue
+        if spec[0] == "admin_covers" and re.search(r"satis", norm):
+            continue
+        if spec[0] == "free_counts" and re.search(r"serbest\s*[2-4]", norm):
             continue
         hits.append(spec)
     return hits[0] if hits else None
@@ -492,6 +503,21 @@ async def _need(db, user, draft, text, pending, need: str):
             draft.stage = "item"
             return _ask(_PREFIX, draft, "Hansı dəst sualı?", "Sual?", [f"Sual №{r.number}" for r in items[:6]])
         return None
+    if need == "note" and draft.order_id is None:
+        rows = list((await db.scalars(select(StudentNotification).where(StudentNotification.user_id == user.id, StudentNotification.is_read.is_(False)).order_by(StudentNotification.id.desc()).limit(20))).all())
+        hits = _pick_hits(rows, raw if pending is None or draft.stage == "note" else "", lambda r: r.title)
+        if len(hits) == 1:
+            draft.order_id = hits[0].id
+            draft.name = hits[0].title
+        elif len(rows) == 1:
+            draft.order_id = rows[0].id
+            draft.name = rows[0].title
+        if draft.order_id is None:
+            if not rows:
+                return BrainActionResult(answer="Oxunmamış bildiriş yoxdur.", spoken_text="Bildiriş yoxdur.")
+            draft.stage = "note"
+            return _ask(_PREFIX, draft, "Hansı bildiriş oxunsun?", "Bildiriş?", [f"{r.title} №{r.id}" for r in rows[:6]])
+        return None
     if need not in catalog:
         return None
     model, label, field, title = catalog[need]
@@ -594,11 +620,24 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
             _sx(draft, **{need: picked})
         if need == "pack" and "session" in spec[2]:
             draft.order_id = None
+    if spec[0] == "dev_unreg" and not draft.body:
+        devices = list((await db.scalars(select(StudentDevice).where(StudentDevice.user_id == user.id, StudentDevice.is_active.is_(True)).order_by(StudentDevice.id.desc()))).all())
+        if pending is not None and draft.stage == "value":
+            hit = next((d for d in devices if text.strip() == str(d.id) or text.strip() == d.push_token), None)
+            if hit:
+                draft.body = hit.push_token
+        elif len(devices) == 1:
+            draft.body = devices[0].push_token
+        if not draft.body:
+            if not devices:
+                return BrainActionResult(answer="Aktiv cihaz yoxdur.", spoken_text="Cihaz yoxdur.")
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Hansı cihaz çıxsın?", "Cihaz?", [f"Cihaz №{d.id}" for d in devices[:6]])
     if not _take_value(draft, text, pending, spec[3]):
         draft.stage = "value"
         return _ask(_PREFIX, draft, spec[4] or "Dəyəri yazın.", "Dəyər?", ["Ləğv et"])
     draft.stage = "confirm"
-    shown = "gizli" if spec[3] == "secret" else (draft.body or draft.name or spec[0])
+    shown = "gizli" if spec[3] == "secret" or spec[0] == "dev_unreg" else (draft.body or draft.name or spec[0])
     return _ask(_PREFIX, draft, f"Yazılsın: {shown}?", "Yazım?", ["Bəli, yaz", "Ləğv et"])
 
 
@@ -921,6 +960,11 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
 
         await mark_all_notifications_read(user, db)
         return _done("Bildirişlər oxundu.", "/me", "Kabinet")
+    if key == "stu_nread1":
+        from app.routers.student_portal import mark_notification_read
+
+        await mark_notification_read(int(draft.order_id), user, db)
+        return _done("Bildiriş oxundu.", "/me", "Kabinet")
     if key == "q_chat":
         from app.routers.student_portal import post_question_ai_chat
         from app.schemas.question_ai import QuestionAIChatRequest
@@ -1272,11 +1316,25 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
 
         await course_sales_booklet_covers(int(draft.course_id), TicketOrderCoversRequest(order_ids=_ids(val) or [1]), db, user)
         return _done("Satış kitabça üzlükləri hazırlandı.", f"/courses/{draft.course_id}?tab=sales", "Satış")
+    if key == "admin_covers":
+        if user.role != UserRole.ADMIN:
+            return BrainActionResult(answer="Bilet üz qapağını administrator hazırlaya bilər.", spoken_text="İcazə yoxdur.")
+        from app.routers.admin_ticket_orders import admin_ticket_order_booklet_covers
+        from app.schemas.tickets import TicketOrderCoversRequest
+
+        await admin_ticket_order_booklet_covers(TicketOrderCoversRequest(order_ids=_ids(val) or [1]), db, user)
+        return _done("Bilet kitabça üz qapaqları hazırlandı.", "/admin/ticket-sales", "Satış")
     if key == "book_print":
         from app.routers.course_booklets import record_course_booklet_print
 
         await record_course_booklet_print(int(draft.exam_id), _req(), int(draft.course_id), db, user)
         return _done("Kitabça çapı qeyd olundu.", "/question-booklets", "Kitabça")
+    if key == "dev_unreg":
+        from app.routers.student_portal import unregister_device
+        from app.schemas.notifications import DeviceUnregister
+
+        await unregister_device(DeviceUnregister(push_token=val), user, db)
+        return _done("Cihaz çıxarıldı.", "/me", "Kabinet")
     if key in {"dev_reg", "dev_ver"}:
         from app.routers.student_portal import register_device
         from app.schemas.student_portal import StudentDeviceRegister
@@ -1748,6 +1806,25 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
             from app.schemas.ai_question_generate import AiCommitItem, AiCommitRequest
 
             await ai_commit_questions(AiCommitRequest(questions=[AiCommitItem(stem=val or "Sual")], subject_id=await _subject_id(db, val), exam_id=draft.exam_id, start_order_index=int(re.search(r"\d+", val).group(0)) if re.search(r"\d+", val) else None), db, user)
+        elif key == "free_counts":
+            from app.routers.course_exams import NewExamIn, SubjectIn, create_course_exam
+
+            subjects = []
+            title_bits = []
+            for part in [p.strip() for p in val.split(",") if p.strip()]:
+                hit = re.search(r"^(.*\S)\s+(\d{1,3})$", part)
+                if hit:
+                    subjects.append(SubjectIn(title=hit.group(1)[:80], count=int(hit.group(2))))
+                else:
+                    title_bits.append(part)
+            if not subjects:
+                return BrainActionResult(answer="Fənn və sual sayını yazın. Məsələn: Riyaziyyat 20.", spoken_text="Fənn sayı yoxdur.")
+            out = await create_course_exam(
+                NewExamIn(course_id=int(draft.course_id), title=(" ".join(title_bits) or "Sərbəst imtahan")[:200], format="serbest_1", subjects=subjects),
+                db,
+                user,
+            )
+            return _done(f"Sərbəst imtahan yaradıldı: №{out['exam_id']}.", f"/exams/yarat?exam={out['exam_id']}&wizardStep=2", "İmtahan")
         return _done("AI yazısı tamamlandı.", "/ai-brain", "AI")
     if key == "child_x":
         from app.routers.exam_sessions import add_children
