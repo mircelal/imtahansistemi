@@ -4368,6 +4368,89 @@ def test_voice_gap_exports_wait_for_confirm(monkeypatch):
                 mapped = await walk("İstifadəçi xəritəsinə baxış", [])
                 mapped_done = await say("Bəli, yaz")
                 assert "xəritəsi" in mapped_done.answer
+
+                bonuses = await pupil_say("Şagird bonuslarına baxış")
+                assert "Yazılsın" in bonuses.answer
+                bonuses_done = await pupil_say("Bəli, yaz")
+                assert "bonus" in bonuses_done.answer
+
+                topics = await pupil_say("Şagird imtahan mövzularına baxış")
+                assert "Yazılsın" in topics.answer
+                topics_done = await pupil_say("Bəli, yaz")
+                assert "mövzu" in topics_done.answer
+
+                packs = await walk("İmtahan mövzu paketlərinə baxış", [])
+                packs_done = await say("Bəli, yaz")
+                assert "paket" in packs_done.answer
+
+                wallet = await walk("Kurs balansına baxış", ["Kurs №1"])
+                wallet_done = await say("Bəli, yaz")
+                assert "balans" in wallet_done.answer
+
+                operators = await walk("Kurs operatorlarına baxış", ["Kurs №1"])
+                operators_done = await say("Bəli, yaz")
+                assert "operator" in operators_done.answer
+
+                profiles = await walk("Hesablama profillərinə baxış", [])
+                profiles_done = await say("Bəli, yaz")
+                assert "profil" in profiles_done.answer
+
+                sheets = await walk("Cavab vərəqi şablonlarına baxış", [])
+                sheets_done = await say("Bəli, yaz")
+                assert "şablon" in sheets_done.answer
+
+                sales = await walk("Bilet satış icmalına baxış", ["Kurs №1"])
+                sales_done = await say("Bəli, yaz")
+                assert "satış" in sales_done.answer
+
+                b2c = await walk("B2C imtahan satışlarına baxış", [])
+                b2c_done = await say("Bəli, yaz")
+                assert "B2C" in b2c_done.answer
+
+                orders = await walk("Kitabça satış sifarişlərinə baxış", ["Kurs №1"])
+                orders_done = await say("Bəli, yaz")
+                assert "sifariş" in orders_done.answer
+
+                pushes = await walk("Push bildiriş kampaniyalarına baxış", [])
+                pushes_done = await say("Bəli, yaz")
+                assert "kampaniya" in pushes_done.answer
+
+                rewards = await walk("Bonus mükafatlarına baxış", [])
+                rewards_done = await say("Bəli, yaz")
+                assert "mükafat" in rewards_done.answer
+
+                profile = await pupil_say("Şagird profilinə baxış")
+                assert "Yazılsın" in profile.answer
+                profile_done = await pupil_say("Bəli, yaz")
+                assert "profil" in profile_done.answer
+
+                activity = await walk("İstifadəçi fəaliyyətinə baxış", [])
+                activity_done = await say("Bəli, yaz")
+                assert "fəaliyyət" in activity_done.answer
+
+                programs = await walk("Sertifikat proqramlarına baxış", [])
+                programs_done = await say("Bəli, yaz")
+                assert "proqram" in programs_done.answer
+
+                cands = await walk("Sertifikat namizədlərinə baxış", ["Kurs sertifikatı №3", "Sınaq №1"])
+                cands_done = await say("Bəli, yaz")
+                assert "namizəd" in cands_done.answer
+
+                reading = await walk("Skan oxunuşuna baxış", ["Nəticə №1"])
+                reading_done = await say("Bəli, yaz")
+                assert "oxunuş" in reading_done.answer
+
+                seats = await walk("Oturacaq planına baxış", ["Kurs №1"])
+                seats_done = await say("Bəli, yaz")
+                assert "plan" in seats_done.answer
+
+                books = await walk("AI beyin dərslik siyahısına baxış", [])
+                books_done = await say("Bəli, yaz")
+                assert "dərslik" in books_done.answer
+
+                sets = await walk("AI beyin dəst siyahısına baxış", [])
+                sets_done = await say("Bəli, yaz")
+                assert "dəst" in sets_done.answer
         finally:
             await engine.dispose()
 
