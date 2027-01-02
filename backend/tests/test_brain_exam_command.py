@@ -5136,6 +5136,10 @@ def test_voice_gap_exports_wait_for_confirm(monkeypatch):
                 about = await walk("Haqqında məlumatına baxış", [])
                 about_done = await say("Bəli, yaz")
                 assert "Haqqında" in about_done.answer
+
+                eligible = await walk("Kursun satışa uyğun imtahanlarına baxış", ["Kurs №1"])
+                eligible_done = await say("Bəli, yaz")
+                assert "uyğun imtahanları" in eligible_done.answer
         finally:
             await engine.dispose()
 
