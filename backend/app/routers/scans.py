@@ -12,6 +12,7 @@ from fastapi.responses import Response
 from sqlalchemy import delete, or_, select, func
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.answer_edits import key_overrides_for_result
 from app.services.student_course import courses_of_student, staff_scope, students_of
 from app.celery_worker import celery_app
 from app.config import get_settings
@@ -1151,6 +1152,7 @@ async def save_correction(
         exam,
         sheet_answer_key=sheet_key,
         blok_pick=await blok_pick_for_student(db, exam.id, row.student_id),
+        key_overrides=await key_overrides_for_result(db, exam.id, row.student_id) or None,
         **essay_kw,
     )
     if max_v <= 0 and row.max_score is not None:
@@ -1501,6 +1503,7 @@ async def assign_student_to_result(
         exam,
         sheet_answer_key=sheet_key,
         blok_pick=await blok_pick_for_student(db, exam.id, row.student_id),
+        key_overrides=await key_overrides_for_result(db, exam.id, row.student_id) or None,
         **essay_kw,
     )
     if max_v <= 0 and row.max_score is not None:

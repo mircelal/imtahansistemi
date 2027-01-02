@@ -79,6 +79,7 @@ export const staffAiQuestionsItem: NavItem = {
 
 export const staffToolsNavItems: NavItem[] = [
   { to: "/scan", label: "Skan", icon: <IconScan className="shrink-0" />, menuKey: "scan" },
+  { to: "/cavab-redakte", label: "Cavab redaktəsi", icon: <IconDoc className="shrink-0" />, menuKey: "scan" },
   { to: "/reports", label: "Nəticələr", icon: <IconChart className="shrink-0" />, menuKey: "reports" },
   { to: "/bilet-yoxla", label: "Bilet yoxla", icon: <IconQr className="shrink-0" />, menuKey: "ticket_check" },
   {

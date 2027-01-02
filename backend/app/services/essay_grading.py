@@ -591,6 +591,8 @@ async def _rescore_scan_result(db: AsyncSession, exam: Exam, result: ScanResult)
     }
     essay_qnums = essay_question_numbers_from_questions(q_rows)
     essay_max = {int(q.order_index): float(q.points or 1.0) for q in q_rows if int(q.order_index) in essay_qnums}
+    from app.services.answer_edits import key_overrides_for_result
+
     score_v, max_v, breakdown = score_exam(
         result.detected_answers or {},
         keys,
@@ -600,6 +602,7 @@ async def _rescore_scan_result(db: AsyncSession, exam: Exam, result: ScanResult)
         essay_max_points=essay_max,
         question_types=question_types_from_questions(q_rows),
         blok_pick=await blok_pick_for_student(db, exam.id, result.student_id),
+        key_overrides=await key_overrides_for_result(db, exam.id, result.student_id) or None,
     )
     result.score = score_v
     result.max_score = max_v

@@ -224,6 +224,7 @@ def _compute_per_question(
     essay_question_numbers: set[int] | None = None,
     essay_max_points: dict[int, float] | None = None,
     question_types: dict[int, str] | None = None,
+    key_overrides: dict[int, dict[str, Any]] | None = None,
 ) -> dict[int, tuple[float, float, str, str]]:
     """Hər sual üçün (qazanılmış, maks, status, bucket) — status: ok | pending_manual | blank | wrong."""
     by_num = {k.question_number: k for k in keys}
@@ -240,7 +241,7 @@ def _compute_per_question(
             return "open_written"
         return classify_question_bucket(qtypes.get(num, "mcq"))
 
-    def one_q(num: int, max_pts: float, ca_u: str) -> None:
+    def one_q(num: int, max_pts: float, ca_u: str, accepted: set[str] | None = None) -> None:
         k = by_num.get(num)
         bucket = bucket_for(num)
         if num in essay_q or bucket == "open_written":
@@ -251,6 +252,7 @@ def _compute_per_question(
         ua = str(detected.get(f"Q{num}", "") or detected.get(f"q{num}", "") or "").strip().upper()
         earned = 0.0
         status = "blank" if not ua else "ok"
+        extra = accepted or set()
         marks = detected.get(f"Q{num}_marks") or detected.get(f"q{num}_marks") if num in multi_q else None
         if num in multi_q and (ua or marks):
             picked = multi_select_letters(marks if marks and (ua == "MULTI" or not ua) else ua)
@@ -261,7 +263,7 @@ def _compute_per_question(
             # DİM: çox işarələmə = səhv (boş deyil, mənfi bal tətbiq olunmur)
             earned = 0.0
             status = "wrong"
-        elif ua == ca_u and ca_u:
+        elif (ua == ca_u and ca_u) or (ua and ua in extra):
             earned = float(max_pts)
         elif num in dy_q and ua and len(ca_u) > 1:
             hits = sum(1 for a, b in zip(ua, ca_u) if a == b)
@@ -288,8 +290,15 @@ def _compute_per_question(
 
     for num in sorted(by_num.keys()):
         k = by_num[num]
-        ca = sheet_map.get(num, (k.correct_answer or "").strip().upper())
-        one_q(num, float(k.points), ca)
+        ov = (key_overrides or {}).get(num) or {}
+        if ov:
+            ca = str(ov.get("correct") or "").strip().upper()
+            accepted = {str(a).strip().upper() for a in (ov.get("accepted") or []) if str(a).strip()}
+        else:
+            ca = sheet_map.get(num, (k.correct_answer or "").strip().upper())
+            raw_acc = k.accepted_answers if isinstance(k.accepted_answers, list) else []
+            accepted = {str(a).strip().upper() for a in raw_acc if str(a).strip()}
+        one_q(num, float(k.points), ca, accepted)
 
     for num in essay_q:
         if num not in per_q:
@@ -452,6 +461,7 @@ def score_exam(
     essay_max_points: dict[int, float] | None = None,
     question_types: dict[int, str] | None = None,
     blok_pick: dict[str, Any] | None = None,
+    key_overrides: dict[int, dict[str, Any]] | None = None,
 ) -> tuple[float, float, dict[str, Any]]:
     """
     Qaytarır: (score, max_score, score_breakdown).
@@ -477,6 +487,7 @@ def score_exam(
         essay_question_numbers=essay_question_numbers,
         essay_max_points=essay_max_points,
         question_types=merged_types,
+        key_overrides=key_overrides,
     )
     subjects_meta = blok_subjects_meta(
         exam, _subjects_meta(gc), blok_pick_from_card(detected) or blok_pick

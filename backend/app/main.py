@@ -29,6 +29,7 @@ from app.routers import (
     course_rooms,
     answer_sheet_presets,
     answer_sheet_stocks,
+    answer_edits,
     answer_sheets,
     auth,
     bonuses,
@@ -125,6 +126,7 @@ app.include_router(answer_sheet_presets.router)
 app.include_router(answer_sheet_stocks.router)
 app.include_router(answer_sheets.router)
 app.include_router(scans.router)
+app.include_router(answer_edits.router)
 app.include_router(reports.router)
 app.include_router(tickets.router)
 app.include_router(tickets.public_router)

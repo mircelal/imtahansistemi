@@ -46,6 +46,7 @@ from app.services.scan_reading_payload import (
     select_answer_keys_for_scan,
 )
 from app.services.scan_qr import qr_meta_from_service_response
+from app.services.answer_edits import key_overrides_for_result_sync
 from app.services.scan_scoring import (
     essay_question_numbers_for_scan,
     essay_question_numbers_from_questions,
@@ -853,6 +854,7 @@ def _reapply_session_essay_grades(session_id: int, snapshot: dict[str, list[dict
                     essay_question_numbers=essay_qnums,
                     essay_max_points=essay_max,
                     question_types=qtypes,
+                    key_overrides=key_overrides_for_result_sync(db, exam.id, row.student_id) or None,
                 )
                 row.score = score_v
                 row.max_score = max_v
@@ -921,6 +923,7 @@ def _reapply_session_corrections(session_id: int, snapshot: dict[str, list[dict[
                 essay_question_numbers=essay_qnums,
                 essay_max_points=essay_max,
                 question_types=qtypes,
+                key_overrides=key_overrides_for_result_sync(db, exam.id, row.student_id) or None,
             )
             if max_v <= 0 and row.max_score is not None:
                 max_v = float(row.max_score)
@@ -1544,6 +1547,19 @@ def _persist_result(
             )
             if ticket_card is not None and ticket_card[1].student_id:
                 student_id, st_reason = int(ticket_card[1].student_id), None
+            if student_id:
+                ov = key_overrides_for_result_sync(db, exam.id, student_id)
+                if ov:
+                    score, max_score, breakdown = score_exam(
+                        answers,
+                        keys_for_score,
+                        exam,
+                        sheet_answer_key=sheet_key if isinstance(sheet_key, dict) else None,
+                        essay_question_numbers=essay_qnums,
+                        essay_max_points=essay_max,
+                        question_types=question_types_from_questions(q_rows),
+                        key_overrides=ov,
+                    )
             if need_ticket and omr.get("status") != "error":
                 if student_id is None or int(student_id) not in set(db.scalars(ticket_holders_q(exam.id, scan_cid)).all()):
                     _persist_notice_result(

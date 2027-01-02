@@ -26,6 +26,7 @@ import ExamStructurePage from "../../pages/ExamStructure";
 import QuestionBookletsPage from "../../pages/QuestionBooklets";
 import SalesToolPage from "../../pages/SalesTool";
 import ScanPanelPage from "../../pages/ScanPanel";
+import AnswerEditsPage from "../../pages/AnswerEdits";
 import TicketCheckPage from "../../pages/TicketCheck";
 import ReportsPage from "../../pages/Reports";
 import QuestionBankPage from "../../pages/QuestionBank";
@@ -512,6 +513,14 @@ export default function AppShell() {
             element={
               <CourseStaffRoute>
                 <CourseMenuRoute menuKey="scan"><ScanPanelPage /></CourseMenuRoute>
+              </CourseStaffRoute>
+            }
+          />
+          <Route
+            path="/cavab-redakte"
+            element={
+              <CourseStaffRoute>
+                <CourseMenuRoute menuKey="scan"><AnswerEditsPage /></CourseMenuRoute>
               </CourseStaffRoute>
             }
           />

@@ -636,6 +636,8 @@ async def refresh_scan_score_after_essay_ai(db: AsyncSession, result: ScanResult
         if grade_is_final(g):
             grade_map[int(g.question_number)] = float(g.awarded_points)
 
+    from app.services.answer_edits import key_overrides_for_result
+
     score_v, max_v, breakdown = score_exam(
         result.detected_answers or {},
         keys,
@@ -645,6 +647,7 @@ async def refresh_scan_score_after_essay_ai(db: AsyncSession, result: ScanResult
         essay_max_points=essay_max,
         question_types=question_types_from_questions(q_rows),
         blok_pick=await blok_pick_for_student(db, exam.id, result.student_id),
+        key_overrides=await key_overrides_for_result(db, exam.id, result.student_id) or None,
     )
     result.score = score_v
     result.max_score = max_v

@@ -1269,6 +1269,25 @@ class ScanResult(Base):
     essay_crops: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
 
+class AnswerKeyOverride(Base):
+    """Fərdi və ya kurs üzrə cavab açarı. scope: student | course."""
+
+    __tablename__ = "answer_key_overrides"
+    __table_args__ = (
+        UniqueConstraint("exam_id", "scope", "scope_id", "question_number", name="uq_answer_key_override_scope_q"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    exam_id: Mapped[int] = mapped_column(ForeignKey("exams.id", ondelete="CASCADE"), index=True)
+    scope: Mapped[str] = mapped_column(String(16), index=True)
+    scope_id: Mapped[int] = mapped_column(Integer, index=True)
+    question_number: Mapped[int] = mapped_column(Integer)
+    correct_answer: Mapped[str] = mapped_column(String(64), default="")
+    accepted_answers: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    updated_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class ManualCorrection(Base):
     __tablename__ = "manual_corrections"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
