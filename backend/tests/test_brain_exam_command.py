@@ -4985,6 +4985,157 @@ def test_voice_gap_exports_wait_for_confirm(monkeypatch):
                 coords = await walk("Kurs koordinatlarına baxış", ["Kurs №1"])
                 coords_done = await say("Bəli, yaz")
                 assert "koordinat" in coords_done.answer
+
+                from app.models.entities import AnswerSheetTemplate, ContentPostComment, CourseExamGrant, CourseExamListing, ExamSaleApplication, ExamScoringProfile, ScoringFormulaPreset
+
+                if await db.get(ExamSession, 1) is None:
+                    db.add(ExamSession(id=1, title="Payız", created_by_id=1, is_active=True))
+                if await db.get(CourseExamListing, 7) is None:
+                    db.add(CourseExamListing(id=7, course_id=1, exam_id=1, session_id=1, exam_type_slug="sinif", default_price_amount=5, currency="AZN", is_active=True))
+                if await db.get(ExamSaleApplication, 11) is None:
+                    db.add(ExamSaleApplication(id=11, listing_id=7, course_id=1, exam_id=1, user_id=9, student_id=1, student_full_name="Əli", grade_level=6, price_amount=5, currency="AZN", status="pending"))
+                if await db.get(CourseExamGrant, 1) is None:
+                    db.add(CourseExamGrant(id=1, course_id=1, exam_id=2, can_check=True))
+                if await db.get(User, 3) is None:
+                    db.add(User(id=3, email="muellim@local.az", password_hash="x", full_name="Müəllim", role=UserRole.TEACHER))
+                if await db.get(ExamScoringProfile, 1) is None:
+                    db.add(ExamScoringProfile(id=1, course_id=None, name="Sadə profil", category="custom", formula_config={}, is_active=True, created_by_id=1))
+                if await db.get(ScoringFormulaPreset, 1) is None:
+                    db.add(ScoringFormulaPreset(id=1, slug="kohne", label="Köhnə formul", engine="raw_sum", default_params={}, is_active=True))
+                db.add(ContentPostComment(id=1, post_id=1, user_id=9, body="Şərh"))
+                db.add(AnswerSheetTemplate(id=1, exam_id=1, sheet_uuid="sheet-uuid-1", template_config={"omr_template": {"pages": 1}}, pdf_path="sheet.pdf", is_draft=False))
+                exam_two = await db.get(Exam, 2)
+                if exam_two is not None:
+                    exam_two.course_id = None
+                    exam_two.is_active = True
+                listed = await db.get(Exam, 1)
+                if listed is not None:
+                    listed.is_active = True
+                    listed.session_id = 1
+                    listed.b2c_sale_published = True
+                    listed.b2c_sale_all_courses = True
+                    listed.grade_level = 6
+                await db.commit()
+
+                retention = await walk("Yaddaş saxlama ayarlarına baxış", [])
+                retention_done = await say("Bəli, yaz")
+                assert "saxlama" in retention_done.answer
+
+                report_sum = await walk("İmtahan hesabat xülasəsinə baxış", ["Sınaq №1"])
+                report_sum_done = await say("Bəli, yaz")
+                assert "xülasə" in report_sum_done.answer
+
+                history = await walk("Şagird tarixçəsinə baxış", ["Əli №1"])
+                history_done = await say("Bəli, yaz")
+                assert "tarixçə" in history_done.answer
+
+                teachers = await walk("Müəllimlər siyahısına baxış", [])
+                teachers_done = await say("Bəli, yaz")
+                assert "Müəllim" in teachers_done.answer
+
+                async def pick_first(phrase):
+                    asked = await say(phrase)
+                    if "Hansı" in asked.answer:
+                        title = next((str(card.get("title") or "") for card in asked.cards or [] if card.get("title") and card.get("title") not in {"Bəli, yaz", "Ləğv et", "Yazım?"}), "")
+                        asked = await say(title)
+                    assert "Yazılsın" in asked.answer, asked.answer
+                    return asked
+
+                profile = await pick_first("Hesablama profili detalına baxış")
+                profile_done = await say("Bəli, yaz")
+                assert "profil" in profile_done.answer
+
+                formula = await pick_first("Bal formula detalına baxış")
+                formula_done = await say("Bəli, yaz")
+                assert "formula" in formula_done.answer
+
+                listing = await pick_first("Listing detalına baxış")
+                listing_done = await say("Bəli, yaz")
+                assert "Listing" in listing_done.answer
+
+                listing_price = await pick_first("Listing qiymətinə baxış")
+                listing_price_done = await say("Bəli, yaz")
+                assert "qiymət" in listing_price_done.answer
+
+                market_detail = await pupil_say("Marketpleys kurs detalına baxış")
+                if "Hansı" in market_detail.answer:
+                    market_detail = await pupil_say("Kurs №1")
+                assert "Yazılsın" in market_detail.answer, market_detail.answer
+                market_detail_done = await pupil_say("Bəli, yaz")
+                assert "kurs detalı" in market_detail_done.answer
+
+                compare = await pupil_say("Marketpleys listing müqayisəsinə baxış")
+                if "Hansı" in compare.answer:
+                    title = next((str(card.get("title") or "") for card in compare.cards or [] if card.get("title") and card.get("title") not in {"Bəli, yaz", "Ləğv et", "Yazım?"}), "")
+                    compare = await pupil_say(title)
+                assert "Yazılsın" in compare.answer, compare.answer
+                compare_done = await pupil_say("Bəli, yaz")
+                assert "müqayisə" in compare_done.answer
+
+                application = await pick_first("Müraciət detalına baxış")
+                application_done = await say("Bəli, yaz")
+                assert "Müraciət" in application_done.answer
+
+                course_grants = await walk("Kurs imtahan qrantlarına baxış", ["Kurs №1"])
+                course_grants_done = await say("Bəli, yaz")
+                assert "qrant" in course_grants_done.answer
+
+                exam_grants = await walk("İmtahan kurs qrantlarına baxış", ["Platforma №2"])
+                exam_grants_done = await say("Bəli, yaz")
+                assert "İmtahan kurs qrantları" in exam_grants_done.answer
+
+                formats = await walk("Cavab vərəqi format profillərinə baxış", [])
+                formats_done = await say("Bəli, yaz")
+                assert "format" in formats_done.answer
+
+                omr = await walk("İmtahan OMR şablonuna baxış", ["Sınaq №1"])
+                omr_done = await say("Bəli, yaz")
+                assert "OMR" in omr_done.answer
+
+                sheet = await walk("Cavab vərəqi UUID məlumatına baxış", ["sheet-uuid-1"])
+                sheet_done = await say("Bəli, yaz")
+                assert "UUID" in sheet_done.answer
+
+                comments = await walk("Lent şərhlərinə baxış", ["Elan №1"])
+                comments_done = await say("Bəli, yaz")
+                assert "şərh" in comments_done.answer
+
+                posters = await walk("Poster mövzularına baxış", [])
+                posters_done = await say("Bəli, yaz")
+                assert "Poster" in posters_done.answer
+
+                dim = await walk("DIM modellərinə baxış", [])
+                dim_done = await say("Bəli, yaz")
+                assert "DIM" in dim_done.answer
+
+                knowledge = await walk("AI bilik axtarışına baxış", ["monitorinq"])
+                knowledge_done = await say("Bəli, yaz")
+                assert "axtarış" in knowledge_done.answer
+
+                available = await walk("AI mövcud sual sayına baxış", ["az"])
+                available_done = await say("Bəli, yaz")
+                assert "sual" in available_done.answer
+
+                bank_targets = await walk("AI bank hədəf fənlərinə baxış", [])
+                bank_targets_done = await say("Bəli, yaz")
+                assert "fənn" in bank_targets_done.answer
+
+                test_src = await walk("AI test mənbələrinə baxış", ["az"])
+                test_src_done = await say("Bəli, yaz")
+                assert "mənbə" in test_src_done.answer
+
+                topics = await walk("AI test mövzu seçimlərinə baxış", ["az Riyaziyyat 6"])
+                topics_done = await say("Bəli, yaz")
+                assert "mövzu" in topics_done.answer
+
+                tickets = await pupil_say("Şagird biletlərinə baxış")
+                assert "Yazılsın" in tickets.answer
+                tickets_done = await pupil_say("Bəli, yaz")
+                assert "bilet" in tickets_done.answer
+
+                about = await walk("Haqqında məlumatına baxış", [])
+                about_done = await say("Bəli, yaz")
+                assert "Haqqında" in about_done.answer
         finally:
             await engine.dispose()
 

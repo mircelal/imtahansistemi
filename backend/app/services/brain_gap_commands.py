@@ -596,6 +596,32 @@ _SPECS: list[tuple[str, tuple[str, ...], str, str, str]] = [
     ("shtd_see", (r"cavab", r"sablon", r"detal", r"baxis"), "preset", "none", ""),
     ("stkd_see", (r"stok", r"cavab", r"kart", r"detal", r"baxis"), "stock", "none", ""),
     ("cord_see", (r"kurs", r"koordinat", r"baxis"), "course", "none", ""),
+    ("retn_see", (r"yaddas", r"saxlama", r"ayar", r"baxis"), "", "none", ""),
+    ("rsum_see", (r"imtahan", r"hesabat", r"xulase", r"baxis"), "exam", "none", ""),
+    ("hist_see", (r"sagird", r"tarixce", r"baxis"), "student", "none", ""),
+    ("tchr_see", (r"muellimler", r"siyahi", r"baxis"), "", "none", ""),
+    ("scpd_see", (r"hesabla", r"profil", r"detal", r"baxis"), "profile", "none", ""),
+    ("fdet_see", (r"formul", r"detal", r"baxis"), "formula", "none", ""),
+    ("ldet_see", (r"listing", r"detal", r"baxis"), "listing", "none", ""),
+    ("lprc_see", (r"listing", r"qiymet", r"baxis"), "listing", "none", ""),
+    ("mktd_see", (r"marketpleys", r"kurs", r"detal", r"baxis"), "", "none", ""),
+    ("mkcp_see", (r"marketpleys", r"muqayise", r"baxis"), "listing", "none", ""),
+    ("appd_see", (r"muraciet", r"detal", r"baxis"), "application", "none", ""),
+    ("cgrn_see", (r"kurs", r"imtahan", r"qrant", r"baxis"), "course", "none", ""),
+    ("egrn_see", (r"imtahan", r"kurs", r"qrant", r"baxis"), "exam", "none", ""),
+    ("fmtp_see", (r"format", r"profil", r"baxis"), "", "none", ""),
+    ("omrt_see", (r"omr", r"sablon", r"baxis"), "exam", "none", ""),
+    ("shuu_see", (r"uuid", r"baxis"), "", "text", "Cavab vərəqi UUID-ni yazın."),
+    ("fcom_see", (r"lent", r"serh", r"baxis"), "post", "none", ""),
+    ("pthm_see", (r"poster", r"movzu", r"baxis"), "", "none", ""),
+    ("dimm_see", (r"dim", r"model", r"baxis"), "", "none", ""),
+    ("knws_see", (r"bilik", r"axtaris", r"baxis"), "", "text", "Axtarış sözünü yazın."),
+    ("aavl_see", (r"movcud", r"sual", r"say", r"baxis"), "", "text", "Sektoru yazın: az və ya ru."),
+    ("abnk_see", (r"bank", r"hedef", r"fen", r"baxis"), "", "none", ""),
+    ("atsrc_see", (r"test", r"menbe", r"baxis"), "", "text", "Sektoru yazın: az və ya ru."),
+    ("atop_see", (r"movzu", r"secim", r"baxis"), "", "text", "Sektor, fənn və sinfi yazın. Məsələn: az Riyaziyyat 6"),
+    ("tixs_see", (r"sagird", r"bilet", r"baxis"), "", "none", ""),
+    ("abut_see", (r"haqqinda", r"baxis"), "", "none", ""),
 ]
 
 
@@ -952,7 +978,7 @@ def _match(norm: str):
             continue
         if spec[0] == "over_see" and re.search(r"satis", norm):
             continue
-        if spec[0] == "mkt_see" and re.search(r"imtahan", norm):
+        if spec[0] == "mkt_see" and re.search(r"imtahan|detal", norm):
             continue
         if spec[0] == "q_chat" and re.search(r"baxis", norm):
             continue
@@ -1000,7 +1026,9 @@ def _match(norm: str):
             continue
         if spec[0] in {"mrk_see", "mark_see"} and re.search(r"tapsiriq", norm):
             continue
-        if spec[0] == "cex_see" and re.search(r"qiymet|aciq", norm):
+        if spec[0] == "cex_see" and re.search(r"qiymet|aciq|qrant", norm):
+            continue
+        if spec[0] == "cgrn_see" and re.search(r"^imtahan", norm):
             continue
         if spec[0] == "cstu_see" and re.search(r"xulase|profil", norm):
             continue
@@ -1008,11 +1036,37 @@ def _match(norm: str):
             continue
         if spec[0] == "grdt_see" and re.search(r"suallar", norm):
             continue
+        if spec[0] == "listn_see" and re.search(r"detal|qiymet", norm):
+            continue
+        if spec[0] == "b2cl_see" and re.search(r"detal|qiymet", norm):
+            continue
+        if spec[0] in {"appl_see", "b2ca_see", "apl_see"} and re.search(r"detal", norm):
+            continue
+        if spec[0] == "scr_see" and re.search(r"detal", norm):
+            continue
+        if spec[0] == "fmla_see" and re.search(r"detal", norm):
+            continue
+        if spec[0] == "feed_see" and re.search(r"serh", norm):
+            continue
+        if spec[0] == "fdst_see" and re.search(r"serh", norm):
+            continue
+        if spec[0] == "cab_see" and re.search(r"bilet", norm):
+            continue
+        if spec[0] == "stor_see" and re.search(r"saxlama|ayar", norm):
+            continue
+        if spec[0] == "summ_see" and re.search(r"xulase", norm):
+            continue
+        if spec[0] == "aitp_see" and re.search(r"secim|test", norm):
+            continue
+        if spec[0] == "mcex_see" and re.search(r"muqayise", norm):
+            continue
+        if spec[0] == "usr_see" and re.search(r"muellim", norm):
+            continue
         if spec[0] == "bnk_see" and re.search(r"fen", norm) and re.search(r"baxis", norm):
             continue
         if spec[0] == "bnote_see" and re.search(r"qeydiyyat|xulase", norm):
             continue
-        if spec[0] in {"bnote_see", "bsum_see", "card_see", "usr_see", "subj_see", "bankq_see", "mark_see", "eop_see", "task_see", "aiov_see", "appr_see", "oqf_see", "pub_see", "stk_see", "ait_see", "aitq_see", "samp_see", "src_see", "aim_see", "aitp_see", "cpex_see", "fmla_see", "etyp_see", "stor_see", "scanm_see", "pushs_see", "integ_see", "asht_see", "listn_see", "appl_see", "form_see", "smap_see", "cver_see", "bres_see", "pric_see", "scou_see", "nws_see", "akey_see", "wtxn_see", "bcat_see", "boff_see", "bsts_see", "b2cl_see", "b2ca_see", "atlg_see", "acso_see", "cab_see", "scns_see", "crls_see", "crdt_see", "exls_see", "exdt_see", "ssdt_see", "adst_see", "adsx_see", "adsp_see", "cssx_see", "cssp_see", "crst_see", "opsd_see", "scdt_see", "srdt_see", "pubx_see", "sctl_see", "sctd_see", "brul_see", "bawd_see", "feed_see", "fdst_see", "nprf_see", "oprs_see", "grsm_see", "grit_see", "grdt_see", "baud_see", "scrl_see", "cscp_see", "regn_see", "area_see", "venu_see", "sets_see", "moff_see", "cfre_see", "expr_see", "finl_see", "oqcr_see", "oqex_see", "mtls_see", "mtdt_see", "setd_see", "setf_see", "srcq_see", "smpc_see", "etyd_see", "shtd_see", "stkd_see", "cord_see"} and not re.search(r"baxis", norm):
+        if spec[0] in {"bnote_see", "bsum_see", "card_see", "usr_see", "subj_see", "bankq_see", "mark_see", "eop_see", "task_see", "aiov_see", "appr_see", "oqf_see", "pub_see", "stk_see", "ait_see", "aitq_see", "samp_see", "src_see", "aim_see", "aitp_see", "cpex_see", "fmla_see", "etyp_see", "stor_see", "scanm_see", "pushs_see", "integ_see", "asht_see", "listn_see", "appl_see", "form_see", "smap_see", "cver_see", "bres_see", "pric_see", "scou_see", "nws_see", "akey_see", "wtxn_see", "bcat_see", "boff_see", "bsts_see", "b2cl_see", "b2ca_see", "atlg_see", "acso_see", "cab_see", "scns_see", "crls_see", "crdt_see", "exls_see", "exdt_see", "ssdt_see", "adst_see", "adsx_see", "adsp_see", "cssx_see", "cssp_see", "crst_see", "opsd_see", "scdt_see", "srdt_see", "pubx_see", "sctl_see", "sctd_see", "brul_see", "bawd_see", "feed_see", "fdst_see", "nprf_see", "oprs_see", "grsm_see", "grit_see", "grdt_see", "baud_see", "scrl_see", "cscp_see", "regn_see", "area_see", "venu_see", "sets_see", "moff_see", "cfre_see", "expr_see", "finl_see", "oqcr_see", "oqex_see", "mtls_see", "mtdt_see", "setd_see", "setf_see", "srcq_see", "smpc_see", "etyd_see", "shtd_see", "stkd_see", "cord_see", "retn_see", "rsum_see", "hist_see", "tchr_see", "scpd_see", "fdet_see", "ldet_see", "lprc_see", "mktd_see", "mkcp_see", "appd_see", "cgrn_see", "egrn_see", "fmtp_see", "omrt_see", "shuu_see", "fcom_see", "pthm_see", "dimm_see", "knws_see", "aavl_see", "abnk_see", "atsrc_see", "atop_see", "tixs_see", "abut_see"} and not re.search(r"baxis", norm):
             continue
         if spec[0] == "ait_see" and re.search(r"sual", norm):
             continue
@@ -1326,6 +1380,14 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
     if spec[0] in {"brul_see", "bawd_see", "oprs_see", "opsd_see", "crst_see", "moff_see"} and user.role not in (UserRole.ADMIN, UserRole.MANAGER):
         return BrainActionResult(answer="Bu baxış administrator və ya menecer üçündür.", spoken_text="İcazə yoxdur.")
     if spec[0] in {"crls_see", "crdt_see", "exls_see", "exdt_see", "ssdt_see", "adst_see", "adsx_see", "adsp_see", "cssx_see", "cssp_see", "scdt_see", "srdt_see", "grsm_see", "grit_see", "grdt_see", "baud_see", "scrl_see", "cscp_see", "regn_see", "area_see", "venu_see", "cfre_see", "finl_see", "oqcr_see", "oqex_see", "mtls_see", "mtdt_see", "etyd_see", "shtd_see", "stkd_see", "cord_see"} and user.role == UserRole.STUDENT:
+        return BrainActionResult(answer="Bu baxış işçi üçündür.", spoken_text="İcazə yoxdur.")
+    if spec[0] in {"retn_see", "dimm_see", "knws_see", "aavl_see", "abnk_see", "atsrc_see", "atop_see", "egrn_see"} and user.role != UserRole.ADMIN:
+        return BrainActionResult(answer="Bu baxış administrator üçündür.", spoken_text="İcazə yoxdur.")
+    if spec[0] == "tchr_see" and user.role not in (UserRole.ADMIN, UserRole.MANAGER):
+        return BrainActionResult(answer="Müəllim siyahısına administrator və ya menecer baxa bilər.", spoken_text="İcazə yoxdur.")
+    if spec[0] in {"mktd_see", "mkcp_see", "tixs_see"} and user.role != UserRole.STUDENT:
+        return BrainActionResult(answer="Bu baxış şagird üçündür.", spoken_text="İcazə yoxdur.")
+    if spec[0] in {"rsum_see", "hist_see", "scpd_see", "fdet_see", "ldet_see", "lprc_see", "appd_see", "cgrn_see", "fmtp_see", "omrt_see", "shuu_see", "pthm_see"} and user.role == UserRole.STUDENT:
         return BrainActionResult(answer="Bu baxış işçi üçündür.", spoken_text="İcazə yoxdur.")
     if _stop(pending, norm):
         return BrainActionResult(answer="Yazı dayandırıldı.", spoken_text="Dayandırıldı.")
@@ -1748,6 +1810,23 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
                 return BrainActionResult(answer="Yoxlama sualı yoxdur.", spoken_text="Sual yoxdur.")
             draft.stage = "value"
             return _ask(_PREFIX, draft, "Hansı sual?", "Sual?", [f"Sual {getattr(r, 'question_number', '')} №{getattr(r, 'item_id', '')}" for r in rows[:6]])
+    if spec[0] == "mktd_see" and draft.course_id is None:
+        from app.routers.course_exam_sales import marketplace_courses
+
+        rows = list(await marketplace_courses(None, None, None, db, user) or [])
+        pick = text.strip() if pending is None or draft.stage == "value" else ""
+        hits = [r for r in rows if f"{getattr(r, 'course_name', '')} №{getattr(r, 'course_id', '')}" == pick] or [r for r in rows if pick and norm_az(str(getattr(r, "course_name", "") or "")) in norm_az(pick)]
+        if len(hits) == 1:
+            draft.course_id = int(hits[0].course_id)
+            draft.name = str(hits[0].course_name or "")
+        elif len(rows) == 1:
+            draft.course_id = int(rows[0].course_id)
+            draft.name = str(rows[0].course_name or "")
+        if draft.course_id is None:
+            if not rows:
+                return BrainActionResult(answer="Marketpleys kursu yoxdur.", spoken_text="Kurs yoxdur.")
+            draft.stage = "value"
+            return _ask(_PREFIX, draft, "Hansı kurs?", "Kurs?", [f"{r.course_name} №{r.course_id}" for r in rows[:6]])
     if spec[0] == "dev_unreg" and not draft.body:
         devices = list((await db.scalars(select(StudentDevice).where(StudentDevice.user_id == user.id, StudentDevice.is_active.is_(True)).order_by(StudentDevice.id.desc()))).all())
         if pending is not None and draft.stage == "value":
@@ -2003,6 +2082,32 @@ async def try_gap_commands(db: AsyncSession, user: User, text: str) -> BrainActi
         "shtd_see": "cavab vərəqi şablonu detalı",
         "stkd_see": "stok cavab kartı detalı",
         "cord_see": "kurs koordinatları",
+        "retn_see": "yaddaş saxlama ayarları",
+        "rsum_see": "imtahan hesabat xülasəsi",
+        "hist_see": "şagird tarixçəsi",
+        "tchr_see": "müəllimlər siyahısı",
+        "scpd_see": "hesablama profili detalı",
+        "fdet_see": "bal formula detalı",
+        "ldet_see": "listing detalı",
+        "lprc_see": "listing qiyməti",
+        "mktd_see": "marketpleys kurs detalı",
+        "mkcp_see": "marketpleys listing müqayisəsi",
+        "appd_see": "müraciət detalı",
+        "cgrn_see": "kurs imtahan qrantları",
+        "egrn_see": "imtahan kurs qrantları",
+        "fmtp_see": "cavab vərəqi format profilləri",
+        "omrt_see": "imtahan OMR şablonu",
+        "shuu_see": "cavab vərəqi UUID məlumatı",
+        "fcom_see": "lent şərhləri",
+        "pthm_see": "poster mövzuları",
+        "dimm_see": "DIM modelləri",
+        "knws_see": "AI bilik axtarışı",
+        "aavl_see": "AI mövcud sual sayı",
+        "abnk_see": "AI bank hədəf fənləri",
+        "atsrc_see": "AI test mənbələri",
+        "atop_see": "AI test mövzu seçimləri",
+        "tixs_see": "şagird biletləri",
+        "abut_see": "haqqında məlumatı",
     }.get(spec[0], spec[0]))
     return _ask(_PREFIX, draft, f"Yazılsın: {shown}?", "Yazım?", ["Bəli, yaz", "Ləğv et"])
 
@@ -3212,7 +3317,7 @@ async def _apply(db, user, draft: RestDraft, key: str, val: str, flag: bool):
 
         await ensure_course_kassa_ticket(int(draft.course_id), KassaEnsureIn(exam_id=int(draft.exam_id), price_amount=float(val)), db, user)
         return _done("Kassa bileti qiymətlə hazırlandı.", f"/courses/{draft.course_id}", "Kassa")
-    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_2cd", "bkl_html", "html_doc", "bkl_doc", "bkl_dim", "dz_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "adm_fcsv", "crs_fcsv", "set_file", "admit_jpg", "set_ok", "af_html", "af_look", "af_brand", "bkv_page", "cov_view", "png_exam", "png_dz", "skn_img", "pg_img", "as_img", "ds_img", "crp_img", "rev_scan", "cnt_prev", "acq_view", "ext_look", "bkl_prt", "room_prt", "bk_read", "fmt_page", "bon_open", "own_look", "det_look", "crs_res", "nq_look", "pg_list", "qc_prt", "note_see", "seas_see", "cert_see", "rdy_see", "dash_see", "item_see", "rank_see", "onl_see", "bk_top", "over_see", "rate_see", "home_see", "rep_see", "summ_see", "fin_look", "ast_see", "att_see", "scn_see", "qst_see", "bnk_see", "oq_see", "que_see", "mrk_see", "fin_see", "ent_see", "prt_see", "mkt_see", "chk_see", "apl_see", "iss_see", "map_see", "bon_see", "mov_see", "tpk_see", "wal_see", "opr_see", "scr_see", "sht_see", "sal_see", "b2c_see", "ord_see", "psh_see", "rwd_see", "prf_see", "act_see", "cpg_see", "cand_see", "rd_see", "seat_see", "bk_see", "set_see", "hard_see", "unr_see", "chat_see", "ess_see", "csov_see", "csl_see", "kas_see", "atix_see", "free_see", "ctix_see", "bord_see", "sess_see", "cex_see", "mcex_see", "onls_see", "oacc_see", "cstu_see", "opsl_see", "oact_see", "plat_see", "bnote_see", "bsum_see", "card_see", "usr_see", "subj_see", "bankq_see", "mark_see", "eop_see", "task_see", "aiov_see", "appr_see", "oqf_see", "pub_see", "stk_see", "ait_see", "aitq_see", "samp_see", "src_see", "aim_see", "aitp_see", "cpex_see", "fmla_see", "etyp_see", "stor_see", "scanm_see", "pushs_see", "integ_see", "asht_see", "listn_see", "appl_see", "form_see", "smap_see", "cver_see", "bres_see", "pric_see", "scou_see", "nws_see", "akey_see", "wtxn_see", "bcat_see", "boff_see", "bsts_see", "b2cl_see", "b2ca_see", "atlg_see", "acso_see", "cab_see", "scns_see", "crls_see", "crdt_see", "exls_see", "exdt_see", "ssdt_see", "adst_see", "adsx_see", "adsp_see", "cssx_see", "cssp_see", "crst_see", "opsd_see", "scdt_see", "srdt_see", "pubx_see", "sctl_see", "sctd_see", "brul_see", "bawd_see", "feed_see", "fdst_see", "nprf_see", "oprs_see", "grsm_see", "grit_see", "grdt_see", "baud_see", "scrl_see", "cscp_see", "regn_see", "area_see", "venu_see", "sets_see", "moff_see", "cfre_see", "expr_see", "finl_see", "oqcr_see", "oqex_see", "mtls_see", "mtdt_see", "setd_see", "setf_see", "srcq_see", "smpc_see", "etyd_see", "shtd_see", "stkd_see", "cord_see"}:
+    if key in {"sold_pdf", "sold_f", "report_x", "sold_xlsx", "sess_xlsx", "tpl_xlsx", "set_office", "preset_pdf", "cert_pdf", "booklet_docx", "course_card", "bkl_pdf", "bkl_2c", "bkl_2cd", "bkl_html", "html_doc", "bkl_doc", "bkl_dim", "dz_pdf", "bkl_cover", "crs_covers", "sale_one", "admit_pdf", "cert_prev", "bound_pdf", "qc_pdf", "sheet_get", "scan_csv", "scan_json", "fin_csv", "ext_book", "acar_csv", "poster_png", "sheet_old", "tix_card", "poster_story", "sale_jpg", "adm_csv", "crs_csv", "adm_fcsv", "crs_fcsv", "set_file", "admit_jpg", "set_ok", "af_html", "af_look", "af_brand", "bkv_page", "cov_view", "png_exam", "png_dz", "skn_img", "pg_img", "as_img", "ds_img", "crp_img", "rev_scan", "cnt_prev", "acq_view", "ext_look", "bkl_prt", "room_prt", "bk_read", "fmt_page", "bon_open", "own_look", "det_look", "crs_res", "nq_look", "pg_list", "qc_prt", "note_see", "seas_see", "cert_see", "rdy_see", "dash_see", "item_see", "rank_see", "onl_see", "bk_top", "over_see", "rate_see", "home_see", "rep_see", "summ_see", "fin_look", "ast_see", "att_see", "scn_see", "qst_see", "bnk_see", "oq_see", "que_see", "mrk_see", "fin_see", "ent_see", "prt_see", "mkt_see", "chk_see", "apl_see", "iss_see", "map_see", "bon_see", "mov_see", "tpk_see", "wal_see", "opr_see", "scr_see", "sht_see", "sal_see", "b2c_see", "ord_see", "psh_see", "rwd_see", "prf_see", "act_see", "cpg_see", "cand_see", "rd_see", "seat_see", "bk_see", "set_see", "hard_see", "unr_see", "chat_see", "ess_see", "csov_see", "csl_see", "kas_see", "atix_see", "free_see", "ctix_see", "bord_see", "sess_see", "cex_see", "mcex_see", "onls_see", "oacc_see", "cstu_see", "opsl_see", "oact_see", "plat_see", "bnote_see", "bsum_see", "card_see", "usr_see", "subj_see", "bankq_see", "mark_see", "eop_see", "task_see", "aiov_see", "appr_see", "oqf_see", "pub_see", "stk_see", "ait_see", "aitq_see", "samp_see", "src_see", "aim_see", "aitp_see", "cpex_see", "fmla_see", "etyp_see", "stor_see", "scanm_see", "pushs_see", "integ_see", "asht_see", "listn_see", "appl_see", "form_see", "smap_see", "cver_see", "bres_see", "pric_see", "scou_see", "nws_see", "akey_see", "wtxn_see", "bcat_see", "boff_see", "bsts_see", "b2cl_see", "b2ca_see", "atlg_see", "acso_see", "cab_see", "scns_see", "crls_see", "crdt_see", "exls_see", "exdt_see", "ssdt_see", "adst_see", "adsx_see", "adsp_see", "cssx_see", "cssp_see", "crst_see", "opsd_see", "scdt_see", "srdt_see", "pubx_see", "sctl_see", "sctd_see", "brul_see", "bawd_see", "feed_see", "fdst_see", "nprf_see", "oprs_see", "grsm_see", "grit_see", "grdt_see", "baud_see", "scrl_see", "cscp_see", "regn_see", "area_see", "venu_see", "sets_see", "moff_see", "cfre_see", "expr_see", "finl_see", "oqcr_see", "oqex_see", "mtls_see", "mtdt_see", "setd_see", "setf_see", "srcq_see", "smpc_see", "etyd_see", "shtd_see", "stkd_see", "cord_see", "retn_see", "rsum_see", "hist_see", "tchr_see", "scpd_see", "fdet_see", "ldet_see", "lprc_see", "mktd_see", "mkcp_see", "appd_see", "cgrn_see", "egrn_see", "fmtp_see", "omrt_see", "shuu_see", "fcom_see", "pthm_see", "dimm_see", "knws_see", "aavl_see", "abnk_see", "atsrc_see", "atop_see", "tixs_see", "abut_see"}:
         return await _export(db, user, draft, key, val)
     if key == "se_create_x":
         pass
@@ -4769,6 +4874,163 @@ async def _export(db, user, draft: RestDraft, key: str, val: str):
 
         await get_course_coordinates(int(draft.course_id), db, user)
         return _done("Kurs koordinatları hazırlandı.", f"/courses/{draft.course_id}", "Koordinat")
+    if key == "retn_see":
+        from app.routers.admin_storage import get_storage_settings
+
+        data = await get_storage_settings(user, db)
+        months = int(getattr(data, "retention_months", 0) or 0)
+        return _done(f"Yaddaş saxlama ayarları hazırlandı. {months} ay.", "/admin/storage", "Yaddaş")
+    if key == "rsum_see":
+        from app.routers.reports import exam_summary
+
+        data = await exam_summary(int(draft.exam_id), db, user)
+        avg = (data or {}).get("average") if isinstance(data, dict) else getattr(data, "average", 0)
+        return _done(f"İmtahan hesabat xülasəsi hazırlandı. Orta: {avg}.", "/reports", "Hesabat")
+    if key == "hist_see":
+        from app.routers.reports import student_history
+
+        data = await student_history(int(draft.student_id), db, user)
+        rows = list((data or {}).get("history") or []) if isinstance(data, dict) else list(getattr(data, "history", None) or [])
+        return _done(f"Şagird tarixçəsi hazırlandı. {len(rows)} nəticə.", "/reports", "Tarixçə")
+    if key == "tchr_see":
+        from app.routers.users import list_teachers
+
+        rows = await list_teachers(user, db)
+        return _done(f"Müəllimlər siyahısı hazırlandı. {len(rows)} müəllim.", "/admin/users", "Müəllim")
+    if key == "scpd_see":
+        from app.routers.exam_scoring_profiles import get_scoring_profile
+
+        data = await get_scoring_profile(int(draft.order_id), db, user)
+        name = str(getattr(data, "name", "") or "")
+        extra = f" {name}." if name else ""
+        return _done(f"Hesablama profili detalı hazırlandı.{extra}", "/scoring-profiles", "Profil")
+    if key == "fdet_see":
+        from app.routers.scoring_formula_presets import get_formula_preset
+
+        data = await get_formula_preset(int(draft.order_id), db, user)
+        label = str(getattr(data, "label", "") or "")
+        extra = f" {label}." if label else ""
+        return _done(f"Bal formula detalı hazırlandı.{extra}", "/scoring-profiles", "Formula")
+    if key == "ldet_see":
+        from app.routers.course_exam_sales import get_listing
+
+        data = await get_listing(int(draft.order_id), db, user)
+        price = getattr(data, "default_price_amount", "")
+        return _done(f"Listing detalı hazırlandı. {price} AZN.", "/sales-tools", "Listing")
+    if key == "lprc_see":
+        from app.routers.course_exam_sales import resolve_price
+
+        data = await resolve_price(int(draft.order_id), 6, db, user)
+        price = getattr(data, "price_amount", "")
+        return _done(f"Listing qiyməti hazırlandı. {price} AZN.", "/sales-tools", "Qiymət")
+    if key == "mktd_see":
+        from app.routers.course_exam_sales import marketplace_course_detail
+
+        data = await marketplace_course_detail(int(draft.course_id), db, user)
+        name = str(getattr(data, "course_name", "") or "")
+        extra = f" {name}." if name else ""
+        return _done(f"Marketpleys kurs detalı hazırlandı.{extra}", "/kurs-imtahanlari", "Kurs")
+    if key == "mkcp_see":
+        from app.routers.course_exam_sales import marketplace_compare_listing
+
+        rows = await marketplace_compare_listing(int(draft.order_id), db, user)
+        return _done(f"Marketpleys listing müqayisəsi hazırlandı. {len(rows)} təklif.", "/kurs-imtahanlari", "Müqayisə")
+    if key == "appd_see":
+        from app.routers.course_exam_sales import get_application
+
+        data = await get_application(int(draft.order_id), db, user)
+        name = str(getattr(data, "student_full_name", "") or "")
+        extra = f" {name}." if name else ""
+        return _done(f"Müraciət detalı hazırlandı.{extra}", "/sales-tools", "Müraciət")
+    if key == "cgrn_see":
+        from app.routers.courses import list_course_exam_grants
+
+        rows = await list_course_exam_grants(int(draft.course_id), db, user)
+        return _done(f"Kurs imtahan qrantları hazırlandı. {len(rows)} qrant.", f"/courses/{draft.course_id}", "Qrant")
+    if key == "egrn_see":
+        from app.routers.tickets import list_exam_course_grants
+
+        rows = await list_exam_course_grants(int(draft.exam_id), db, user)
+        return _done(f"İmtahan kurs qrantları hazırlandı. {len(rows)} qrant.", "/admin/exam-sales", "Qrant")
+    if key == "fmtp_see":
+        from app.routers.answer_sheet_presets import list_format_profiles
+
+        rows = await list_format_profiles(user)
+        n = len(rows) if isinstance(rows, list) else len((rows or {}).get("profiles") or (rows or {}).get("items") or [])
+        return _done(f"Cavab vərəqi format profilləri hazırlandı. {n} profil.", "/designer", "Format")
+    if key == "omrt_see":
+        from app.routers.answer_sheets import get_exam_omr_template
+
+        await get_exam_omr_template(int(draft.exam_id), db, user)
+        return _done("İmtahan OMR şablonu hazırlandı.", f"/exams/{draft.exam_id}", "OMR")
+    if key == "shuu_see":
+        from app.routers.answer_sheets import get_sheet_by_uuid
+
+        data = await get_sheet_by_uuid(str(val), db, user)
+        exam_id = getattr(data, "exam_id", "")
+        return _done(f"Cavab vərəqi UUID məlumatı hazırlandı. İmtahan {exam_id}.", "/exams", "Kart")
+    if key == "fcom_see":
+        from app.routers.content import public_feed_comments
+
+        rows = await public_feed_comments(int(draft.order_id), db, user)
+        return _done(f"Lent şərhləri hazırlandı. {len(rows)} şərh.", f"/elan/{draft.order_id}", "Şərh")
+    if key == "pthm_see":
+        from app.routers.exam_topics import list_poster_themes
+
+        rows = await list_poster_themes()
+        return _done(f"Poster mövzuları hazırlandı. {len(rows)} mövzu.", "/exam-topics", "Poster")
+    if key == "dimm_see":
+        from app.routers.question_bank import ai_dim_models
+
+        data = await ai_dim_models(user)
+        rows = list((data or {}).get("models") or [])
+        return _done(f"DIM modelləri hazırlandı. {len(rows)} model.", "/question-bank", "DIM")
+    if key == "knws_see":
+        from app.routers.ai_brain import knowledge_search
+
+        data = await knowledge_search("monitorinq_6", str(val), 8, db, user)
+        hits = list((data or {}).get("hits") or [])
+        return _done(f"AI bilik axtarışı hazırlandı. {len(hits)} nəticə.", "/ai-brain", "Bilik")
+    if key == "aavl_see":
+        from app.routers.ai_brain_sets import available
+
+        sector = "ru" if "ru" in norm_az(val) else "az"
+        data = await available(sector, "questions", None, None, "all", None, db, user)
+        n = len(data or {})
+        return _done(f"AI mövcud sual sayı hazırlandı. {n} fənn.", "/ai-brain", "AI Beyni")
+    if key == "abnk_see":
+        from app.routers.ai_brain_sets import bank_target_subjects
+
+        rows = await bank_target_subjects(None, db, user)
+        return _done(f"AI bank hədəf fənləri hazırlandı. {len(rows)} fənn.", "/ai-brain", "AI Beyni")
+    if key == "atsrc_see":
+        from app.routers.ai_brain_tests import test_sources
+
+        sector = "ru" if "ru" in norm_az(val) else "az"
+        rows = await test_sources(sector, db, user)
+        return _done(f"AI test mənbələri hazırlandı. {len(rows)} mənbə.", "/ai-brain", "AI Beyni")
+    if key == "atop_see":
+        from app.routers.ai_brain_tests import topic_options
+
+        parts = str(val).split()
+        sector = "ru" if parts and parts[0].lower() == "ru" else "az"
+        grade = int(parts[-1]) if parts and parts[-1].isdigit() else 6
+        subject = " ".join(parts[1:-1] if parts and parts[-1].isdigit() else parts[1:]) or "Riyaziyyat"
+        rows = await topic_options(sector, subject, grade, db, user)
+        return _done(f"AI test mövzu seçimləri hazırlandı. {len(rows)} mövzu.", "/ai-brain", "AI Beyni")
+    if key == "tixs_see":
+        from app.routers.student_portal import my_student_profile
+
+        data = await my_student_profile(user, db)
+        rows = list(getattr(data, "registrations", None) or [])
+        return _done(f"Şagird biletləri hazırlandı. {len(rows)} bilet.", "/biletlerim", "Bilet")
+    if key == "abut_see":
+        from app.routers.settings import public_settings
+
+        data = await public_settings(db)
+        name = str(getattr(data, "system_name", "") or "")
+        extra = f" {name}." if name else ""
+        return _done(f"Haqqında məlumatı hazırlandı.{extra}", "/haqqinda", "Haqqında")
     if key == "set_file":
         from app.routers.ai_brain_sets import export_pdf
 
