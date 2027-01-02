@@ -4762,6 +4762,229 @@ def test_voice_gap_exports_wait_for_confirm(monkeypatch):
                 scan_sessions = await walk("Skan sessiyalarına baxış", [])
                 scan_sessions_done = await say("Bəli, yaz")
                 assert "sessiya" in scan_sessions_done.answer
+
+                from app.models.entities import AiBrainSample, AiBrainSource, AiBrainSourceItem, AnswerSheetStock, Area, BonusRule, EssayTaskAssignment, ExamType, ExamVenue, Question, QuestionType, Region
+
+                db.add(Exam(id=2, course_id=None, title="Platforma", question_count=10, options_per_question=5, columns_count=1, grade_level=6, created_by_id=1, is_active=True, resale_enabled=True, list_price_amount=5))
+                db.add(Region(id=1, name="Bakı", slug="baki"))
+                db.add(Area(id=1, region_id=1, name="Nəsimi", slug="nesimi"))
+                db.add(ExamVenue(id=1, area_id=1, name="Məktəb"))
+                db.add(ExamType(id=1, slug="custom", label="Fərdi", is_active=True))
+                db.add(AnswerSheetStock(id=1, stock_uuid="stok-1", name="Köhnə stok", course_id=1, template_config={}, max_question_count=10, options_per_question=4))
+                db.add(BonusRule(id=1, reward_id=1, name="Qayda", trigger_type="score", conditions_json={}))
+                db.add(AiBrainSource(id=1, name="Kataloq", url="https://example.com/books", kind="page"))
+                db.add(AiBrainSourceItem(id=1, source_id=1, ref="r1", url="https://example.com/b", title="Kitab"))
+                db.add(Question(id=22, exam_id=1, order_index=2, qtype=QuestionType.ESSAY, stem="Açıq sual", points=2.0))
+                sample = await db.get(AiBrainSample, 1)
+                sample.status = "ready"
+                result = await db.get(ScanResult, 1)
+                result.essay_crops = {"2": "crop.jpg"}
+                task = await db.get(EssayTaskAssignment, 1)
+                task.marker_user_id = 1
+                task.item_id = "p-1-2"
+                task.question_number = 2
+                await db.commit()
+
+                courses = await walk("Kurslar siyahısına baxış", [])
+                courses_done = await say("Bəli, yaz")
+                assert "kurs" in courses_done.answer
+
+                course = await walk("Kurs məlumatına baxış", ["Kurs №1"])
+                course_done = await say("Bəli, yaz")
+                assert "məlumat" in course_done.answer
+
+                exams = await walk("İmtahanlar siyahısına baxış", [])
+                exams_done = await say("Bəli, yaz")
+                assert "imtahan" in exams_done.answer
+
+                exam = await walk("İmtahan məlumatına baxış", ["Sınaq №1"])
+                exam_done = await say("Bəli, yaz")
+                assert "məlumat" in exam_done.answer
+
+                session = await walk("İmtahan sessiyası detalına baxış", ["Payız №1"])
+                session_done = await say("Bəli, yaz")
+                assert "sessiya" in session_done.answer
+
+                admin_students = await walk("Admin şagird siyahısına baxış", [])
+                admin_students_done = await say("Bəli, yaz")
+                assert "şagird" in admin_students_done.answer
+
+                admin_sum = await walk("Admin şagird xülasəsinə baxış", [])
+                admin_sum_done = await say("Bəli, yaz")
+                assert "xülasə" in admin_sum_done.answer
+
+                admin_prof = await walk("Admin şagird profilinə baxış", ["Əli №1"])
+                admin_prof_done = await say("Bəli, yaz")
+                assert "profil" in admin_prof_done.answer
+
+                course_sum = await walk("Kurs şagird xülasəsinə baxış", ["Kurs №1"])
+                course_sum_done = await say("Bəli, yaz")
+                assert "xülasə" in course_sum_done.answer
+
+                course_prof = await walk("Kurs şagird profilinə baxış", ["Kurs №1", "Əli №1"])
+                course_prof_done = await say("Bəli, yaz")
+                assert "profil" in course_prof_done.answer
+
+                staff = await walk("Kurs heyətinə baxış", ["Kurs №1"])
+                staff_done = await say("Bəli, yaz")
+                assert "heyət" in staff_done.answer
+
+                op_sales = await walk("Operator satış sifarişlərinə baxış", ["Kurs №1", "Nigar №4"])
+                op_sales_done = await say("Bəli, yaz")
+                assert "sifariş" in op_sales_done.answer
+
+                scan_detail = await walk("Skan sessiyası detalına baxış", ["Skan 1 №1"])
+                scan_detail_done = await say("Bəli, yaz")
+                assert "sessiya" in scan_detail_done.answer
+
+                scan_result = await walk("Skan nəticəsi detalına baxış", ["Nəticə №1"])
+                scan_result_done = await say("Bəli, yaz")
+                assert "nəticə" in scan_result_done.answer
+
+                published = await walk("Admin nəşr imtahanlarına baxış", [])
+                published_done = await say("Bəli, yaz")
+                assert "nəşr" in published_done.answer
+
+                catalog_list = await pupil_say("Şagird imtahan kataloquna baxış")
+                assert "Yazılsın" in catalog_list.answer
+                catalog_list_done = await pupil_say("Bəli, yaz")
+                assert "kataloq" in catalog_list_done.answer
+
+                catalog_exam = await pupil_say("Şagird kataloq imtahanına baxış")
+                if "Hansı" in catalog_exam.answer:
+                    catalog_exam = await pupil_say("Platforma №2")
+                assert "Yazılsın" in catalog_exam.answer
+                catalog_exam_done = await pupil_say("Bəli, yaz")
+                assert "kataloq imtahanı" in catalog_exam_done.answer
+
+                rules = await walk("Bonus qaydalarına baxış", [])
+                rules_done = await say("Bəli, yaz")
+                assert "qayda" in rules_done.answer
+
+                awards = await walk("Bonus mükafat qeydlərinə baxış", [])
+                awards_done = await say("Bəli, yaz")
+                assert "qeyd" in awards_done.answer
+
+                feed = await walk("Ana lentə baxış", [])
+                feed_done = await say("Bəli, yaz")
+                assert "lent" in feed_done.answer
+
+                post = await walk("Lent yazısına baxış", ["Elan №1"])
+                post_done = await say("Bəli, yaz")
+                assert "yazı" in post_done.answer
+
+                prefs = await pupil_say("Şagird bildiriş ayarlarına baxış")
+                assert "Yazılsın" in prefs.answer
+                prefs_done = await pupil_say("Bəli, yaz")
+                assert "bildiriş" in prefs_done.answer
+
+                operators = await walk("Operatorlar siyahısına baxış", [])
+                operators_done = await say("Bəli, yaz")
+                assert "Operator" in operators_done.answer
+
+                grading = await walk("Müəllim yoxlama xülasəsinə baxış", ["Sınaq №1"])
+                grading_done = await say("Bəli, yaz")
+                assert "xülasə" in grading_done.answer
+
+                grading_items = await walk("Müəllim yoxlama suallarına baxış", ["Sınaq №1"])
+                grading_items_done = await say("Bəli, yaz")
+                assert "sual" in grading_items_done.answer
+
+                grading_item = await walk("Müəllim yoxlama sualına baxış", ["Sınaq №1", "Sual 2 №p-1-2"])
+                grading_item_done = await say("Bəli, yaz")
+                assert "sual" in grading_item_done.answer
+
+                audit = await walk("İmtahan kitabça yoxlamasına baxış", ["Sınaq №1"])
+                audit_done = await say("Bəli, yaz")
+                assert "yoxlama" in audit_done.answer
+
+                score_rules = await walk("Bal qaydalarına baxış", [])
+                score_rules_done = await say("Bəli, yaz")
+                assert "qayda" in score_rules_done.answer
+
+                cert_scopes = await walk("Sertifikat sahələrinə baxış", [])
+                cert_scopes_done = await say("Bəli, yaz")
+                assert "sahə" in cert_scopes_done.answer
+
+                regions = await walk("Regionlara baxış", [])
+                regions_done = await say("Bəli, yaz")
+                assert "Region" in regions_done.answer
+
+                areas = await walk("Ərazilərə baxış", ["Bakı №1"])
+                areas_done = await say("Bəli, yaz")
+                assert "ərazi" in areas_done.answer
+
+                venues = await walk("Məkanlara baxış", ["Nəsimi №1"])
+                venues_done = await say("Bəli, yaz")
+                assert "Məkan" in venues_done.answer
+
+                settings = await walk("Sistem ayarlarına baxış", [])
+                settings_done = await say("Bəli, yaz")
+                assert "ayar" in settings_done.answer
+
+                course_offers = await walk("Kurs kitabça satış təkliflərinə baxış", ["Kurs №1"])
+                course_offers_done = await say("Bəli, yaz")
+                assert "təklif" in course_offers_done.answer
+
+                free_allow = await walk("Kurs pulsuz bilet icazəsinə baxış", ["Kurs №1"])
+                free_allow_done = await say("Bəli, yaz")
+                assert "icazə" in free_allow_done.answer
+
+                prices = await walk("İmtahan kurs qiymətlərinə baxış", ["Platforma №2"])
+                prices_done = await say("Bəli, yaz")
+                assert "qiymət" in prices_done.answer
+
+                fin = await walk("FİN ilə şagird axtarışına baxış", ["1A2B3C4"])
+                fin_done = await say("Bəli, yaz")
+                assert "axtarış" in fin_done.answer
+
+                oq_courses = await walk("Açıq sual kurslarına baxış", [])
+                oq_courses_done = await say("Bəli, yaz")
+                assert "kurs" in oq_courses_done.answer
+
+                oq_exams = await walk("Açıq sual kurs imtahanlarına baxış", ["Kurs №1"])
+                oq_exams_done = await say("Bəli, yaz")
+                assert "imtahan" in oq_exams_done.answer
+
+                marker_tasks = await walk("Marker tapşırıq siyahısına baxış", [])
+                marker_tasks_done = await say("Bəli, yaz")
+                assert "tapşırıq" in marker_tasks_done.answer
+
+                marker_task = await walk("Marker tapşırıq detalına baxış", ["Tapşırıq 1 №1"])
+                marker_task_done = await say("Bəli, yaz")
+                assert "tapşırıq" in marker_task_done.answer
+
+                set_detail = await walk("AI dəst detalına baxış", ["Dəst №1"])
+                set_detail_done = await say("Bəli, yaz")
+                assert "dəst" in set_detail_done.answer
+
+                formats = await walk("AI dəst formatlarına baxış", [])
+                formats_done = await say("Bəli, yaz")
+                assert "format" in formats_done.answer
+
+                source_items = await walk("AI mənbə suallarına baxış", ["Kataloq №1"])
+                source_items_done = await say("Bəli, yaz")
+                assert "mənbə" in source_items_done.answer
+
+                sample_cards = await walk("AI nümunə kartlarına baxış", ["Nümunə №1"])
+                sample_cards_done = await say("Bəli, yaz")
+                assert "kart" in sample_cards_done.answer
+
+                etype = await walk("İmtahan növü detalına baxış", ["Fərdi №1"])
+                etype_done = await say("Bəli, yaz")
+                assert "növ" in etype_done.answer
+
+                preset = await walk("Cavab vərəqi şablonu detalına baxış", ["Köhnə şablon №1"])
+                preset_done = await say("Bəli, yaz")
+                assert "şablon" in preset_done.answer
+
+                stock = await walk("Stok cavab kartı detalına baxış", ["Köhnə stok №1"])
+                stock_done = await say("Bəli, yaz")
+                assert "Stok" in stock_done.answer
+
+                coords = await walk("Kurs koordinatlarına baxış", ["Kurs №1"])
+                coords_done = await say("Bəli, yaz")
+                assert "koordinat" in coords_done.answer
         finally:
             await engine.dispose()
 
